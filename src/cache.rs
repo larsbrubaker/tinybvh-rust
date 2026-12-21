@@ -6,6 +6,10 @@ use super::{Bvh, Float, Index, Node, Triangle, Vec3, VertexSlice};
 use crate::partition::cache_span;
 use std::io::{Error, ErrorKind, Result, Write};
 
+#[path = "binary_reload.rs"]
+mod reload;
+pub use reload::BvhSlot;
+
 const W: usize = size_of::<Index>();
 pub(super) const HEADER: u32 = 19200 + ((W as u32) << 16) + ((W as u32) << 20) + (1 << 24);
 const OBJECT: usize = if W == 4 { 400 } else { 464 };
@@ -126,17 +130,33 @@ impl<'a> Bvh<'a> {
         })
     }
     fn decode<'b>(
-        mut bytes: &'b [u8],
+        bytes: &'b [u8],
         resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
     ) -> Result<Self> {
+        BinaryImage::read(bytes)?.decode(resolve)
+    }
+}
+
+// Keep the file count distinct from geometry.count() and the decoded
+// tri_count. Presplitting can make these three quantities differ.
+struct BinaryImage<'b> {
+    image: Vec<u8>,
+    n: usize,
+    indexed: bool,
+    vertices: usize,
+    raw: &'b [u8],
+    ids: &'b [u8],
+    embedded: Option<Geometry<'b>>,
+}
+
+impl<'b> BinaryImage<'b> {
+    fn read(mut bytes: &'b [u8]) -> Result<Self> {
         require(u32_word(&mut bytes)? == HEADER)?;
         let n = number(take(&mut bytes, 1, W)?, 0)?;
         let image = object(&mut bytes, 1, n, OBJECT)?;
         let obj = &image[..];
         let used = number(obj, USED)?;
         let slots = number(obj, INDICES)?;
-        let saved = SavedSettings::read(obj);
-        let presplit = saved.presplit_factor().is_some();
         let indexed = obj[FACES..FACES + 8].iter().any(|&x| x != 0);
         require(
             n > 0
@@ -145,8 +165,6 @@ impl<'a> Bvh<'a> {
                 && used % 2 == 0
                 && used <= number(obj, ALLOC)?
                 && obj[120..124] == 1u32.to_ne_bytes()
-                && obj[INST..INST + 16].iter().all(|&x| x == 0)
-                && obj[4] == 0
                 && obj[0] <= 1
                 && obj[3] <= 1,
         )?;
@@ -172,6 +190,39 @@ impl<'a> Bvh<'a> {
                 indexed.then_some(Faces::Bytes(faces)),
             ))
         };
+        Ok(Self {
+            image,
+            n,
+            indexed,
+            vertices,
+            raw,
+            ids,
+            embedded,
+        })
+    }
+
+    fn is_tlas(&self) -> bool {
+        self.image[INST..INST + 16].iter().any(|&x| x != 0)
+    }
+
+    fn decode<'a>(
+        self,
+        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
+    ) -> Result<Bvh<'a>> {
+        require(!self.is_tlas() && self.image[4] == 0)?;
+        let Self {
+            image,
+            n,
+            indexed,
+            vertices,
+            raw,
+            ids,
+            embedded,
+        } = self;
+        let obj = &image[..];
+        let slots = ids.len() / W;
+        let saved = SavedSettings::read(obj);
+        let presplit = saved.presplit_factor().is_some();
         let geometry = resolve(embedded)?;
         let (vertex_count, face_list) = geometry.source()?;
         // PrepareBuild stores the number of fragments in triCount. The
@@ -182,6 +233,8 @@ impl<'a> Bvh<'a> {
         // verbose conversion also keeps triCount but resets build settings.
         let fragments = !indexed && primitives < n && n <= number(obj, ALLOC)? / 2;
         require(primitives == n || fragments)?;
+        let mut referenced = primitives;
+        let padded = presplit && !indexed && primitives == n;
         if let Some(f) = face_list {
             for i in 0..f.len() {
                 for id in f.get(i) {
@@ -189,7 +242,15 @@ impl<'a> Bvh<'a> {
                 }
             }
         } else {
-            require(vertex_count % 3 == 0 && (vertices == 0 || vertices == vertex_count))?;
+            // BVH::Load checks count / 3. One or two trailing records
+            // belong to the saved vertex slice but never form a primitive.
+            if vertices != 0 {
+                let original = crate::reload_policy::triangle_count(vertices);
+                // Member Load can take an external array padded to the file's
+                // fragment count. The smaller embedded array still bounds IDs.
+                require(original == primitives || (padded && original < primitives))?;
+                referenced = original;
+            }
         }
         let nodes: Vec<_> = raw
             .as_chunks::<{ 8 * W }>()
@@ -208,8 +269,15 @@ impl<'a> Bvh<'a> {
         // still reveal presplit trees after conversion drops their settings.
         let indexed_fragments = indexed && slots > n && slots <= number(obj, ALLOC)? / 2;
         let spatial = obj[0] == 0 || presplit || fragments || indexed_fragments;
-        validate(&nodes, &indices, primitives, ordered, spatial)?;
-        Ok(Self {
+        validate(
+            &nodes,
+            &indices,
+            referenced,
+            ordered,
+            spatial,
+            padded && referenced == n,
+        )?;
+        Ok(Bvh {
             geometry,
             nodes,
             indices,
@@ -232,7 +300,14 @@ impl<'a> Bvh<'a> {
 
 // A loaded tree must be safe for traversal and subsequent maintenance.
 // Reject shared children, cycles, overlapping leaves and out-of-range IDs.
-fn validate(nodes: &[Node], ids: &[Index], n: usize, ordered: bool, spatial: bool) -> Result<()> {
+fn validate(
+    nodes: &[Node],
+    ids: &[Index],
+    n: usize,
+    ordered: bool,
+    spatial: bool,
+    padded: bool,
+) -> Result<()> {
     let mut seen = vec![false; nodes.len()];
     seen[1] = true;
     let mut covered = vec![false; ids.len()];
@@ -260,6 +335,14 @@ fn validate(nodes: &[Node], ids: &[Index], n: usize, ordered: bool, spatial: boo
                     && (!ordered || i < start),
             )?;
             pending.extend([start + 1, start]);
+        }
+    }
+    // Saving a padded presplit receiver again keeps the trailing geometry.
+    // Permit only a contiguous unused suffix. Holes in primitive IDs are
+    // invalid even when some triangles were split into several references.
+    if padded {
+        while present.last() == Some(&false) {
+            present.pop();
         }
     }
     require(present.into_iter().all(|x| x) && (spatial || n == ids.len()))?;

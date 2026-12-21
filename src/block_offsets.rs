@@ -45,3 +45,36 @@ pub(crate) fn subtract(end: u32, amount: u32) -> u32 {
 pub(crate) fn tri4_offset(row: usize, slot: usize, size: usize) -> usize {
     (row * 4 + slot) * size
 }
+
+// Replace child counts with first-child offsets. Every successful range
+// ends exactly where the next starts, including zero-width leaf ranges.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        final(counts)@.len() == old(counts)@.len(),
+        r.is_some() ==> (if final(counts)@.len() == 0 {r.unwrap() == base}
+            else {final(counts)@[0] == base}),
+        r.is_some() ==> forall |j:int| 0 <= j < final(counts)@.len() ==>
+            #[trigger] final(counts)@[j] + old(counts)@[j] ==
+                (if j+1 == final(counts)@.len() {r.unwrap()} else {final(counts)@[j+1]}),
+))]
+pub(crate) fn wide_offsets(counts: &mut [usize], base: usize) -> Option<usize> {
+    let mut next = base;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= counts@.len(),
+            counts@.len() == old(counts)@.len(),
+            if i == 0 { next == base } else { counts@[0] == base },
+            forall |j:int| i <= j < counts@.len() ==> #[trigger] counts@[j] == old(counts)@[j],
+            forall |j:int| 0 <= j < i ==> #[trigger] counts@[j] + old(counts)@[j] ==
+                (if j+1 == i {next} else {counts@[j+1]}),
+        decreases counts@.len() - i,
+    ))]
+    while i < counts.len() {
+        let end = next.checked_add(counts[i])?;
+        counts[i] = next;
+        next = end;
+        i += 1;
+    }
+    Some(next)
+}

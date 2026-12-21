@@ -50,7 +50,9 @@ impl Geometry<'_> {
     pub(super) fn count(self) -> usize {
         match self {
             Self::Instances(i) => i.len(),
-            Self::Strided(v, faces) => faces.map_or(v.count / 3, Faces::len),
+            Self::Strided(v, faces) => {
+                faces.map_or(crate::reload_policy::triangle_count(v.count), Faces::len)
+            }
             Self::Soup(t) => t.len(),
             Self::Indexed(_, faces) => faces.len(),
             Self::Custom(g) => g.primitive_count(),
@@ -282,9 +284,7 @@ impl<'a> Bvh<'a> {
         // Each worker computes all complete subtrees within its range.
         // Defer parents crossing a boundary and their ancestors. The bitmap
         // tracks dependencies even for compacted trees without DFS order.
-        let chunk_size = self.nodes.len().div_ceil(workers);
-        let process = |(part, nodes): (usize, &mut [Node])| {
-            let base = part * chunk_size;
+        let process = |base: usize, nodes: &mut [Node]| {
             let mut pending = vec![false; nodes.len()];
             let mut deferred = Vec::new();
             for i in (0..nodes.len()).rev() {
@@ -309,18 +309,7 @@ impl<'a> Bvh<'a> {
             }
             deferred
         };
-        let deferred = std::thread::scope(|scope| {
-            let mut parts = self.nodes.chunks_mut(chunk_size).enumerate();
-            let first = parts.next().unwrap();
-            let tasks: Vec<_> = parts
-                .map(|part| scope.spawn(move || process(part)))
-                .collect();
-            let mut lists = vec![process(first)];
-            lists.extend(tasks.into_iter().map(|t| t.join().unwrap()));
-            lists
-        });
-        // Reverse chunk order restores the global descending dependency order.
-        for i in deferred.into_iter().rev().flatten() {
+        for i in crate::parallel::reverse_chunks(&mut self.nodes, workers, process) {
             finish(&mut self.nodes, i)
         }
     }

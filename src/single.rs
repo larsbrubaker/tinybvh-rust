@@ -166,6 +166,7 @@ pub use amd8::Amd8Bvh;
 
 #[path = "cache.rs"]
 mod cache;
+pub use cache::BvhSlot;
 
 #[path = "gpu_cache.rs"]
 mod gpu_cache;

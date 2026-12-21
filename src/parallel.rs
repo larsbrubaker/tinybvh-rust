@@ -115,3 +115,26 @@ pub(crate) fn batches<T: Send>(jobs: &mut [T], workers: usize, process: impl Fn(
         process(first)
     });
 }
+
+// Process disjoint ranges of a non-empty, parent-before-child array.
+// Each worker returns unresolved parent indices in descending order.
+// Joining in reverse range order restores that order across boundaries.
+pub(crate) fn reverse_chunks<T: Send>(
+    items: &mut [T],
+    workers: usize,
+    process: impl Fn(usize, &mut [T]) -> Vec<usize> + Sync,
+) -> impl Iterator<Item = usize> {
+    let size = items.len().div_ceil(workers);
+    let lists = std::thread::scope(|scope| {
+        let mut parts = items.chunks_mut(size).enumerate();
+        let (_, first) = parts.next().unwrap();
+        let process = &process;
+        let jobs: Vec<_> = parts
+            .map(|(i, part)| scope.spawn(move || process(i * size, part)))
+            .collect();
+        let mut lists = vec![process(0, first)];
+        lists.extend(jobs.into_iter().map(|job| job.join().unwrap()));
+        lists
+    });
+    lists.into_iter().rev().flatten()
+}

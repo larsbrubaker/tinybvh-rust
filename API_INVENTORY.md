@@ -4,8 +4,8 @@ Use this list alongside the [parity plan](PORTING_PLAN.md) when reviewing the up
 
 ## What still needs review
 
-- **Ownership and state.** Rust borrows input geometry and owns nodes. Compare observable state changes for reference, release, rebuild, compaction, and failed loads. Check the remaining base flags and cache header fields.
-- **Packed layouts.** Audit each overload for retained source trees, subtree SAH, optimization, decoding and reordering. Confirm which upstream templates actually instantiate for each precision. Check SIMD configurations separately.
+- **Ownership and state.** Rust borrows input geometry and owns nodes. Compare observable state changes for reference, release, rebuild and compaction. The [binary](tests/binary_reload.rs), [packed CPU](tests/cpu_reload.rs) and [packed GPU](tests/gpu_reload.rs) fixtures check the member Load overloads, including failed replacements. Check the remaining base flags and cache header fields.
+- **Packed layouts.** Audit each overload for retained source trees, subtree SAH, optimization, decoding and reordering. Confirm which upstream templates actually instantiate for each precision. Check SIMD configurations separately. The [wide decoder](src/wide_decode.rs) implements the four internal decoding passes with [threaded field comparisons](tests/wide_decode.rs). The C++ scratch-array interfaces are public in the header.
 - **C interface.** [C fixtures](tests/c_double.c) run in a separate process. [Rust comparisons](tests/c_double.rs) check corresponding operations. Allocation callbacks, error reporting, thread pool lifecycle, raw buffer access, ABI validation and failure behavior need their own review. The crate exports a safe Rust API.
 - **Other configurations.** Check nonmember functions, compile-time switches, SIMD headers and hardware-specific kernels separately.
 

@@ -1,5 +1,7 @@
 // TinyBVH MBVH::ConvertFrom, following Ylitie et al. section 4.2.
 use super::{Bvh, Float, Index, Node, Vec3, FAR};
+#[path = "wide_decode.rs"]
+mod decode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WideNode<const M: usize> {
@@ -295,7 +297,7 @@ impl<const M: usize> Mbvh<M> {
         };
         let mut plans = vec![Plan::<M>::EMPTY; source.len()];
         let mut order = Vec::with_capacity(source.len());
-        if tree.ordered && (threads == 1 || source.len() < 100_000) {
+        if tree.ordered {
             // Only reachable nodes have valid child links after merging.
             plans[0].contiguous = true;
             for (i, n) in source.iter().enumerate() {
@@ -305,8 +307,56 @@ impl<const M: usize> Mbvh<M> {
                     plans[j + 1].contiguous = true;
                 }
             }
-            for i in (0..source.len()).rev() {
-                if plans[i].contiguous {
+            let workers = if source.len() < 65536 {
+                1
+            } else {
+                crate::parallel::workers(threads).min(source.len() / 32768)
+            };
+            if workers == 1 {
+                for i in (0..source.len()).rev() {
+                    if plans[i].contiguous {
+                        plans[i] = Plan::collapse::<QUADS>(
+                            source[i],
+                            &plans,
+                            leaf_limit,
+                            weight(i),
+                            costs,
+                        );
+                    }
+                }
+            } else {
+                // Compute each complete local subtree in reverse node order.
+                // A zero count means the child still needs another range.
+                let process = |base: usize, local: &mut [Plan<M>]| {
+                    let mut deferred = Vec::new();
+                    for i in (0..local.len()).rev() {
+                        if !local[i].contiguous {
+                            continue;
+                        }
+                        let id = base + i;
+                        let mut n = source[id];
+                        if !n.is_leaf() {
+                            let pair = crate::partition::local_children(
+                                base,
+                                id,
+                                n.left_first as usize,
+                                local.len(),
+                            );
+                            match pair {
+                                Some(j) if local[j].count != 0 && local[j + 1].count != 0 => {
+                                    n.left_first = j as Index
+                                }
+                                _ => {
+                                    deferred.push(id);
+                                    continue;
+                                }
+                            }
+                        }
+                        local[i] = Plan::collapse::<QUADS>(n, local, leaf_limit, weight(id), costs);
+                    }
+                    deferred
+                };
+                for i in crate::parallel::reverse_chunks(&mut plans, workers, process) {
                     plans[i] =
                         Plan::collapse::<QUADS>(source[i], &plans, leaf_limit, weight(i), costs);
                 }
@@ -363,44 +413,7 @@ impl<const M: usize> Mbvh<M> {
             }
             order.truncate(1);
         }
-        let mut nodes = Vec::with_capacity(source.len());
-        nodes.push(WideNode::branch(source[0]));
-        let mut pos = 0;
-        while pos < nodes.len() {
-            if !nodes[pos].is_leaf() {
-                let mut stack = [(0usize, 0usize); M];
-                stack[0] = (order[pos], M);
-                let mut len = 1;
-                while len > 0 {
-                    len -= 1;
-                    let (i, slots) = stack[len];
-                    let p = &plans[i];
-                    let k = p.split[slots - 1] as usize;
-                    if k != 0 {
-                        let j = source[i].left_first as usize;
-                        let (right, next) = crate::partition::wide_split(len, slots, k, M);
-                        stack[len] = (j + 1, right);
-                        stack[len + 1] = (j, k);
-                        len = next;
-                    } else {
-                        let mut child = WideNode::branch(source[i]);
-                        if p.leaf {
-                            child.first_tri = p.first;
-                            child.tri_count = p.count;
-                        } else {
-                            assert_ne!(i, order[pos], "non-progressing collapse");
-                        }
-                        let id = nodes.len() as Index;
-                        let n = &mut nodes[pos];
-                        n.child[n.child_count as usize] = id;
-                        n.child_count += 1;
-                        nodes.push(child);
-                        order.push(i);
-                    }
-                }
-            }
-            pos += 1;
-        }
+        let nodes = decode::levels(source, &plans, order, threads);
         Self {
             nodes,
             costs,

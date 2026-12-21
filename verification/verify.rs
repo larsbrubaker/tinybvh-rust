@@ -12,6 +12,8 @@ mod octant_sort;
 mod partition;
 #[path="../src/refit_order.rs"]
 mod refit_order;
+#[path="../src/reload_policy.rs"]
+mod reload_policy;
 #[path="../examples/gpu/sampling.rs"]
 mod sampling;
 #[path="../examples/gpu2/state.rs"]

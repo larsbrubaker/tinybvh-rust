@@ -1,0 +1,121 @@
+// Member BVH::Load has two failure phases. Capture the destination after
+// each call, including the valid empty state where no ray may be traced.
+#define TINYBVH_IMPLEMENTATION
+#define TINYBVH_NO_SIMD
+#include "tiny_bvh.h"
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+using namespace tinybvh;
+
+template<class T> void emit(T x) {
+    if (std::fwrite(&x, sizeof(x), 1, stdout) != 1) std::abort();
+}
+
+template<class F, class I, class V> void check() {
+    using B = impl::BVH<F,I>;
+    using P = typename B::Vec3;
+    using Slice = typename B::Slice;
+    constexpr I n = 37;
+    std::vector<V> v;
+    std::vector<I> faces;
+    for (I i=0; i<n; ++i) {
+        for (auto p : {P(i*2,0,0),P(i*2+1,0,0),P(i*2,1,0)}) v.emplace_back(p);
+        for (I k=0;k<3;k++) faces.push_back(3*i+k);
+    }
+    B dst, soup, indexed, presplit;
+    impl::BVH4_CPU<F,I> other;
+    soup.c_trav=0.75f; soup.c_int=2.5f;
+    indexed.c_trav=1.25f; indexed.c_int=1.75f;
+    dst.Build(v.data(), I(17));
+    soup.Build(v.data(),n);
+    indexed.Build(v.data(),faces.data(),n);
+    other.Build(v.data(),n);
+    presplit.settings.usePresplitting=true;
+    presplit.settings.presplitFactor=1.5f;
+    presplit.settings.enableThreading=false;
+    auto wider=v;
+    for(I i=0;i<n;++i) wider[3*i+1].x+=F(.5);
+    presplit.Build(wider.data(),n);
+    impl::BLASInstance<F,I> instances[2];
+    instances[0].blasIdx=instances[1].blasIdx=0;
+    instances[1].transform[3]=F(80);
+    impl::BVHBase<F,I>* list[]={&soup};
+    B tlas;
+    tlas.Build(instances,2,list,1);
+    if(!tlas.Save("tlas",false)) std::abort();
+    if (presplit.triCount<=n || !presplit.Save("presplit",true)) std::abort();
+    if (!dst.Save("old",true) || !soup.Save("soup",true) || !soup.Save("external",false)
+        || !indexed.Save("indexed",true) || !other.Save("packed")) std::abort();
+    uint32_t maps[2*n] = {};
+    for (I i=1;i<n;i+=2) maps[i]=~0u;
+    dst.SetOpacityMicroMaps(maps,4);
+    auto record = [&](bool ok) {
+        emit(uint8_t(ok)); emit(uint8_t(dst.hasOpacityMicroMaps()));
+        emit(uint8_t(dst.isRefittable())); emit(uint8_t(dst.isRebuildable()));
+        emit(uint8_t(dst.mayHaveHoles())); emit(uint8_t(dst.hasOrderedNodes()));
+        emit(uint8_t(dst.isOverAABBs())); emit(uint8_t(dst.isOverIndices()));
+        emit(dst.c_trav); emit(dst.c_int);
+        emit(dst.usedNodes); emit(dst.idxCount);
+        if (!dst.usedNodes) return;
+        for (I i=0; i<dst.usedNodes; ++i) if (i!=1) {
+            auto& a = dst.bvhNode[i];
+            for (int k=0;k<3;k++) emit(a.aabbMin[k]);
+            for (int k=0;k<3;k++) emit(a.aabbMax[k]);
+            emit(a.leftFirst); emit(a.triCount);
+        }
+        for (I i=0;i<dst.idxCount;i++) emit(dst.primIdx[i]);
+        for (I i=0;i<=n;i++) {
+            impl::Ray<F,I> r(P(i*2+F(.125),F(.25),3),P(0,0,-1),F(7));
+            emit(uint8_t(dst.IsOccluded(r))); emit(dst.Intersect(r));
+            emit(r.hit.t); emit(r.hit.u); emit(r.hit.v); emit(r.hit.prim); emit(r.hit.inst);
+        }
+    };
+    auto swapped=v;
+    for (I i=0; i<n; ++i) {
+        std::swap(swapped[i*3+1],swapped[i*3+2]);
+        std::swap(faces[i*3+1],faces[i*3+2]);
+    }
+    struct Pair { V point, padding; };
+    std::vector<Pair> pairs;
+    for (auto& p:v) pairs.push_back({p,p});
+    pairs.push_back({V(P(99,98,97)),v[0]});
+    Slice extra(&pairs[0].point,3*n+1,sizeof(Pair));
+    Slice strided(&pairs[0].point,3*n,sizeof(Pair));
+    Slice none(nullptr,0,0);
+    record(dst.Load("soup",v.data(),n-1));
+    record(dst.Load("indexed",v.data(),faces.data(),n-1));
+    record(dst.Load("packed",none));
+    record(dst.Load("soup",v.data(),faces.data(),n));
+    record(dst.Load("soup",none));
+    record(dst.Load("soup",swapped.data(),n));
+    record(dst.Load("external",none));
+    record(dst.Load("external",swapped.data(),n));
+    record(dst.Load("indexed",v.data(),n));
+    record(dst.Load("indexed",none));
+    record(dst.Load("indexed",v.data(),faces.data(),n));
+    record(dst.Load("soup",strided));
+    record(dst.Load("indexed",strided,faces.data(),n));
+    // The count in the file is the number of fragments. Even a matching
+    // original triangle array fails the member loader's early check.
+    record(dst.Load("presplit",wider.data(),n));
+    record(dst.Load("presplit",none));
+    // Correct external count isolates the TLAS check from missing vertices.
+    record(dst.Load("tlas",v.data(),I(2)));
+    record(dst.Load("soup",none));
+    // In-place Load compares the supplied count to the file fragment
+    // count. Only the original 37 triangles are actually referenced.
+    auto padded=wider;
+    if (presplit.triCount != 2*n) std::abort();
+    padded.resize(3*presplit.triCount);
+    record(dst.Load("presplit",padded.data(),presplit.triCount));
+    if (!dst.Save("padded",true)) std::abort();
+    record(dst.Load("padded",none));
+    record(dst.Load("soup",extra));
+    if (!dst.Save("trailing",true)) std::abort();
+}
+
+int main(int, char** argv) {
+    if (argv[1][0]=='4') check<float,uint32_t,bvhvec4>();
+    else check<double,uint64_t,bvhdbl3>();
+}

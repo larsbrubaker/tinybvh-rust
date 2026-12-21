@@ -20,6 +20,7 @@ mod octant_sort;
 mod parallel;
 mod partition;
 mod refit_order;
+mod reload_policy;
 mod single;
 pub use single::*;
 /// Double-precision coordinates and 64-bit primitive and node indices.
