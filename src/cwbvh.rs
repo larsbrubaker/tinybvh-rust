@@ -16,7 +16,7 @@ fn exponent(extent: f32) -> u8 {
     let e = (bits >> 23) & 255;
     (e + u32::from(bits & 0x7fffff != 0)).clamp(1, 253) as u8
 }
-fn slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
+fn slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u8; 8] {
     let center = |n: &WideNode<8>| -> Vec3 { std::array::from_fn(|i| (n.min[i] + n.max[i]) * 0.5) };
     let origin = center(n);
     let mut costs = [[FAR; 8]; 8];
@@ -32,13 +32,13 @@ fn slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
         }
     }
     // Stable scan order is significant for symmetric bounds.
-    let mut out = [0; 8];
+    let mut out = [15; 8];
     let mut assigned = [false; 8];
-    for _ in 0..n.child_count {
+    for _ in 0..n.child.iter().filter(|&&id| id != 0).count() {
         let mut best = FAR;
         let mut pair = None;
         for (s, row) in costs.iter().enumerate() {
-            if out[s] != 0 {
+            if out[s] != 15 {
                 continue;
             }
             for (i, &c) in row.iter().enumerate() {
@@ -49,7 +49,7 @@ fn slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
             }
         }
         let Some((slot, i)) = pair else { break };
-        out[slot] = n.child[i];
+        out[slot] = i as u8;
         assigned[i] = true;
     }
     out
@@ -57,7 +57,7 @@ fn slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
 // tiny_bvh_x86_float.h compares sortable integer keys. It drops three
 // low bits to store the slot and resolves equal keys by lowest child lane.
 // Negating the opposite octant preserves -0, significant for centered boxes.
-fn avx_slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
+fn avx_slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u8; 8] {
     let sum = |v: &WideNode<8>| -> Vec3 { std::array::from_fn(|i| v.min[i] + v.max[i]) };
     let origin = sum(n);
     let mut keys = [[u32::MAX; 8]; 8];
@@ -77,8 +77,8 @@ fn avx_slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
             keys[i][slot] = (ordered & !7) | slot as u32;
         }
     }
-    let mut out = [0; 8];
-    for _ in 0..n.child_count {
+    let mut out = [15; 8];
+    for _ in 0..n.child.iter().filter(|&&id| id != 0).count() {
         let mut best = u32::MAX;
         let mut lane = 0;
         for (i, row) in keys.iter().enumerate() {
@@ -89,7 +89,7 @@ fn avx_slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
             }
         }
         let s = (best & 7) as usize;
-        out[s] = n.child[lane];
+        out[s] = lane as u8;
         keys[lane].fill(u32::MAX);
         for row in &mut keys {
             row[s] = u32::MAX
@@ -222,6 +222,46 @@ pub struct CwBvh {
     pub(super) kernel: CwKernel,
 }
 impl CwBvh {
+    /// Assign the children of one MBVH8 node to octants and quantize their
+    /// bounds. Pass [Mbvh::nodes], or an equivalent slice with valid child
+    /// indices. A zero child index marks an empty lane regardless of child_count.
+    ///
+    /// Nibble `s` (least significant first) gives the source lane for slot
+    /// `s`, or 15 for an empty slot. The six consecutive eight-byte rows
+    /// hold minimum X/Y/Z followed by maximum X/Y/Z, with empty boxes inverted.
+    /// As in the reference, use finite bounds and scales for which the rounded
+    /// coordinates fit in signed 32-bit integers before clamping to bytes.
+    /// `avx2_order` selects the AVX2 tie and key rules on any host.
+    pub fn slot_permutation(
+        nodes: &[WideNode<8>],
+        node_idx: u32,
+        node_lo: Vec3,
+        scale: Vec3,
+        avx2_order: bool,
+    ) -> (u32, [u8; 48]) {
+        let parent = &nodes[node_idx as usize];
+        let lanes = if avx2_order {
+            avx_slots(parent, nodes)
+        } else {
+            slots(parent, nodes)
+        };
+        let mut permutation = 0;
+        let mut bounds = [0; 48];
+        bounds[..24].fill(255);
+        for (slot, lane) in lanes.into_iter().enumerate() {
+            permutation |= u32::from(lane) << (4 * slot);
+            if lane == 15 {
+                continue;
+            }
+            let child = &nodes[parent.child[lane as usize] as usize];
+            for k in 0..3 {
+                bounds[slot + k * 8] = ((child.min[k] - node_lo[k]) * scale[k]).floor() as u8;
+                bounds[slot + k * 8 + 24] = ((child.max[k] - node_lo[k]) * scale[k]).ceil() as u8;
+            }
+        }
+        (permutation, bounds)
+    }
+
     pub fn node_blocks(&self) -> &[Block] {
         &self.nodes
     }
@@ -267,24 +307,17 @@ impl CwBvh {
             let n = &src[id];
             let exp = sub(n.max, n.min).map(exponent);
             let scale = exp.map(|e| f32::from_bits((254 - e as u32) << 23));
-            let mut bounds = [[255; 8], [255; 8], [255; 8], [0; 8], [0; 8], [0; 8]];
+            let (permutation, bounds) = Self::slot_permutation(src, id as u32, n.min, scale, avx2);
             let mut meta = [0u8; 8];
             let mut mask = 0u8;
             let mut count = 0u8;
-            let permutation = if avx2 {
-                avx_slots(n, src)
-            } else {
-                slots(n, src)
-            };
-            for (s, j) in permutation.into_iter().enumerate() {
-                if j == 0 {
+            for (s, byte) in meta.iter_mut().enumerate() {
+                let lane = (permutation >> (s * 4)) & 15;
+                if lane == 15 {
                     continue;
                 }
+                let j = n.child[lane as usize];
                 let child = &src[j as usize];
-                for k in 0..3 {
-                    bounds[k][s] = ((child.min[k] - n.min[k]) * scale[k]).floor() as u8;
-                    bounds[k + 3][s] = ((child.max[k] - n.min[k]) * scale[k]).ceil() as u8;
-                }
                 if child.is_leaf() {
                     if count == 0 {
                         nodes[base + 1][1] =
@@ -292,7 +325,7 @@ impl CwBvh {
                     }
                     let size = child.tri_count;
                     assert!((1..=3).contains(&size));
-                    meta[s] = crate::partition::cw_leaf(count, size as u8);
+                    *byte = crate::partition::cw_leaf(count, size as u8);
                     count += size as u8;
                     let first = child.first_tri as usize;
                     order
@@ -303,13 +336,16 @@ impl CwBvh {
                             u32::try_from(nodes.len() / 5).expect("node index overflow");
                     }
                     mask |= 1 << s;
-                    meta[s] = 32 + 24 + s as u8;
+                    *byte = 32 + 24 + s as u8;
                     stack.push((j as usize, nodes.len()));
                     nodes.extend([[0; 4]; 5]);
                 }
             }
             nodes[base] = pack(n.min, u32::from_le_bytes([exp[0], exp[1], exp[2], mask]));
-            for (j, bytes) in std::iter::once(meta).chain(bounds).enumerate() {
+            for (j, bytes) in std::iter::once(meta)
+                .chain(bounds.as_chunks::<8>().0.iter().copied())
+                .enumerate()
+            {
                 let block = base + 1 + j.div_ceil(2);
                 let lane = 2 * ((j + 1) % 2);
                 nodes[block][lane] = u32::from_le_bytes(bytes[..4].try_into().unwrap());

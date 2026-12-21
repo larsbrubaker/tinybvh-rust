@@ -130,3 +130,71 @@ pub(super) fn test<
     }
     true
 }
+
+use super::{write, Vec3, LEAF_LINES};
+use crate::block_offsets::tri4_offset;
+
+/// Four independent triangles in the packed CPU layout. Each coordinate
+/// row holds four lanes. Unwritten lanes are degenerate triangles.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tri4Leaf([CacheLine; LEAF_LINES]);
+
+impl Default for Tri4Leaf {
+    fn default() -> Self {
+        Self([CacheLine([0; 64]); LEAF_LINES])
+    }
+}
+
+#[inline]
+pub(super) fn store(lines: &mut [CacheLine], v0: Vec3, e1: Vec3, e2: Vec3, id: Index, slot: usize) {
+    for (k, x) in [v0, e1, e2].into_iter().flatten().enumerate() {
+        write(lines, tri4_offset(k, slot, S), x.to_ne_bytes());
+    }
+    write(lines, tri4_offset(9, slot, S), id.to_ne_bytes());
+}
+
+impl Tri4Leaf {
+    /// Set one lane using the first vertex and two edge vectors.
+    pub fn set_data(&mut self, v0: Vec3, e1: Vec3, e2: Vec3, id: Index, slot: usize) {
+        assert!(slot < 4);
+        store(&mut self.0, v0, e1, e2, id, slot);
+    }
+
+    /// Three cache lines at single precision or five at double precision.
+    pub fn lines(&self) -> &[CacheLine] {
+        &self.0
+    }
+
+    /// Test one lane with an explicit exclusive upper bound, independent
+    /// of ray.hit.t. An optional opacity map is indexed by primitive ID.
+    pub fn intersect(
+        &self,
+        slot: usize,
+        ray: &Ray,
+        t_max: Float,
+        opacity: Option<(&[u32], u32)>,
+    ) -> Option<Hit> {
+        assert!(slot < 4);
+        let vector = |row: usize| {
+            std::array::from_fn(|k| {
+                Float::from_ne_bytes(read(&self.0, tri4_offset(row + k, slot, S)))
+            })
+        };
+        let (a, e1, e2) = (vector(0), vector(3), vector(6));
+        let prim = Index::from_ne_bytes(read(&self.0, tri4_offset(9, slot, S)));
+        let mut query = *ray;
+        query.hit.t = t_max;
+        // The binary primitive accepts t == 0. Packed CPU leaves exclude it.
+        let hit = query.triangle_edges(a, e1, e2, prim).filter(|h| h.t > 0.)?;
+        if let Some((data, n)) = opacity {
+            if n != 0 {
+                let count = usize::try_from(prim).ok()?.checked_add(1)?;
+                if !Opacity::new(data, n, count)?.opaque(hit) {
+                    return None;
+                }
+            }
+        }
+        Some(hit)
+    }
+}

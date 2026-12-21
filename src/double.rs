@@ -62,7 +62,7 @@ mod hq;
 
 #[path = "cpu.rs"]
 mod cpu;
-pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh};
+pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh, Tri4Leaf};
 
 #[path = "cache.rs"]
 mod cache;

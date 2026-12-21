@@ -21,7 +21,7 @@ AREAS = {
     "CWBVH8_AMD_HW": ("amd8", "gpu"),
     "BVH4_CPU": ("cpu", "simd_reference"),
     "BVH8_CPU": ("cpu", "simd_reference"),
-    "BVHTri4Leaf": ("cpu_leaf", "wide"),
+    "BVHTri4Leaf": ("cpu_leaf", "tri4"),
     "BVH8_CWBVH": ("cwbvh", "gpu"),
     "DOBB_LUT": ("dobb/lut", "dobb"),
     "BVH_DOBB": ("dobb/mod", "dobb"),

@@ -206,18 +206,37 @@ impl VerboseBvh<'_> {
     pub fn optimize_with_threads(
         &mut self,
         iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        threads: usize,
+    ) {
+        Self::optimize_nodes(
+            &mut self.nodes,
+            self.costs,
+            iterations,
+            mu,
+            epsilon,
+            threads,
+        );
+    }
+    // Reinsertion works on topology and bounds alone. The AABB builder
+    // never has triangle vertices, even during optimization.
+    fn optimize_nodes(
+        pool: &mut Vec<VerboseNode>,
+        costs: crate::SahCosts,
+        iterations: u32,
         mut mu: u32,
         epsilon: Float,
         threads: usize,
     ) {
-        if iterations == 0 || self.nodes.len() < 6 || self.nodes[0].is_leaf() {
+        if iterations == 0 || pool.len() < 6 || pool[0].is_leaf() {
             return;
         }
         // Most binary builders already allocate pairs in compact order.
         let mut next = 2;
         let mut pending = vec![0usize];
         while let Some(i) = pending.pop() {
-            let a = &self.nodes[i];
+            let a = &pool[i];
             if a.is_leaf() {
                 continue;
             }
@@ -227,14 +246,14 @@ impl VerboseBvh<'_> {
             pending.extend([next + 1, next]);
             next += 2;
         }
-        if next != self.nodes.len() {
-            self.compact();
+        if next != pool.len() {
+            Self::compact_nodes(pool);
         }
-        self.nodes[1] = VerboseNode {
+        pool[1] = VerboseNode {
             parent: NONE,
             ..Default::default()
         };
-        let n = self.nodes.len();
+        let n = pool.len();
         assert!(n <= u32::MAX as usize);
         let available = crate::parallel::workers(threads);
         let slices = if available == 1 {
@@ -245,7 +264,7 @@ impl VerboseBvh<'_> {
         let workers = available.min(slices);
         let mut partial = vec![0f64; slices];
         let boundary = |k: usize| ((n as u64 * k as u64) / slices as u64) as usize;
-        let root = self.nodes[0].surface_area();
+        let root = pool[0].surface_area();
         let min_gain = 1e-6 * root;
         mu = mu.max(1);
         let mut prev = 0.;
@@ -258,7 +277,7 @@ impl VerboseBvh<'_> {
         let mut dirty = vec![true; n];
         let mut order = Vec::with_capacity(n / 2);
         for iter in 0..iterations {
-            let nodes = &self.nodes;
+            let nodes = pool.as_slice();
             let step = mu as usize;
             let first = (iter % mu) as usize;
             // Match SliceStart for the convergence sum regardless of how
@@ -270,9 +289,9 @@ impl VerboseBvh<'_> {
                     let mut sum = 0f64;
                     for a in &nodes[base..end] {
                         let weight = if a.is_leaf() {
-                            self.costs.intersection as Float * a.tri_count as Float
+                            costs.intersection as Float * a.tri_count as Float
                         } else {
-                            self.costs.traversal as Float
+                            costs.traversal as Float
                         };
                         sum += weight as f64 * a.surface_area() as f64;
                     }
@@ -341,7 +360,7 @@ impl VerboseBvh<'_> {
             remove_cycles(nodes, &moves, &winners, &mut state, &mut jump);
             for &ids in &candidates {
                 if state[ids[0] as usize] != 0 {
-                    reinsert(&mut self.nodes, ids);
+                    reinsert(pool, ids);
                 }
             }
             // Every modified child list belongs to either the recycled
@@ -355,7 +374,7 @@ impl VerboseBvh<'_> {
                     for mut j in [ids[2], ids[3]] {
                         while j != NONE && !dirty[j as usize] {
                             dirty[j as usize] = true;
-                            j = self.nodes[j as usize].parent;
+                            j = pool[j as usize].parent;
                         }
                     }
                 }
@@ -366,30 +385,30 @@ impl VerboseBvh<'_> {
                 pending.push(0);
             }
             while let Some(i) = pending.pop() {
-                let a = &self.nodes[i];
+                let a = &pool[i];
                 if a.is_leaf() {
                     continue;
                 }
                 order.push(i);
                 for j in [a.left as usize, a.right as usize] {
-                    if dirty[j] && !self.nodes[j].is_leaf() {
+                    if dirty[j] && !pool[j].is_leaf() {
                         pending.push(j);
                     }
                 }
             }
             for &i in order.iter().rev() {
                 dirty[i] = false;
-                let a = &self.nodes[i];
-                let l = &self.nodes[a.left as usize];
-                let r = &self.nodes[a.right as usize];
+                let a = &pool[i];
+                let l = &pool[a.left as usize];
+                let r = &pool[a.right as usize];
                 let mut b = Node {
                     min: l.min,
                     max: l.max,
                     ..Node::default()
                 };
                 b.grow(r.min, r.max);
-                self.nodes[i].min = b.min;
-                self.nodes[i].max = b.max;
+                pool[i].min = b.min;
+                pool[i].max = b.max;
             }
             let cost = if root > 0. {
                 (sum / root as f64) as Float
@@ -425,5 +444,22 @@ impl Bvh<'_> {
         let settings = self.saved_settings.take();
         *self = tree.to_bvh();
         self.saved_settings = settings;
+    }
+}
+
+impl VerboseBvh<'_> {
+    pub(in super::super) fn optimize_bounds(
+        source: &[Node],
+        indices: &mut [Index],
+        costs: crate::SahCosts,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        threads: usize,
+    ) -> Vec<Node> {
+        let mut pool = Self::expand(source);
+        Self::optimize_nodes(&mut pool, costs, iterations, mu, epsilon, threads);
+        Self::sort_leaf_indices(&mut pool, indices);
+        Self::collapse(&pool)
     }
 }

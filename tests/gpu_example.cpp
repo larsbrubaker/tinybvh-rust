@@ -80,7 +80,7 @@ uint get_global_id(uint i) { return i ? slot / dims[0] : slot % dims[0]; }
 #include GPU_EXAMPLE
 #undef HOST
 
-void render(uint w, uint h, uint samples, bool move = false) {
+void render(uint w, uint h, uint samples, bool move = false, bool pixelsOnly = false) {
     dims[0] = w;
     dims[1] = h;
     const uint n = w * h;
@@ -101,8 +101,10 @@ void render(uint w, uint h, uint samples, bool move = false) {
             spp = 0;
         }
         ++spp;
-        emit(&spp);
-        for (auto p : {rd.eye, rd.p0, rd.p1, rd.p2}) emit(&p);
+        if (!pixelsOnly) {
+            emit(&spp);
+            for (auto p : {rd.eye, rd.p0, rd.p1, rd.p2}) emit(&p);
+        }
         slot = 0;
         SetRenderData(n, v(rd.eye), v(rd.p0), v(rd.p1), v(rd.p2), frame, w, h,
                       reinterpret_cast<float4 *>(bvh.bvhNode), bvh.bvh.primIdx,
@@ -113,7 +115,7 @@ void render(uint w, uint h, uint samples, bool move = false) {
         slot = 0;
         for (int i = 0; i < 3; i++) {
             Extend(a.data());
-            if (i == 0)
+            if (i == 0 && !pixelsOnly)
                 emit(a.data(), n);
             UpdateCounters1();
             Shade(sum.data(), a.data(), b.data(), shadows.data(), reinterpret_cast<float4 *>(tris),
@@ -124,7 +126,7 @@ void render(uint w, uint h, uint samples, bool move = false) {
         Connect(sum.data(), shadows.data());
         for (slot = 0; slot < n; slot++)
             Finalize(sum.data(), 1.f / float(spp), pixels.data());
-        emit(sum.data(), n);
+        if (!pixelsOnly) emit(sum.data(), n);
         emit(pixels.data(), n);
     }
 }
@@ -162,6 +164,8 @@ int main(int argc, char **argv) {
     cl::render(atoi(argv[1]), atoi(argv[2]), 1);
     if (argc == 4)
         cl::render(128, 72, atoi(argv[3]));
+    if (std::getenv("TINYBVH_SPONZA_RGBA"))
+        cl::render(SCRWIDTH, SCRHEIGHT, 4, false, true);
     cl::render(128, 72, 9, true);
     tinybvh::free64(tris);
 }

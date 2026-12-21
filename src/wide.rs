@@ -452,6 +452,7 @@ impl<const M: usize> Mbvh<M> {
         self.block_layout_with_threads(node_blocks, leaf_blocks, 0)
     }
     fn serial_layout(&self, node_blocks: u32, leaf_blocks: u32) -> BlockLayout {
+        use crate::block_offsets::{advance, relocate, subtract};
         let mut blocks = vec![0u32; self.nodes.len()];
         let mut base = vec![0u32; self.nodes.len()];
         let mut order = Vec::new();
@@ -467,7 +468,7 @@ impl<const M: usize> Mbvh<M> {
                 } else {
                     blocks[j]
                 };
-                size = size.checked_add(count).expect("block count exceeds u32");
+                size = advance(size, count);
             }
             blocks[i] = size;
         }
@@ -477,11 +478,11 @@ impl<const M: usize> Mbvh<M> {
             let i = id as usize;
             let n = &self.nodes[i];
             // Subtract interior spans from the end to skip all leaf data.
-            let mut end = base[i] + blocks[i];
+            let mut end = relocate(base[i], blocks[i]);
             for &child in n.child[..n.child_count as usize].iter().rev() {
                 let j = child as usize;
                 if !self.nodes[j].is_leaf() {
-                    end -= blocks[j];
+                    end = subtract(end, blocks[j]);
                     base[j] = end;
                     stack.push(child);
                 }

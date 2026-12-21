@@ -211,6 +211,27 @@ pub struct BoundsBvh {
     indices: Vec<Index>,
 }
 impl BoundsBvh {
+    /// Reinsert nodes using their existing bounds, then sort the primitive
+    /// permutation in leaf order. No geometry is required.
+    pub fn optimize_with_threads(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        threads: usize,
+    ) {
+        self.nodes = super::VerboseBvh::optimize_bounds(
+            &self.nodes,
+            &mut self.indices,
+            self.costs,
+            iterations,
+            mu,
+            epsilon,
+            threads,
+        );
+        self.leaf_limit = 0;
+    }
+
     /// Attach custom intersection and occlusion callbacks without rebuilding.
     ///
     /// The supplied boxes must enclose the corresponding primitives in their

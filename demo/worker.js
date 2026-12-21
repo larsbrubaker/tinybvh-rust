@@ -1,13 +1,28 @@
 import {runBatch} from './batch.js';
 import {hairRenderer} from './hair.js';
 import {dragonRenderer} from './dragon.js';
-import init, {FoliageView,HairView,Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
+import init, {WavefrontView,FoliageView,HairView,Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
 const ready = init();
 let scene,dragonView,hairView,foliageNodes;
 onmessage = async ({data}) => {
   try {
     await ready;
-    if(data.foliage||foliageNodes){
+    if(data.wavefront||scene instanceof WavefrontView){
+      if(data.wavefront){
+        const read=async name=>{
+          const response=await fetch(new URL(name,data.wavefront));
+          if(!response.ok)throw Error('Could not load '+name);
+          return new Uint8Array(await response.arrayBuffer());
+        };
+        const [mesh,noise]=await Promise.all([read('cryteksponza.bin'),read('blue_noise_128x128x8_2d.raw')]);
+        postMessage({progress:'Building the Sponza GPU layout…'});
+        scene=new WavefrontView(mesh,noise);
+        postMessage({progress:'Tracing the first sample…'});
+      }
+      example_pose(data.pose||new Float32Array());
+      const pixels=scene.draw(data.tick);
+      postMessage({pixels,nodes:scene.nodes()},[pixels.buffer]);
+    }else if(data.foliage||foliageNodes){
       if(data.foliage){
         const read=async name=>{
           const response=await fetch(new URL(name,data.foliage));

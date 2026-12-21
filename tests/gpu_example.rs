@@ -140,6 +140,19 @@ fn sponza_gpu_frame() {
         (128, 72, COMPACT_SAMPLES, 1, false),
         (128, 72, 9, 4, true),
     ] {
+        // Copy the four full-resolution C++ blue-noise frames for Chromium.
+        if moving {
+            if let Some(path) = std::env::var_os("TINYBVH_SPONZA_RGBA") {
+                let (pixels, tail) = stream.split_at(4 * 1280 * 720 * 4);
+                stream = tail;
+                let mut rgba = pixels.to_vec();
+                for pixel in rgba.as_chunks_mut::<4>().0 {
+                    let [_, r, g, b] = u32::from_ne_bytes(*pixel).to_be_bytes();
+                    *pixel = [r, g, b, 255];
+                }
+                fs::write(path, rgba).unwrap();
+            }
+        }
         let inputs = (0..samples).map(|step| {
             let keys: &[u8] = if moving && matches!(step, 2 | 3) {
                 b"WR\x13\x11"

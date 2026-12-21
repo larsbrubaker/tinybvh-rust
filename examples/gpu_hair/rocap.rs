@@ -212,6 +212,8 @@ impl Segment {
         let offset = from_fn(|i| x[i] - c[i][3]);
         if position(offset, 0.) >= 0. && position(offset, 1.) >= 0. {
             let t = minimum(offset);
+            // rocap.cl tests both inequalities. Negating contains() rejects NaN.
+            #[allow(clippy::manual_range_contains)]
             if t < 0. || t > 1. || position(offset, t) >= 0. {
                 return None;
             }

@@ -12,7 +12,7 @@ export function selectExample(id,worker,status,nav,restored){
   const foliage=id.startsWith('foliage');
   $('mangoCredit').hidden=!foliage;
   const hair=id==='hair_curly'||id==='hair_straight';
-  const dragons=id==='gpu2',pt=id==='pt'||dragons,voxel=id==='voxel',xray=id==='xray';
+  const wavefront=id==='wavefront',dragons=id==='gpu2',pt=id==='pt'||dragons||wavefront,voxel=id==='voxel',xray=id==='xray';
   $('nodeLabel').textContent=foliage?'BLAS nodes':dragons?'TLAS nodes':voxel?'Bricks':'BVH nodes';
   $('physics').hidden=!collision&&!pt;
   $('timeTitle').textContent=pt?'Path tracing':'Sphere collision';
@@ -25,8 +25,8 @@ export function selectExample(id,worker,status,nav,restored){
   const active=foliage||hair||xray||voxel||pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
   for(const name of ['explorer','modes','builder','overlay'])$(name).hidden=active;
   $('sphereControls').hidden=ascii||!active;
-  $('view').width=xray?400:viewer?1600:active?800:1080;
-  $('view').height=xray?400:bundle?800:viewer?900:active?600:720;
+  $('view').width=wavefront?1280:xray?400:viewer?1600:active?800:1080;
+  $('view').height=wavefront?720:xray?400:bundle?800:viewer?900:active?600:720;
   $('hint').textContent='Arrows rotate · Shift + arrows pan · + / − zoom · F fit · O projection · T turntable · Home reset';
   $('label').textContent=foliage?'Triangles':hair?'Strands':voxel?'Voxels':dragons||grid||collision?'Instances':active&&!xray&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
   if(!active)return false;
@@ -115,6 +115,7 @@ export function selectExample(id,worker,status,nav,restored){
     if(signal.aborted)return;
     if(d.progress){status(d.progress);return}
     if(d.error){status(d.error);return}
+    if(wavefront)$('report').textContent='BVH_GPU · WebAssembly · 1280 × 720';
     if(foliage)$('report').textContent='Rust · WebAssembly · 800 × 600';
     if(hair){
       if(view.width!==d.width){view.width=d.width;view.height=d.width*9/16;}
@@ -127,13 +128,20 @@ export function selectExample(id,worker,status,nav,restored){
       if(d.fallback)$('exampleInfo').textContent='CPU depth preview of 3,375 instances. Enable WebGPU for progressive lighting.';
     }
     $('view').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),$('view').width),0,0);
-    $('faces').textContent=(foliage?130451:hair?d.strands:dragons?3375:voxel?d.voxels:pt?1697195:collision?2:grid?9:262267).toLocaleString();
+    $('faces').textContent=(foliage?130451:hair?d.strands:dragons?3375:voxel?d.voxels:wavefront?262269:pt?1697195:collision?2:grid?9:262267).toLocaleString();
     $('nodes').textContent=d.nodes.toLocaleString();
     status('');tracing=false;
     if(dirty){dirty=false;request();return}
     $('tick').textContent=tick;
     if(playing)requestAnimationFrame(()=>{if(!signal.aborted&&playing&&!tracing)step()});
   };
+  if(wavefront){
+    $('exampleInfo').textContent='A rectangular light illuminates the Sponza courtyard. Rust traces primary, bounce and shadow rays in a web worker using the packed GPU layout. Refine adds samples until you pause or move the camera.';
+    status('Loading Sponza and blue noise…');
+    worker.postMessage({pose,tick,wavefront:url});
+    $('model').blur();
+    return true;
+  }
   if(foliage){
     $('exampleInfo').textContent=id==='foliage_raw'?
       'The original first launch skips leaf masks. Magenta marks transparent texels hit by a ray.':

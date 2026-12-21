@@ -48,71 +48,71 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. The second table isolates single-thread performance.
 
 <!-- timings -->
-<!-- benchmark sources 1888e023c151f39c -->
+<!-- benchmark sources 80a6818d047c61ea -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-21 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 2.67 | 2.28 | 0.85× | 5.22 | 5.79 | 1.11× |
-| Closest hit | 1.94 | 2.00 | 1.03× | 2.32 | 2.27 | 0.98× |
-| Occlusion | 1.65 | 1.80 | 1.09× | 1.93 | 1.92 | 0.99× |
-| Convert to MBVH4 | 2.69 | 1.15 | 0.43× | 1.33 | 1.03 | 0.77× |
-| Convert to MBVH8 | 1.14 | 1.30 | 1.14× | 1.37 | 1.28 | 0.93× |
-| Optimize | 4.59 | 6.70 | 1.46× | 5.51 | 8.19 | 1.49× |
-| Spatial HQ build | 8.07 | 11.25 | 1.39× | 9.08 | 12.03 | 1.32× |
-| Refit | 0.41 | 0.20 | 0.49× | 0.43 | 0.27 | 0.63× |
-| Fit leaves | 0.16 | 0.17 | 1.06× | 0.18 | 0.25 | 1.39× |
-| Compact | 2.59 | 0.32 | 0.12× | 2.82 | 0.37 | 0.13× |
-| BVH4 CPU build | 7.33 | 8.53 | 1.16× | 8.94 | 10.25 | 1.15× |
-| BVH4 CPU closest hit | 0.72 | 1.10 | 1.53× | 0.98 | 1.15 | 1.17× |
-| BVH4 CPU occlusion | 0.55 | 0.82 | 1.49× | 0.74 | 0.82 | 1.11× |
-| BVH4 CPU refit | 2.02 | 2.48 | 1.23× | 2.80 | 3.85 | 1.38× |
-| BVH4 CPU optimize | 7.88 | 8.82 | 1.12× | 14.57 | 12.41 | 0.85× |
-| BVH8 CPU build | 7.65 | 9.07 | 1.19× | 9.62 | 11.82 | 1.23× |
-| BVH8 CPU closest hit | 1.13 | 1.12 | 0.99× | 1.63 | 1.69 | 1.04× |
-| BVH8 CPU occlusion | 1.10 | 1.00 | 0.91× | 1.28 | 1.31 | 1.02× |
-| BVH8 CPU refit | 2.23 | 2.81 | 1.26× | 3.56 | 4.91 | 1.38× |
-| BVH8 CPU optimize | 8.05 | 9.48 | 1.18× | 15.22 | 13.24 | 0.87× |
-| DOBB build | 14.17 | 11.50 | 0.81× | — | — | — |
-| DOBB closest hit | 2.58 | 2.52 | 0.98× | — | — | — |
-| DOBB occlusion | 2.58 | 2.60 | 1.01× | — | — | — |
-| Bonsai HQ build | 3.91 | 4.90 | 1.25× | — | — | — |
-| Bonsai HQ closest hit | 1.85 | 2.44 | 1.32× | — | — | — |
-| Bonsai HQ occlusion | 1.61 | 1.98 | 1.23× | — | — | — |
+| Build | 2.63 | 2.33 | 0.89× | 5.03 | 5.69 | 1.13× |
+| Closest hit | 1.93 | 2.06 | 1.07× | 2.24 | 2.26 | 1.01× |
+| Occlusion | 1.63 | 1.74 | 1.07× | 1.88 | 1.84 | 0.98× |
+| Convert to MBVH4 | 2.79 | 1.16 | 0.42× | 1.43 | 1.06 | 0.74× |
+| Convert to MBVH8 | 1.18 | 1.32 | 1.12× | 1.45 | 1.25 | 0.86× |
+| Optimize | 4.52 | 6.68 | 1.48× | 5.56 | 7.88 | 1.42× |
+| Spatial HQ build | 8.05 | 11.00 | 1.37× | 8.94 | 11.87 | 1.33× |
+| Refit | 0.41 | 0.21 | 0.51× | 0.46 | 0.27 | 0.59× |
+| Fit leaves | 0.15 | 0.18 | 1.20× | 0.18 | 0.25 | 1.39× |
+| Compact | 2.72 | 0.33 | 0.12× | 2.79 | 0.37 | 0.13× |
+| BVH4 CPU build | 7.48 | 7.78 | 1.04× | 7.91 | 9.12 | 1.15× |
+| BVH4 CPU closest hit | 0.71 | 0.91 | 1.28× | 0.85 | 1.00 | 1.18× |
+| BVH4 CPU occlusion | 0.55 | 0.70 | 1.27× | 0.69 | 0.75 | 1.09× |
+| BVH4 CPU refit | 2.04 | 2.05 | 1.00× | 2.63 | 2.95 | 1.12× |
+| BVH4 CPU optimize | 7.92 | 7.99 | 1.01× | 12.93 | 10.58 | 0.82× |
+| BVH8 CPU build | 7.66 | 7.61 | 0.99× | 8.51 | 10.14 | 1.19× |
+| BVH8 CPU closest hit | 1.14 | 1.02 | 0.89× | 1.34 | 1.49 | 1.11× |
+| BVH8 CPU occlusion | 1.10 | 0.85 | 0.77× | 1.19 | 1.13 | 0.95× |
+| BVH8 CPU refit | 2.22 | 2.26 | 1.02× | 3.25 | 4.26 | 1.31× |
+| BVH8 CPU optimize | 8.13 | 8.42 | 1.04× | 13.41 | 11.87 | 0.89× |
+| DOBB build | 14.26 | 10.56 | 0.74× | — | — | — |
+| DOBB closest hit | 2.62 | 2.36 | 0.90× | — | — | — |
+| DOBB occlusion | 2.60 | 2.05 | 0.79× | — | — | — |
+| Bonsai HQ build | 3.91 | 4.34 | 1.11× | — | — | — |
+| Bonsai HQ closest hit | 1.88 | 1.95 | 1.04× | — | — | — |
+| Bonsai HQ occlusion | 1.60 | 1.75 | 1.09× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 6.65 | 8.68 | 1.31× | 18.82 | 19.09 | 1.01× |
-| Closest hit | 10.39 | 11.59 | 1.12× | 11.60 | 11.67 | 1.01× |
-| Occlusion | 8.99 | 10.24 | 1.14× | 10.29 | 10.58 | 1.03× |
-| Convert to MBVH4 | 1.33 | 1.02 | 0.77× | 1.16 | 1.02 | 0.88× |
-| Convert to MBVH8 | 1.32 | 1.17 | 0.89× | 1.41 | 1.34 | 0.95× |
-| Optimize | 13.48 | 12.55 | 0.93× | 14.13 | 13.50 | 0.96× |
-| Spatial HQ build | 27.43 | 41.40 | 1.51× | 30.46 | 43.64 | 1.43× |
-| Refit | 0.40 | 0.49 | 1.22× | 0.44 | 0.72 | 1.64× |
-| Fit leaves | 0.45 | 0.31 | 0.69× | 0.47 | 0.46 | 0.98× |
+| Build | 6.73 | 8.79 | 1.31× | 18.97 | 19.36 | 1.02× |
+| Closest hit | 10.70 | 11.79 | 1.10× | 12.06 | 12.11 | 1.00× |
+| Occlusion | 9.08 | 10.33 | 1.14× | 10.51 | 10.63 | 1.01× |
+| Convert to MBVH4 | 1.36 | 1.06 | 0.78× | 1.25 | 1.09 | 0.87× |
+| Convert to MBVH8 | 1.35 | 1.17 | 0.87× | 1.42 | 1.29 | 0.91× |
+| Optimize | 13.74 | 12.60 | 0.92× | 14.53 | 13.52 | 0.93× |
+| Spatial HQ build | 28.15 | 42.61 | 1.51× | 31.68 | 43.80 | 1.38× |
+| Refit | 0.41 | 0.49 | 1.20× | 0.46 | 0.63 | 1.37× |
+| Fit leaves | 0.46 | 0.31 | 0.67× | 0.47 | 0.48 | 1.02× |
 | Compact | 0.22 | 0.26 | 1.18× | 0.24 | 0.29 | 1.21× |
-| BVH4 CPU build | 20.48 | 23.11 | 1.13× | 21.29 | 26.67 | 1.25× |
-| BVH4 CPU closest hit | 3.18 | 5.08 | 1.60× | 3.60 | 5.60 | 1.56× |
-| BVH4 CPU occlusion | 2.29 | 3.40 | 1.48× | 2.73 | 3.59 | 1.32× |
-| BVH4 CPU refit | 2.87 | 3.73 | 1.30× | 3.11 | 5.17 | 1.66× |
-| BVH4 CPU optimize | 16.87 | 18.31 | 1.09× | 18.07 | 20.35 | 1.13× |
-| BVH8 CPU build | 20.61 | 22.45 | 1.09× | 21.80 | 26.36 | 1.21× |
-| BVH8 CPU closest hit | 5.67 | 5.57 | 0.98× | 6.35 | 8.18 | 1.29× |
-| BVH8 CPU occlusion | 5.49 | 4.80 | 0.87× | 5.36 | 6.12 | 1.14× |
-| BVH8 CPU refit | 3.07 | 3.34 | 1.09× | 3.95 | 5.34 | 1.35× |
-| BVH8 CPU optimize | 17.10 | 18.03 | 1.05× | 18.45 | 21.38 | 1.16× |
-| DOBB build | 25.55 | 27.74 | 1.09× | — | — | — |
-| DOBB closest hit | 13.44 | 12.39 | 0.92× | — | — | — |
-| DOBB occlusion | 13.86 | 11.31 | 0.82× | — | — | — |
-| Bonsai HQ build | 10.53 | 15.06 | 1.43× | — | — | — |
-| Bonsai HQ closest hit | 10.25 | 12.56 | 1.23× | — | — | — |
-| Bonsai HQ occlusion | 9.21 | 11.11 | 1.21× | — | — | — |
+| BVH4 CPU build | 19.96 | 21.13 | 1.06× | 21.52 | 24.64 | 1.14× |
+| BVH4 CPU closest hit | 3.16 | 4.83 | 1.53× | 3.57 | 5.12 | 1.43× |
+| BVH4 CPU occlusion | 2.24 | 3.50 | 1.56× | 2.72 | 3.73 | 1.37× |
+| BVH4 CPU refit | 2.76 | 3.47 | 1.26× | 3.32 | 4.78 | 1.44× |
+| BVH4 CPU optimize | 16.54 | 16.73 | 1.01× | 18.67 | 19.93 | 1.07× |
+| BVH8 CPU build | 20.11 | 20.68 | 1.03× | 21.96 | 24.47 | 1.11× |
+| BVH8 CPU closest hit | 5.57 | 5.40 | 0.97× | 6.33 | 7.70 | 1.22× |
+| BVH8 CPU occlusion | 5.37 | 4.52 | 0.84× | 5.32 | 5.92 | 1.11× |
+| BVH8 CPU refit | 3.08 | 3.09 | 1.00× | 4.03 | 4.68 | 1.16× |
+| BVH8 CPU optimize | 16.83 | 16.29 | 0.97× | 19.03 | 19.52 | 1.03× |
+| DOBB build | 25.06 | 25.12 | 1.00× | — | — | — |
+| DOBB closest hit | 13.19 | 11.58 | 0.88× | — | — | — |
+| DOBB occlusion | 13.72 | 10.47 | 0.76× | — | — | — |
+| Bonsai HQ build | 10.55 | 14.15 | 1.34× | — | — | — |
+| Bonsai HQ closest hit | 10.41 | 11.51 | 1.11× | — | — | — |
+| Bonsai HQ occlusion | 8.97 | 10.16 | 1.13× | — | — | — |
 
 </details>
 
@@ -197,6 +197,7 @@ The browser remembers the preset, builder, display settings and camera. Local ST
 | 15 | [Dragon grid](https://larsbrubaker.github.io/tinybvh-rust/?model=gpu2) | Trace 3,375 instances of one mesh with progressive WebGPU lighting |
 | 16 · 16a | Hair strands | Follow curved and straight splines with roving capsules |
 | 17 · 17a · 17b | Mango tree | Compare [masked leaves](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage), [unmasked leaves](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage_raw) and [voxels](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage_voxel) |
+| 18 | [Sponza wavefront](https://larsbrubaker.github.io/tinybvh-rust/?model=wavefront) | Refine a 720p view with direct light, a diffuse bounce and shadow rays |
 
 | [16 · Curly hair](https://larsbrubaker.github.io/tinybvh-rust/?model=hair_curly) | [16a · Straight hair](https://larsbrubaker.github.io/tinybvh-rust/?model=hair_straight) |
 | :---: | :---: |
@@ -249,6 +250,10 @@ The OpenCL kernel uses different floating-point operations. Select `CwKernel::Op
 **Five 1280 × 720 frames matched on Apple M5.** The browser runs Generate, Extend, Shade and Connect in strips of up to 64 rows. At full resolution the path and shadow buffers occupy 16.25 MiB. The test reads the visible canvas after each sample and checks all 4,608,000 pixels against the original OpenCL kernels with deterministic shadow accumulation. The upstream parallel shadow pass can lose contributions when two workers update the same pixel. The [reference procedure](tests/data/README.md#camera-and-lighting) explains how to reproduce both schedules.
 
 ### Render the Sponza wavefront example
+
+[![Open Example 18, Sponza after four samples per pixel](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_SPONZA.png)](https://larsbrubaker.github.io/tinybvh-rust/?model=wavefront)
+
+[Open Example 18](https://larsbrubaker.github.io/tinybvh-rust/?model=wavefront) and choose **Refine** to accumulate light or **Add sample** to advance one pass. The shared camera controls restart accumulation when you move. Refresh restores the selected view. A WebAssembly worker traces the packed GPU layout on the CPU. The [browser test](demo/wavefront-test.cjs) compares all 3,686,400 displayed pixels across the first four passes with the upstream kernels running serially on the build host.
 
 The [native port of tiny_bvh_gpu.cpp](examples/gpu.rs) loads Sponza, adds the overhead light and renders progressive samples at 1280 × 720. It uses CPU workers to run the wavefront algorithm over the same GPU buffers. The [release test](tests/gpu_example.rs) compares every primary path record, accumulated color and output pixel against serial Clang execution of the upstream kernels for the first 720p frame, ten consecutive 128 × 72 samples and a nine-frame sequence with camera motion. Hardware results can differ.
 
@@ -479,6 +484,8 @@ For packed trees, `subtree_sah_cost(i)` takes the breadth-first MBVH node index.
 
 #### Updating moving meshes
 
+`Tri4Leaf` exposes one packed CPU leaf in both precisions. Call `set_data(v0, edge1, edge2, primitive_id, slot)` with a slot from zero through three. `intersect(slot, &ray, t_max, None)` tests just that triangle in the open interval `(0, t_max)`. Pass `Some((&words, resolution))` for opacity micro maps. The explicit limit replaces the ray’s stored limit for this query.
+
 Use `DynamicCpuBvh` to retain the binary hierarchy for edits. The same API is available in `tinybvh_rust::double`. Refitting preserves primitive order and recomputes the wide layout. Rebuild spatially split trees when vertices move.
 
 ```rust
@@ -523,6 +530,10 @@ With `CpuKernel::Avx2`, single-precision BVH4's `intersect_bundle` and `is_occlu
 To keep optimizing after packing, choose `DynamicGpuBvh`, `DynamicGpu4Bvh`, `DynamicAmd4Bvh`, `DynamicAmd8Bvh` or `DynamicCwBvh`. Start with `build(&mesh, settings)`, `build_indexed` or `build_strided`. Pass a final `CwFormat` argument for compressed trees. Call `optimize(iterations, mu)` to update the hierarchy and its packed buffers. Use `packed()` to borrow the result or `into_packed()` to release the intermediate trees. Packed cache files omit those trees.
 
 Compare `sah_cost()` before and after optimization. For `subtree_sah_cost(index)`, use a node index from `binary()` for `DynamicGpuBvh` or from `wide()` for the other four layouts. Wide costs use bounds before quantization.
+
+For bounding boxes, `GpuBvh::build_aabb(&boxes)` and `build_aabb_configured` return a `GpuBoundsBvh`. It keeps a binary tree for optimization and exposes compact nodes and a primitive permutation. Supply your own primitive intersections. Each GPU leaf can encode at most 127 IDs. Check the binary tree’s leaf sizes before using the packed data, especially with coincident boxes.
+
+`CwBvh::slot_permutation` returns the eight four-bit source lane indices and the 48 quantized bounds bytes for a wide node. Empty slots use lane 15. The last argument selects AVX2 ordering, including its tie rules.
 
 For a single-precision top-level tree, export `tree.gpu_instance_nodes()` together with `tree.primitive_indices()`. Leaf offsets refer to that permutation. The application supplies the instance transforms and bottom-level buffers for its shader.
 
@@ -604,13 +615,15 @@ Verus proves that the scalar midpoint, binned SAH and forced partition loops ter
 
 The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For spatial splits it checks the bin count at both depth parities and proves that axis pruning preserves at least one eligible axis when any are available.
 
+Verus checks that the serial and parallel block layout passes compute identical child offsets and totals given the same ordered child spans and a representable 32-bit total. It also checks that every coordinate and primitive ID of a four-triangle leaf fits in its cache line at either precision.
+
 Verus checks that the leaf-fitting merge preserves the original counts for valid child spans and sizes in postorder without overflow. For nonoverlapping CPU spatial leaves of three or five cache lines, it checks that writing counts from one through four into initially clear two-bit fields preserves neighboring fields. It also verifies DOBB child-index and rotation packing for every 32-bit input.
 
 For CPU leaves with one to four primitives it proves that each lane selects an in-range entry and unused lanes repeat the last primitive. For a nonempty set of matching lanes it proves that the selected index is the highest matching lane. For quad pricing it proves that the rounded count is divisible by four and adds at most three lanes when the addition fits in u64. For leaf fitting it proves that the reserved sibling pairs leave between one and the requested maximum number of primitives in the final leaf. For compaction it checks that each translated sibling pair lies inside its worker’s output span. For ordered trees it checks that both child indices lie in the suffix visited before their parent during refit. For parallel refit it verifies that both children of a local pair are in range and follow their parent. It checks that combining visibility masks selects the union of their matches and that the ray constructor filters exactly the upper 16 bits. It proves both directions of ID packing for every split of the 32-bit word, including truncation of oversized inputs. For valid opacity map bit indices, the proof checks that the word address stays within the selected primitive’s record and the supplied slice.
 
 For Bonsai it proves that consecutive nonempty cell ranges are disjoint and their offsets and counts fit in the node fields, assuming the histogram fits the index buffer. For Bonsai HQ it proves that proportional fragment budgets fit both children, conserve the parent capacity and strictly decrease. For AVX partitioning it verifies the swap position and the left prefix bound at each step. For bundles it proves that packet and lane indices round-trip through a slot below 64. For AVX2 BVH8 it checks that sorting keys retain the lane and the upper 29 distance bits.
 
-For the wavefront camera it proves that each 24-bit pixel ID survives initialization and subsequent changes of depth and flags. The reciprocal square root and sine proofs check the interval bounds and reconstruction of their 24-bit and 23-bit input keys. For hair segments it verifies the packed segment offsets, the reciprocal table index and the four control points, including duplication of the endpoints.
+For the Sponza sampler, Verus checks that the two reads for each of the first four samples select the right pages and stay within the 512 KiB blue-noise buffer for any positive frame height. For the wavefront camera it proves that each 24-bit pixel ID survives initialization and subsequent changes of depth and flags. The reciprocal square root and sine proofs check the interval bounds and reconstruction of their 24-bit and 23-bit input keys. For hair segments it verifies the packed segment offsets, the reciprocal table index and the four control points, including duplication of the endpoints.
 
 For CWBVH bounds it checks that the encoded mantissa recovers every quantized byte and preserves the fixed exponent. For CWBVH leaves it proves that the start slot and triangle count round-trip. Each bit in the decoded mask is set exactly when it falls inside the assigned triangle range, leaving all eight interior-child slots clear. It also checks that AMD node IDs preserve offsets and type bits. Cache proofs cover byte ranges, placement of the two cost fields and four-child permutations. For GFX12, they check that pair descriptors fit inside the record and never overlap. Voxel proofs check address bounds and coordinate recovery within a brick. DOBB proofs cover rotation lookup indices and the packed child address and rotation byte. Floating-point geometry, traversal and complete cache decoding remain outside that proof.
 

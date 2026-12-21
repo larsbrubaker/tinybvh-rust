@@ -83,3 +83,56 @@ impl<'a> DynamicGpuBvh<'a> {
         self.gpu.update(&self.binary);
     }
 }
+
+/// BVH_GPU::BuildAABB retains a bounds hierarchy and emits two-child
+/// nodes. Leaves index the primitive permutation. This layout has no
+/// ordered triangle buffer and provides no built-in ray intersections.
+#[derive(Debug)]
+pub struct GpuBoundsBvh {
+    binary: super::super::BoundsBvh,
+    nodes: Vec<super::GpuNode>,
+    threads: usize,
+}
+
+impl GpuBvh {
+    /// Build a two-way GPU hierarchy over min/max pairs.
+    pub fn build_aabb(boxes: &[[Vec3; 2]]) -> GpuBoundsBvh {
+        Self::build_aabb_configured(boxes, BuildSettings::default())
+    }
+
+    /// BuildAABB honors costs, worker limits and forced splitting.
+    /// As with triangle trees, compact leaves encode at most 127 IDs.
+    pub fn build_aabb_configured(boxes: &[[Vec3; 2]], settings: BuildSettings) -> GpuBoundsBvh {
+        let binary = Bvh::build_aabb_configured(boxes, settings);
+        let nodes = binary.gpu_nodes();
+        GpuBoundsBvh {
+            binary,
+            nodes,
+            threads: settings.threads,
+        }
+    }
+}
+
+impl GpuBoundsBvh {
+    pub fn binary(&self) -> &super::super::BoundsBvh {
+        &self.binary
+    }
+    pub fn nodes(&self) -> &[super::GpuNode] {
+        &self.nodes
+    }
+    pub fn primitive_indices(&self) -> &[u32] {
+        self.binary.primitive_indices()
+    }
+    pub fn sah_cost(&self) -> f32 {
+        self.binary.sah_cost()
+    }
+    /// Index into the retained binary tree, not the compact GPU records.
+    pub fn subtree_sah_cost(&self, index: u32) -> f32 {
+        self.binary.subtree_sah_cost(index)
+    }
+    pub fn optimize(&mut self, iterations: u32, mu: u32) {
+        self.binary
+            .optimize_with_threads(iterations, mu, 0.1, self.threads);
+        super::convert_nodes_into(self.binary.nodes(), &mut self.nodes);
+    }
+}

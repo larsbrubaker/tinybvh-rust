@@ -50,12 +50,12 @@ impl<'a> VerboseBvh<'a> {
     pub fn primitive_indices(&self) -> &[Index] {
         &self.indices
     }
-    pub fn from_bvh(tree: &Bvh<'a>) -> Self {
-        let mut nodes = vec![VerboseNode::default(); tree.nodes.len()];
+    fn expand(source: &[Node]) -> Vec<VerboseNode> {
+        let mut nodes = vec![VerboseNode::default(); source.len()];
         nodes[0].parent = Index::MAX;
         let mut work = vec![0];
         while let Some(i) = work.pop() {
-            let n = tree.nodes[i as usize];
+            let n = source[i as usize];
             let v = &mut nodes[i as usize];
             v.min = n.min;
             v.max = n.max;
@@ -70,6 +70,10 @@ impl<'a> VerboseBvh<'a> {
                 nodes[n.left_first as usize + 1].parent = i;
             }
         }
+        nodes
+    }
+    pub fn from_bvh(tree: &Bvh<'a>) -> Self {
+        let nodes = Self::expand(&tree.nodes);
         Self {
             costs: tree.costs,
             geometry: tree.geometry,
@@ -83,10 +87,13 @@ impl<'a> VerboseBvh<'a> {
         }
     }
     fn preorder(&self, root: Index) -> Vec<usize> {
+        Self::node_order(&self.nodes, root)
+    }
+    fn node_order(nodes: &[VerboseNode], root: Index) -> Vec<usize> {
         let mut order = Vec::new();
         let mut stack = vec![root];
         while let Some(i) = stack.pop() {
-            let n = &self.nodes[i as usize];
+            let n = &nodes[i as usize];
             order.push(i as usize);
             if !n.is_leaf() {
                 stack.extend([n.right, n.left]);
@@ -119,25 +126,7 @@ impl<'a> VerboseBvh<'a> {
     }
     /// Emit adjacent sibling pairs in depth-first order, omitting holes.
     pub fn to_bvh(&self) -> Bvh<'a> {
-        let mut nodes = Vec::with_capacity(self.nodes.len());
-        nodes.extend([Node::default(); 2]);
-        let mut stack = vec![(0, 0)];
-        while let Some((i, dst)) = stack.pop() {
-            let n = &self.nodes[i];
-            let mut out = Node {
-                min: n.min,
-                max: n.max,
-                left_first: n.first_tri,
-                tri_count: n.tri_count,
-            };
-            if !n.is_leaf() {
-                let j = nodes.len();
-                out.left_first = j as Index;
-                nodes.extend([Node::default(); 2]);
-                stack.extend([(n.right as usize, j + 1), (n.left as usize, j)]);
-            }
-            nodes[dst] = out;
-        }
+        let nodes = Self::collapse(&self.nodes);
         Bvh {
             costs: self.costs,
             geometry: self.geometry,
@@ -153,11 +142,36 @@ impl<'a> VerboseBvh<'a> {
             ordered: true,
         }
     }
+    fn collapse(source: &[VerboseNode]) -> Vec<Node> {
+        let mut nodes = Vec::with_capacity(source.len());
+        nodes.extend([Node::default(); 2]);
+        let mut stack = vec![(0, 0)];
+        while let Some((i, dst)) = stack.pop() {
+            let n = &source[i];
+            let mut out = Node {
+                min: n.min,
+                max: n.max,
+                left_first: n.first_tri,
+                tri_count: n.tri_count,
+            };
+            if !n.is_leaf() {
+                let j = nodes.len();
+                out.left_first = j as Index;
+                nodes.extend([Node::default(); 2]);
+                stack.extend([(n.right as usize, j + 1), (n.left as usize, j)]);
+            }
+            nodes[dst] = out;
+        }
+        nodes
+    }
     pub fn compact(&mut self) {
-        if self.nodes[0].is_leaf() {
+        Self::compact_nodes(&mut self.nodes);
+    }
+    fn compact_nodes(nodes: &mut Vec<VerboseNode>) {
+        if nodes[0].is_leaf() {
             return;
         }
-        let mut out = self.nodes[..2].to_vec();
+        let mut out = nodes[..2].to_vec();
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {
             let n = out[i];
@@ -168,28 +182,31 @@ impl<'a> VerboseBvh<'a> {
             for child in [n.left, n.right] {
                 out.push(VerboseNode {
                     parent: i as Index,
-                    ..self.nodes[child as usize]
+                    ..nodes[child as usize]
                 });
             }
             out[i].left = j as Index;
             out[i].right = (j + 1) as Index;
             stack.extend([j + 1, j]);
         }
-        self.nodes = out;
+        *nodes = out;
     }
     pub fn sort_indices(&mut self) {
-        let mut ids = Vec::with_capacity(self.indices.len());
-        for i in self.preorder(0) {
-            let n = &mut self.nodes[i];
+        Self::sort_leaf_indices(&mut self.nodes, &mut self.indices);
+    }
+    fn sort_leaf_indices(nodes: &mut [VerboseNode], indices: &mut [Index]) {
+        let mut ids = Vec::with_capacity(indices.len());
+        for i in Self::node_order(nodes, 0) {
+            let n = &mut nodes[i];
             if n.is_leaf() {
                 let span = n.span();
                 n.first_tri = ids.len() as Index;
-                ids.extend_from_slice(&self.indices[span]);
+                ids.extend_from_slice(&indices[span]);
             }
         }
         // SortIndices overwrites only the reachable prefix. Preserve unused
         // slots from a root-only SBVH or a presplit post-pass.
-        self.indices[..ids.len()].copy_from_slice(&ids);
+        indices[..ids.len()].copy_from_slice(&ids);
     }
     pub fn refit(&mut self, mesh: &'a [Triangle]) {
         assert!(!self.spatial);

@@ -14,6 +14,7 @@ mod leaf;
 #[path = "cpu_sah.rs"]
 mod sah;
 pub use dynamic::DynamicCpuBvh;
+pub use leaf::Tri4Leaf;
 
 const LEAF: u32 = 1 << 30;
 const EMPTY: u32 = 1 << 31;
@@ -332,10 +333,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                     );
                     let p = tree.primitive_indices()[slot];
                     let [a, b, d] = tree.geometry.triangle(p);
-                    for (k, x) in [a, sub(b, a), sub(d, a)].into_iter().flatten().enumerate() {
-                        write(leaf, (4 * k + lane) * S, x.to_ne_bytes());
-                    }
-                    write(leaf, (36 + lane) * S, p.to_ne_bytes());
+                    leaf::store(leaf, a, sub(b, a), sub(d, a), p, lane);
                 }
                 (c.min, c.max, crate::partition::cpu_leaf(addr))
             } else {
@@ -464,15 +462,22 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             };
             let ((x, a), (y, b), (z, c)) = (axis(0), axis(1), axis(2));
+            // NEON only uses these bounds for interval tests and pruning.
+            // Equal signed zeros compare identically. The x86 sort keys and
+            // scalar kernel retain their original operand selection.
             let near: [Float; M] = std::array::from_fn(|i| {
-                if X86 && M == 4 {
+                if SIMD && !X86 {
+                    x[i].max(y[i]).max(z[i].max(0.))
+                } else if X86 && M == 4 {
                     max(max(0., x[i]), max(y[i], z[i]))
                 } else {
                     max(max(x[i], y[i]), max(z[i], 0.))
                 }
             });
             let far: [Float; M] = std::array::from_fn(|i| {
-                if X86 && M == 4 {
+                if SIMD && !X86 {
+                    a[i].min(b[i]).min(c[i].min(ray.hit.t))
+                } else if X86 && M == 4 {
                     min(min(a[i], ray.hit.t), min(b[i], c[i]))
                 } else {
                     min(min(a[i], b[i]), min(c[i], ray.hit.t))

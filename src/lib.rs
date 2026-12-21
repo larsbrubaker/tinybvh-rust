@@ -14,6 +14,7 @@
     clippy::duplicate_mod,
     reason = "Compile the same algorithms at the two upstream precision and index widths"
 )]
+mod block_offsets;
 mod fit_count;
 mod parallel;
 mod partition;

@@ -1,10 +1,12 @@
 // wavefront.cl and traverse_bvh2.cl under scalar IEEE arithmetic. Reuse
 // GpuBvh's packed buffers. The kernel has different slab and triangle
 // comparisons from the host Intersect used for mouse picking.
+#[path = "sampling.rs"]
+mod sampling;
 use super::{Pose, Scene};
 use std::{
     array::from_fn,
-    f32::consts::{FRAC_1_PI, PI, TAU},
+    f32::consts::{FRAC_1_PI, TAU},
 };
 use tinybvh_rust::{Vec3, FAR};
 
@@ -24,17 +26,6 @@ fn unit(v: Vec3) -> Vec3 {
     let k = 1. / dot(v, v).sqrt();
     v.map(|x| x * k)
 }
-// Keep scalar sin/cos calls in both debug and release. Apple sincosf
-// can change the secondary ray by several ulps near grazing angles.
-#[inline(never)]
-fn sine(x: f32) -> f32 {
-    x.sin()
-}
-#[inline(never)]
-fn cosine_angle(x: f32) -> f32 {
-    x.cos()
-}
-
 fn wang(mut s: u32) -> u32 {
     s = (s ^ 61) ^ (s >> 16);
     s = s.wrapping_mul(9);
@@ -137,25 +128,27 @@ impl Scene {
             id = stack[len];
         }
     }
-    fn noise_pair(&self, id: u32, height: u32, page: u32) -> [f32; 2] {
-        // The kernel deliberately indexes with height in both coordinates.
-        let at = 4 * ((page << 14) + (((id / height) & 127) << 7) + ((id % height) & 127)) as usize;
+    fn noise_pair(&self, at: usize) -> [u32; 2] {
         let v = u32::from_le_bytes(self.noise[at..at + 4].try_into().unwrap());
-        [
-            (v >> 16) as f32 * 0.00392,
-            ((v >> 8) & 255) as f32 * 0.00392,
-        ]
+        [v >> 16, (v >> 8) & 255]
     }
-    fn render(&self, id: u32, w: u32, h: u32, pose: Pose, mut sum: [f32; 4]) -> Record {
+    pub fn render(
+        &self,
+        id: u32,
+        w: u32,
+        h: u32,
+        pose: Pose,
+        mut sum: [f32; 4],
+        primary: impl FnOnce(f32, f32) -> tinybvh_rust::Ray,
+    ) -> Record {
         let spp = pose.spp;
         let mut seed = wang(id.wrapping_mul(13131).wrapping_add(spp.wrapping_mul(19191)));
-        let mut d = pose
-            .ray(
-                ((id % w) as f32 + sample(&mut seed)) / w as f32,
-                ((id / w) as f32 + sample(&mut seed)) / h as f32,
-            )
-            .direction;
-        let mut o = pose.eye;
+        let ray = primary(
+            ((id % w) as f32 + sample(&mut seed)) / w as f32,
+            ((id / w) as f32 + sample(&mut seed)) / h as f32,
+        );
+        let mut d = ray.direction;
+        let mut o = ray.origin;
         let mut path = [1f32.to_bits(); 16];
         path[4..7].copy_from_slice(&o.map(f32::to_bits));
         path[7] = (id << 8) + 1;
@@ -197,11 +190,13 @@ impl Scene {
                 break;
             }
             throughput *= 1. / pdf;
+            let mut blue = None;
             let [r0, r1, r2, r3] = if depth == 0 && spp <= 4 {
-                let page = (spp - 1) * 2;
-                let [a, b] = self.noise_pair(id, h, page);
-                let [c, d] = self.noise_pair(id, h, page + 1);
-                [a, b, c, d]
+                let (first, second) = sampling::noise_offsets(id, h, spp);
+                let [a, b] = self.noise_pair(first);
+                let [c, d] = self.noise_pair(second);
+                blue = self.blue_angles.get(c as usize);
+                [a, b, c, d].map(|x| x as f32 * 0.00392)
             } else {
                 let state = (id << 8) + if depth == 0 { 1 } else { 18 };
                 let mut s = wang(state.wrapping_add(pose.frame.wrapping_mul(17117)));
@@ -232,8 +227,8 @@ impl Scene {
             }
             if depth == 0 {
                 let r = (1. - r3 * r3).sqrt();
-                let phi = 4. * PI * r2;
-                d = unit(mad(normal, 1., [cosine_angle(phi) * r, sine(phi) * r, r3]));
+                let [cos, sin] = blue.copied().unwrap_or_else(|| super::angles::angle(r2));
+                d = unit(mad(normal, 1., [cos * r, sin * r, r3]));
                 pdf = dot(normal, d) * FRAC_1_PI;
                 throughput *= dot(normal, d) * brdf;
                 o = mad(p, EPS, d);
@@ -274,7 +269,14 @@ impl Scene {
                 for (j, part) in pixels.chunks_mut(chunk).enumerate() {
                     scope.spawn(move || {
                         for (i, item) in part.iter_mut().enumerate() {
-                            *item = self.render((j * chunk + i) as u32, w, h, pose, item.sum);
+                            *item = self.render(
+                                (j * chunk + i) as u32,
+                                w,
+                                h,
+                                pose,
+                                item.sum,
+                                |u, v| pose.ray(u, v),
+                            );
                         }
                     });
                 }

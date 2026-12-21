@@ -66,7 +66,7 @@ mod triangle;
 
 #[path = "gpu.rs"]
 mod gpu;
-pub use gpu::{DynamicGpuBvh, GpuBvh, GpuNode};
+pub use gpu::{DynamicGpuBvh, GpuBoundsBvh, GpuBvh, GpuNode};
 
 #[path = "wide.rs"]
 mod wide;
@@ -151,7 +151,7 @@ mod hq;
 
 #[path = "cpu.rs"]
 mod cpu;
-pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh};
+pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh, Tri4Leaf};
 
 #[path = "cwbvh.rs"]
 mod cwbvh;

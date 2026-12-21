@@ -1,6 +1,7 @@
 // MBVH::BlockLayoutParallel. Each worker writes a relative layout for
 // disjoint subtrees. The final walk relocates them in child slot order.
 use super::{BlockLayout, Index, Mbvh};
+use crate::block_offsets::{advance, relocate, subtract};
 
 struct Entry {
     id: Index,
@@ -69,8 +70,6 @@ impl<const M: usize> Mbvh<M> {
             .into_iter()
             .map(|id| (id, Vec::<Entry>::with_capacity(expected)))
             .collect();
-        let advance =
-            |base: u32, blocks: u32| base.checked_add(blocks).expect("block count exceeds u32");
         let enter = |stack: &mut Vec<Visit>, id: Index, d: usize| {
             let node = &self.nodes[id as usize];
             let mut count = node_blocks;
@@ -99,7 +98,7 @@ impl<const M: usize> Mbvh<M> {
                             });
                             cursor = advance(cursor, enter(&mut stack, id, d));
                         }
-                        Visit::Close(i) => entries[i].blocks = cursor - entries[i].base,
+                        Visit::Close(i) => entries[i].blocks = subtract(cursor, entries[i].base),
                     }
                 }
             }
@@ -122,7 +121,7 @@ impl<const M: usize> Mbvh<M> {
                     for e in entries {
                         layout.order.push(e.id);
                         layout.blocks[e.id as usize] = e.blocks;
-                        layout.base[e.id as usize] = cursor + e.base;
+                        layout.base[e.id as usize] = relocate(cursor, e.base);
                     }
                     cursor = next;
                 }
@@ -132,10 +131,46 @@ impl<const M: usize> Mbvh<M> {
                     stack.push(Visit::Close(id as usize));
                     cursor = advance(cursor, enter(&mut stack, id, d));
                 }
-                Visit::Close(i) => layout.blocks[i] = cursor - layout.base[i],
+                Visit::Close(i) => layout.blocks[i] = subtract(cursor, layout.base[i]),
             }
         }
         debug_assert!(subtrees.next().is_none());
         Some(layout)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn worker_offsets_match_serial_at_zero_and_near_u32_limit() {
+    use super::{Bvh, Float};
+
+    fn check<const M: usize>(tree: &Bvh<'_>) {
+        let wide = Mbvh::<M>::with_threads(tree, 1, 1);
+        let leaves = wide.nodes.iter().filter(|n| n.is_leaf()).count() as u32;
+        let interiors = wide.nodes.len() as u32 - leaves;
+        for (node, leaf) in [
+            (0, 0),
+            (0, u32::MAX / leaves),
+            (u32::MAX / interiors, 0),
+            (7, 5),
+        ] {
+            let serial = wide.serial_layout(node, leaf);
+            // Exercise the worker walk even below the scheduling threshold.
+            let parallel = wide.parallel_layout(node, leaf, 2).unwrap();
+            assert_eq!(parallel.blocks[0], node * interiors + leaf * leaves);
+            assert_eq!(parallel.blocks, serial.blocks);
+            assert_eq!(parallel.base, serial.base);
+            assert_eq!(parallel.order, serial.order);
+        }
+    }
+    let mesh: Vec<_> = (0..2049)
+        .map(|i| {
+            let x = (i % 64) as Float;
+            let y = (i / 64) as Float;
+            [[x, y, 0.], [x + 0.5, y, 0.], [x, y + 0.5, 0.]]
+        })
+        .collect();
+    let tree = Bvh::build_quick_with_threads(&mesh, 1);
+    check::<4>(&tree);
+    check::<8>(&tree);
 }

@@ -5,6 +5,7 @@ mod camera;
 mod foliage;
 mod hierarchy;
 mod hud;
+mod wavefront;
 use camera::Camera;
 use hierarchy::Hierarchy;
 use tinybvh_rust::{BuildMethod, BuildOptions, Bvh, Triangle, FAR};

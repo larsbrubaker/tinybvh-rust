@@ -1,6 +1,8 @@
 // Sponza scene and initial UpdateCamera in tiny_bvh_gpu.cpp.
 use std::{array::from_fn, fs};
 use tinybvh_rust::{BuildSettings, Bvh, GpuBvh, VertexSlice};
+#[path = "angles.rs"]
+mod angles;
 #[path = "wavefront.rs"]
 mod wavefront;
 
@@ -9,6 +11,7 @@ pub struct Scene {
     pub order: Vec<u32>,
     pub gpu: GpuBvh,
     pub noise: Vec<u8>,
+    pub blue_angles: [[f32; 2]; 256],
 }
 #[path = "camera.rs"]
 mod camera;
@@ -16,6 +19,10 @@ pub use camera::Pose;
 impl Scene {
     pub fn load(cfg: BuildSettings) -> Self {
         let raw = fs::read("cpp-reference/testdata/cryteksponza.bin").unwrap();
+        let noise = fs::read("cpp-reference/testdata/blue_noise_128x128x8_2d.raw").unwrap();
+        Self::from_buffers(&raw, noise, cfg)
+    }
+    pub fn from_buffers(raw: &[u8], noise: Vec<u8>, cfg: BuildSettings) -> Self {
         let count = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
         assert_eq!(raw.len(), 4 + count * 48);
         let mut mesh = Vec::with_capacity(48 * (count + 2));
@@ -42,13 +49,13 @@ impl Scene {
         let bvh = Bvh::build_strided_configured(vertices, None, cfg);
         let gpu = GpuBvh::from_bvh(&bvh);
         let order = bvh.primitive_indices().to_vec();
-        let noise = fs::read("cpp-reference/testdata/blue_noise_128x128x8_2d.raw").unwrap();
         assert_eq!(noise.len(), 128 * 128 * 8 * 4);
         Self {
             mesh,
             order,
             gpu,
             noise,
+            blue_angles: angles::blue_angles(),
         }
     }
     pub fn pick(&self, x: u32, y: u32) -> [u32; 7] {

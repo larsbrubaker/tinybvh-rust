@@ -5,7 +5,7 @@ use crate::{BuildSettings, SahCosts};
 
 #[path = "gpu_dynamic.rs"]
 mod dynamic;
-pub use dynamic::DynamicGpuBvh;
+pub use dynamic::{DynamicGpuBvh, GpuBoundsBvh};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[repr(C)]

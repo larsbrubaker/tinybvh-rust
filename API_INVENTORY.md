@@ -30,7 +30,7 @@ Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. T
 | `CWBVH8_AMD_HW` | 15 | [amd8](src/amd8.rs) | [gpu](tests/gpu.rs) | `operator=`, `Build` ×4, `BuildHQ` ×4, `Optimize`, `Save`, `Load` ×2, `ConvertFrom`, `SAHCost` |
 | `BVH4_CPU` | 23 | [cpu](src/cpu.rs) | [simd_reference](tests/simd_reference.rs) | `EmitNode`, `operator=`, `Save`, `Load` ×2, `Build` ×4, `BuildHQ` ×4, `Optimize`, `Refit`, `SAHCost`, `ConvertFrom`, `Intersect`, `IsOccluded`, `IntersectOctant`, `IsOccludedOctant`, `IntersectBundle`, `IsOccludedBundle` |
 | `BVH8_CPU` | 21 | [cpu](src/cpu.rs) | [simd_reference](tests/simd_reference.rs) | `EmitNode`, `operator=`, `Save`, `Load` ×2, `Build` ×4, `BuildHQ` ×4, `Optimize`, `Refit`, `SAHCost`, `ConvertFrom`, `Intersect`, `IsOccluded`, `IntersectOctant`, `IsOccludedOctant` |
-| `BVHTri4Leaf` | 2 | [cpu_leaf](src/cpu_leaf.rs) | [wide](tests/wide.rs) | `SetData`, `Intersect` |
+| `BVHTri4Leaf` | 2 | [cpu_leaf](src/cpu_leaf.rs) | [tri4](tests/tri4.rs) | `SetData`, `Intersect` |
 | `BVH8_CWBVH` | 18 | [cwbvh](src/cwbvh.rs) | [gpu](tests/gpu.rs) | `operator=`, `Save`, `Load` ×2, `Build` ×4, `BuildHQ` ×4, `Optimize`, `ConvertFrom`, `SlotPermutation`, `SAHCost`, `Intersect`, `IsOccluded` |
 | `DOBB_LUT` | 2 | [dobb/lut](src/dobb/lut.rs) | [dobb](tests/dobb.rs) | `GetRawEntry`, `GetRotationForBasis` |
 | `BVH_DOBB` | 10 | [dobb/mod](src/dobb/mod.rs) | [dobb](tests/dobb.rs) | `operator=`, `Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded`, `GetLUT`, `GetLUTEntry` |
