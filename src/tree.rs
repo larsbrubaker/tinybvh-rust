@@ -113,11 +113,6 @@ impl<'a> Bvh<'a> {
         )
     }
     pub(super) fn build_geometry(geometry: Geometry<'a>, options: BuildOptions) -> Self {
-        let BuildOptions {
-            method,
-            threads,
-            keep_splitting,
-        } = options;
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
         let n = count as Index;
@@ -132,34 +127,7 @@ impl<'a> Bvh<'a> {
                 f
             })
             .collect();
-        let mut nodes = vec![root, Node::default()];
-        let mut indices: Vec<_> = (0..n).collect();
-        let workers = if n < 5000 || (threads == 0 && n < 50000) {
-            1
-        } else {
-            crate::parallel::workers(threads)
-        };
-        if method == BuildMethod::Hploc {
-            super::hploc::build(fragments, root, &mut indices, &mut nodes, workers);
-        } else if method == BuildMethod::FullSweep {
-            super::sweep::build(
-                &fragments,
-                root,
-                &mut indices,
-                &mut nodes,
-                keep_splitting,
-                workers,
-            );
-        } else {
-            Builder {
-                root,
-                fragments: &fragments,
-                split: sah::split,
-                sah: method == BuildMethod::Binned,
-                force: keep_splitting,
-            }
-            .run(&mut nodes, 0, &mut indices, workers, 0);
-        }
+        let (nodes, indices) = build_fragments(root, fragments, options);
         Self {
             geometry,
             watertight: false,
@@ -169,6 +137,95 @@ impl<'a> Bvh<'a> {
             indices,
         }
     }
+
+    /// Build a hierarchy over min/max pairs without retaining the source.
+    pub fn build_aabb(boxes: &[[Vec3; 2]]) -> BoundsBvh {
+        Self::build_aabb_with_threads(boxes, 0)
+    }
+    pub fn build_aabb_with_threads(boxes: &[[Vec3; 2]], threads: usize) -> BoundsBvh {
+        assert!(!boxes.is_empty() && boxes.len() <= Index::MAX as usize / 2);
+        let mut root = Node {
+            tri_count: boxes.len() as Index,
+            ..Node::empty()
+        };
+        let fragments = boxes
+            .iter()
+            .map(|&[min, max]| {
+                root.grow(min, max);
+                Node {
+                    min,
+                    max,
+                    ..Node::default()
+                }
+            })
+            .collect();
+        let (nodes, indices) = build_fragments(
+            root,
+            fragments,
+            BuildOptions {
+                threads,
+                ..Default::default()
+            },
+        );
+        BoundsBvh { nodes, indices }
+    }
+}
+
+/// A bounds-only tree has a primitive order and no built-in triangle intersections.
+#[derive(Debug)]
+pub struct BoundsBvh {
+    nodes: Vec<Node>,
+    indices: Vec<Index>,
+}
+impl BoundsBvh {
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+    pub fn primitive_indices(&self) -> &[Index] {
+        &self.indices
+    }
+}
+
+fn build_fragments(
+    root: Node,
+    fragments: Vec<Node>,
+    options: BuildOptions,
+) -> (Vec<Node>, Vec<Index>) {
+    let n = root.tri_count;
+    let BuildOptions {
+        method,
+        threads,
+        keep_splitting,
+    } = options;
+    let mut nodes = vec![root, Node::default()];
+    let mut indices: Vec<_> = (0..n).collect();
+    let workers = if n < 5000 || (threads == 0 && n < 50000) {
+        1
+    } else {
+        crate::parallel::workers(threads)
+    };
+    if method == BuildMethod::Hploc {
+        super::hploc::build(fragments, root, &mut indices, &mut nodes, workers);
+    } else if method == BuildMethod::FullSweep {
+        super::sweep::build(
+            &fragments,
+            root,
+            &mut indices,
+            &mut nodes,
+            keep_splitting,
+            workers,
+        );
+    } else {
+        Builder {
+            root,
+            fragments: &fragments,
+            split: sah::split,
+            sah: method == BuildMethod::Binned,
+            force: keep_splitting,
+        }
+        .run(&mut nodes, 0, &mut indices, workers, 0);
+    }
+    (nodes, indices)
 }
 
 pub(super) struct Builder<'a, S> {

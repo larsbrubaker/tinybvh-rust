@@ -43,54 +43,7 @@ impl GpuBvh {
             Geometry::Instances(_) | Geometry::Custom(_)
         ));
         let source = tree.nodes();
-        let root = source[0];
-        let mut nodes = Vec::with_capacity(source.len() / 2 + 1);
-        nodes.push(GpuNode::default());
-        if root.is_leaf() {
-            nodes[0] = GpuNode {
-                lmin: root.min,
-                lmax: root.max,
-                left: leaf_ref(root),
-                rmin: root.min,
-                rmax: root.min,
-                right: LEAF,
-                ..Default::default()
-            };
-        } else {
-            let mut stack = vec![(0usize, 0usize)];
-            while let Some((i, dst)) = stack.pop() {
-                let j = source[i].left_first as usize;
-                let mut pair = [j, j + 1];
-                if source[j].surface_area() <= source[j + 1].surface_area() {
-                    pair.swap(0, 1);
-                }
-                let [a, b] = pair.map(|id| source[id]);
-                let [left, right] = [a, b].map(|child| {
-                    if child.is_leaf() {
-                        leaf_ref(child)
-                    } else {
-                        let slot = nodes.len() as u32;
-                        nodes.push(GpuNode::default());
-                        slot
-                    }
-                });
-                nodes[dst] = GpuNode {
-                    lmin: a.min,
-                    lmax: a.max,
-                    left,
-                    right,
-                    rmin: b.min,
-                    rmax: b.max,
-                    ..Default::default()
-                };
-                if !b.is_leaf() {
-                    stack.push((pair[1], right as usize));
-                }
-                if !a.is_leaf() {
-                    stack.push((pair[0], left as usize));
-                }
-            }
-        }
+        let nodes = convert_nodes(source);
         let mut vertices = Vec::with_capacity(tree.indices.len() * 3);
         for &id in tree.primitive_indices() {
             let [a, b, c] = tree.geometry.triangle(id);
@@ -108,17 +61,7 @@ impl GpuBvh {
     pub fn node_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.nodes.len() * 64);
         for n in &self.nodes {
-            for (p, w) in [
-                (n.lmin, n.left),
-                (n.lmax, n.right),
-                (n.rmin, n.tri_count),
-                (n.rmax, n.first_tri),
-            ] {
-                for v in p {
-                    out.extend(v.to_ne_bytes());
-                }
-                out.extend(w.to_ne_bytes());
-            }
+            out.extend(n.to_ne_bytes());
         }
         out
     }
@@ -205,3 +148,79 @@ impl Geometry<'_> {
     }
 }
 crate::parallel::batch_queries!(GpuBvh);
+
+impl GpuNode {
+    pub fn to_ne_bytes(&self) -> [u8; 64] {
+        let mut out = [0; 64];
+        let mut words = out.as_chunks_mut::<4>().0.iter_mut();
+        for (p, w) in [
+            (self.lmin, self.left),
+            (self.lmax, self.right),
+            (self.rmin, self.tri_count),
+            (self.rmax, self.first_tri),
+        ] {
+            for v in p {
+                *words.next().unwrap() = v.to_ne_bytes();
+            }
+            *words.next().unwrap() = w.to_ne_bytes();
+        }
+        out
+    }
+}
+impl super::BoundsBvh {
+    /// As in BVH_GPU::BuildAABB, leaf offsets address the source permutation.
+    pub fn gpu_nodes(&self) -> Vec<GpuNode> {
+        convert_nodes(self.nodes())
+    }
+}
+fn convert_nodes(source: &[Node]) -> Vec<GpuNode> {
+    let root = source[0];
+    let mut nodes = Vec::with_capacity(source.len() / 2 + 1);
+    nodes.push(GpuNode::default());
+    if root.is_leaf() {
+        nodes[0] = GpuNode {
+            lmin: root.min,
+            lmax: root.max,
+            left: leaf_ref(root),
+            rmin: root.min,
+            rmax: root.min,
+            right: LEAF,
+            ..Default::default()
+        };
+    } else {
+        let mut stack = vec![(0usize, 0usize)];
+        while let Some((i, dst)) = stack.pop() {
+            let j = source[i].left_first as usize;
+            let mut pair = [j, j + 1];
+            if source[j].surface_area() <= source[j + 1].surface_area() {
+                pair.swap(0, 1);
+            }
+            let [a, b] = pair.map(|id| source[id]);
+            let [left, right] = [a, b].map(|child| {
+                if child.is_leaf() {
+                    leaf_ref(child)
+                } else {
+                    let slot = nodes.len() as u32;
+                    nodes.push(GpuNode::default());
+                    slot
+                }
+            });
+            nodes[dst] = GpuNode {
+                lmin: a.min,
+                lmax: a.max,
+                left,
+                right,
+                rmin: b.min,
+                rmax: b.max,
+                ..Default::default()
+            };
+            if !b.is_leaf() {
+                stack.push((pair[1], right as usize));
+            }
+            if !a.is_leaf() {
+                stack.push((pair[0], left as usize));
+            }
+        }
+    }
+    nodes
+}

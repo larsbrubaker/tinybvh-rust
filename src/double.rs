@@ -18,7 +18,7 @@ mod stats;
 #[path = "tree.rs"]
 mod tree;
 pub use ray::{Hit, Ray};
-pub use tree::{Bvh, Node};
+pub use tree::{BoundsBvh, Bvh, Node};
 
 #[path = "geometry.rs"]
 mod geometry;
