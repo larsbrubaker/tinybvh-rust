@@ -21,6 +21,21 @@ pub use single::*;
 /// Double-precision coordinates and 64-bit primitive and node indices.
 pub mod double;
 
+/// Select the arithmetic, traversal order and costs of a packed CPU layout.
+/// All variants are portable safe Rust. Layouts without a corresponding
+/// upstream specialization use scalar traversal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CpuKernel {
+    #[default]
+    Scalar,
+    /// ARM four-way traversal at both precisions.
+    Neon,
+    /// SSE4.2 without FMA, single-precision BVH4.
+    Sse42,
+    /// AVX2 with FMA, BVH4 at both precisions and single-precision BVH8.
+    Avx2,
+}
+
 /// CPU construction strategy. All methods use the same binary node format.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BuildMethod {

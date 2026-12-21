@@ -6,6 +6,7 @@ use super::{
     triangle::Opacity,
     BlockLayout, Bvh, Float, Hit, Index, Mbvh, Ray, Triangle, Vec3, WideNode, FAR,
 };
+use crate::CpuKernel;
 const LEAF: u32 = 1 << 30;
 const EMPTY: u32 = 1 << 31;
 const MASK: u32 = 0x1fffffff;
@@ -35,7 +36,7 @@ pub struct CpuBvh<'a, const M: usize> {
     opacity: Option<Opacity<'a>>,
     cost: Float,
     nodes: usize,
-    arm: bool,
+    kernel: CpuKernel,
     pub(super) root: super::Node,
 }
 impl<'a, const M: usize> CpuBvh<'a, M> {
@@ -163,7 +164,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             opacity,
             cost: wide.sah_cost(0),
             nodes: wide.nodes().len(),
-            arm: false,
+            kernel: CpuKernel::Scalar,
             root: tree.nodes()[0],
         }
     }
@@ -249,7 +250,20 @@ impl<const M: usize> CpuBvh<'_, M> {
     /// BVH8 stays scalar, as in the upstream ARM build.
     /// The ARM BVH4 kernels return zero for closest-hit traversal cost.
     pub fn set_arm_kernel(&mut self, enabled: bool) {
-        self.arm = M == 4 && enabled;
+        self.set_kernel(if enabled {
+            CpuKernel::Neon
+        } else {
+            CpuKernel::Scalar
+        });
+    }
+    /// Choose an upstream release kernel without changing the cache bytes.
+    pub fn set_kernel(&mut self, kernel: CpuKernel) {
+        self.kernel = match kernel {
+            CpuKernel::Neon if M == 4 => kernel,
+            CpuKernel::Avx2 if M == 4 || S == 4 => kernel,
+            CpuKernel::Sse42 if M == 4 && S == 4 => kernel,
+            _ => CpuKernel::Scalar,
+        };
     }
 
     pub fn intersect(&self, ray: &mut Ray) -> i32 {
@@ -260,13 +274,14 @@ impl<const M: usize> CpuBvh<'_, M> {
         self.trace::<true>(&mut copy, &mut Vec::with_capacity(32)) != 0
     }
     fn trace<const ANY: bool>(&self, ray: &mut Ray, stack: &mut Vec<(u32, Float)>) -> i32 {
-        if M == 4 && self.arm {
-            self.kernel::<ANY, true>(ray, stack)
-        } else {
-            self.kernel::<ANY, false>(ray, stack)
+        match self.kernel {
+            CpuKernel::Scalar => self.kernel::<ANY, false, false, false>(ray, stack),
+            CpuKernel::Neon => self.kernel::<ANY, true, false, true>(ray, stack),
+            CpuKernel::Sse42 => self.kernel::<ANY, true, true, false>(ray, stack),
+            CpuKernel::Avx2 => self.kernel::<ANY, true, true, true>(ray, stack),
         }
     }
-    fn kernel<const ANY: bool, const ARM: bool>(
+    fn kernel<const ANY: bool, const SIMD: bool, const X86: bool, const FUSED: bool>(
         &self,
         ray: &mut Ray,
         stack: &mut Vec<(u32, Float)>,
@@ -285,14 +300,23 @@ impl<const M: usize> CpuBvh<'_, M> {
             let data = &self.data[(addr & MASK) as usize..];
             if addr & LEAF != 0 {
                 let data = &data[..LEAF_LINES];
-                // ARM reduces the four distances together and selects the highest
+                // SIMD reduces the four distances together and selects the highest
                 // matching lane. Scalar traversal accepts the first tie instead.
                 let cross = |a: Vec3, b: Vec3| -> Vec3 {
-                    if !ARM {
+                    if !FUSED {
                         return cross(a, b);
                     }
                     let [x, y, z] = a;
                     let [u, v, w] = b;
+                    if X86 {
+                        // x86 fmsub rounds the second product. ARM fmls
+                        // rounds the first, then fuses the subtraction.
+                        return [
+                            y.mul_add(w, -(z * v)),
+                            z.mul_add(u, -(x * w)),
+                            x.mul_add(v, -(y * u)),
+                        ];
+                    }
                     [
                         (-z).mul_add(v, y * w),
                         (-x).mul_add(w, z * u),
@@ -300,30 +324,48 @@ impl<const M: usize> CpuBvh<'_, M> {
                     ]
                 };
                 let dot = |a: Vec3, b: Vec3| -> Float {
-                    if ARM {
+                    if FUSED {
                         a[2].mul_add(b[2], a[0].mul_add(b[0], a[1] * b[1]))
                     } else {
                         dot(a, b)
                     }
                 };
                 let value = |i: usize| Float::from_ne_bytes(read(data, i * S));
+                let limit = ray.hit.t;
                 let candidates: [(Float, Float, Float); 4] = std::array::from_fn(|lane| {
                     let vec =
                         |i: usize| -> Vec3 { std::array::from_fn(|k| value((i + k) * 4 + lane)) };
                     let (a, e1, e2) = (vec(0), vec(3), vec(6));
                     let h = cross(ray.direction, e2);
                     let det = dot(e1, h);
-                    let f = 1. / det;
                     let s = sub(ray.origin, a);
-                    let u = f * dot(s, h);
+                    let u = dot(s, h);
                     let q = cross(s, e1);
-                    let v = f * dot(ray.direction, q);
-                    (f * dot(e2, q), u, v)
+                    let v = dot(ray.direction, q);
+                    let t = dot(e2, q);
+                    if X86 && M == 8 {
+                        // BVH8 compares numerators before division, including
+                        // the strict endpoint test against the original t8.
+                        let signed = |x: Float| if det.is_sign_negative() { -x } else { x };
+                        let (t, u, v, d) = (signed(t), signed(u), signed(v), det.abs());
+                        if !(u >= 0. && v >= 0. && u + v <= d && t > 0. && t < limit * d) {
+                            return (Float::INFINITY, 0., 0.);
+                        }
+                        let f = 1. / d;
+                        return (f * t, f * u, f * v);
+                    }
+                    let f = 1. / det;
+                    (f * t, f * u, f * v)
                 });
+                let mut best = Float::INFINITY;
                 for i in 0..4 {
-                    let lane = if ARM { 3 - i } else { i };
+                    let lane = if SIMD { 3 - i } else { i };
                     let (t, u, v) = candidates[lane];
-                    if !(u >= 0. && v >= 0. && u + v <= 1. && t > 0. && t < ray.hit.t) {
+                    if X86 && M == 8 {
+                        if t >= best || t.is_nan() {
+                            continue;
+                        }
+                    } else if !(u >= 0. && v >= 0. && u + v <= 1. && t > 0. && t < ray.hit.t) {
                         continue;
                     }
                     let hit = Hit {
@@ -339,6 +381,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                     if ANY {
                         return 1;
                     }
+                    best = t;
                     ray.hit = hit;
                 }
                 continue;
@@ -352,7 +395,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                     std::array::from_fn(|i| {
                         let pos = ((2 * k + side) * M + i) * S;
                         let x = Float::from_ne_bytes(read(data, pos));
-                        if ARM {
+                        if FUSED {
                             x.mul_add(inv[k], -offset[k])
                         } else {
                             x * inv[k] - offset[k]
@@ -367,14 +410,54 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             };
             let ((x, a), (y, b), (z, c)) = (axis(0), axis(1), axis(2));
-            let near: [Float; M] = std::array::from_fn(|i| max(max(x[i], y[i]), max(z[i], 0.)));
-            let far: [Float; M] =
-                std::array::from_fn(|i| min(min(a[i], b[i]), min(c[i], ray.hit.t)));
+            let near: [Float; M] = std::array::from_fn(|i| {
+                if X86 && M == 4 {
+                    max(max(0., x[i]), max(y[i], z[i]))
+                } else {
+                    max(max(x[i], y[i]), max(z[i], 0.))
+                }
+            });
+            let far: [Float; M] = std::array::from_fn(|i| {
+                if X86 && M == 4 {
+                    min(min(a[i], ray.hit.t), min(b[i], c[i]))
+                } else {
+                    min(min(a[i], b[i]), min(c[i], ray.hit.t))
+                }
+            });
             let word = |i: usize| u32::from_ne_bytes(read(data, Self::CHILD + i * 4));
+            if X86 && M == 8 && !ANY {
+                // One or two hits use exact distances. Larger sets use the
+                // upstream bitonic sort keys, with the lower lane winning ties.
+                let mut mask = 0u32;
+                for lane in 0..8 {
+                    mask |= u32::from(near[lane] <= far[lane]) << lane;
+                }
+                if mask.count_ones() > 2 {
+                    let mut keys = [i32::MAX; 8];
+                    let mut count = 0;
+                    while mask != 0 {
+                        let lane = mask.trailing_zeros();
+                        mask &= mask - 1;
+                        keys[count] = crate::partition::octant_key(
+                            (near[lane as usize] as f32).to_bits(),
+                            lane,
+                        ) as i32;
+                        count += 1;
+                    }
+                    keys[..count].sort_unstable();
+                    for &key in keys[..count].iter().rev() {
+                        let lane = (key & 7) as usize;
+                        stack.push((word(lane), near[lane]));
+                    }
+                    continue;
+                }
+            }
             let base = stack.len();
             for rank in 0..M {
                 let lane = if M == 4 && !ANY {
                     ((word(4 + rank) >> shift) & 3) as usize
+                } else if X86 && M == 4 && ANY {
+                    3 - rank
                 } else {
                     rank
                 };
@@ -383,7 +466,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                     continue;
                 }
                 let enter = near[lane];
-                if enter > far[lane] {
+                if enter > far[lane] || (X86 && (enter.is_nan() || far[lane].is_nan())) {
                     continue;
                 }
                 let mut j = stack.len();
@@ -399,7 +482,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             }
         }
-        if ANY || ARM {
+        if ANY || SIMD {
             0
         } else {
             steps
@@ -470,7 +553,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             data,
             nodes,
             cost,
-            arm: false,
+            kernel: CpuKernel::Scalar,
             opacity: None,
         })
     }

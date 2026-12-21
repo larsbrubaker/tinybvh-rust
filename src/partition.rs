@@ -314,3 +314,14 @@ pub(crate) fn dobb_address(base: u32, rotation: u8) -> u32 {
 pub(crate) fn dobb_cell(angle: usize, polar: usize, azimuth: usize) -> usize {
     (angle * 16 + polar) * 32 + azimuth
 }
+
+// AVX2 BVH8 ranks three or more entries by signed integer key. The
+// original distance is retained separately for pruning after a leaf hit.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires lane < 8,
+    ensures r == ((bits & 0xfffffff8) | lane),
+))]
+#[inline]
+pub(crate) fn octant_key(bits: u32, lane: u32) -> u32 {
+    (bits & 0xfffffff8) | lane
+}

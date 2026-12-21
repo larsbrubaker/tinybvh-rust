@@ -54,6 +54,27 @@ macro_rules! build {
         Bvh::build_with_threads($mesh, $workers)
     };
 }
+fn packed_kernel(native: bool) -> tinybvh_rust::CpuKernel {
+    use tinybvh_rust::CpuKernel;
+    if !native {
+        return CpuKernel::Scalar;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+            return CpuKernel::Avx2;
+        }
+        if is_x86_feature_detected!("sse4.2") {
+            return CpuKernel::Sse42;
+        }
+    }
+    if cfg!(target_arch = "aarch64") {
+        CpuKernel::Neon
+    } else {
+        CpuKernel::Scalar
+    }
+}
+
 macro_rules! bench {
     ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr,$layouts:literal)=>{{
         use $module::{Bvh,Ray,Triangle,FAR};
@@ -106,7 +127,7 @@ macro_rules! bench {
                 macro_rules! cpu {
                     ($lanes:literal)=>{{
                         let mut tree=$module::CpuBvh::<$lanes>::build(&triangles,$threads);
-                        tree.set_arm_kernel($native && cfg!(target_arch="aarch64"));
+                        tree.set_kernel(packed_kernel($native));
                         tree
                     }}
                 }
@@ -131,7 +152,7 @@ macro_rules! bench {
                 d[2]+=usize::from(a[stride-4..]!=b[stride-4..]);
             }
             println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | differences {diffs:?}",stringify!($float),$threads,baseline,result,ratio);
-            if !$native || cfg!(target_arch="aarch64") {assert_eq!(diffs,[[0;3];$layouts]);}
+            assert_eq!(diffs,[[0;3];$layouts]);
         }else{
         let (baseline,expected)=cpp::<8>(&input,width,$threads,$native);
         let mut times=Vec::new();

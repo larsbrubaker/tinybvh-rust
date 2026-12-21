@@ -216,6 +216,14 @@ fn worker_refit_order(base:usize,parent:usize,left:usize,len:usize)
     }
 }
 
+fn octant_key_preserves_lane_and_distance(bits:u32,lane:u32)
+    requires lane<8,
+{
+    let key=partition::octant_key(bits,lane);
+    assert(key&7 == lane && key>>3 == bits>>3) by(bit_vector)
+        requires lane<8, key==((bits&0xfffffff8)|lane);
+}
+
 fn oriented_child_and_frame(base:u32,rotation:u8)
     requires base<0x1000000,
 {

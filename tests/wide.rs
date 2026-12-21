@@ -1,9 +1,12 @@
+#[path = "support/kernels.rs"]
+mod kernels;
 use std::process::Command;
+use tinybvh_rust::CpuKernel;
 macro_rules! check {
     ($module:ident,$f:ty,$idx:ty,$path:path) => {
         mod $module {
             use $path as b;
-            pub fn compare<const M: usize>(input: &mut &[u8], arm: bool) {
+            pub fn compare<const M: usize>(input: &mut &[u8], kernel: tinybvh_rust::CpuKernel) {
                 for n in [1, 3, 37, 32768] {
                     let mut seed = 47u32;
                     let mut rnd = || {
@@ -74,7 +77,7 @@ macro_rules! check {
                     assert_eq!(restored.node_count(), cpu.node_count());
                     assert_eq!(restored.sah_cost().to_bits(), cpu.sah_cost().to_bits());
                     assert_eq!(restored.lines(), cpu.lines());
-                    cpu.set_arm_kernel(arm);
+                    cpu.set_kernel(kernel);
                     if n == 32768 {
                         assert_eq!(cpu.lines(), b::CpuBvh::<M>::build(&mesh, 1).lines());
                     }
@@ -197,16 +200,21 @@ check!(single, f32, u32, tinybvh_rust);
 check!(double, f64, u64, tinybvh_rust::double);
 #[test]
 fn wide_node_fields_and_costs() {
-    compare_layout(false);
+    compare_layout(CpuKernel::Scalar);
     if cfg!(target_arch = "aarch64") {
-        compare_layout(true);
+        compare_layout(CpuKernel::Neon);
     }
 }
-fn compare_layout(arm: bool) {
-    let exe = format!("target/mbvh-{}-{arm}", std::process::id());
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn x86_packed_kernels() {
+    kernels::x86(compare_layout);
+}
+fn compare_layout(kernel: tinybvh_rust::CpuKernel) {
+    let exe = format!("target/mbvh-{}-{kernel:?}", std::process::id());
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
-            .args(arm.then_some("-DARM_KERNEL"))
+            .args(kernels::flags(kernel))
             .args([
                 "-std=c++17",
                 "-O2",
@@ -225,10 +233,10 @@ fn compare_layout(arm: bool) {
     std::fs::remove_file(exe).unwrap();
     assert!(result.status.success());
     let mut input = result.stdout.as_slice();
-    single::compare::<4>(&mut input, arm);
-    single::compare::<8>(&mut input, arm);
-    double::compare::<4>(&mut input, arm);
-    double::compare::<8>(&mut input, arm);
+    single::compare::<4>(&mut input, kernel);
+    single::compare::<8>(&mut input, kernel);
+    double::compare::<4>(&mut input, kernel);
+    double::compare::<8>(&mut input, kernel);
     assert!(input.is_empty());
 }
 

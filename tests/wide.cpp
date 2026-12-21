@@ -1,7 +1,4 @@
 #define TINYBVH_IMPLEMENTATION
-#ifndef ARM_KERNEL
-#define TINYBVH_NO_SIMD
-#endif
 #include "tiny_bvh.h"
 #include <vector>
 #include <cstdio>
