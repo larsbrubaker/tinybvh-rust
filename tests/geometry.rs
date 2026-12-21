@@ -62,3 +62,17 @@ fn every_face_is_reachable_once_and_contained() {
 fn empty_mesh_is_rejected() {
     Bvh::build_quick(&[]);
 }
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn inspector_observes_the_same_closest_hit_and_cost() {
+    let faces = [FACE, FACE.map(|[x, y, _]| [x, y, 2.])];
+    let bvh = Bvh::build_quick(&faces);
+    let mut normal = Ray::new([0.25, 0.25, 4.], [0., 0., -1.], FAR);
+    let mut probe = normal;
+    let mut visited = Vec::new();
+    let cost = bvh.intersect_with_visit(&mut probe, |i| visited.push(i));
+    assert_eq!(cost, bvh.intersect(&mut normal));
+    assert_eq!(probe, normal);
+    assert_eq!(visited, [0, 3, 2]);
+}

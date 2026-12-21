@@ -14,7 +14,7 @@ jobs:
           submodules: true
           persist-credentials: false
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo test --all-features
       - run: cargo test --release --all-features
       - run: cargo package

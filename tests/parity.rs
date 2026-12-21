@@ -80,11 +80,12 @@ fn scalar_reference() {
     writer.join().unwrap();
     std::fs::remove_file(exe).unwrap();
     assert!(out.status.success());
-    let mut words = out.stdout.chunks_exact(4);
+    let (bytes, remainder) = out.stdout.as_chunks::<4>();
+    let mut words = bytes.iter();
     for (s, scene) in scenes.iter().enumerate() {
         let tree = Bvh::build_quick(scene);
         let mut check = |got: u32, field: &str, i: usize| {
-            let expected = u32::from_ne_bytes(words.next().unwrap().try_into().unwrap());
+            let expected = u32::from_ne_bytes(*words.next().unwrap());
             assert_eq!(
                 got, expected,
                 "scene {s}, {field} {i}: Rust {got:08x}, C++ {expected:08x}"
@@ -119,5 +120,5 @@ fn scalar_reference() {
             check(ray.hit.prim, "prim", i);
         }
     }
-    assert!(words.next().is_none() && words.remainder().is_empty());
+    assert!(words.next().is_none() && remainder.is_empty());
 }
