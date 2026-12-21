@@ -213,7 +213,7 @@ Example 14 reproduces the first 400 × 400 Sponza view of the upstream DOBB benc
 
 Run `cargo run --release --example gpu2` for the native build and query stages. Append `-- --serial` for one worker. The 17,775 probes include one per instance and a 160 × 90 view through the grid. The C++ host, Rust and WebGPU on Metal and SwiftShader agree on every distance, barycentric coordinate, packed ID and shadow flag, including **12,248 hits and 10,369 blocked shadows**.
 
-The OpenCL kernel uses different floating-point operations. Select `CwKernel::OpenClFused` with `set_kernel` to reproduce the [Apple M5 captures](tests/data/README.md) for both triangle formats. These checks cover traversal. The browser combines lighting stages in one shader and checks progressive refinement and reproducible reset. Final pixel parity with OpenCL remains open.
+The OpenCL kernel uses different floating-point operations. Select `CwKernel::OpenClFused` with `set_kernel` to reproduce the [Apple M5 captures](tests/data/README.md) for both triangle formats. The Rust and WebAssembly color conversion also matches all 2,048 pixels from the OpenCL `Finalize` kernel on inputs around each 8-bit threshold. The browser combines lighting stages in one shader and checks progressive refinement and reproducible reset. Final pixel parity with OpenCL remains open.
 
 </details>
 

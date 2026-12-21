@@ -123,3 +123,11 @@ impl Dragons {
         pixels
     }
 }
+
+#[path = "../../examples/gpu2/finalize.rs"]
+mod finalize;
+
+#[wasm_bindgen]
+pub fn dragon_pixels(sum: &[f32], samples: u32) -> Result<Vec<u8>, JsValue> {
+    finalize::rgba(sum, samples).map_err(JsValue::from_str)
+}

@@ -128,6 +128,16 @@ fn opencl_dragon_instances() {
             .status()
             .unwrap()
             .success());
+        if !precomputed {
+            let result = Command::new(&exe)
+                .arg("finalize")
+                .current_dir("cpp-reference")
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+            assert_eq!(result.stdout.len(), PIXELS.len());
+            assert!(result.stdout == PIXELS);
+        }
         let output = Command::new(&exe)
             .current_dir("cpp-reference")
             .stderr(Stdio::inherit())
@@ -137,4 +147,39 @@ fn opencl_dragon_instances() {
         assert!(output.status.success());
         check_records(precomputed, &output.stdout);
     }
+}
+
+#[path = "../examples/gpu2/finalize.rs"]
+mod finalize;
+
+const PIXELS: &[u8] = include_bytes!("data/gpu2-m5-finalize.bin");
+
+#[test]
+fn replay_m5_finalize() {
+    assert_eq!(PIXELS.len(), 2048 * 4);
+    let mut words = PIXELS.as_chunks::<4>().0.iter();
+    for samples in [1, 2, 3, 5, 7, 31, 257, 4095] {
+        let mut sum = Vec::new();
+        for i in 0..256 {
+            let v = i as f32 / 255.;
+            let x = v * v * samples as f32;
+            sum.extend([x.next_down().max(0.), x, x.next_up(), 0.]);
+        }
+        for (i, p) in finalize::rgba(&sum, samples)
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let bytes = words.next().unwrap();
+            assert_eq!(
+                *p,
+                [bytes[2], bytes[1], bytes[0], 255],
+                "sample {samples}, intensity {i}"
+            );
+        }
+    }
+    assert!(words.next().is_none());
+    assert!(finalize::rgba(&[0., 0., 0., -1.], 1).is_err());
 }

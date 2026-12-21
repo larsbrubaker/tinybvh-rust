@@ -37,6 +37,26 @@ const assert=require('node:assert/strict');
       if(error)throw Error(error);
     };
     await wait();
+    // Compare each side of all 256 RGB thresholds over eight sample counts.
+    const pixels=await page.evaluate(async()=>{
+      const {dragon_pixels}=await import('./pkg/tinybvh_demo.js');
+      const result=[];
+      for(const samples of [1,2,3,5,7,31,257,4095]){
+        const sum=new Float32Array(256*4),bits=new Uint32Array(sum.buffer);
+        for(let i=0;i<256;i++){
+          const v=Math.fround(i/255),j=4*i;
+          sum[j+1]=Math.fround(v*v)*samples;
+          bits[j]=Math.max(0,bits[j+1]-1);
+          bits[j+2]=bits[j+1]+1;
+        }
+        const rgba=dragon_pixels(sum,samples);
+        for(let i=0;i<rgba.length;i+=4)result.push(rgba[i+2],rgba[i+1],rgba[i],0);
+      }
+      return result;
+    });
+    const capture=fs.readFileSync('tests/data/gpu2-m5-finalize.bin');
+    assert.ok(capture.equals(Buffer.from(pixels)),'Wasm colors differ from OpenCL');
+    console.log('All 2,048 Finalize pixels match Apple M5 OpenCL');
     await page.selectOption('#model','gpu2');
     await wait();
     const report=await page.textContent('#report');

@@ -49,7 +49,10 @@ struct Probe { bvhvec4 o,d,inv; };
 #ifdef DRAGON_OPENCL
 #include "dragon_opencl.h"
 #endif
-int main(int argc, char**){
+int main(int argc, char** argv){
+#ifdef DRAGON_OPENCL
+    if(argc==2 && !strcmp(argv[1],"finalize"))return device({});
+#endif
     if(!std::ifstream("testdata/dragon.bin"))return 2;
     dragon.settings.enableThreading=tlas.settings.enableThreading=false;
     build();

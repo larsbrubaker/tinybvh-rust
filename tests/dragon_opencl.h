@@ -55,6 +55,33 @@ static std::string source(){
 static void check(cl_int code){
     if(code){fprintf(stderr,"OpenCL error %d\n",code);std::exit(3);}
 }
+static void finalize(cl_context ctx,cl_command_queue queue,cl_program program){
+    cl_int e;
+    auto k=clCreateKernel(program,"Finalize",&e);check(e);
+    const size_t size[]={256,1};
+    float colors[256][4]={};
+    uint32_t pixels[256];
+    auto a=clCreateBuffer(ctx,CL_MEM_READ_ONLY,sizeof(colors),nullptr,&e);check(e);
+    auto b=clCreateBuffer(ctx,CL_MEM_WRITE_ONLY,sizeof(pixels),nullptr,&e);check(e);
+    check(clSetKernelArg(k,0,sizeof(a),&a));
+    check(clSetKernelArg(k,2,sizeof(b),&b));
+    for(int samples:{1,2,3,5,7,31,257,4095}){
+        float scale=1.f/samples;
+        for(int i=0;i<256;++i){
+            float v=float(i)/255.f;
+            float sum=v*v*samples;
+            colors[i][0]=std::nextafter(sum,0.f);
+            colors[i][1]=sum;
+            colors[i][2]=std::nextafter(sum,1e30f);
+        }
+        check(clSetKernelArg(k,1,sizeof(scale),&scale));
+        check(clEnqueueWriteBuffer(queue,a,CL_TRUE,0,sizeof(colors),colors,0,nullptr,nullptr));
+        check(clEnqueueNDRangeKernel(queue,k,2,nullptr,size,nullptr,0,nullptr,nullptr));
+        check(clEnqueueReadBuffer(queue,b,CL_TRUE,0,sizeof(pixels),pixels,0,nullptr,nullptr));
+        emit(pixels,256);
+    }
+    clReleaseMemObject(a);clReleaseMemObject(b);clReleaseKernel(k);
+}
 static int device(const std::vector<Probe>& rays){
     cl_platform_id platform;
     check(clGetPlatformIDs(1,&platform,nullptr));
@@ -66,7 +93,9 @@ static int device(const std::vector<Probe>& rays){
     cl_int e;
     auto ctx=clCreateContext(nullptr,1,&dev,nullptr,nullptr,&e); check(e);
     auto queue=clCreateCommandQueue(ctx,dev,0,&e); check(e);
-    auto text=source();
+    const auto wave=read_kernel("kernels/wavefront2.cl");
+    const auto start=wave.find("void kernel Finalize(");
+    auto text=source()+"\n"+wave.substr(start,wave.find("}",start)-start+1);
 #ifdef CWBVH_COMPRESSED_TRIS
     text="#define CWBVH_COMPRESSED_TRIS\n"+text;
 #endif
@@ -79,6 +108,11 @@ static int device(const std::vector<Probe>& rays){
         std::vector<char> log(size+1);
         clGetProgramBuildInfo(program,dev,CL_PROGRAM_BUILD_LOG,size,log.data(),nullptr);
         fprintf(stderr,"%s\n",log.data());check(e);
+    }
+    if(rays.empty()){
+        finalize(ctx,queue,program);
+        clReleaseProgram(program);clReleaseCommandQueue(queue);clReleaseContext(ctx);
+        return 0;
     }
     auto k=clCreateKernel(program,"probe",&e);check(e);
     std::vector<cl_mem> buffers;

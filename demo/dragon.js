@@ -1,3 +1,4 @@
+import {dragon_pixels} from './pkg/tinybvh_demo.js';
 // The Rust worker owns the scene. Retain GPU buffers across progressive samples.
 export async function dragonRenderer(scene,mesh,noise,adapter){
   const device=await adapter.requestDevice();
@@ -63,13 +64,7 @@ export async function dragonRenderer(scene,mesh,noise,adapter){
       new Uint32Array(camera.buffer).set([width,height,sample-1,sample],16);
       device.queue.writeBuffer(params.resource.buffer,0,camera);
       const sum=new Float32Array(await render(Math.ceil(width/8),Math.ceil(height/8)));
-      const pixels=new Uint8Array(sum.length);
-      for(let i=0;i<sum.length;i+=4){
-        if(sum[i+3]<0)throw Error('Dragon traversal stack exceeded');
-        for(let k=0;k<3;k++)pixels[i+k]=Math.min(1,Math.sqrt(sum[i+k]/sample))*255;
-        pixels[i+3]=255;
-      }
-      return {pixels,width};
+      return {pixels:dragon_pixels(sum,sample),width};
     }};
   }catch(error){device.destroy();throw error}
 }
