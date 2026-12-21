@@ -6,7 +6,7 @@ using namespace tinybvh;
 template<class T> void emit(T v){ if(fwrite(&v,sizeof(v),1,stdout)!=1) std::abort(); }
 template<int M,class F,class I,class B,class V>
 void compare(){
-    for(I n:{1,3,37,32768}){
+    for(I n:{1,3,4,37,32768}){
         std::vector<V> vertices(n*3);
         uint32_t seed=47;
         auto rnd=[&](){seed=1664525*seed+1013904223;return F(seed>>16)/65536;};
@@ -15,6 +15,9 @@ void compare(){
             for(int k=0;k<3;k++){
                 V& v=vertices[i*3+k];v.x=x+rnd()/4;v.y=y+rnd()/4;v.z=z+rnd()/4;
             }
+        }
+        if(n==4)for(I i=0;i<12;i++){
+            vertices[i].x=F(i%3==1);vertices[i].y=F(i%3==2);vertices[i].z=0;
         }
         B b;b.settings.enableThreading=false;b.settings.useSIMDifavailable=false;
         std::vector<I> idx(n*3);
@@ -58,6 +61,7 @@ void compare(){
             using Vec=typename Cpu::Vec3;
             F x=rnd(),y=rnd(),z=rnd(),dx=rnd(),dy=rnd(),dz=rnd();
             typename Cpu::Ray ray(Vec(x,y,z),Vec(dx-F(.5),dy-F(.5),dz-F(.5)));
+            if(n==4)ray=typename Cpu::Ray(Vec(x,y,1),Vec(F(-0.),0,-1),j%3?F(2):F(1));
             emit(uint8_t(cpu.IsOccluded(ray)));
             emit(cpu.Intersect(ray));
             emit(ray.hit.t);

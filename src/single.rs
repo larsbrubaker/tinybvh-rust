@@ -14,6 +14,9 @@ mod stats;
 #[path = "tree.rs"]
 mod tree;
 pub use ray::{Hit, Ray};
+#[path = "packed_hit.rs"]
+mod packed_hit;
+pub use packed_hit::PackedHit;
 pub use tree::{BoundsBvh, Bvh, Node};
 
 #[path = "geometry.rs"]

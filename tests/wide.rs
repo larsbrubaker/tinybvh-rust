@@ -7,18 +7,23 @@ macro_rules! check {
         mod $module {
             use $path as b;
             pub fn compare<const M: usize>(input: &mut &[u8], kernel: tinybvh_rust::CpuKernel) {
-                for n in [1, 3, 37, 32768] {
+                for n in [1, 3, 4, 37, 32768] {
                     let mut seed = 47u32;
                     let mut rnd = || {
                         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                         (seed >> 16) as $f / 65536.
                     };
-                    let mesh: Vec<b::Triangle> = (0..n)
+                    let mut mesh: Vec<b::Triangle> = (0..n)
                         .map(|_| {
                             let p = [rnd(), rnd(), rnd()];
                             std::array::from_fn(|_| p.map(|v| v + rnd() / 4.))
                         })
                         .collect();
+                    // Four coincident triangles expose the scalar vs SIMD
+                    // lane tie break and the strict upper distance limit.
+                    if n == 4 {
+                        mesh.fill([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]);
+                    }
                     let mut moved = mesh.clone();
                     for v in moved.as_flattened_mut() {
                         v[1] = v[0] - v[1] * 2.;
@@ -87,7 +92,7 @@ macro_rules! check {
                         packed.extend(line.0);
                     }
                     let boundary = packed.len();
-                    let rays: Vec<_> = (0..1024)
+                    let mut rays: Vec<_> = (0..1024)
                         .map(|_| {
                             b::Ray::new(
                                 [rnd(), rnd(), rnd()],
@@ -96,6 +101,15 @@ macro_rules! check {
                             )
                         })
                         .collect();
+                    if n == 4 {
+                        for (j, r) in rays.iter_mut().enumerate() {
+                            *r = b::Ray::new(
+                                [r.origin[0], r.origin[1], 1.],
+                                [-0., 0., -1.],
+                                if j % 3 == 0 { 1. } else { 2. },
+                            );
+                        }
+                    }
                     let flags = cpu.occluded_batch(&rays, 4);
                     let mut batch = rays.clone();
                     let costs = cpu.intersect_batch(&mut batch, 4);

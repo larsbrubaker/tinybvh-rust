@@ -357,6 +357,42 @@ impl<const M: usize> CpuBvh<'_, M> {
                     let f = 1. / det;
                     (f * t, f * u, f * v)
                 });
+                // Test all four triangles against the entering distance before
+                // selecting the closest opaque lane. A shadow query can stop
+                // at the mask when the leaf has no opacity map.
+                if SIMD && M == 4 && self.opacity.is_none() {
+                    let dist = candidates.map(|(t, u, v)| {
+                        if (u >= 0.) & (v >= 0.) & (u + v <= 1.) & (t > 0.) & (t < limit) {
+                            t
+                        } else {
+                            Float::INFINITY
+                        }
+                    });
+                    let t = min(min(dist[0], dist[1]), min(dist[2], dist[3]));
+                    if t < limit {
+                        if ANY {
+                            return 1;
+                        }
+                        let lane = if dist[3] == t {
+                            3
+                        } else if dist[2] == t {
+                            2
+                        } else if dist[1] == t {
+                            1
+                        } else {
+                            0
+                        };
+                        let (_, u, v) = candidates[lane];
+                        ray.hit = Hit {
+                            t,
+                            u,
+                            v,
+                            prim: Index::from_ne_bytes(read(data, (36 + lane) * S)),
+                            inst: 0,
+                        };
+                    }
+                    continue;
+                }
                 let mut best = Float::INFINITY;
                 for i in 0..4 {
                     let lane = if SIMD { 3 - i } else { i };
@@ -456,7 +492,7 @@ impl<const M: usize> CpuBvh<'_, M> {
             for rank in 0..M {
                 let lane = if M == 4 && !ANY {
                     ((word(4 + rank) >> shift) & 3) as usize
-                } else if X86 && M == 4 && ANY {
+                } else if SIMD && M == 4 && ANY {
                     3 - rank
                 } else {
                     rank

@@ -41,14 +41,28 @@ fn forced_split_progress(n:usize, candidate:usize)
     }
 }
 
-// The single-precision instancing example reserves eight high bits.
-fn instance_round_trip(i:u32,p:u32)
-    requires i<=255, p<=0x00ffffff,
+// Every valid split recovers all in-range bits, including on truncation.
+fn instance_round_trip(i:u32,p:u32,shift:u32)
+    requires 0<shift<32,
 {
-    let word=partition::pack(i,p,24);
-    assert(word >> 24 == i && word & 0x00ffffff == p) by(bit_vector)
-        requires i<=255, p<=0x00ffffff,
-                 word == ((i << 24) | (p & (0xffffffffu32 >> 8)));
+    let word=partition::pack(i,p,shift);
+    let (inst,prim)=partition::unpack(word,shift);
+    assert(inst == (i & (u32::MAX >> shift)) &&
+           prim == (p & (u32::MAX >> ((32u32-shift) as u32)))) by(bit_vector)
+        requires 0<shift<32,
+            word == ((i << shift) | (p & (u32::MAX >> ((32u32-shift) as u32)))),
+            inst == word >> shift, prim == (word & (u32::MAX >> ((32u32-shift) as u32)));
+}
+
+fn packed_word_round_trip(word:u32,shift:u32)
+    requires 0<shift<32,
+{
+    let (i,p)=partition::unpack(word,shift);
+    let encoded=partition::pack(i,p,shift);
+    assert(encoded==word) by(bit_vector)
+        requires 0<shift<32, i == word >> shift,
+            p == (word & (u32::MAX >> ((32u32-shift) as u32))),
+            encoded == ((i << shift) | (p & (u32::MAX >> ((32u32-shift) as u32))));
 }
 
 fn leaf_span_bounded(first:u64,total:u64,left:u64,capacity:u64)

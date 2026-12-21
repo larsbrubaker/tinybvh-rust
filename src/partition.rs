@@ -399,3 +399,11 @@ pub(crate) fn compact_child(base: usize, offset: usize, len: usize) -> usize {
 pub(crate) fn fit_pairs(count: u64, limit: u64) -> u64 {
     (count - 1) / limit
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 < shift < 32,
+    ensures r.0 == word >> shift, r.1 == (word & (u32::MAX >> (32u32 - shift))),
+))]
+pub(crate) fn unpack(word: u32, shift: u32) -> (u32, u32) {
+    (word >> shift, word & (u32::MAX >> (32 - shift)))
+}
