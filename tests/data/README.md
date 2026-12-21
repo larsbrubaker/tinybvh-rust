@@ -82,3 +82,33 @@ target/rsqrt angles > target/angles.bin
 cmp tests/data/gpu2-m5-angles.bin target/angles.bin
 cargo test --release --test dragon m5_inverse_length_device -- --ignored
 ```
+
+## Hair rendering
+
+The pinned `tiny_bvh_gpu_hair.cpp` increments the loading loop by 100 after reading each consecutive strand. This selects 98 curly strands and 100 straight strands. The two tests share the original camera, a radius of 0.2 and the default `rocap.cl` settings for adaptive steps, duplicate endpoints and a maximum of 512 iterations.
+
+`tests/hair.py` compiles the pinned C++ loader, initial camera update and GPU BVH. The optional OpenCL 1.2 build passes the camera into Render directly because mutable program-scope variables are unavailable. It includes the upstream roving capsule functions, disables implicit FP contraction and saves the intermediate values produced by Render alongside each pixel. Explicit fused operations and OpenCL vector builtins are retained.
+
+Each 64 × 36 fixture contains twelve little-endian 32-bit words per pixel in row-major order. The first two words are RGB packed as 0x00RRGGBB and the traversal step count. The next four are distance, curve parameter, segment index and strand index. Three direction components and three normal components follow. Misses use a strand ID of 0xffffffff and zero normal. The compact tests compare one and four workers. Release tests check the SHA-256 of each full 1280 × 720 record stream. Live tests compare individual fields directly with the device.
+
+```sh
+mkdir -p target
+python3 tests/hair.py target/hair-reference --opencl
+for style in curly straight; do
+    target/hair-reference "cpp-reference/testdata/strands_S_${style}.data" small > "target/hair-$style.bin"
+    cmp "target/hair-$style.bin" "tests/data/hair-m5-$style.bin"
+done
+cargo test --release --test hair -- --include-ignored
+METAL=1 OPENCL=1 node demo/hair-test.cjs
+SOFTWARE=1 OPENCL=1 node demo/hair-test.cjs
+OPENCL=1 node demo/hair-test.cjs
+```
+
+The browser commands use the local server described above. Omitting OPENCL selects the compact fixtures. Software WebGPU is explicitly exercised in the comparison even though the interactive viewer normally chooses WebAssembly for software adapters. The Metal UI test separately checks both 720p canvas images. Interactive WebGPU reads back one color word per pixel.
+
+One ray in the curly scene visited an extra node with a correctly rounded reciprocal. To preserve Apple M5 `native_recip`, the Rust and shader paths use a 75,308-byte Q16 model of all 8,388,608 mantissas over [1,2). Camera components outside its normal range use regular division. The standard test checks the digest of the full mantissa sweep. Reproduce the table with the tools built in the previous section.
+
+```sh
+target/rsqrt reciprocal | target/m5-rsqrt reciprocal > target/rebuilt-recip.bin
+cmp examples/gpu_hair/m5-recip.bin target/rebuilt-recip.bin
+```

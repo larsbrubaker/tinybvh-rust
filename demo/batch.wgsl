@@ -86,8 +86,8 @@ fn pathFma3(a:vec3f,b:vec3f,c:vec3f)->vec3f{
 }
 
 fn slab(lo:vec3f,hi:vec3f,inv:vec3f,offset:vec3f,limit:f32)->f32{
-    let a=fma(lo,inv,offset);
-    let b=fma(hi,inv,offset);
+    let a=pathFma3(lo,inv,offset);
+    let b=pathFma3(hi,inv,offset);
     let l=min(a,b);
     let h=max(a,b);
     let t=max(max(max(l.x,l.y),l.z),0.0);

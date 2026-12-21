@@ -76,3 +76,4 @@ jobs:
           node demo/generate-test.cjs
           EXTEND=1 node demo/generate-test.cjs
           node demo/lighting-test.cjs
+          node demo/hair-test.cjs

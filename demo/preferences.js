@@ -10,6 +10,16 @@ export function restore(){
     const input=$(id);
     if([...input.options].some(o=>o.value===saved[id]))input.value=saved[id];
   }
+  // A README link opens its example once. Subsequent refreshes restore
+  // the user's latest selection and camera, including switches to other models.
+  const url=new URL(location.href);
+  const preset=url.searchParams.get('model');
+  if(preset&&[...$('model').options].some(o=>o.value===preset)){
+    $('model').value=preset;
+    saved.model=null;
+    url.searchParams.delete('model');
+    history.replaceState(history.state,'',url);
+  }
   for(const id of ['boxes','probe'])if(typeof saved[id]==='boolean')$(id).checked=saved[id];
   if(Number.isInteger(saved.level))$('value').textContent=$('level').valueAsNumber=Math.max(0,Math.min(8,saved.level));
   return [0,1,2].includes(saved.mode)?saved.mode:0;

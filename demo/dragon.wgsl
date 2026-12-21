@@ -95,11 +95,6 @@ struct Camera {
 
 // Evaluate the same M5 native_rsqrt model as examples/gpu2/normalize.rs.
 // The one-word buffer selects the hardware reciprocal square root on Apple.
-@group(0) @binding(14) var<storage,read> mathTable:array<u32>;
-fn timesFraction(a:i32,t:i32)->i32{
-    // Split before multiplying to keep both products within 32 bits.
-    return (a>>14u)*t+(((a&16383)*t)>>14u);
-}
 fn inverseLength(norm:f32)->f32{
     if arrayLength(&mathTable)==1u || norm<1.17549435e-38f || norm>3.4028234e38f {
         return inverseSqrt(norm);
@@ -108,30 +103,6 @@ fn inverseLength(norm:f32)->f32{
     let value=interpolateTable(0u,8192u,u32(relative)&0xffffffu);
     return bitcast<f32>(value-((relative>>24u)<<23u));
 }
-fn interpolateTable(base:u32,corrections:u32,key:u32)->i32{
-    let t=i32(key&16383u);
-    let start=base+(key>>14u)*8u;
-    let q=i32(mathTable[start+3u])+timesFraction(i32(mathTable[start+4u]),t);
-    let r=i32(mathTable[start+2u])+timesFraction(q,t);
-    let y=i32(mathTable[start+1u])+timesFraction(r,t);
-    var result=i32(mathTable[start])+(y>>16u);
-    let frac=y&65535;
-    if min(frac,65535-frac)<i32(mathTable[start+7u]){
-        var lo=mathTable[start+5u];
-        var hi=mathTable[start+6u];
-        while lo<hi{
-            let mid=(lo+hi)>>1u;
-            let word=mathTable[corrections+(mid>>1u)];
-            let term=(word>>((mid&1u)*16u))&65535u;
-            let index=i32(term>>1u);
-            if index<t{lo=mid+1u;}
-            else if index>t{hi=mid;}
-            else{result+=select(-1,1,(term&1u)!=0u);break;}
-        }
-    }
-    return result;
-}
-
 // Match the half-period multiplier used by examples/gpu2/normalize.rs.
 fn reducedSine(x:f32)->f32{
     let key=u32(abs(x)*16777216.);
@@ -196,27 +167,6 @@ fn pathRay(o:vec3f,d:vec3f,t:f32)->Ray{
 }
 fn round3(v:vec3f)->vec3f{return min(v,vec3f(3.4028234e38f));}
 fn fastNormalize(v:vec3f)->vec3f{return round3(v*inverseLength(fusedDot(v,v)));}
-// OpenCL sqrt rounds to binary32. Some WGSL backends approximate it with
-// x * inverseSqrt(x), which changes the next ray. Unpack two significand
-// bits per iteration and round by comparing the remainder with the root.
-fn exactSqrt(x:f32)->f32{
-    if x<=0.{return 0.;}
-    let bits=bitcast<u32>(x);
-    let exponent=i32(bits>>23u)-127;
-    if exponent< -126{return sqrt(x);}
-    var digits=((bits&0x7fffffu)|0x800000u)<<(7u+(u32(exponent)&1u));
-    var rem=0u;
-    var root=0u;
-    for(var i=0;i<24;i++){
-        rem=(rem<<2u)|(digits>>30u);
-        digits<<=2u;
-        root<<=1u;
-        let trial=(root<<1u)+1u;
-        if rem>=trial{rem-=trial;root++;}
-    }
-    if rem>root{root++;}
-    return bitcast<f32>((u32((exponent>>1u)+126)<<23u)+root);
-}
 fn lightPDF(dist:f32,d:vec3f)->f32{
     return quotient(1.,min(6.28318530718,rounded(45.*quotient(1.,dist*dist))*abs(d.y)));
 }

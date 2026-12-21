@@ -17,13 +17,19 @@ template<class T> void send(const T *p, size_t n=1){
     if(fwrite(p,sizeof(T),n,stdout)!=n)std::abort();
 }
 
+#ifdef HAIR_OPENCL
+#include "hair_opencl.h"
+#endif
 int main(int argc,char** argv){
-    if(argc!=2)return 1;
+    if(argc!=2&&argc!=3)return 1;
     LoadHair(argv[1]);
     BVH_GPU bvh;
     bvh.BuildAABB((bvhvec4*)strandBox,strandCount);
     fenster f;
     UpdateCamera(0,f);
+#ifdef HAIR_OPENCL
+    if(argc==3){render(bvh,argv[2]);return 0;}
+#endif
     send(&strandCount);
     send(&offset);
     send(&bvh.usedNodes);

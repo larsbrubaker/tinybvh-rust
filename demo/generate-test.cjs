@@ -50,7 +50,7 @@ function reference(full,extend){
       const adapter=await navigator.gpu.requestAdapter();
       const device=await adapter.requestDevice();
       try{
-        const code=(await Promise.all(['batch','dragon'].map(async name=>(await fetch(name+'.wgsl')).text()))).join('\n');
+        const code=(await Promise.all(['batch','math','dragon'].map(async name=>(await fetch(name+'.wgsl')).text()))).join('\n');
         const {normalizationBuffer,pathConstants}=await import('./dragon.js');
         const constants=pathConstants(adapter);
         const module=device.createShaderModule({code});

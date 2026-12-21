@@ -1,9 +1,8 @@
-// Build a small software implementation of the Apple M5 native_rsqrt and reduced sine primitives.
+// Build a small software implementation of the Apple M5 native_rsqrt, native_recip and reduced sine primitives.
 // Input is a device-wide sweep, independent of any mesh or ray corpus.
 // rustc -O --edition 2021 tools/m5_rsqrt.rs -o target/m5-rsqrt
 use std::io::{self, Read, Write};
 
-const N: usize = 1 << 14;
 const BINS: usize = 1 << 10;
 const Q: f64 = 65536.0;
 
@@ -12,7 +11,7 @@ const Q: f64 = 65536.0;
 fn cubic(words: &[u32]) -> [i32; 4] {
     let mut a = [[0.0; 5]; 4];
     for (i, &word) in words.iter().enumerate() {
-        let t = i as f64 / N as f64;
+        let t = i as f64 / words.len() as f64;
         let mut basis = [1., t, t * t, t * t * t, word as f64 - words[0] as f64];
         for row in &mut a {
             for (cell, v) in row.iter_mut().zip(&mut basis) {
@@ -45,16 +44,23 @@ fn cubic(words: &[u32]) -> [i32; 4] {
 fn main() -> io::Result<()> {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
-    let bins = if std::env::args().nth(1).as_deref() == Some("sine") {
+    let mode = std::env::args().nth(1);
+    let shift = if mode.as_deref() == Some("reciprocal") {
+        13
+    } else {
+        14
+    };
+    let n = 1 << shift;
+    let bins = if mode.as_deref() == Some("sine") {
         512
     } else {
         BINS
     };
-    assert_eq!(input.len(), 4 * N * bins);
+    assert_eq!(input.len(), 4 * n * bins);
     let mut header = Vec::new();
     let mut residuals = Vec::<u16>::new();
     let mut searches = 0usize;
-    for bytes in input.chunks_exact(N * 4) {
+    for bytes in input.chunks_exact(n * 4) {
         let words: Vec<_> = bytes
             .chunks_exact(4)
             .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
@@ -70,11 +76,11 @@ fn main() -> io::Result<()> {
         let mut threshold = 0;
         let offset = residuals.len();
         let eval = |t: i64| {
-            let q = i64::from(c) + (i64::from(d) * t >> 14);
-            let r = i64::from(b) + (q * t >> 14);
-            let y = i64::from(a) + (r * t >> 14);
+            let q = i64::from(c) + (i64::from(d) * t >> shift);
+            let r = i64::from(b) + (q * t >> shift);
+            let y = i64::from(a) + (r * t >> shift);
             for x in [q, r, y] {
-                assert!(x.abs() < 1 << 30);
+                assert!(x.abs() < 1 << 31);
             }
             y
         };
@@ -89,7 +95,7 @@ fn main() -> io::Result<()> {
                 residuals.push((i as u16) << 1 | u16::from(delta > 0));
             }
         }
-        for i in 0..N {
+        for i in 0..n {
             let frac = eval(i as i64) & 65535;
             searches += usize::from(frac.min(65535 - frac) < threshold);
         }

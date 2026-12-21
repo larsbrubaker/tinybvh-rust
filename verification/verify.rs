@@ -13,6 +13,13 @@ fn reciprocal_root_interval(relative:u32) {
         requires bin==((relative & 0xffffffu32)>>14), t==(relative & 0x3fffu32);
 }
 
+fn reciprocal_interval(relative:u32) {
+    let (bin,t)=hair_indices::reciprocal_interval(relative);
+    assert(bin<1024 && t<8192 && (bin<<13 | t)==(relative & 0x7fffffu32)
+        && bin*32u32+31u32<32768u32) by(bit_vector)
+        requires bin==((relative & 0x7fffffu32)>>13), t==(relative & 0x1fffu32);
+}
+
 fn reduced_sine_interval(key:u32)
     requires key < 0x800000,
 {

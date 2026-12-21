@@ -86,14 +86,15 @@ pub fn camera() -> [Vec3; 4] {
 }
 
 #[path = "indices.rs"]
-mod indices;
+pub(super) mod indices;
 
 impl Hair {
     pub fn segments(&self, id: usize) -> impl Iterator<Item = [[f32; 4]; 4]> + '_ {
-        let [first, n] = self.strands[id].map(|v| v as usize);
-        let v = &self.vertices[first..first + n];
-        (0..n - 1).map(move |s| {
-            let (a, b, c, d) = indices::controls(s, n);
+        let [first, n] = self.strands[id];
+        let count = indices::segment_span(first, n, id as u32).1;
+        let v = &self.vertices[first as usize..(first + n) as usize];
+        (0..count as usize).map(move |s| {
+            let (a, b, c, d) = indices::controls(s, v.len());
             let diff = |i: usize, j: usize| std::array::from_fn(|k| v[i][k] - v[j][k]);
             let base = std::array::from_fn(|k| (v[a][k] + 4. * v[b][k] + v[c][k]) * (1. / 6.));
             [base, diff(c, a), diff(c, b), diff(d, b)]

@@ -29,6 +29,10 @@ int main(int argc, char** argv){
     const char* source=R"(
     kernel void probe(global uint* results,uint mode){
         uint id=get_global_id(0);
+        if(mode==6u){
+            results[id]=as_uint(native_recip(as_float(0x3f800000u+id)));
+            return;
+        }
         if(mode==5u){
             float x=id*0x1p-18f;
             vstore2(as_uint2((float2)(cos(x),sin(x))),id,results);
@@ -81,6 +85,7 @@ int main(int argc, char** argv){
         else if(!strcmp(argv[1],"sine"))mode=3;
         else if(!strcmp(argv[1],"factors")){mode=4;count=1<<23;}
         else if(!strcmp(argv[1],"sweep")){mode=5;count=1<<22;}
+        else if(!strcmp(argv[1],"reciprocal")){mode=6;count=1<<23;}
         else return 2;
     }
     const size_t bytes=count*((mode==2||mode==5)?8:4);

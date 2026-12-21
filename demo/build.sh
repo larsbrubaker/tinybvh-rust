@@ -6,4 +6,4 @@ wasm-bindgen --target web --out-dir site/pkg --no-typescript target/wasm32-unkno
 python3 meshes.py
 cat ../examples/gpu2/m5-rsqrt.bin ../examples/gpu2/m5-sine.bin >site/m5-math.bin
 cp ../../agg-gui/agg-view3d/LICENSE-MatterCAD site/MatterCAD-LICENSE.txt
-cp preferences.js navigation.js batch.wgsl batch.js dragon.wgsl dragon.js spheres.js orbit.js index.html app.js worker.js style.css site/
+cp math.wgsl hair.wgsl hair.js preferences.js navigation.js batch.wgsl batch.js dragon.wgsl dragon.js spheres.js orbit.js index.html app.js worker.js style.css site/

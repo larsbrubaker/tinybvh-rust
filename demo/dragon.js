@@ -16,7 +16,7 @@ export async function normalizationBuffer(device,adapter){
 export async function dragonRenderer(scene,mesh,noise,adapter,resolution){
   const device=await adapter.requestDevice();
   try{
-    const sources=await Promise.all(['batch','dragon'].map(async name=>{
+    const sources=await Promise.all(['batch','math','dragon'].map(async name=>{
       const response=await fetch(name+'.wgsl');
       if(!response.ok)throw Error('Missing '+name+' shader');
       return response.text();

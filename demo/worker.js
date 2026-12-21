@@ -1,12 +1,24 @@
 import {runBatch} from './batch.js';
+import {hairRenderer} from './hair.js';
 import {dragonRenderer} from './dragon.js';
-import init, {Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
+import init, {HairView,Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
 const ready = init();
-let scene,dragonView;
+let scene,dragonView,hairView;
 onmessage = async ({data}) => {
   try {
     await ready;
-    if(data.dragons||dragonView){
+    if(data.hair||hairView){
+      if(data.hair){
+        const response=await fetch(data.hair);
+        if(!response.ok)throw Error('Hair scene unavailable');
+        scene=new HairView(new Uint8Array(await response.arrayBuffer()));
+        postMessage({progress:'Tracing roving capsules…'});
+        hairView=await hairRenderer(scene,await navigator.gpu?.requestAdapter());
+      }
+      example_pose(data.pose||new Float32Array());
+      const {pixels,width,report}=await hairView.draw();
+      postMessage({pixels,width,report,nodes:scene.nodes(),strands:scene.strands()},[pixels.buffer]);
+    }else if(data.dragons||dragonView){
       if(data.dragons){
         const read=async name=>{
           const response=await fetch(new URL(name,data.dragons));

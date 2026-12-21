@@ -290,6 +290,8 @@ fn bonsai_levels_follow_links_even_when_children_precede_parents() {
 
 mod batch;
 mod dragon;
+#[cfg(target_arch = "wasm32")]
+mod hair;
 pub use batch::Batch;
 
 mod renderer;
