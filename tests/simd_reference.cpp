@@ -32,6 +32,32 @@ template<class RayT, class Tree> void trace(const Tree& tree, int count) {
 }
 
 #ifdef BVH_USEAVX2
+static void builder(const Scene& scene, bool force, bool strided) {
+    BVH tree;
+    tree.settings.enableThreading = false;
+    tree.settings.keepSplitting = force;
+    tree.settings.binnedBVH = true;
+    struct Record { bvhvec4 point, padding; };
+    std::vector<Record> records;
+    const auto* ids = scene.indices.empty() ? nullptr : scene.indices.data();
+    if (strided) {
+        for (auto v : scene.verts) records.push_back({v, bvhvec4(1000)});
+        BVH::Slice slice(&records[0].point, uint32_t(records.size()), sizeof(Record));
+        if (ids) tree.BuildSIMD(slice, ids, scene.triCount);
+        else tree.BuildSIMD(slice);
+    } else if (ids) tree.BuildSIMD(scene.verts.data(), ids, scene.triCount);
+    else tree.BuildSIMD(scene.verts.data(), scene.triCount);
+    emit(uint32_t(tree.usedNodes));
+    for (uint32_t i=0; i<tree.usedNodes; ++i) if (i!=1) {
+        const auto& n = tree.bvhNode[i];
+        for (int k=0;k<3;++k) emit(n.aabbMin[k]);
+        emit(n.leftFirst);
+        for (int k=0;k<3;++k) emit(n.aabbMax[k]);
+        emit(n.triCount);
+    }
+    for (uint32_t i=0;i<scene.triCount;++i) emit(tree.primIdx[i]);
+}
+
 // Eight-ray packets. Vary octants within and across packets, the working
 // ray limits, and the initial hit fields which must survive on misses.
 template<class Tree> void bundles(const Tree& tree, int count) {
@@ -115,6 +141,19 @@ int main() {
         BVH top;
         top.Build(group,INSTANCES,&blas,1);
         bundles(top, INSTANCES);
+        if (i == 2) {
+            // Symmetric SAH choices, coincident leaves, signed-zero ties.
+            s = Scene{};
+            for (int n=0; n<8192; ++n) {
+                const float x = float((n*2371) % 127);
+                s.verts.emplace_back(x,0.f,-0.f,0.f);
+                s.verts.emplace_back(x,1.f,0.f,0.f);
+                s.verts.emplace_back(x,0.f,1.f,0.f);
+                s.triCount++;
+            }
+            for (auto v : s.verts) for (float x : {v.x,v.y,v.z}) emit(x);
+        }
+        for (bool force : {false,true}) for (bool strided : {false,true}) builder(s,force,strided);
 #endif
     }
 }

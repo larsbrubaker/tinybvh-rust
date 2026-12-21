@@ -1,4 +1,4 @@
-// Portable rendition of tiny_bvh_arm_float.h's BuildSIMDSubtree.
+// Portable renditions of the ARM and x86 BuildSIMDSubtree kernels.
 // Keep NEON's split choices separate from the scalar builder.
 use super::{
     geometry::{Faces, Geometry},
@@ -74,6 +74,34 @@ impl<'a> Bvh<'a> {
             Some(BonsaiOptions::default()),
         )
     }
+    /// AVX binned builder. Matches the serial x86 primitive order even
+    /// when Rust schedules independent subtrees on separate workers.
+    pub fn build_avx(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
+        Self::prepare::<false, true>(Geometry::Soup(mesh), threads, force, None)
+    }
+    /// AVX binned builder over shared vertices.
+    pub fn build_avx_indexed(
+        vertices: &'a [Vec3],
+        faces: &'a [[u32; 3]],
+        threads: usize,
+        force: bool,
+    ) -> Self {
+        Self::prepare::<false, true>(Geometry::Indexed(vertices, faces), threads, force, None)
+    }
+    /// AVX binned builder over strided vertex records with optional indices.
+    pub fn build_avx_strided(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[u32; 3]]>,
+        threads: usize,
+        force: bool,
+    ) -> Self {
+        Self::prepare::<false, true>(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            threads,
+            force,
+            None,
+        )
+    }
     fn arm_build(
         geometry: Geometry<'a>,
         threads: usize,
@@ -90,12 +118,12 @@ impl<'a> Bvh<'a> {
             _ => unreachable!(),
         };
         if signed {
-            Self::prepare::<true>(geometry, threads, force, bonsai)
+            Self::prepare::<true, false>(geometry, threads, force, bonsai)
         } else {
-            Self::prepare::<false>(geometry, threads, force, bonsai)
+            Self::prepare::<false, false>(geometry, threads, force, bonsai)
         }
     }
-    fn prepare<const SIGNED: bool>(
+    fn prepare<const SIGNED: bool, const AVX: bool>(
         geometry: Geometry<'a>,
         threads: usize,
         force: bool,
@@ -139,7 +167,7 @@ impl<'a> Bvh<'a> {
                 force,
                 sah: true,
                 split: |node, root, frags: &[Node], ids: &mut [u32]| {
-                    split::<SIGNED>(node, root, frags, ids, force)
+                    split::<SIGNED, AVX>(node, root, frags, ids, force)
                 },
             }
             .run(&mut nodes, 0, &mut indices, workers, 0);
@@ -171,7 +199,7 @@ fn grow<const SIGNED: bool>(n: &mut Node, lo: [f32; 3], hi: [f32; 3]) {
         }
     }
 }
-fn tiny<const SIGNED: bool>(
+fn tiny<const SIGNED: bool, const AVX: bool>(
     node: Node,
     frags: &[Node],
     ids: &mut [u32],
@@ -179,7 +207,10 @@ fn tiny<const SIGNED: bool>(
 ) -> Option<(Node, Node, u32)> {
     // Enumerate only partitions with the last primitive on the right,
     // exactly in ascending mask order. Reuse the six two-element unions.
-    let union = |mut a: Node, b: Node| {
+    let union = |a: Node, b: Node| {
+        // x86 builds each subset by adding the lowest set bit last.
+        // Equal operands in MINPS and MAXPS select the second argument.
+        let (mut a, b) = if AVX { (b, a) } else { (a, b) };
         grow::<SIGNED>(&mut a, b.min, b.max);
         a
     };
@@ -232,7 +263,7 @@ fn tiny<const SIGNED: bool>(
     }
     Some((l, r, node.left_first + left as u32))
 }
-pub(super) fn split<const SIGNED: bool>(
+pub(super) fn split<const SIGNED: bool, const AVX: bool>(
     node: Node,
     root: Node,
     frags: &[Node],
@@ -251,7 +282,7 @@ pub(super) fn split<const SIGNED: bool>(
         return Some((a, b, node.left_first + 1));
     }
     if ids.len() <= 4 {
-        return tiny::<SIGNED>(node, frags, ids, force);
+        return tiny::<SIGNED, AVX>(node, frags, ids, force);
     }
     let scale: [f32; 3] = std::array::from_fn(|k| {
         let d = node.max[k] - node.min[k];
@@ -307,7 +338,14 @@ pub(super) fn split<const SIGNED: bool>(
             left[j] = score(l, nl);
             right[6 - j] = score(r, nr);
         }
-        for j in [3, 2, 4, 5, 1, 0, 6] {
+        // AVX bfind chooses the highest matching lane. NEON evaluates
+        // middle planes first and retains the first minimum.
+        let order = if AVX {
+            [6, 5, 4, 3, 2, 1, 0]
+        } else {
+            [3, 2, 4, 5, 1, 0, 6]
+        };
+        for j in order {
             let cost = left[j] + right[j];
             if cost < best {
                 best = cost;
@@ -322,15 +360,28 @@ pub(super) fn split<const SIGNED: bool>(
     let (mut i, mut j) = (0, ids.len());
     let mut a = Node::empty();
     let mut b = a;
-    while i < j {
-        let f = frags[ids[i] as usize];
-        if bin(f, axis) <= pos {
-            grow::<SIGNED>(&mut a, f.min, f.max);
-            i += 1;
-        } else {
-            grow::<SIGNED>(&mut b, f.min, f.max);
-            j -= 1;
-            ids.swap(i, j);
+    if AVX {
+        // Forward partition. Even a right-side fragment swaps with the
+        // first unassigned slot, determining later leaf and tie order.
+        for k in 0..ids.len() {
+            let f = frags[ids[k] as usize];
+            let left = bin(f, axis) <= pos;
+            grow::<SIGNED>(if left { &mut a } else { &mut b }, f.min, f.max);
+            let (slot, next) = crate::partition::avx_step(i, k, ids.len(), left);
+            ids.swap(k, slot);
+            i = next;
+        }
+    } else {
+        while i < j {
+            let f = frags[ids[i] as usize];
+            if bin(f, axis) <= pos {
+                grow::<SIGNED>(&mut a, f.min, f.max);
+                i += 1;
+            } else {
+                grow::<SIGNED>(&mut b, f.min, f.max);
+                j -= 1;
+                ids.swap(i, j);
+            }
         }
     }
     if force && (i == 0 || i == ids.len()) {

@@ -122,7 +122,7 @@ pub(super) fn build<const SIGNED: bool>(
         fragments: frags,
         force,
         sah: true,
-        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED>(n, r, f, i, force),
+        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, false>(n, r, f, i, force),
     };
     let run = |(span, part): &mut (&mut [u32], Vec<Node>)| {
         for &id in span.iter() {
@@ -200,7 +200,9 @@ pub(super) fn build<const SIGNED: bool>(
                     fragments: &promoted,
                     sah: true,
                     force: true,
-                    split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED>(n, r, f, i, true),
+                    split: |n, r, f: &[Node], i: &mut [u32]| {
+                        split::<SIGNED, false>(n, r, f, i, true)
+                    },
                 }
                 .run(&mut top, 0, &mut order, workers, 0);
             }

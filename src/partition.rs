@@ -335,3 +335,16 @@ pub(crate) fn octant_key(bits: u32, lane: u32) -> u32 {
 pub(crate) fn bundle_lane(packet: usize, lane: usize) -> usize {
     packet * 8 + lane
 }
+
+// Before processing k, the left prefix ends at or before k. Its end is
+// a valid swap target and advancing it preserves the next iteration's bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires prefix <= k, k < len,
+    ensures r.0 == prefix, r.0 < len, r.1 <= k + 1, r.1 <= len,
+            left ==> r.1 == prefix + 1, !left ==> r.1 == prefix,
+))]
+#[inline]
+pub(crate) fn avx_step(prefix: usize, k: usize, len: usize, left: bool) -> (usize, usize) {
+    debug_assert!(prefix <= k && k < len);
+    (prefix, if left { prefix + 1 } else { prefix })
+}

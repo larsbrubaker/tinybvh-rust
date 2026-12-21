@@ -1,3 +1,5 @@
+#[path = "support/avx_build.rs"]
+mod avx_build;
 #[path = "support/kernels.rs"]
 mod kernels;
 #[path = "support/packets.rs"]
@@ -159,6 +161,14 @@ fn run(kernel: tinybvh_rust::CpuKernel) {
         compare!(input, kernel, double, f64, u64, 4, from_cpu4, scene, verts, indices, maps);
         if kernel == CpuKernel::Avx2 {
             packets::compare(&mut input, &verts, &indices, &maps);
+            if scene == 2 {
+                let ties: Vec<_> = (0..8192 * 3)
+                    .map(|_| std::array::from_fn(|_| input.component()))
+                    .collect();
+                avx_build::compare(&mut input, &ties, &[]);
+            } else {
+                avx_build::compare(&mut input, &verts, &indices);
+            }
         }
     }
     assert!(input.0.is_empty());
