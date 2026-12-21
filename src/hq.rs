@@ -346,58 +346,11 @@ impl Builder<'_> {
         }
         best
     }
-    fn exact(
-        &self,
-        n: Node,
-        f: &[Fragment],
-        out: &mut [Fragment],
-    ) -> Option<(Node, Node, usize, usize)> {
-        let mut best = f.len() as Float * self.costs.intersection as Float;
-        let split_cost = self.split_cost(n);
-        let mut plan = None;
-        for k in 0..3 {
-            if n.max[k] - n.min[k] <= self.small[k] {
-                continue;
-            }
-            let mut keys = [0 as Index; 8];
-            for (i, item) in f.iter().enumerate() {
-                let b = item.bounds;
-                let bits = (b.min[k] + b.max[k]).to_bits();
-                let sign = 1 << (Index::BITS - 1);
-                let key = if bits & sign == 0 { bits ^ sign } else { !bits };
-                keys[i] = crate::partition::fragment_key(key as u64, i as u64) as Index;
-            }
-            keys[..f.len()].sort_unstable();
-            let order = keys.map(|key| (key & 7) as usize);
-            let mut right = [Node::empty(); 8];
-            let mut r = Node::empty();
-            for j in (1..f.len()).rev() {
-                r = union(r, f[order[j]].bounds);
-                right[j] = r;
-            }
-            let mut l = Node::empty();
-            for j in 1..f.len() {
-                l = union(l, f[order[j - 1]].bounds);
-                let c = split_cost.score(l, j, right[j], f.len() - j);
-                if c >= best {
-                    continue;
-                }
-                best = c;
-                plan = Some((l, right[j], j, order));
-            }
-        }
-        let (l, r, a, order) = plan?;
-        for j in 0..a {
-            out[j] = f[order[j]];
-        }
-        let mut b = out.len();
-        for j in a..f.len() {
-            b -= 1;
-            out[b] = f[order[j]];
-        }
-        Some((l, r, a, b))
-    }
 }
+
+#[path = "hq_exact.rs"]
+mod exact;
+
 fn object_bin(count: usize, b: Node, k: usize, base: Float, scale: Float) -> usize {
     ((((b.min[k] + b.max[k]) * 0.5 - base) * scale) as usize).min(count - 1)
 }

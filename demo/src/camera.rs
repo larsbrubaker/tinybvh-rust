@@ -8,6 +8,7 @@ pub fn rotation(yaw: f32, pitch: f32) -> Quat {
 #[derive(Clone, Copy)]
 pub struct Camera {
     pub rot: Quat,
+    pub units: f32,
     pub perspective: bool,
     pub center: Vec3,
     pub pivot: Vec3,
@@ -17,6 +18,7 @@ pub struct Camera {
 impl Camera {
     pub fn new(center: Vec3) -> Self {
         Self {
+            units: 1.,
             rot: rotation(-0.45, 1.05),
             perspective: false,
             center,
@@ -52,13 +54,13 @@ impl Camera {
             (Vec3::new(x, y, 4.), -Vec3::Z)
         };
         tinybvh_rust::Ray::new(
-            (self.center + self.rot * o).to_array(),
+            (self.center + self.rot * o * self.units).to_array(),
             (self.rot * d).to_array(),
             tinybvh_rust::FAR,
         )
     }
     pub fn project(&self, p: Vec3) -> Vec3 {
-        let v = self.rot.conjugate() * (p - self.center);
+        let v = self.rot.conjugate() * (p - self.center) / self.units;
         if self.perspective {
             v * (4. / (4. - v.z).max(0.01))
         } else {
@@ -70,7 +72,8 @@ impl Camera {
 #[test]
 fn projection_inverts_primary_rays() {
     let mut c = Camera::new(Vec3::ONE);
-    for perspective in [true, false] {
+    for (units, perspective) in [(1., true), (1., false), (4.25, true), (4.25, false)] {
+        c.units = units;
         c.perspective = perspective;
         let r = c.ray(0.6, -0.3);
         let p = c.project(Vec3::from(r.origin) + Vec3::from(r.direction) * 2.);

@@ -25,23 +25,25 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
         "-DOPTIMIZER=\"{}\"",
         fs::canonicalize(&header).unwrap().display()
     );
-    assert!(
-        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
-            .args([
-                "-std=c++17",
-                "-O2",
-                "-ffp-contract=off",
-                "-pthread",
-                "-Icpp-reference",
-                &include,
-                "tests/optimizer.cpp",
-                "-o",
-                &path
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let mut compiler = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
+    if std::env::var_os("TINYBVH_OPTIMIZER_ASAN").is_some() {
+        compiler.args(["-fsanitize=address", "-fno-omit-frame-pointer", "-g"]);
+    }
+    assert!(compiler
+        .args([
+            "-std=c++17",
+            "-O2",
+            "-ffp-contract=off",
+            "-pthread",
+            "-Icpp-reference",
+            &include,
+            "tests/optimizer.cpp",
+            "-o",
+            &path
+        ])
+        .status()
+        .unwrap()
+        .success());
     let input = "cpp-reference/testdata/suzanne.bin";
     assert!(Command::new(&path)
         .args([input, &output])
@@ -60,6 +62,11 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
     let mut word = || words.next().unwrap();
     let reverse = word() != scene::random(&mut 0x123456, false)[0].to_bits();
     let fused = word() != 0;
+    if let Some(file) = std::env::var_os("TINYBVH_OPTIMIZER_ORACLE") {
+        let mut out = vec![u8::from(reverse), u8::from(fused)];
+        out.extend_from_slice(&bytes[8..]);
+        fs::write(file, out).unwrap();
+    }
     let mesh = scene::read(input).unwrap();
     let settings = scene::settings(BuildSettings {
         simd: None,
@@ -162,5 +169,12 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
         }
     });
     assert_eq!(rows, 7);
+    if std::env::var_os("TINYBVH_OPTIMIZER_ORACLE").is_some() {
+        for bins in 16..=255 {
+            let tree = scene::build(&mesh, settings, bins);
+            let mean = scene::trace(&tree, &rays, fused).0;
+            assert_eq!(mean.to_bits(), word(), "full sweep step {bins}");
+        }
+    }
     assert_eq!(words.len(), 0);
 }

@@ -3,7 +3,9 @@ use std::{array::from_fn, io};
 use tinybvh_rust::{BuildSettings, Bvh, CpuBvh, CpuKernel, Ray, SahCosts, Triangle, Vec3, FAR};
 
 pub fn read(path: &str) -> io::Result<Vec<Triangle>> {
-    let bytes = std::fs::read(path)?;
+    parse(&std::fs::read(path)?)
+}
+pub fn parse(bytes: &[u8]) -> io::Result<Vec<Triangle>> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidData,

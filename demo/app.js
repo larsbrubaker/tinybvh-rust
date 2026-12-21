@@ -49,7 +49,7 @@ function drawProbe(p){
 }
 let revision=0, rebuildInfo,offset,preferredBuilder;
 function showTree(data){
-  const oriented=$('builder').value==='dobb';
+  const oriented=$('model').value!=='optimizer'&&$('builder').value==='dobb';
   $('nodes').textContent=data.nodes.toLocaleString();
   $('rotatedRow').hidden=!oriented;
   if(oriented)$('rotated').textContent=data.rotated.toLocaleString();
@@ -74,8 +74,12 @@ async function load(file){
   $('sample').hidden=true;
   $('builder').disabled=true;
   w.onerror=()=>w===worker&&status('Renderer unavailable. Reload to retry.');
+  const optimizer=id==='optimizer';
+  $('optimizer').hidden=!optimizer;
+  $('optimizer').disabled=true;
   const restored=previous(id);
   if(selectExample(id,w,status,nav,restored))return;
+  $('builder').hidden=optimizer;
   const state=restored?.offset.length===9?restored:null;
   offset=state?.offset;
   if(state?.point&&Number.isFinite(state.point.x)&&Number.isFinite(state.point.y)){
@@ -95,7 +99,7 @@ async function load(file){
   $('builder').value=preferredBuilder;
   if(minimal){$('builder').value='sah';zoom=1.55}
   if(state)zoom=state.zoom;
-  $('credit').hidden=!!file||minimal;
+  $('credit').hidden=!!file||minimal||optimizer;
   $('source').href='https://www.thingiverse.com/thing:'+presets[id];
   $('source').textContent='Model '+id+' · Public domain';
   w.onmessage=({data:d})=>{
@@ -107,6 +111,23 @@ async function load(file){
     }
     if(d.error){status(d.error);return}
     if(d.nodes){
+      if(d.metrics){
+        $('optimizer').disabled=false;
+        if(d.winner!==undefined){
+          $('variant').value=d.winner?'bins':'baseline';
+          if(d.winner)$('bins').value=d.winner;
+          binLabel();
+        }
+        const rows=$('optimizer').querySelectorAll('tbody tr');
+        rows.forEach((row,i)=>{
+          row.cells[1].textContent=d.reference[i].toFixed(3);
+          row.cells[2].textContent=d.metrics[i].toFixed(3);
+        });
+        const change=(d.metrics[2]/d.reference[2]-1)*100;
+        $('saving').textContent=change===0?'Same mean ray cost as baseline':Math.abs(change).toFixed(2)+'% '+(change<0?'lower':'higher')+' mean ray cost';
+        if(d.winner!==undefined)$('saving').textContent=d.winner?
+          'Best of 240 · '+$('saving').textContent:'No setting beat the baseline';
+      }
       showTree(d);
       $('faces').textContent=d.faces.toLocaleString();
       $('sample').hidden=!d.sample;
@@ -121,8 +142,8 @@ async function load(file){
           setTimeout(()=>URL.revokeObjectURL(link.href),1000);
         };
       }
-      if(state)w.postMessage({restore:state});
-      ready=true;$('builder').disabled=minimal;render();
+      if(state&&!d.reselect)w.postMessage({restore:state});
+      ready=true;busy=false;$('builder').disabled=minimal||optimizer;render();
     }else if(d.pixels){
       offset=Array.from(d.offset);
       const width=Math.sqrt(d.pixels.length*3/8);
@@ -138,6 +159,7 @@ async function load(file){
     }else if(d.id===serial)drawProbe(d.probe);
   };
   try{
+    if(optimizer){optimize();return}
     if(minimal){if(gpu)status(cw?'Tracing primary and shadow rays…':'Tracing 1,024 rays…');w.postMessage({minimal:true,gpu,amd,cw,precomputed:id==='cw_transform'});return}
     const source=file||await fetch(id+'.stl');
     if(file?.size>50000084)throw Error('STL exceeds one million triangles.');
@@ -150,6 +172,21 @@ async function load(file){
     if(w===worker){status('Building BVH…');w.postMessage({bytes,method:$('builder').selectedIndex},[bytes.buffer])}
   }catch(e){if(w===worker)status(String(e))}
 }
+function binLabel(){
+  const baseline=$('variant').value==='baseline';
+  $('bins').disabled=baseline;
+  $('binValue').textContent=baseline?'–':(+$('bins').value/2).toFixed(1);
+}
+function optimize(sweep=false){
+  stop();clear();ready=false;pending=null;binLabel();
+  $('optimizer').disabled=true;
+  status(sweep?'Comparing 240 bin settings on the same rays…':'Building Suzanne and tracing 256 rays…');
+  const optimizer={sweep,bins:+$('bins').value,variant:$('variant').value,interior:$('raySet').value==='interior'};
+  worker.postMessage({optimizer,pose:nav.pose(),revision:++revision});
+}
+$('bins').oninput=binLabel;
+for(const name of ['bins','variant','raySet'])$(name).onchange=()=>optimize();
+$('sweepBins').onclick=()=>optimize(true);
 $('builder').onchange=()=>{
   preferredBuilder=$('builder').value;
   stop();clear();ready=false;pending=null;rebuildInfo=null;

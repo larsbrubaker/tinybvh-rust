@@ -19,7 +19,7 @@ function animate(last){
 export const nav={
   start(id,onchange,onfit,state,getState,stop){
     snapshot=getState;interrupt=stop;
-    kind=id.startsWith('hair_')?7:id==='gpu2'?6:id==='xray'?5:id==='voxel'?4:['viewer','raybundle','pt','wavefront'].includes(id)?3:id==='collide'?2:/custom|instancing|foliage/.test(id)?1:0;
+    kind=id==='optimizer'?8:id.startsWith('hair_')?7:id==='gpu2'?6:id==='xray'?5:id==='voxel'?4:['viewer','raybundle','pt','wavefront'].includes(id)?3:id==='collide'?2:/custom|instancing|foliage/.test(id)?1:0;
     canvas.hidden=id==='renderer';
     change=onchange;fit=onfit;
     this.reset();

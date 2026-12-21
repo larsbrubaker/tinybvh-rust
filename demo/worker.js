@@ -3,11 +3,45 @@ import {hairRenderer} from './hair.js';
 import {dragonRenderer} from './dragon.js';
 import init, {WavefrontView,FoliageView,HairView,Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
 const ready = init();
-let scene,dragonView,hairView,foliageNodes;
+let scene,dragonView,hairView,foliageNodes,optimizerMesh;
+const references=new Map();
 onmessage = async ({data}) => {
   try {
     await ready;
-    if(data.wavefront||scene instanceof WavefrontView){
+    if(data.optimizer){
+      if(!optimizerMesh){
+        const response=await fetch('./suzanne.bin');
+        if(!response.ok)throw Error('Suzanne mesh unavailable');
+        optimizerMesh=new Uint8Array(await response.arrayBuffer());
+      }
+      const {variant,bins,interior,sweep}=data.optimizer;
+      if(!references.has(interior)){
+        const reference=Viewer.optimizer(optimizerMesh,0,false);
+        references.set(interior,reference.optimizer_stats(interior,false,false));
+        reference.free();
+      }
+      let winner;
+      if(sweep){
+        const scores=scene.optimizer_sweep(interior,false,false);
+        let best=references.get(interior)[2];
+        winner=0;
+        scores.forEach((score,i)=>{
+          if(score<best){best=score;winner=16+i}
+        });
+      }
+      const selected=winner??(variant==='baseline'?0:bins);
+      const next=Viewer.optimizer(optimizerMesh,selected,!sweep&&variant==='proposal');
+      const reselect=!!scene;
+      if(!reselect)next.orbit(data.pose);
+      if(scene){
+        next.restore(data.pose,scene.offsets());
+        scene.free();
+      }
+      scene=next;
+      const reference=references.get(interior);
+      const metrics=selected===0?reference:scene.optimizer_stats(interior,false,false);
+      postMessage({metrics,reference,reselect,winner,nodes:scene.nodes(),faces:(optimizerMesh.length-4)/48,revision:data.revision});
+    }else if(data.wavefront||scene instanceof WavefrontView){
       if(data.wavefront){
         const read=async name=>{
           const response=await fetch(new URL(name,data.wavefront));

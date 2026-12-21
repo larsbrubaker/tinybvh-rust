@@ -1,4 +1,5 @@
 mod minimal;
+mod optimizer;
 use agg_gui::{Color, Framebuffer, GfxCtx};
 use glam::Vec3;
 mod camera;
@@ -117,7 +118,9 @@ impl Viewer {
         *self = replacement;
     }
     pub fn reset(&mut self) {
+        let units = self.2.units;
         self.2 = Camera::new(self.0.borrow_dependent().center());
+        self.2.units = units;
     }
     pub fn offsets(&self) -> Vec<f32> {
         [self.2.center, self.2.pivot, self.2.local]
@@ -139,7 +142,7 @@ impl Viewer {
             ray.hit.t
         } else {
             let z = (c.rot.conjugate() * (c.pivot - c.center)).z;
-            (z - 4.) / (c.rot.conjugate() * Vec3::from(ray.direction)).z
+            (z - 4. * c.units) / (c.rot.conjugate() * Vec3::from(ray.direction)).z
         };
         let local = c.rot.conjugate()
             * (Vec3::from(ray.origin) - c.center + Vec3::from(ray.direction) * depth);
@@ -152,7 +155,7 @@ impl Viewer {
         self.2.orbit(q);
     }
     pub fn pan(&mut self, x: f32, y: f32) {
-        let delta = self.2.rot * Vec3::new(x, y, 0.);
+        let delta = self.2.rot * Vec3::new(x, y, 0.) * self.2.units;
         self.2.center -= delta;
         self.2.pivot -= delta;
     }

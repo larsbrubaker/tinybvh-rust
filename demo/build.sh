@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 cargo build --target wasm32-unknown-unknown --release
 wasm-bindgen --target web --out-dir site/pkg --no-typescript target/wasm32-unknown-unknown/release/tinybvh_demo.wasm
 python3 meshes.py
+cp ../cpp-reference/testdata/suzanne.bin site/
 cargo run --locked --manifest-path scene/Cargo.toml --release --bin projection >target/sky-uv.bin
 gzip -nc target/sky-uv.bin >site/sky-uv.bin.gz
 cat ../examples/gpu2/m5-rsqrt.bin ../examples/gpu2/m5-sine.bin >site/m5-math.bin

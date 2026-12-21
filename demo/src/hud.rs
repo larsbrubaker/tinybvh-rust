@@ -23,13 +23,16 @@ impl Hud {
     }
     pub fn reset(&mut self, kind: u8) {
         self.0 = MeshViewer::default();
-        self.0.camera.projection = if kind == 0 {
+        self.0.camera.projection = if kind == 0 || kind == 8 {
             Projection::Orthographic
         } else {
             Projection::Perspective
         };
         self.0.camera.orientation = if kind == 0 {
             super::camera::rotation(-0.45, 1.05)
+        } else if kind == 8 {
+            // The optimizer mesh uses Y up and faces +Z.
+            Quat::from_rotation_y(-0.36) * Quat::from_rotation_x(-0.12)
         } else {
             let view = match kind {
                 7 => Vec3::new(-1., -0.1, 0.5),

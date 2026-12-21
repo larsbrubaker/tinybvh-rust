@@ -5,25 +5,33 @@ use tinybvh_rust::{
 
 #[test]
 fn packed_gpu_flags() {
+    for precomputed in [false, true] {
+        compare(precomputed);
+    }
+}
+
+fn compare(precomputed: bool) {
     let base = format!("target/gpu-wide-flags-{}", std::process::id());
     let input = format!("{base}.bin");
     let cache = format!("{base}.cache");
-    assert!(
-        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
-            .args([
-                "-std=c++17",
-                "-O2",
-                "-pthread",
-                "-ffp-contract=off",
-                "-Icpp-reference",
-                "tests/wide_gpu_flags.cpp",
-                "-o",
-                &base
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let mut compiler = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
+    if precomputed {
+        compiler.arg("-DCWBVH_COMPRESSED_TRIS");
+    }
+    assert!(compiler
+        .args([
+            "-std=c++17",
+            "-O2",
+            "-pthread",
+            "-ffp-contract=off",
+            "-Icpp-reference",
+            "tests/wide_gpu_flags.cpp",
+            "-o",
+            &base
+        ])
+        .status()
+        .unwrap()
+        .success());
     let mesh: Vec<Triangle> = (0..257)
         .map(|i| {
             let x = (i % 17) as f32;
@@ -119,7 +127,11 @@ fn packed_gpu_flags() {
         let eight = Mbvh::with_threads(&tree, 3, 1);
         check!(
             CwBvh,
-            CwFormat::default().from_wide(&tree, &eight, 1),
+            CwFormat {
+                precomputed,
+                avx2_order: false
+            }
+            .from_wide(&tree, &eight, 1),
             832,
             node_blocks,
             triangle_blocks

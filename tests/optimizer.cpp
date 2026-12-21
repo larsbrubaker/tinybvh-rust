@@ -125,6 +125,22 @@ int main(int argc, char **argv) {
             snapshot();
         }
     }
+    // The browser gate requests the complete stage-one sweep. Reuse
+    // the object ray set, preserving ascending order for ties.
+    if (std::getenv("TINYBVH_OPTIMIZER_ORACLE")) {
+        for (int bins = 16; bins <= 255; ++bins) {
+            BVH bvh;
+            bvh.settings.enableThreading = false;
+            bvh.settings.useSpatialSplits = true;
+            bvh.settings.binnedBVH = true;
+            bvh.settings.minSpatialOverlap = 1e-3f;
+            bvh.settings.spatialSkipSmallestAxis = false;
+            bvh.hqbvhbins = bins / 2;
+            bvh.hqbvhoddeven = bins % 2;
+            bvh.Build(tris, triCount);
+            emit(RRSTraceCost(&bvh));
+        }
+    }
     tinybvh::free64(tris);
     delete[] rayset;
     return fclose(out);

@@ -38,6 +38,7 @@
 <option value="foliage_raw">17a · Unmasked leaves</option>
 <option value="foliage_voxel">17b · Mango voxels</option>
 <option value="wavefront">Example 18 · Sponza wavefront</option>
+<option value="optimizer">Example 19 · BVH optimizer</option>
 </select>
 <select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option><option value="sweep">Build · Full sweep</option>
 <option value="hploc">Build · H-PLOC</option>
@@ -47,6 +48,24 @@
 <option value="optimized">BuildQuick · Optimize ×4</option>
 <option value="presplit">Build · Presplit SAH</option>
 <option value="dobb">DOBB · Oriented BVH8</option></select>
+<fieldset id="optimizer" hidden>
+<h2>Suzanne · Optimizer</h2>
+<select id="variant" aria-label="Optimizer tree">
+<option value="baseline">Baseline</option>
+<option value="bins" selected>Spatial bin sweep</option>
+<option value="proposal">One reinsertion pass</option>
+</select>
+<div class="row"><label for="bins">Bins</label><b id="binValue">33.5</b></div>
+<input type="range" id="bins" min="16" max="255" value="67">
+<small>Half steps add one bin on odd levels.</small>
+<select id="raySet" aria-label="Representative rays"><option value="object">256 object rays</option><option value="interior">256 interior rays</option></select>
+<table aria-label="Optimizer costs"><thead><tr><th>Cost</th><th>Baseline</th><th>Shown</th></tr></thead>
+<tbody><tr><th title="Surface area heuristic">SAH</th><td></td><td></td></tr>
+<tr><th title="Endpoint overlap">EPO</th><td></td><td></td></tr>
+<tr><th title="Mean traversal cost over representative rays">Ray avg.</th><td></td><td></td></tr></tbody></table>
+<small id="saving"></small>
+<button id="sweepBins">Find best of 240 settings</button>
+</fieldset>
 <label class="file">Open binary STL<input type="file" id="file" accept=".stl"></label>
 <div class="row"><span id="label">Triangles</span><b id="faces">–</b></div><div class="row"><span id="nodeLabel">BVH nodes</span><b id="nodes">–</b></div>
 <div class="row" id="rotatedRow" hidden>Rotated nodes<b id="rotated">–</b></div>

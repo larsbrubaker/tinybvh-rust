@@ -310,6 +310,20 @@ fn exact_fragment_order(a:u64,b:u64,x:u64,y:u64)
         requires x<8,lo==((a & !7u64)|x);
 }
 
+// The exact two-fragment path compares original slots zero and one
+// directly. This also checks the u32 narrowing used by the f32 sweep.
+fn exact_pair_tie(a:u64,b:u64) {
+    let first=partition::fragment_key(a,0);
+    let second=partition::fragment_key(b,1);
+    assert((first<second) == (a>>3 <= b>>3) && first != second) by(bit_vector)
+        requires first==((a & !7u64)|0u64), second==((b & !7u64)|1u64);
+    if a<=0xffffffff && b<=0xffffffff {
+        assert(((first as u32)<(second as u32)) == (first<second)) by(bit_vector)
+            requires a<=0xffffffff, b<=0xffffffff,
+                first==((a & !7u64)|0u64), second==((b & !7u64)|1u64);
+    }
+}
+
 fn complete_octant(a:u32,b:u32,c:u32,d:u32,k:u32)
     requires a<4, b<4, c<4, d<4, k<4,
 {

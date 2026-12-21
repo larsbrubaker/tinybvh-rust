@@ -6,12 +6,13 @@ function read(){
 }
 const saved=read();
 export function restore(){
-  for(const id of ['model','builder']){
+  for(const id of ['model','builder','variant','raySet']){
     const input=$(id);
     if([...input.options].some(o=>o.value===saved[id]))input.value=saved[id];
   }
   // A README link opens its example once. Subsequent refreshes restore
   // the user's latest selection and camera, including switches to other models.
+  if(Number.isInteger(saved.bins))$('bins').value=saved.bins;
   const url=new URL(location.href);
   const preset=url.searchParams.get('model');
   if(preset&&[...$('model').options].some(o=>o.value===preset)){
@@ -39,7 +40,7 @@ export function remember(snapshot){
   function save(){
     const model=$('model').value;
     if(!model)return;
-    const state={model,boxes:$('boxes').checked,probe:$('probe').checked,level:+$('level').value,...snapshot()};
+    const state={model,bins:+$('bins').value,variant:$('variant').value,raySet:$('raySet').value,boxes:$('boxes').checked,probe:$('probe').checked,level:+$('level').value,...snapshot()};
     try{localStorage.setItem(key,JSON.stringify(state))}catch{/* Private browsing or disabled storage. */}
   }
   window.addEventListener('pagehide',save);
