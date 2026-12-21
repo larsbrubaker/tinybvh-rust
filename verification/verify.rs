@@ -184,4 +184,17 @@ fn voxel_address(x:usize,y:usize,z:usize)
     assert((i/8)%8==y);
     assert(i/64==z);
 }
+
+fn worker_refit_order(base:usize,parent:usize,left:usize,len:usize)
+    requires base<=parent<base+len, parent<left,
+{
+    let child=partition::local_children(base,parent,left,len);
+    if child.is_some(){
+        let i=child.unwrap();
+        assert(parent-base<i && i+1<len);
+        assert(base+i+1==left+1);
+    }else{
+        assert(left+1>=base+len);
+    }
+}
 }

@@ -189,49 +189,80 @@ impl<'a> Bvh<'a> {
             node.min = bounds.min;
             node.max = bounds.max;
         };
-        // Leaves only read the immutable mesh and permutation. Join before
-        // reducing interiors so a child may live in any worker's chunk.
         let workers = if indices.len() < 16384 {
             1
         } else {
             crate::parallel::workers(threads).min(indices.len() / 8192)
         };
-        if workers > 1 {
-            let chunk_size = self.nodes.len().div_ceil(workers);
-            let process = |nodes: &mut [Node]| {
-                for node in nodes {
-                    if node.is_leaf() {
-                        refit_leaf(node);
+        let reduce = |nodes: &mut [Node], i: usize, left: usize| {
+            let pair = &nodes[left..left + 2];
+            let mut bounds = pair[0];
+            bounds.grow(pair[1].min, pair[1].max);
+            nodes[i].min = bounds.min;
+            nodes[i].max = bounds.max;
+        };
+        let finish = |nodes: &mut [Node], i: usize| {
+            let left = nodes[i].left_first as usize;
+            let (left, _) = crate::partition::refit_children(i, left, nodes.len());
+            reduce(nodes, i, left);
+        };
+        if workers == 1 {
+            let nodes = &mut self.nodes;
+            for i in (0..nodes.len()).rev() {
+                if i == 1 {
+                    continue;
+                }
+                if nodes[i].is_leaf() {
+                    refit_leaf(&mut nodes[i])
+                } else {
+                    finish(nodes, i)
+                }
+            }
+            return;
+        }
+        // Each worker computes all complete subtrees within its range.
+        // Defer parents crossing a boundary and their ancestors. The bitmap
+        // tracks dependencies even for compacted trees without DFS order.
+        let chunk_size = self.nodes.len().div_ceil(workers);
+        let process = |(part, nodes): (usize, &mut [Node])| {
+            let base = part * chunk_size;
+            let mut pending = vec![false; nodes.len()];
+            let mut deferred = Vec::new();
+            for i in (0..nodes.len()).rev() {
+                if base + i == 1 {
+                    continue;
+                }
+                if nodes[i].is_leaf() {
+                    refit_leaf(&mut nodes[i]);
+                    continue;
+                }
+                let left = nodes[i].left_first as usize;
+                if let Some(local) =
+                    crate::partition::local_children(base, base + i, left, nodes.len())
+                {
+                    if !pending[local] && !pending[local + 1] {
+                        reduce(nodes, i, local);
+                        continue;
                     }
                 }
-            };
-            std::thread::scope(|scope| {
-                let mut chunks = self.nodes.chunks_mut(chunk_size);
-                let first = chunks.next().unwrap();
-                for chunk in chunks {
-                    scope.spawn(move || process(chunk));
-                }
-                process(first);
-            });
-        }
-        for i in (0..self.nodes.len()).rev() {
-            if i == 1 {
-                continue;
+                pending[i] = true;
+                deferred.push(base + i);
             }
-            if self.nodes[i].is_leaf() {
-                if workers == 1 {
-                    refit_leaf(&mut self.nodes[i]);
-                }
-            } else {
-                let start = self.nodes[i].left_first as usize;
-                debug_assert!(i < start && start >= 2 && start + 1 < self.nodes.len());
-                let (left, right) = crate::partition::refit_children(i, start, self.nodes.len());
-                let mut bounds = self.nodes[left];
-                let right = self.nodes[right];
-                bounds.grow(right.min, right.max);
-                self.nodes[i].min = bounds.min;
-                self.nodes[i].max = bounds.max;
-            }
+            deferred
+        };
+        let deferred = std::thread::scope(|scope| {
+            let mut parts = self.nodes.chunks_mut(chunk_size).enumerate();
+            let first = parts.next().unwrap();
+            let tasks: Vec<_> = parts
+                .map(|part| scope.spawn(move || process(part)))
+                .collect();
+            let mut lists = vec![process(first)];
+            lists.extend(tasks.into_iter().map(|t| t.join().unwrap()));
+            lists
+        });
+        // Reverse chunk order restores the global descending dependency order.
+        for i in deferred.into_iter().rev().flatten() {
+            finish(&mut self.nodes, i)
         }
     }
 }

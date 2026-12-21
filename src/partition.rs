@@ -269,3 +269,27 @@ pub(crate) fn pair_offset(i: u32) -> u32 {
 pub(crate) fn voxel_offset(x: usize, y: usize, z: usize) -> usize {
     x + y * 8 + z * 64
 }
+
+// A child pair is local only when both entries are in this worker's slice.
+// A crossing pair and every ancestor depending on it wait for the join.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires base <= _parent, _parent < left, _parent < base + len,
+    ensures r.is_some() == (left + 1 < base + len),
+            r.is_some() ==> (base + r.unwrap() == left &&
+                              _parent < base + r.unwrap() &&
+                              r.unwrap() + 1 < len),
+))]
+#[inline]
+pub(crate) fn local_children(
+    base: usize,
+    _parent: usize,
+    left: usize,
+    len: usize,
+) -> Option<usize> {
+    let offset = left - base;
+    if offset < len - 1 {
+        Some(offset)
+    } else {
+        None
+    }
+}

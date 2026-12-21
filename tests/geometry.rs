@@ -188,3 +188,42 @@ fn checked_strides_allow_unaligned_xyz_without_tail_padding() {
     let tree = Bvh::build_strided(view, None, BuildOptions::default());
     assert!(tree.is_occluded(&Ray::new([0.125, 0.25, 1.], [0., 0., -1.], FAR)));
 }
+
+// Uneven ranges cut across sibling pairs and descendants. Repeat after a
+// second deformation so stale child bounds cannot pass by coincidence.
+#[test]
+fn refit_across_worker_boundaries() {
+    macro_rules! check {
+        ($module:path,$f:ty) => {{
+            use $module as api;
+            let mesh: Vec<api::Triangle> = (0..32771usize)
+                .map(|i| {
+                    let x = (i * 739 % 1009) as $f;
+                    let y = (i / 1009) as $f;
+                    [[x, y, -0.0], [x + 0.5, y, 0.], [x, y + 0.5, -0.0]]
+                })
+                .collect();
+            let moved: Vec<_> = mesh
+                .iter()
+                .enumerate()
+                .map(|(i, t)| t.map(|[x, y, _]| [x + 2., y - 1., (i % 71) as $f]))
+                .collect();
+            let mut reference = api::Bvh::build_quick(&mesh);
+            let mut parallel = api::Bvh::build_quick(&mesh);
+            for threads in [2, 3, 4, 0] {
+                for scene in [&moved, &mesh] {
+                    reference.refit_with_threads(scene, 1);
+                    parallel.refit_with_threads(scene, threads);
+                    assert_eq!(parallel.primitive_indices(), reference.primitive_indices());
+                    for (a, b) in reference.nodes().iter().zip(parallel.nodes()) {
+                        assert_eq!((a.left_first, a.tri_count), (b.left_first, b.tri_count));
+                        assert_eq!(a.min.map(<$f>::to_bits), b.min.map(<$f>::to_bits));
+                        assert_eq!(a.max.map(<$f>::to_bits), b.max.map(<$f>::to_bits));
+                    }
+                }
+            }
+        }};
+    }
+    check!(tinybvh_rust, f32);
+    check!(tinybvh_rust::double, f64);
+}
