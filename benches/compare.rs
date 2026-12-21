@@ -37,6 +37,18 @@ fn cpp(input: &[u8], width: usize, threads: usize, native: bool) -> ([f64; 3], V
         .collect();
     (median(times), out.stdout)
 }
+macro_rules! build {
+    (single,$mesh:expr,$workers:expr,$native:expr) => {
+        if $native && cfg!(target_arch = "aarch64") {
+            Bvh::build_bonsai($mesh, $workers, false)
+        } else {
+            Bvh::build_with_threads($mesh, $workers)
+        }
+    };
+    (double,$mesh:expr,$workers:expr,$native:expr) => {
+        Bvh::build_with_threads($mesh, $workers)
+    };
+}
 macro_rules! bench {
     ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr)=>{{
         use $module::{Bvh,Ray,Triangle,FAR};
@@ -66,7 +78,7 @@ macro_rules! bench {
         let mut bytes=Vec::new();
         for rep in 0..6{
             let start=Instant::now();
-            let tree=Bvh::build_with_threads(&triangles,$threads);
+            let tree=build!($module,&triangles,$threads,$native);
             let build=start.elapsed();
             let mut out=rays.clone();
             let start=Instant::now();
@@ -88,7 +100,7 @@ macro_rules! bench {
         let differences=bytes.chunks(stride).zip(expected.chunks(stride)).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
         let ratio:[f64;3]=std::array::from_fn(|i|result[i]/baseline[i]);
         println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | {differences} hit differences",stringify!($float),$threads,baseline,result,ratio);
-        if !$native {assert!(bytes==expected,"reference outputs or costs differ")}
+        if !$native || cfg!(target_arch="aarch64") {assert!(bytes==expected,"reference outputs or costs differ")}
     }}
 }
 fn main() {

@@ -46,6 +46,8 @@ Use `build_with_options` to select a `BuildMethod` and enable `keep_splitting`. 
 
 Use `Instance::new` with a bottom-level tree and a row-major transform. Build a top-level tree with `Bvh::build_instances`. A ray visits instances that share a mask bit with it. Read `hit.inst` and `hit.prim` separately, or use `hit.packed_prim(8)` for the single-precision example’s packed format. Use invertible transforms for tracing.
 
+The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM binned and default Bonsai algorithms in portable safe Rust. Both take a mesh, worker limit and forced-split flag. The ARM tests compare against the actual NEON kernels.
+
 Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `compact` to reorder a branching tree and remove unreachable storage. Compare `sah_cost` and `epo_cost` on the same mesh. The endpoint overlap calculation clips triangles against node bounds and is much more expensive than SAH.
 
 The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. Floating-point geometry and traversal remain outside that proof.
@@ -78,4 +80,4 @@ RUSTFLAGS="-C target-cpu=native" cargo bench --bench compare
 NATIVE_CPP=1 RUSTFLAGS="-C target-cpu=native" cargo bench --bench compare
 ```
 
-Both runs time the same upstream bunny triangle data and 65,536 orthographic rays. They report median milliseconds over five timed repetitions after warmup, including per-batch scheduling. The first run compares the scalar builder with identical fields and traversal costs required. The second enables upstream's platform builder and reports hit differences separately because the tree layouts can differ. Ratios are Rust elapsed time divided by C++ elapsed time. The measurements cover the two scalar Rust precision paths only.
+Both runs time the same upstream bunny triangle data and 65,536 orthographic rays. They report median milliseconds over five timed repetitions after warmup, including per-batch scheduling. The first run compares the scalar builder with identical fields and traversal costs required. The second enables upstream's platform builder. On AArch64 it compares Rust’s single-precision Bonsai implementation with the NEON original and requires identical hit fields and costs. Other architectures still report cross-layout differences. Ratios are Rust elapsed time divided by C++ elapsed time.

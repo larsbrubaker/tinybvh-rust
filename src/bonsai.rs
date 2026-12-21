@@ -1,0 +1,187 @@
+// Bonsai (Ganestam et al.). Build mini trees independently, then graft their
+// promoted nodes into a binned top tree in the original cell traversal order.
+use super::{
+    neon::split,
+    tree::{merge_subtree, Builder},
+    Node,
+};
+
+fn grid(root: Node) -> [usize; 3] {
+    let ext: [f32; 3] = std::array::from_fn(|k| root.max[k] - root.min[k]);
+    let max = ext[0].max(ext[1]).max(ext[2]);
+    let mut dim = [1; 3];
+    if max > 0. {
+        for res in 2..=1024 {
+            if dim.iter().product::<usize>() >= root.tri_count as usize / 256 {
+                break;
+            }
+            dim = ext.map(|x| ((x / max * res as f32 + 0.5) as usize).max(1));
+        }
+    }
+    dim
+}
+fn scatter(root: Node, dim: [usize; 3], frags: &[Node], ids: &mut [u32]) -> Vec<Node> {
+    let scale: [f32; 3] = std::array::from_fn(|k| {
+        let d = root.max[k] - root.min[k];
+        if d > 0. {
+            dim[k] as f32 / (2. * d)
+        } else {
+            0.
+        }
+    });
+    let mut hist = vec![0usize; dim.iter().product()];
+    let keys: Vec<_> = frags
+        .iter()
+        .map(|f| {
+            let coord = |k: usize| {
+                (((f.min[k] + f.max[k] - root.min[k] * 2.) * scale[k]) as usize).min(dim[k] - 1)
+            };
+            let key = coord(0) + dim[0] * (coord(1) + dim[1] * coord(2));
+            hist[key] += 1;
+            key
+        })
+        .collect();
+    let mut start = 0;
+    let mut cells = vec![];
+    for slot in &mut hist {
+        let n = *slot;
+        if n > 0 {
+            cells.push(Node {
+                left_first: start as u32,
+                tri_count: n as u32,
+                ..Node::empty()
+            });
+            *slot = start;
+            start += n;
+        }
+    }
+    for (id, k) in keys.into_iter().enumerate() {
+        ids[hist[k]] = id as u32;
+        hist[k] += 1;
+    }
+    cells
+}
+
+pub(super) fn build<const SIGNED: bool>(
+    frags: &[Node],
+    nodes: &mut Vec<Node>,
+    ids: &mut [u32],
+    force: bool,
+    workers: usize,
+) -> bool {
+    let root = nodes[0];
+    let dim = grid(root);
+    if dim == [1; 3] {
+        return false;
+    }
+    let cells = scatter(root, dim, frags, ids);
+    let count = cells.len();
+    if count < 2 {
+        return false;
+    }
+    nodes.resize(count * 2, Node::default());
+    let mut jobs = Vec::with_capacity(count);
+    let mut rest = ids;
+    for cell in cells {
+        let (span, next) = rest.split_at_mut(cell.tri_count as usize);
+        rest = next;
+        let mut part = Vec::with_capacity(span.len() * 2);
+        part.push(cell);
+        jobs.push((span, part));
+    }
+    let builder = Builder {
+        root,
+        fragments: frags,
+        force,
+        sah: true,
+        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED>(n, r, f, i, force),
+    };
+    let run = |(span, part): &mut (&mut [u32], Vec<Node>)| {
+        for &id in span.iter() {
+            let f = frags[id as usize];
+            part[0].grow(f.min, f.max);
+        }
+        builder.run(part, 0, span, 1, 0);
+    };
+    if workers == 1 {
+        jobs.iter_mut().for_each(run);
+    } else {
+        // Start dense cells first. The queue only protects task assignment.
+        // Reassembly below uses cell order regardless of completion order.
+        let mut order: Vec<_> = jobs.iter_mut().collect();
+        order.sort_unstable_by_key(|(span, _)| std::cmp::Reverse(span.len()));
+        let queue = std::sync::Mutex::new(order.into_iter());
+        let consume = || loop {
+            let next = queue.lock().unwrap().next();
+            let Some(job) = next else {
+                break;
+            };
+            run(job);
+        };
+        std::thread::scope(|s| {
+            for _ in 1..workers.min(count) {
+                s.spawn(consume);
+            }
+            consume();
+        });
+    }
+    let mut area = 0.;
+    for (j, (_, part)) in jobs.into_iter().enumerate() {
+        area += part[0].surface_area();
+        merge_subtree(nodes, 2 + j, part);
+    }
+    let threshold = 0.1 * area / count as f32;
+    let mut promoted = Vec::new();
+    let mut pairs: Vec<_> = (2..2 * count).step_by(2).collect();
+    let mut stack = Vec::new();
+    for i in 2..2 + count {
+        stack.push(i);
+        while let Some(j) = stack.pop() {
+            let n = nodes[j];
+            if n.is_leaf() || n.surface_area() < threshold || stack.len() == 128 {
+                promoted.push(n);
+            } else {
+                let child = n.left_first as usize;
+                pairs.push(child);
+                stack.extend([child + 1, child]);
+            }
+        }
+    }
+    let top_root = Node {
+        tri_count: promoted.len() as u32,
+        ..root
+    };
+    let mut top = vec![top_root, Node::default()];
+    let mut order: Vec<_> = (0..top_root.tri_count).collect();
+    Builder {
+        root: top_root,
+        fragments: &promoted,
+        sah: true,
+        force: true,
+        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED>(n, r, f, i, true),
+    }
+    .run(&mut top, 0, &mut order, workers, 0);
+    // Top-tree sibling pairs occupy the reserved slots first, then pairs
+    // vacated by pruning. They can link backwards into the mini trees.
+    let destination = |i: usize| {
+        if i == 0 {
+            0
+        } else {
+            let (pair, side) = crate::partition::pair_index(i);
+            pairs[pair] + side
+        }
+    };
+    for (i, mut n) in top.into_iter().enumerate() {
+        if i == 1 {
+            continue;
+        }
+        if n.is_leaf() {
+            assert_eq!(n.tri_count, 1);
+            n = promoted[order[n.left_first as usize] as usize];
+        } else {
+            n.left_first = destination(n.left_first as usize) as u32;
+        }
+        nodes[destination(i)] = n;
+    }
+    true
+}

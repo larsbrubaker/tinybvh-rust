@@ -44,3 +44,9 @@ mod maintenance;
 
 #[path = "epo.rs"]
 mod epo;
+
+#[path = "neon.rs"]
+mod neon;
+
+#[path = "bonsai.rs"]
+mod bonsai;

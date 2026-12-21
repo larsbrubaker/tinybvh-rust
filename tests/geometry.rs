@@ -124,3 +124,29 @@ fn edits_preserve_reachable_primitive_partition() {
         );
     }
 }
+
+#[test]
+fn bonsai_reassembles_cells_in_serial_order() {
+    let faces: Vec<_> = (0..12001)
+        .map(|i| {
+            let offset = [(i % 89) as f32, (i / 89 % 31) as f32, (i / 2759) as f32];
+            FACE.map(|p| std::array::from_fn(|k| p[k] + offset[k]))
+        })
+        .collect();
+    let mut serial = Bvh::build_bonsai(&faces, 1, false);
+    let original = serial.primitive_indices().to_vec();
+    for workers in [2, 3, 4, 0] {
+        let tree = Bvh::build_bonsai(&faces, workers, false);
+        assert_eq!(serial.nodes(), tree.nodes());
+        assert_eq!(tree.primitive_indices(), original);
+    }
+    assert_eq!(serial.node_count() as usize + 1, serial.nodes().len());
+    serial.fit_leaves(4);
+    let mut ids = serial.primitive_indices().to_vec();
+    ids.sort_unstable();
+    assert!(ids.into_iter().eq(0..faces.len() as u32));
+    assert!(serial
+        .collect_nodes(0)
+        .iter()
+        .all(|&i| serial.nodes()[i as usize].tri_count <= 4));
+}

@@ -28,6 +28,9 @@ impl Bvh<'_> {
     /// Divide oversized leaves into balanced groups of at most limit primitives.
     pub fn split_leaves(&mut self, limit: Index) {
         assert_ne!(limit, 0);
+        if !self.ordered {
+            self.compact();
+        }
         let original = self.nodes.len();
         let mut reachable = vec![false; original];
         reachable[0] = true;
@@ -69,6 +72,9 @@ impl Bvh<'_> {
     /// large leaves. As in FitLeafs, collapsed descendants remain in storage.
     pub fn fit_leaves(&mut self, limit: Index) {
         assert_ne!(limit, 0);
+        if !self.ordered {
+            self.compact();
+        }
         let counts = self.subtree_counts();
         for (i, &count) in counts.iter().enumerate().rev() {
             if i == 1 || self.nodes[i].is_leaf() || count > limit {
@@ -90,6 +96,9 @@ impl Bvh<'_> {
 
     /// Merge subtrees when the unsplit SAH cost is no greater, up to limit.
     pub fn merge_leaves(&mut self, limit: Index) {
+        if !self.ordered {
+            self.compact();
+        }
         let counts = self.subtree_counts();
         let mut work = vec![0];
         while let Some(i) = work.pop() {
@@ -116,6 +125,7 @@ impl Bvh<'_> {
     /// Rewrite reachable sibling pairs and leaf primitive spans in depth-first order.
     /// TinyBVH leaves storage unchanged when the root alone is a leaf.
     pub fn compact(&mut self) {
+        self.ordered = true;
         if !self.nodes[0].is_leaf() {
             self.reorder();
         }

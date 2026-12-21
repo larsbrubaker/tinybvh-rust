@@ -83,6 +83,11 @@ pub fn run(exe: &str) {
         }
     }
     for mode in [
+        "bonsai",
+        "bonsai_refit",
+        "bonsai_force",
+        "neon",
+        "neon_force",
         "fit",
         "split",
         "merge",
@@ -98,6 +103,11 @@ pub fn run(exe: &str) {
         "sweep",
         "sweep_force",
     ] {
+        if (mode.starts_with("neon") || mode.starts_with("bonsai"))
+            && (WIDTH != 4 || !cfg!(target_arch = "aarch64"))
+        {
+            continue;
+        }
         let data = data.clone();
         let mut child = Command::new(exe)
             .arg(WIDTH.to_string())
@@ -165,6 +175,12 @@ pub fn run(exe: &str) {
             }
             let build = |threads| {
                 let mut tree = match mode {
+                    "neon" | "neon_force" | "bonsai" | "bonsai_refit" | "bonsai_force" => arm(
+                        scene,
+                        threads,
+                        mode.ends_with("force"),
+                        mode.starts_with("bonsai"),
+                    ),
                     "instances" => Bvh::build_instances(&instances),
                     "quick" => Bvh::build_quick_with_threads(scene, threads),
                     "quick_force" | "sah_force" | "sweep" | "sweep_force" => {
@@ -198,7 +214,7 @@ pub fn run(exe: &str) {
                     }
                     _ => {}
                 }
-                if mode == "refit" {
+                if mode == "refit" || mode == "bonsai_refit" {
                     tree.refit(&moved)
                 }
                 if mode == "indexed_refit" {

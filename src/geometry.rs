@@ -101,6 +101,9 @@ impl<'a> Bvh<'a> {
             self.geometry,
             Geometry::Custom(_) | Geometry::Instances(_)
         ));
+        if !self.ordered {
+            self.compact();
+        }
         for i in (0..self.nodes.len()).rev() {
             if i == 1 {
                 continue;

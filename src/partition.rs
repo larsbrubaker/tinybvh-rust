@@ -77,3 +77,13 @@ pub(crate) fn pack(instance: u32, primitive: u32, shift: u32) -> u32 {
 pub(crate) fn right_span(first: u64, total: u64, left: u64) -> (u64, u64) {
     (first + left, total - left)
 }
+
+// Top tree slot 1 is reserved. Each sibling pair maps to one entry in
+// the concatenation of the reserved cell pairs and vacated child pairs.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires node>=2,
+    ensures 2*(r.0+1)+r.1==node, r.1<2,
+))]
+pub(crate) fn pair_index(node: usize) -> (usize, usize) {
+    (node / 2 - 1, node % 2)
+}

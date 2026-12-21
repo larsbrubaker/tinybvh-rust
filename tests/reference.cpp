@@ -1,7 +1,9 @@
 // Process boundary only. Input arrays come from the Rust test. Write initialized
 // fields in native order, never pointer values, reserved nodes or padding.
 #define TINYBVH_IMPLEMENTATION
+#if !defined(__aarch64__)
 #define TINYBVH_NO_SIMD
+#endif
 
 #include "tiny_bvh.h"
 #include <cstdio>
@@ -37,6 +39,8 @@ void run(const std::string& mode) {
         }
         Tree tree;
         tree.settings.enableThreading=false;
+        tree.settings.useSIMDifavailable=mode.find("neon")==0 || mode.find("bonsai")==0;
+        if(mode.find("neon")==0) tree.settings.binnedBVH=true;
         tree.settings.keepSplitting=mode.find("force")!=std::string::npos;
         tree.settings.useFullSweep=mode.find("sweep")!=std::string::npos;
         std::vector<I> indices;
@@ -45,6 +49,7 @@ void run(const std::string& mode) {
         impl::BLASInstance<F,I> inst[7];
         if(mode=="instances"){
             blas.settings.enableThreading=false;
+            blas.settings.useSIMDifavailable=false;
             blas.Build(vertices.data(),n);
             n=7;
             for(int j=0;j<7;j++){
@@ -66,7 +71,7 @@ void run(const std::string& mode) {
             tree.Build(vertices.data(),indices.data(),n);
         } else if (mode=="quick" || mode=="quick_force") tree.BuildQuick(vertices.data(),n);
         else tree.Build(vertices.data(),n);
-        if (mode=="refit" || mode=="indexed_refit") {
+        if (mode=="refit" || mode=="indexed_refit" || mode=="bonsai_refit") {
             for(auto& v:vertices)v.z+=F(0.375);
             tree.Refit();
         }

@@ -54,6 +54,7 @@ pub struct Bvh<'a> {
     pub(super) geometry: Geometry<'a>,
     pub(super) nodes: Vec<Node>,
     pub(super) indices: Vec<Index>,
+    pub(super) ordered: bool,
 }
 
 impl<'a> Bvh<'a> {
@@ -149,6 +150,7 @@ impl<'a> Bvh<'a> {
             Builder {
                 root,
                 fragments: &fragments,
+                split: sah::split,
                 sah: method == BuildMethod::Binned,
                 force: keep_splitting,
             }
@@ -156,17 +158,19 @@ impl<'a> Bvh<'a> {
         }
         Self {
             geometry,
+            ordered: true,
             nodes,
             indices,
         }
     }
 }
 
-struct Builder<'a> {
-    root: Node,
-    fragments: &'a [Node],
-    force: bool,
-    sah: bool,
+pub(super) struct Builder<'a, S> {
+    pub(super) split: S,
+    pub(super) root: Node,
+    pub(super) fragments: &'a [Node],
+    pub(super) force: bool,
+    pub(super) sah: bool,
 }
 
 pub(super) fn longest_axis(n: Node) -> usize {
@@ -179,7 +183,10 @@ pub(super) fn longest_axis(n: Node) -> usize {
         1
     }
 }
-impl Builder<'_> {
+impl<S> Builder<'_, S>
+where
+    S: Fn(Node, Node, &[Node], &mut [Index]) -> Option<(Node, Node, Index)> + Sync,
+{
     fn forced(&self, node: Node, ids: &mut [Index]) -> (Node, Node, Index) {
         let k = longest_axis(node);
         let mid = node.min[k] + node.max[k];
@@ -207,7 +214,7 @@ impl Builder<'_> {
         )
     }
 
-    fn run(
+    pub(super) fn run(
         &self,
         nodes: &mut Vec<Node>,
         start: usize,
@@ -222,7 +229,7 @@ impl Builder<'_> {
             let first = node.left_first;
             let end = first + node.tri_count;
             let (mut left, mut right, src) = if self.sah {
-                let split = sah::split(
+                let split = (self.split)(
                     node,
                     self.root,
                     self.fragments,

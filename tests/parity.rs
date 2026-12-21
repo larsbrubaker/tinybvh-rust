@@ -33,6 +33,13 @@ fn scalar_reference() {
 
 mod single {
     use tinybvh_rust::{Bvh, Instance, Ray, Triangle, FAR};
+    fn arm(scene: &[Triangle], workers: usize, force: bool, bonsai: bool) -> Bvh<'_> {
+        if bonsai {
+            Bvh::build_bonsai(scene, workers, force)
+        } else {
+            Bvh::build_neon(scene, workers, force)
+        }
+    }
     type Float = f32;
     type Index = u32;
     const WIDTH: usize = 4;
@@ -40,6 +47,9 @@ mod single {
 }
 mod double {
     use tinybvh_rust::double::{Bvh, Instance, Ray, Triangle, FAR};
+    fn arm(_scene: &[Triangle], _workers: usize, _force: bool, _bonsai: bool) -> Bvh<'_> {
+        unreachable!()
+    }
     type Float = f64;
     type Index = u64;
     const WIDTH: usize = 8;

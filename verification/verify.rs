@@ -59,4 +59,12 @@ fn leaf_span_bounded(first:u64,total:u64,left:u64,capacity:u64)
     assert(left+len==total);
     assert(start==first+left);
 }
+
+fn top_tree_pair(node:usize,pairs:usize)
+    requires 2<=node<2*(pairs+1),
+{
+    let (idx,side)=partition::pair_index(node);
+    assert(idx<pairs);
+    assert(side==0 || side==1);
+}
 }
