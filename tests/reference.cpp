@@ -42,7 +42,15 @@ void run(const std::string& mode) {
         tree.settings.useSIMDifavailable=mode.find("neon")==0 || mode.find("bonsai")==0;
         if(mode.find("neon")==0) tree.settings.binnedBVH=true;
         tree.settings.keepSplitting=mode.find("force")!=std::string::npos;
-        tree.settings.useFullSweep=mode.find("sweep")!=std::string::npos;
+        tree.settings.useFullSweep=mode.find("sweep")==0;
+        if(mode=="bonsai_sweep")tree.settings.bonsaiTopTree=BONSAI_TOP_FULLSWEEP;
+        if(mode=="bonsai_hploc")tree.settings.bonsaiTopTree=BONSAI_TOP_HPLOC;
+        if(mode=="bonsai_cheapest")tree.settings.bonsaiTopTree=BONSAI_TOP_CHEAPEST;
+        if(mode=="bonsai_grid"){
+            tree.settings.bonsaiGridPrims=64;
+            tree.settings.bonsaiPruneFactor=0;
+        }
+        tree.settings.useHPLOC=mode=="hploc";
         std::vector<I> indices;
         Tree blas;
         Tree* list[]={&blas};

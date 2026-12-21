@@ -50,3 +50,7 @@ mod neon;
 
 #[path = "bonsai.rs"]
 mod bonsai;
+pub use bonsai::{BonsaiOptions, BonsaiTopTree};
+
+#[path = "hploc.rs"]
+mod hploc;

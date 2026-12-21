@@ -21,13 +21,15 @@ pub use single::*;
 /// Double-precision coordinates and 64-bit primitive and node indices.
 pub mod double;
 
-/// CPU construction strategy. All three use the same binary node format.
+/// CPU construction strategy. All methods use the same binary node format.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BuildMethod {
     Midpoint,
     #[default]
     Binned,
     FullSweep,
+    /// Hierarchical locally ordered clustering, with one primitive per leaf.
+    Hploc,
 }
 
 /// Build-time settings shared by both precision variants.

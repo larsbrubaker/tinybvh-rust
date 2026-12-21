@@ -6,7 +6,7 @@
 
 An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
 
-**This is an unpublished, partial port.** It implements the single- and double-precision midpoint, eight-bin SAH and full-sweep SAH builders, indexed and unindexed triangle meshes, refitting, sphere collision, masked instances, and closest-hit and occlusion queries including custom primitives. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+**This is an unpublished, partial port.** It implements the single- and double-precision midpoint, eight-bin SAH, full-sweep SAH and H-PLOC builders, indexed and unindexed triangle meshes, refitting, sphere collision, masked instances, and closest-hit and occlusion queries including custom primitives. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
 
 ```sh
 cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust
@@ -42,11 +42,11 @@ The integration test compiles the pinned TinyBVH 1.9.2 headers with a C++17 comp
 
 The default types use f32 coordinates and u32 indices. Import `tinybvh_rust::double::{Bvh, Ray, FAR}` for f64 and u64. The builders automatically split large meshes across available native CPUs. `build_with_threads` and `build_quick_with_threads` take an explicit worker limit. Pass 1 for serial execution or 0 for automatic scheduling. Batched closest-hit and shadow queries use `intersect_batch` and `occluded_batch` with the same limits. WebAssembly stays sequential.
 
-Use `build_with_options` to select a `BuildMethod` and enable `keep_splitting`. All three builders can split independent subtrees across native workers. Full sweep also sorts the axes concurrently when at least three workers are active.
+Use `build_with_options` to select a `BuildMethod` and enable `keep_splitting`. Midpoint, binned SAH and full sweep can split independent subtrees across native workers. H-PLOC computes Morton codes in parallel and merges mutual nearest neighbors in deterministic order. Full sweep also sorts the axes concurrently when at least three workers are active.
 
 Use `Instance::new` with a bottom-level tree and a row-major transform. Build a top-level tree with `Bvh::build_instances`. A ray visits instances that share a mask bit with it. Read `hit.inst` and `hit.prim` separately, or use `hit.packed_prim(8)` for the single-precision example’s packed format. Use invertible transforms for tracing.
 
-The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM binned and default Bonsai algorithms in portable safe Rust. Both take a mesh, worker limit and forced-split flag. The ARM tests compare against the actual NEON kernels.
+The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM binned and default Bonsai algorithms in portable safe Rust. Both take a mesh, worker limit and forced-split flag. Use `build_bonsai_with_options` to configure the grid, pruning and top tree. The ARM tests compare against the actual NEON kernels.
 
 Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `compact` to reorder a branching tree and remove unreachable storage. Compare `sah_cost` and `epo_cost` on the same mesh. The endpoint overlap calculation clips triangles against node bounds and is much more expensive than SAH.
 
@@ -61,7 +61,7 @@ The [demo](https://larsbrubaker.github.io/tinybvh-rust/) runs the Rust traversal
 Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public domain or CC0 models. Local binary STL files stay in your browser. To build, install the wasm32-unknown-unknown Rust target and wasm-bindgen-cli 0.2.130, run `bash demo/build.sh`, then serve `demo/site` with a local HTTP server.
 
 
-Choose **Example 01** to trace the upstream minimal example's ray through 8,192 random triangles. The same example runs with `cargo run --example minimal` in a checkout. A fixed Park-Miller sequence replaces platform-dependent C rand() for reproducibility. All three builders receive the same generated geometry in the C++ comparison. The [example inventory and integration notes](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) track the remaining work.
+Choose **Example 01** to trace the upstream minimal example's ray through 8,192 random triangles. The same example runs with `cargo run --example minimal` in a checkout. A fixed Park-Miller sequence replaces platform-dependent C rand() for reproducibility. The scalar builders receive the same generated geometry in the C++ comparison. The [example inventory and integration notes](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) track the remaining work.
 
 Examples 02 and 03 use the original Sponza test data from the pinned TinyBVH revision. Each triangle produces one sphere. Both the camera rays and the directional shadow rays use custom geometry callbacks. Use WASD, R/F and the arrow keys or the camera buttons. The native tests compare the first 800 × 600 frame from each precision directly with the corresponding upstream example. The demo uses discrete 50 ms steps for keyboard input.
 

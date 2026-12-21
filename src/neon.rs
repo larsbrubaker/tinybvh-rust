@@ -1,17 +1,30 @@
 // Portable rendition of tiny_bvh_arm_float.h's BuildSIMDSubtree.
 // Keep NEON's split choices separate from the scalar builder.
-use super::{geometry::Geometry, tree::Builder, Bvh, Node, Triangle, FAR};
+use super::{geometry::Geometry, tree::Builder, BonsaiOptions, Bvh, Node, Triangle, FAR};
 impl<'a> Bvh<'a> {
     /// Use the ARM builder's partition order, including exact small splits.
     /// Safe Rust on all CPUs. No target intrinsics required.
     pub fn build_neon(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
-        Self::arm_build(mesh, threads, force, false)
+        Self::arm_build(mesh, threads, force, None)
     }
     /// Default ARM Bonsai grid, pruning and binned top tree.
     pub fn build_bonsai(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
-        Self::arm_build(mesh, threads, force, true)
+        Self::build_bonsai_with_options(mesh, threads, force, BonsaiOptions::default())
     }
-    fn arm_build(mesh: &'a [Triangle], threads: usize, force: bool, bonsai: bool) -> Self {
+    pub fn build_bonsai_with_options(
+        mesh: &'a [Triangle],
+        threads: usize,
+        force: bool,
+        options: BonsaiOptions,
+    ) -> Self {
+        Self::arm_build(mesh, threads, force, Some(options))
+    }
+    fn arm_build(
+        mesh: &'a [Triangle],
+        threads: usize,
+        force: bool,
+        bonsai: Option<BonsaiOptions>,
+    ) -> Self {
         // Only the presence of negative zero can distinguish total order from
         // ordinary comparisons on finite geometry. Specialize once per mesh.
         if mesh
@@ -29,7 +42,7 @@ impl<'a> Bvh<'a> {
         mesh: &'a [Triangle],
         threads: usize,
         force: bool,
-        bonsai: bool,
+        bonsai: Option<BonsaiOptions>,
     ) -> Self {
         let count = mesh.len();
         assert!(count > 0 && count <= u32::MAX as usize / 3);
@@ -54,9 +67,16 @@ impl<'a> Bvh<'a> {
         } else {
             crate::parallel::workers(threads)
         };
-        if !bonsai
-            || !super::bonsai::build::<SIGNED>(&fragments, &mut nodes, &mut indices, force, workers)
-        {
+        if !bonsai.is_some_and(|options| {
+            super::bonsai::build::<SIGNED>(
+                &fragments,
+                &mut nodes,
+                &mut indices,
+                force,
+                workers,
+                options,
+            )
+        }) {
             Builder {
                 root,
                 fragments: &fragments,
@@ -69,7 +89,7 @@ impl<'a> Bvh<'a> {
             .run(&mut nodes, 0, &mut indices, workers, 0);
         }
         Self {
-            ordered: !bonsai,
+            ordered: bonsai.is_none(),
             geometry: Geometry::Soup(mesh),
             nodes,
             indices,

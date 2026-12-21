@@ -35,7 +35,8 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(()=>document.querySelector('#visited').textContent!=='–');
     const count=()=>page.locator('#nodes').textContent();
     const before=await count();
-    for (const builder of ['sah','sweep','quick']) {
+    const original=await page.evaluate(()=>framesDrawn.length-1);
+    for (const builder of ['sah','sweep','hploc','neon','bonsai','quick']) {
       const n=await page.evaluate(()=>framesDrawn.length);
       await page.selectOption('#builder',builder);
       await page.waitForFunction(n=>framesDrawn.length>n,n);
@@ -46,7 +47,7 @@ const assert = require('node:assert/strict');
       assert.ok(await page.locator('#unpin').isVisible(),'switch lost pinned ray');
       await page.waitForFunction(()=>document.querySelector('#visited').textContent!=='–');
     }
-    assert.ok(await page.evaluate(()=>framesDrawn.at(-1)===framesDrawn.at(-4)),'camera changed');
+    assert.ok(await page.evaluate(i=>framesDrawn.at(-1)===framesDrawn[i],original),'camera changed');
     assert.deepEqual(errors,[]);
   } finally {await browser.close()}
 })();

@@ -33,12 +33,24 @@ fn scalar_reference() {
 
 mod single {
     use tinybvh_rust::{Bvh, Instance, Ray, Triangle, FAR};
-    fn arm(scene: &[Triangle], workers: usize, force: bool, bonsai: bool) -> Bvh<'_> {
-        if bonsai {
-            Bvh::build_bonsai(scene, workers, force)
-        } else {
-            Bvh::build_neon(scene, workers, force)
+    fn arm<'a>(scene: &'a [Triangle], workers: usize, mode: &str) -> Bvh<'a> {
+        use tinybvh_rust::{BonsaiOptions, BonsaiTopTree};
+        let force = mode.ends_with("force");
+        if mode.starts_with("neon") {
+            return Bvh::build_neon(scene, workers, force);
         }
+        let mut options = BonsaiOptions::default();
+        match mode {
+            "bonsai_grid" => {
+                options.grid_prims = 64;
+                options.prune_factor = 0.;
+            }
+            "bonsai_sweep" => options.top_tree = BonsaiTopTree::FullSweep,
+            "bonsai_hploc" => options.top_tree = BonsaiTopTree::Hploc,
+            "bonsai_cheapest" => options.top_tree = BonsaiTopTree::Cheapest,
+            _ => {}
+        }
+        Bvh::build_bonsai_with_options(scene, workers, force, options)
     }
     type Float = f32;
     type Index = u32;
@@ -47,8 +59,8 @@ mod single {
 }
 mod double {
     use tinybvh_rust::double::{Bvh, Instance, Ray, Triangle, FAR};
-    fn arm(_scene: &[Triangle], _workers: usize, _force: bool, _bonsai: bool) -> Bvh<'_> {
-        unreachable!()
+    fn arm<'a>(_: &'a [Triangle], _: usize, _: &str) -> Bvh<'a> {
+        unreachable!("ARM single-precision only")
     }
     type Float = f64;
     type Index = u64;

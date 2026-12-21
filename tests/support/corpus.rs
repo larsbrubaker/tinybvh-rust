@@ -83,11 +83,16 @@ pub fn run(exe: &str) {
         }
     }
     for mode in [
+        "bonsai_sweep",
+        "bonsai_hploc",
+        "bonsai_grid",
+        "bonsai_cheapest",
         "bonsai",
         "bonsai_refit",
         "bonsai_force",
         "neon",
         "neon_force",
+        "hploc",
         "fit",
         "split",
         "merge",
@@ -175,11 +180,16 @@ pub fn run(exe: &str) {
             }
             let build = |threads| {
                 let mut tree = match mode {
-                    "neon" | "neon_force" | "bonsai" | "bonsai_refit" | "bonsai_force" => arm(
+                    name if name.starts_with("neon") || name.starts_with("bonsai") => {
+                        arm(scene, threads, mode)
+                    }
+                    "hploc" => Bvh::build_with_options(
                         scene,
-                        threads,
-                        mode.ends_with("force"),
-                        mode.starts_with("bonsai"),
+                        BuildOptions {
+                            method: BuildMethod::Hploc,
+                            threads,
+                            keep_splitting: false,
+                        },
                     ),
                     "instances" => Bvh::build_instances(&instances),
                     "quick" => Bvh::build_quick_with_threads(scene, threads),

@@ -67,4 +67,15 @@ fn top_tree_pair(node:usize,pairs:usize)
     assert(idx<pairs);
     assert(side==0 || side==1);
 }
+
+fn hploc_separates_neighbors(a:u64,b:u64,i:u64)
+    requires i<u64::MAX,
+{
+    let delta=partition::morton_delta(a,b,i);
+    if a^b==0{
+        assert(i^((i+1) as u64)!=0) by(bit_vector)
+            requires i<u64::MAX;
+    }
+    assert(delta!=0);
+}
 }

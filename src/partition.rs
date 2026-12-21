@@ -87,3 +87,17 @@ pub(crate) fn right_span(first: u64, total: u64, left: u64) -> (u64, u64) {
 pub(crate) fn pair_index(node: usize) -> (usize, usize) {
     (node / 2 - 1, node % 2)
 }
+
+// Coincident Morton codes are separated by the neighboring positions.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires i<u64::MAX,
+    ensures r==if (a^b)==0 {i^((i+1) as u64)}else{a^b},
+))]
+pub(crate) fn morton_delta(a: u64, b: u64, i: u64) -> u64 {
+    let d = a ^ b;
+    if d == 0 {
+        i ^ (i + 1)
+    } else {
+        d
+    }
+}

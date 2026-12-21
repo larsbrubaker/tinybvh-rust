@@ -82,7 +82,7 @@ async function load(file){
       view.getContext('2d').drawImage(off,0,0,1080,720);
       if(rebuildInfo){
         $('nodes').textContent=rebuildInfo.nodes.toLocaleString();
-        $('report').textContent=['Midpoint','SAH','Full sweep'][$('builder').selectedIndex]+' rebuilt in '+Math.round(rebuildInfo.ms)+' ms';
+        $('report').textContent=$('builder').selectedOptions[0].textContent+' rebuilt in '+Math.round(rebuildInfo.ms)+' ms';
         rebuildInfo=null;
       }
       status('');busy=false;

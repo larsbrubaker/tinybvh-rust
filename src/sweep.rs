@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // TinyBVH radix-sorts normalized keys with three stable 11-bit passes.
 // After the second pass the low 22 bits are sorted in the source array.
 // If the root never splits, that intermediate permutation remains visible.
-fn radix(keys: &[u32], ids: &mut [Index], temp: &mut [Index]) {
+pub(super) fn radix(keys: &[u32], ids: &mut [Index], temp: &mut [Index]) {
     let mut buckets = [[0usize; 2048]; 3];
     for &k in keys {
         for (pass, hist) in buckets.iter_mut().enumerate() {

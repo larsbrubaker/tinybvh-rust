@@ -6,13 +6,40 @@ use super::{
     Node,
 };
 
-fn grid(root: Node) -> [usize; 3] {
+/// Strategy for joining the promoted mini-tree roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BonsaiTopTree {
+    Binned,
+    FullSweep,
+    Hploc,
+    /// Evaluate all three in order, keeping the smallest interior area.
+    Cheapest,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct BonsaiOptions {
+    pub grid_prims: u32,
+    /// Nonpositive values disable pruning.
+    pub prune_factor: f32,
+    pub top_tree: BonsaiTopTree,
+}
+impl Default for BonsaiOptions {
+    fn default() -> Self {
+        Self {
+            grid_prims: 256,
+            prune_factor: 0.1,
+            top_tree: BonsaiTopTree::Binned,
+        }
+    }
+}
+
+fn grid(root: Node, grid_prims: u32) -> [usize; 3] {
     let ext: [f32; 3] = std::array::from_fn(|k| root.max[k] - root.min[k]);
     let max = ext[0].max(ext[1]).max(ext[2]);
     let mut dim = [1; 3];
     if max > 0. {
         for res in 2..=1024 {
-            if dim.iter().product::<usize>() >= root.tri_count as usize / 256 {
+            if dim.iter().product::<usize>() >= root.tri_count as usize / grid_prims.max(1) as usize
+            {
                 break;
             }
             dim = ext.map(|x| ((x / max * res as f32 + 0.5) as usize).max(1));
@@ -68,9 +95,10 @@ pub(super) fn build<const SIGNED: bool>(
     ids: &mut [u32],
     force: bool,
     workers: usize,
+    options: BonsaiOptions,
 ) -> bool {
     let root = nodes[0];
-    let dim = grid(root);
+    let dim = grid(root, options.grid_prims);
     if dim == [1; 3] {
         return false;
     }
@@ -130,7 +158,11 @@ pub(super) fn build<const SIGNED: bool>(
         area += part[0].surface_area();
         merge_subtree(nodes, 2 + j, part);
     }
-    let threshold = 0.1 * area / count as f32;
+    let threshold = if options.prune_factor > 0. {
+        options.prune_factor * area / count as f32
+    } else {
+        super::FAR
+    };
     let mut promoted = Vec::new();
     let mut pairs: Vec<_> = (2..2 * count).step_by(2).collect();
     let mut stack = Vec::new();
@@ -151,16 +183,47 @@ pub(super) fn build<const SIGNED: bool>(
         tri_count: promoted.len() as u32,
         ..root
     };
-    let mut top = vec![top_root, Node::default()];
-    let mut order: Vec<_> = (0..top_root.tri_count).collect();
-    Builder {
-        root: top_root,
-        fragments: &promoted,
-        sah: true,
-        force: true,
-        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED>(n, r, f, i, true),
+    let make_top = |method| {
+        let mut top = vec![top_root, Node::default()];
+        let mut order: Vec<_> = (0..top_root.tri_count).collect();
+
+        match method {
+            BonsaiTopTree::FullSweep => {
+                super::sweep::build(&promoted, top_root, &mut order, &mut top, true, workers)
+            }
+            BonsaiTopTree::Hploc => {
+                super::hploc::build(promoted.clone(), top_root, &mut order, &mut top, workers)
+            }
+            _ => {
+                Builder {
+                    root: top_root,
+                    fragments: &promoted,
+                    sah: true,
+                    force: true,
+                    split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED>(n, r, f, i, true),
+                }
+                .run(&mut top, 0, &mut order, workers, 0);
+            }
+        }
+        (top, order)
+    };
+    let (mut top, mut order) = make_top(options.top_tree);
+    if options.top_tree == BonsaiTopTree::Cheapest {
+        let score = |nodes: &[Node]| {
+            nodes
+                .iter()
+                .enumerate()
+                .filter(|(i, n)| *i != 1 && !n.is_leaf())
+                .map(|(_, n)| n.surface_area())
+                .sum::<f32>()
+        };
+        for method in [BonsaiTopTree::FullSweep, BonsaiTopTree::Hploc] {
+            let candidate = make_top(method);
+            if score(&candidate.0) < score(&top) {
+                (top, order) = candidate;
+            }
+        }
     }
-    .run(&mut top, 0, &mut order, workers, 0);
     // Top-tree sibling pairs occupy the reserved slots first, then pairs
     // vacated by pruning. They can link backwards into the mini trees.
     let destination = |i: usize| {

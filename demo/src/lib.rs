@@ -75,6 +75,9 @@ impl Viewer {
             let method = match method {
                 1 => BuildMethod::Binned,
                 2 => BuildMethod::FullSweep,
+                3 => BuildMethod::Hploc,
+                4 => return Bvh::build_neon(m, 0, false),
+                5 => return Bvh::build_bonsai(m, 0, false),
                 _ => BuildMethod::Midpoint,
             };
             Bvh::build_with_options(
@@ -87,8 +90,11 @@ impl Viewer {
         });
         let nodes = scene.borrow_dependent().nodes();
         let mut levels = vec![0; nodes.len()];
-        for (i, n) in nodes.iter().enumerate() {
-            if i != 1 && !n.is_leaf() {
+        // Bonsai child pairs may be stored before their parents.
+        for id in scene.borrow_dependent().collect_nodes(0) {
+            let i = id as usize;
+            let n = nodes[i];
+            if !n.is_leaf() {
                 let j = n.left_first as usize;
                 levels[j] = levels[i] + 1;
                 levels[j + 1] = levels[i] + 1;
@@ -261,3 +267,23 @@ impl Viewer {
 
 #[cfg(target_arch = "wasm32")]
 mod spheres;
+
+#[cfg(test)]
+#[test]
+fn bonsai_levels_follow_links_even_when_children_precede_parents() {
+    let viewer = Viewer::from_mesh(minimal::triangles(), 5);
+    let tree = viewer.0.borrow_dependent();
+    let nodes = tree.nodes();
+    assert!(nodes
+        .iter()
+        .enumerate()
+        .any(|(i, n)| i > 1 && !n.is_leaf() && (n.left_first as usize) < i));
+    for i in tree.collect_nodes(0) {
+        let n = nodes[i as usize];
+        if !n.is_leaf() {
+            for child in [n.left_first, n.left_first + 1] {
+                assert_eq!(viewer.1[child as usize], viewer.1[i as usize] + 1);
+            }
+        }
+    }
+}

@@ -137,7 +137,9 @@ impl<'a> Bvh<'a> {
         } else {
             crate::parallel::workers(threads)
         };
-        if method == BuildMethod::FullSweep {
+        if method == BuildMethod::Hploc {
+            super::hploc::build(fragments, root, &mut indices, &mut nodes, workers);
+        } else if method == BuildMethod::FullSweep {
             super::sweep::build(
                 &fragments,
                 root,

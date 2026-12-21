@@ -38,3 +38,6 @@ mod maintenance;
 
 #[path = "epo.rs"]
 mod epo;
+
+#[path = "hploc.rs"]
+mod hploc;
