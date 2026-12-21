@@ -1,7 +1,8 @@
+import {turntable} from './orbit.js';
 const $=id=>document.getElementById(id);
 const view=$('view'), overlay=$('overlay'), ctx=overlay.getContext('2d');
 const presets={41909:12784,80105:26867,40261:12460,1716279:1092050,45809:14011};
-let worker, yaw, pitch, zoom, mode=0, busy, pending, drag, pinned, ready, serial=0, point;
+let worker, yaw, pitch, zoom, mode=0, busy, pending, pinned, ready, serial=0, point;
 const clear=()=>{ctx.clearRect(0,0,1080,720);for(const id of ['face','depth','visited','tests']) $(id).textContent='–';serial++};
 function pin(v){pinned=v;$('unpin').hidden=!v}
 function status(s){$('status').textContent=s;$('status').hidden=!s}
@@ -15,7 +16,7 @@ function render(preview=false){
 }
 function send(){
   busy=true;
-  worker.postMessage({render:pending});
+  worker.postMessage({render:pending,revision});
   pending=null;
 }
 function inspect(){
@@ -42,9 +43,9 @@ function drawProbe(p){
   ctx.beginPath();ctx.arc(point.x,point.y,7,0,Math.PI*2);
   ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();ctx.lineWidth=1;
 }
-let localFile;
+let revision=0, rebuildInfo;
 async function load(file){
-  localFile=file;
+  stop();revision++;rebuildInfo=null;$('report').textContent="";
   worker?.terminate();
   const w=worker=new Worker('./worker.js',{type:'module'});
   busy=ready=false;pending=null;reset();status('Loading mesh…');
@@ -53,24 +54,34 @@ async function load(file){
   const id=$('model').value;
   const minimal=id==='minimal';
   $('sample').hidden=true;
-  $('builder').disabled=minimal;
+  $('builder').disabled=true;
   if(minimal){$('builder').value='sah';zoom=1.55}
   $('credit').hidden=!!file||minimal;
   $('source').href='https://www.thingiverse.com/thing:'+presets[id];
   $('source').textContent='Model '+id+' · Public domain';
-  w.onerror=()=>status('Renderer unavailable. Reload to retry.');
+  w.onerror=()=>w===worker&&status('Renderer unavailable. Reload to retry.');
   w.onmessage=({data:d})=>{
+    if(w!==worker || (d.revision!==undefined && d.revision!==revision))return;
+    if(d.rebuilt){
+      rebuildInfo=d;
+      ready=true;busy=false;render();return;
+    }
     if(d.error){status(d.error);return}
     if(d.nodes){
       for(const k of ['nodes','faces'])$(k).textContent=d[k].toLocaleString();
       $('sample').hidden=!d.sample;
       $('sample').textContent=d.sample||'';
-      ready=true;render();
+      ready=true;$('builder').disabled=minimal;render();
     }else if(d.pixels){
       const width=Math.sqrt(d.pixels.length*3/8);
       const off=new OffscreenCanvas(width,width*2/3);
       off.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),width),0,0);
       view.getContext('2d').drawImage(off,0,0,1080,720);
+      if(rebuildInfo){
+        $('nodes').textContent=rebuildInfo.nodes.toLocaleString();
+        $('report').textContent=($('builder').value==='sah'?'SAH':'Midpoint')+' rebuilt in '+Math.round(rebuildInfo.ms)+' ms';
+        rebuildInfo=null;
+      }
       status('');busy=false;
       if(pending)send();else inspect();
     }else if(d.id===serial)drawProbe(d.probe);
@@ -84,13 +95,17 @@ async function load(file){
     if(w===worker){status('Building BVH…');w.postMessage({bytes,sah:$('builder').value==='sah'},[bytes.buffer])}
   }catch(e){if(w===worker)status(String(e))}
 }
-$('builder').onchange=()=>load(localFile);
+$('builder').onchange=()=>{
+  stop();clear();ready=false;pending=null;rebuildInfo=null;
+  status('Rebuilding and tracing…');
+  worker.postMessage({rebuild:true,sah:$('builder').value==='sah',revision:++revision});
+};
 $('model').onchange=()=>load();
 $('file').onchange=e=>{
   const file=e.target.files[0];if(!file)return;
   $('model').selectedIndex=-1;e.target.value='';load(file);
 };
-$('reset').onclick=reset;
+$('reset').onclick=()=>{stop();if(ready)worker.postMessage({reset:true});reset()};
 $('boxes').onchange=()=>render();
 $('level').oninput=e=>{$('value').textContent=e.target.value;$('boxes').checked=true;render()};
 $('probe').onchange=inspect;
@@ -101,31 +116,24 @@ modes.forEach((b,i)=>b.onclick=()=>{
   $('key').hidden=!i;$('key').textContent=i===1?'Max depth · 0 to 24+':'Nodes + triangle tests · 0 to 85+';
   render();
 });
-function coords(e){
-  const r=overlay.getBoundingClientRect();
-  return {x:(e.clientX-r.left)*1080/r.width,y:(e.clientY-r.top)*720/r.height};
+function move(dx,dy){
+  worker.postMessage({pan:[dx/(720*.39*zoom),dy/(720*.39*zoom),yaw,pitch]});
 }
-overlay.onpointerdown=e=>{overlay.setPointerCapture(e.pointerId);drag={...coords(e),yaw,pitch}};
-overlay.onpointermove=e=>{
-  const p=coords(e);
-  if(drag){
-    const dx=p.x-drag.x,dy=p.y-drag.y;
-    if(Math.hypot(dx,dy)>3||drag.moved){
-      drag.moved=true;pin(false);point=null;
-      yaw=drag.yaw-dx/155;pitch=drag.pitch-dy/155;render(true);
-    }
-  }else if(!pinned){point=p;inspect()}
-};
-overlay.onpointerup=e=>{
-  if(drag?.moved)render();
-  else{point=coords(e);pin(!pinned);inspect()}
-  drag=null;
-};
-overlay.onpointercancel=()=>{drag=null;render()};
-overlay.onpointerleave=()=>{if(!pinned&&!drag){point=null;clear()}};
-let timer;
-overlay.onwheel=e=>{
-  e.preventDefault();zoom=Math.max(.35,Math.min(5,zoom*Math.exp(-e.deltaY*.001)));
-  render(true);clearTimeout(timer);timer=setTimeout(()=>render(),120);
-};
+const stop=turntable(overlay,{
+  ready:()=>ready,
+  hover(p){if(!pinned){point=p;if(p)inspect();else clear()}},
+  pick(p){worker.postMessage({pick:[(p.x-540)/720,(360-p.y)/720,yaw,pitch,zoom]})},
+  pin(p){point=p;pin(!pinned);inspect()},
+  orbit(dx,dy){
+    point=null;pin(false);yaw+=dx;pitch+=dy;
+    worker.postMessage({orbit:[yaw,pitch]});render(true);
+  },
+  pan(dx,dy){point=null;pin(false);move(dx,dy);render(true)},
+  zoom(p,factor){
+    const next=Math.max(.35,Math.min(5,zoom*factor));
+    move((p.x-540)*(zoom/next-1),(360-p.y)*(zoom/next-1));
+    zoom=next;render(true);
+  },
+  finish:()=>render()
+});
 load();

@@ -9,7 +9,7 @@
 <div id="stage"><canvas id="view" width="1080" height="720"></canvas><canvas id="overlay" width="1080" height="720"></canvas>
 <div id="status" role="status">Loading mesh…</div>
 <div id="sample" hidden></div><div id="key" hidden></div></div>
-<div class="bar hint"><span>Drag to orbit · Scroll to zoom · Click to pin a ray</span><button id="reset">Reset view</button></div>
+<div class="bar hint"><span>Drag to orbit · Middle drag to pan · Scroll to zoom · Click to pin</span><button id="reset">Reset view</button></div>
 </article>
 <aside>
 <h2>Mesh</h2>
@@ -20,7 +20,7 @@
 <select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option></select>
 <label class="file">Open binary STL<input type="file" id="file" accept=".stl"></label>
 <div class="row">Triangles<b id="faces">–</b></div><div class="row">BVH nodes<b id="nodes">–</b></div>
-<hr><h2>Bounding volumes</h2>
+<small id="report" role="status"></small><hr><h2>Bounding volumes</h2>
 <label><input type="checkbox" id="boxes" checked> Show hierarchy</label>
 <div class="row"><label for="level">Level</label><b id="value">2</b></div>
 <input type="range" id="level" min="0" max="8" value="2">

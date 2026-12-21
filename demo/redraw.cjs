@@ -1,0 +1,52 @@
+// Run with Playwright installed against the locally served demo/site.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+(async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM});
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.addInitScript(() => {
+      window.framesDrawn=[];
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function(...args) {
+        draw.apply(this,args);
+        if (this.canvas.id === 'view' && args[0].width === 1080)
+          window.framesDrawn.push(this.canvas.toDataURL());
+      };
+    });
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8743/');
+    const wait = () => page.waitForFunction(()=>document.querySelector('#status').hidden);
+    await wait();
+    await page.selectOption('#model','45809');
+    await wait();
+    await page.getByRole('button',{name:'Cost'}).click();
+    await page.waitForFunction(()=>framesDrawn.length===3);
+    const canvas = page.locator('#overlay');
+    const box = await canvas.boundingBox();
+    const x=box.x+box.width/2, y=box.y+box.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+70,y+40);
+    await page.mouse.up();
+    await page.waitForFunction(()=>framesDrawn.length===4);
+    await canvas.click();
+    await page.waitForFunction(()=>document.querySelector('#visited').textContent!=='–');
+    const count=()=>page.locator('#nodes').textContent();
+    const before=await count();
+    for (const builder of ['sah','quick']) {
+      const n=await page.evaluate(()=>framesDrawn.length);
+      await page.selectOption('#builder',builder);
+      await page.waitForFunction(n=>framesDrawn.length>n,n);
+      await wait();
+      console.log(builder,await count());
+      assert.equal(await count()===before,builder==='quick');
+      assert.ok(await page.evaluate(()=>framesDrawn.at(-1)!==framesDrawn.at(-2)));
+      assert.ok(await page.locator('#unpin').isVisible(),'switch lost pinned ray');
+      await page.waitForFunction(()=>document.querySelector('#visited').textContent!=='–');
+    }
+    assert.ok(await page.evaluate(()=>framesDrawn.at(-1)===framesDrawn.at(-3)),'camera changed');
+    assert.deepEqual(errors,[]);
+  } finally {await browser.close()}
+})();

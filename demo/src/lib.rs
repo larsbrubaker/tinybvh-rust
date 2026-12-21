@@ -1,6 +1,8 @@
 mod minimal;
 use agg_gui::{Color, Framebuffer, GfxCtx};
-use glam::{Quat, Vec3};
+use glam::Vec3;
+mod camera;
+use camera::{rotation, Camera};
 use tinybvh_rust::{Bvh, Ray, Triangle, FAR};
 use wasm_bindgen::prelude::*;
 
@@ -13,7 +15,7 @@ self_cell::self_cell!(
 );
 
 #[wasm_bindgen]
-pub struct Viewer(Scene, Vec<u32>, Vec3);
+pub struct Viewer(Scene, Vec<u32>, Camera);
 
 #[wasm_bindgen]
 impl Viewer {
@@ -86,15 +88,46 @@ impl Viewer {
             }
         }
         let center = (Vec3::from(nodes[0].min) + Vec3::from(nodes[0].max)) * 0.5;
-        Self(scene, levels, center)
+        Self(scene, levels, Camera::new(center))
+    }
+    pub fn rebuild(&mut self, sah: bool) {
+        let mut replacement = Self::from_mesh(self.0.borrow_owner().clone(), sah);
+        replacement.2 = self.2;
+        *self = replacement;
+    }
+    pub fn reset(&mut self) {
+        let n = self.0.borrow_dependent().nodes()[0];
+        self.2 = Camera::new((Vec3::from(n.min) + Vec3::from(n.max)) * 0.5);
+    }
+    pub fn pick(&mut self, x: f32, y: f32, yaw: f32, pitch: f32, zoom: f32) {
+        let rot = rotation(yaw, pitch);
+        let mut local = Vec3::new(x / (0.39 * zoom), y / (0.39 * zoom), 4.);
+        let mut ray = Ray::new(
+            (self.2.center + rot * local).to_array(),
+            (-rot.mul_vec3(Vec3::Z)).to_array(),
+            FAR,
+        );
+        self.0.borrow_dependent().intersect(&mut ray);
+        local.z = if ray.hit.t < FAR {
+            4. - ray.hit.t
+        } else {
+            (rot.conjugate() * (self.2.pivot - self.2.center)).z
+        };
+        self.2.pick(rot, local);
+    }
+    pub fn orbit(&mut self, yaw: f32, pitch: f32) {
+        self.2.orbit(rotation(yaw, pitch));
+    }
+    pub fn pan(&mut self, x: f32, y: f32, yaw: f32, pitch: f32) {
+        self.2.center -= rotation(yaw, pitch) * Vec3::new(x, y, 0.);
     }
     pub fn nodes(&self) -> usize {
         self.0.borrow_dependent().nodes().len() - 1
     }
     // Return face, deepest level, triangle tests and one projected box per visit.
     pub fn probe(&self, x: f32, y: f32, yaw: f32, pitch: f32, zoom: f32) -> Vec<f32> {
-        let rot = Quat::from_rotation_z(yaw) * Quat::from_rotation_x(pitch);
-        let origin = self.2 + rot * Vec3::new(x / (0.39 * zoom), y / (0.39 * zoom), 4.);
+        let rot = rotation(yaw, pitch);
+        let origin = self.2.center + rot * Vec3::new(x / (0.39 * zoom), y / (0.39 * zoom), 4.);
         let mut ray = Ray::new(origin.to_array(), (-(rot * Vec3::Z)).to_array(), FAR);
         let tree = self.0.borrow_dependent();
         let mut data = vec![-1., 0f32, 0.];
@@ -110,7 +143,7 @@ impl Viewer {
                         n.max[k]
                     }
                 }));
-                let v = rot.conjugate() * (p - self.2) * (0.39 * zoom);
+                let v = rot.conjugate() * (p - self.2.center) * (0.39 * zoom);
                 data.extend([v.x, v.y]);
             }
         });
@@ -125,14 +158,14 @@ impl Viewer {
         let tree = self.0.borrow_dependent();
         let mesh = self.0.borrow_owner();
         let mut frame = Framebuffer::new(w, h);
-        let rot = Quat::from_rotation_z(yaw) * Quat::from_rotation_x(pitch);
+        let rot = rotation(yaw, pitch);
         let eye = rot * Vec3::Z;
         let light = rot * Vec3::new(-0.55, 0.72, 0.55).normalize();
         let scale = h as f32 * 0.39 * zoom;
         for (i, pixel) in frame.pixels_mut().chunks_exact_mut(4).enumerate() {
             let x = (i as u32 % w) as f32 + 0.5 - w as f32 * 0.5;
             let y = (i as u32 / w) as f32 + 0.5 - h as f32 * 0.5;
-            let origin = self.2 + rot * Vec3::new(x / scale, y / scale, 4.);
+            let origin = self.2.center + rot * Vec3::new(x / scale, y / scale, 4.);
             let mut ray = Ray::new(origin.to_array(), (-eye).to_array(), FAR);
             let mut deepest = 0;
             let cost = tree.intersect_with_visit(&mut ray, |j| deepest = deepest.max(self.1[j]));
@@ -198,7 +231,7 @@ impl Viewer {
                             n.max[k]
                         }
                     }));
-                    let v = rot.conjugate() * (p - self.2) * scale;
+                    let v = rot.conjugate() * (p - self.2.center) * scale;
                     ((v.x + w as f32 * 0.5) as f64, (v.y + h as f32 * 0.5) as f64)
                 };
                 ctx.begin_path();

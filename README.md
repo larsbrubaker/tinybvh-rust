@@ -46,7 +46,7 @@ See the [porting plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PO
 
 ## Ray explorer
 
-The [demo](https://larsbrubaker.github.io/tinybvh-rust/) runs the Rust traversal in a WebAssembly worker. AGG GUI draws the hierarchy over the ray-traced framebuffer. Drag to orbit, scroll to zoom and click to pin a ray. Gold boxes represent the selected hierarchy level. Mint boxes show nodes actually entered. Depth measures the deepest level visited, starting at zero. Cost counts node visits plus triangle tests. The color ramps saturate at 24 and 85 respectively.
+The [demo](https://larsbrubaker.github.io/tinybvh-rust/) runs the Rust traversal in a WebAssembly worker. AGG GUI draws the hierarchy over the ray-traced framebuffer. Drag with either mouse button to orbit around the picked point. Hold Shift on release to stop inertia. Middle-drag to pan, scroll to zoom at the pointer and click to pin a ray. Switch builders in Cost or Depth to compare the same camera and ray. The shaded surface should stay the same. Gold boxes represent the selected hierarchy level. Mint boxes show nodes actually entered. Depth measures the deepest level visited, starting at zero. Cost counts node visits plus triangle tests. The color ramps saturate at 24 and 85 respectively.
 
 Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public domain or CC0 models. Local binary STL files stay in your browser. To build, install the wasm32-unknown-unknown Rust target and wasm-bindgen-cli 0.2.130, run `bash demo/build.sh`, then serve `demo/site` with a local HTTP server.
 
