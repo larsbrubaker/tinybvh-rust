@@ -359,7 +359,7 @@ mod web {
     enum Precision {
         Single(narrow::Scene),
         Double(wide::Scene),
-        Collision(super::collide::Room),
+        Collision(super::collide::Room, bool),
     }
     #[wasm_bindgen]
     pub struct SphereView(Precision, usize);
@@ -371,6 +371,7 @@ mod web {
             double: bool,
             bunny: &[u8],
             collision: bool,
+            wide_fabs: bool,
         ) -> Result<SphereView, JsValue> {
             if bytes.len() != 4 + 262267 * 48 || bytes[..4] != 262267u32.to_le_bytes() {
                 return Err("Invalid Sponza data".into());
@@ -382,7 +383,7 @@ mod web {
             }
             Ok(Self(
                 if collision {
-                    Precision::Collision(super::collide::Room::load(bytes))
+                    Precision::Collision(super::collide::Room::load(bytes), wide_fabs)
                 } else if double {
                     Precision::Double(wide::Scene::load(bytes, bunny))
                 } else {
@@ -396,7 +397,7 @@ mod web {
         }
         pub fn render(&mut self, moves: &[u8]) -> Vec<u8> {
             let (mut pixels, count) = match &self.0 {
-                Precision::Collision(s) => s.frame(moves),
+                Precision::Collision(s, wide) => s.frame(moves, *wide),
                 Precision::Single(s) => s.frame(moves),
                 Precision::Double(s) => s.frame(moves),
             };

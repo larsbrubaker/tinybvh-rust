@@ -20,7 +20,12 @@ const cp=require('node:child_process');
  for(const id of ['collide','instancing','instancing_double','custom','custom_double']){
    const exe=process.cwd()+'/target/'+id+'-web-test';
    cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
-   cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
+   const info=cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
+   if(id==='collide'){
+     const url=new URL(p.url());
+     url.searchParams.set('fabs',info.toString().includes('fabs-width=8')?'64':'32');
+     await p.goto(url.href);await ready();
+   }
    const expected=fs.readFileSync(exe+'.raw');
    for(let i=0;i<expected.length;i+=4){[expected[i],expected[i+2]]=[expected[i+2],expected[i]];expected[i+3]=255}
    await p.selectOption('#model',id);await ready();

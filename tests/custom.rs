@@ -34,15 +34,24 @@ fn custom_example_frames() {
                 .unwrap()
                 .success()
         );
-        assert!(Command::new(&program)
+        let run = Command::new(&program)
             .current_dir("cpp-reference")
             .arg(&frame)
-            .status()
-            .unwrap()
-            .success());
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
         let cpp = std::fs::read(&frame).unwrap();
         let (rust, _) = if collide {
-            spheres::collision(&bytes)
+            let wide_fabs = match run.stdout.split(|&c| c == b'\n').next().unwrap() {
+                b"fabs-width=4" => false,
+                b"fabs-width=8" => true,
+                _ => panic!("unexpected fabs result type"),
+            };
+            spheres::collision(&bytes, wide_fabs)
         } else {
             spheres::render(&bytes, wide, &[], if instancing { &bunny } else { &[] })
         };
@@ -58,7 +67,7 @@ fn custom_example_frames() {
             assert_eq!(
                 u32::from_ne_bytes(*a),
                 u32::from_ne_bytes(*b),
-                "instancing={instancing} wide={wide} pixel ({},{})",
+                "collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
                 i % 800,
                 i / 800
             );

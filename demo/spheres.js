@@ -65,7 +65,7 @@ export function selectExample(id,worker,status){
   Promise.all([read(url),grid?read(new URL('bunny.bin',url)):new Uint8Array()]).then(([spheres,bunny])=>{
     if(signal.aborted)return;
     status(grid?'Tracing instances…':'Tracing spheres and shadows…');
-    worker.postMessage({spheres,bunny,collision,wide:id.endsWith('_double')},[spheres.buffer,bunny.buffer]);
+    worker.postMessage({spheres,bunny,collision,wideFabs:new URLSearchParams(location.search).get('fabs')==='64',wide:id.endsWith('_double')},[spheres.buffer,bunny.buffer]);
   }).catch(e=>{if(!signal.aborted)status(String(e))});
   $('model').blur();
   return true;

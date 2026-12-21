@@ -19,6 +19,11 @@ void fenster_update_title(fenster*,const char*){}
 #include "examples/tiny_bvh_custom.cpp"
 #endif
 int main(int, char**argv){
+#ifdef COLLIDE
+    // <cmath> may expose a float overload of unqualified fabs, or only
+    // the legacy double function. Report the expression type before rendering.
+    std::printf("fabs-width=%zu\n",sizeof(fabs(0.0f)));
+#endif
     Init();
     fenster f;
     auto buffer=new uint32_t[SCRWIDTH*SCRHEIGHT];

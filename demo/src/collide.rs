@@ -15,16 +15,21 @@ impl Room {
     pub fn load(bytes: &[u8]) -> Self {
         Self::new(triangles(bytes).collect(), |mesh| Bvh::build(mesh))
     }
-    pub fn frame(&self, moves: &[u8]) -> (Vec<u8>, usize) {
-        draw(self.borrow_owner(), self.borrow_dependent(), moves)
+    pub fn frame(&self, moves: &[u8], wide_fabs: bool) -> (Vec<u8>, usize) {
+        draw(
+            self.borrow_owner(),
+            self.borrow_dependent(),
+            moves,
+            wide_fabs,
+        )
     }
 }
 #[cfg(test)]
-pub fn collision(bytes: &[u8]) -> (Vec<u8>, usize) {
+pub fn collision(bytes: &[u8], wide_fabs: bool) -> (Vec<u8>, usize) {
     let mesh: Vec<_> = triangles(bytes).collect();
-    draw(&mesh, &Bvh::build(&mesh), &[])
+    draw(&mesh, &Bvh::build(&mesh), &[], wide_fabs)
 }
-fn draw(mesh: &[Triangle], room: &Bvh<'_>, moves: &[u8]) -> (Vec<u8>, usize) {
+fn draw(mesh: &[Triangle], room: &Bvh<'_>, moves: &[u8], wide_fabs: bool) -> (Vec<u8>, usize) {
     let mut y = 20.;
     let mut velocity = 0.;
     // Replay fixed ticks so reset and camera motion are deterministic.
@@ -62,7 +67,14 @@ fn draw(mesh: &[Triangle], room: &Bvh<'_>, moves: &[u8]) -> (Vec<u8>, usize) {
         } else {
             unit(sub(add(eye, scale(d, ray.hit.t)), [0., y, 0.]))
         };
-        ((255.9 * dot(normal, light).abs()) as u32) * 0x010101
+        // Match the overload selected by the example's unqualified fabs call.
+        let cosine = dot(normal, light).abs();
+        let gray = if wide_fabs {
+            (255.9f32 as f64 * cosine as f64) as u32
+        } else {
+            (255.9f32 * cosine) as u32
+        };
+        gray * 0x010101
     });
     (pixels, tree.node_count() as usize)
 }
