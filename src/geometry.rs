@@ -177,6 +177,7 @@ impl<'a> Bvh<'a> {
             Geometry::Custom(primitives),
             settings.bounds_options(),
             settings.costs,
+            settings.bins,
         )
     }
 

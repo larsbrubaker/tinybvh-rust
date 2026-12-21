@@ -332,15 +332,9 @@ pub(crate) fn octant_key(bits: u32, lane: u32) -> u32 {
     (bits & 0xfffffff8) | lane
 }
 
-// Each group contains eight contiguous rays in the original bundle.
-#[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires packet < 8, lane < 8,
-    ensures r < 64, r / 8 == packet, r % 8 == lane,
-))]
-#[inline]
-pub(crate) fn bundle_lane(packet: usize, lane: usize) -> usize {
-    packet * 8 + lane
-}
+#[path = "bundle_mask.rs"]
+mod bundle;
+pub(crate) use bundle::{bundle_lane, bundle_mask, remaining_packets};
 
 // Before processing k, the left prefix ends at or before k. Its end is
 // a valid swap target and advancing it preserves the next iteration's bound.
@@ -515,16 +509,6 @@ pub(crate) fn highest_lane(matched: [bool; 4]) -> usize {
 #[inline]
 pub(crate) fn cw_bound_bits(q: u8) -> u32 {
     0x3f800000 | ((q as u32) << 15)
-}
-
-// WiVeC visits occupied eight-ray packets from low to high.
-#[cfg_attr(verus_keep_ghost,verus_spec(r =>
-    requires bits != 0,
-    ensures r == (bits & ((bits-1u8) as u8)),
-))]
-#[inline]
-pub(crate) fn remaining_packets(bits: u8) -> u8 {
-    bits & (bits - 1)
 }
 
 // Upstream partitions in place. Rejecting a primitive replaces it with the
@@ -787,4 +771,23 @@ pub(crate) fn read_count(data: &[u8], slot: usize) -> u8 {
     #[cfg(verus_keep_ghost)]
     proof! { assert((bits & 3u8) <= 3) by(bit_vector); }
     1 + (bits & 3)
+}
+
+// Scalar Build casts centroid coordinates to int32 before clamping.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 2 <= bins <= i32::MAX,
+    ensures r < bins,
+        position <= 0 ==> r == 0,
+        0 <= position < bins ==> r == position,
+        position >= bins ==> r == bins - 1,
+))]
+#[inline]
+pub(crate) fn regular_bin(position: i32, bins: u32) -> usize {
+    if position <= 0 {
+        0
+    } else if position as u32 >= bins {
+        (bins - 1) as usize
+    } else {
+        position as usize
+    }
 }

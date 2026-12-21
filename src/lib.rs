@@ -146,7 +146,7 @@ impl SahCosts {
 }
 
 /// Selection and tuning for the upstream `Build` overloads.
-/// Bounds-only inputs use only costs, keep_splitting and threads.
+/// Bounds-only inputs use only costs, bins, keep_splitting and threads.
 /// `Default` follows the host's SIMD support. Use `simd: None` to request
 /// the scalar reference path on all machines. Double precision is scalar.
 #[derive(Clone, Copy, Debug)]
@@ -169,6 +169,11 @@ pub struct BuildSettings {
     pub min_spatial_overlap: f32,
     /// Skip the shortest eligible dimension when another axis is available.
     pub spatial_skip_smallest_axis: bool,
+    /// Regular scalar SAH bins per axis (upstream `BVHBINS`, default 8).
+    /// Applies to scalar binned and bounds builds, including presplit fragments.
+    /// Set `simd: None` for scalar triangle construction. Must be in 2..=i32::MAX.
+    /// Other builders, including SBVH and SIMD, have separate binning rules.
+    pub bins: u32,
     /// Bins per axis for SBVH, from 2 through 128.
     pub hq_bins: u32,
     /// Add a bin at odd depths. The base count must then be at most 127.
@@ -206,6 +211,7 @@ impl Default for BuildSettings {
             presplit_post_pass: true,
             min_spatial_overlap: 1e-3,
             spatial_skip_smallest_axis: true,
+            bins: 8,
             hq_bins: 8,
             hq_odd_even: false,
             hq_leaf_prims: 0,

@@ -4,6 +4,7 @@
 mod scene_opacity;
 #[path="../src/block_offsets.rs"]
 mod block_offsets;
+mod emission;
 #[path="../src/decode_order.rs"]
 mod decode_order;
 mod decode_ranges;
@@ -17,6 +18,8 @@ mod octant_sort;
 #[path="../src/partition.rs"]
 mod partition;
 mod split_groups;
+mod bundle_packets;
+mod regular_bins;
 #[path="../src/refit_order.rs"]
 mod refit_order;
 #[path="../src/reload_policy.rs"]
@@ -85,18 +88,6 @@ proof fn direct_descent(mask:u8, rank:u8, other:u8)
             <==> other < rank && (mask & (1u8 << other)) != 0)) by(bit_vector)
         requires mask < 16, rank < 4, other < 4,
             (mask >> rank) == 1;
-}
-
-// One iteration strictly decreases the mask and removes only the lowest
-// occupied packet. Propagate the exact bit through every larger lane.
-fn packet_progress(bits:u8, lane:u8)
-    requires bits!=0, lane<8,
-{
-    let rest=partition::remaining_packets(bits);
-    assert(rest<bits && (rest & bits)==rest &&
-        ((rest & (1u8<<lane))!=0) ==
-            ((bits & (1u8<<lane))!=0 && (bits & (((1u8<<lane)-1u8) as u8))!=0)) by(bit_vector)
-        requires bits!=0, lane<8, rest==(bits & ((bits-1u8) as u8));
 }
 
 fn reciprocal_root_interval(relative:u32) {

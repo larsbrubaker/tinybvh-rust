@@ -124,7 +124,7 @@ impl<'a> Bvh<'a> {
         )
     }
     pub(super) fn build_geometry(geometry: Geometry<'a>, options: BuildOptions) -> Self {
-        Self::build_weighted(geometry, options, Default::default())
+        Self::build_weighted(geometry, options, Default::default(), 8)
     }
 
     /// Weights used by the builder, statistics and closest-hit traversal.
@@ -136,6 +136,7 @@ impl<'a> Bvh<'a> {
         geometry: Geometry<'a>,
         options: BuildOptions,
         costs: crate::SahCosts,
+        bins: u32,
     ) -> Self {
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
@@ -151,7 +152,7 @@ impl<'a> Bvh<'a> {
                 f
             })
             .collect();
-        let (nodes, indices) = build_fragments(root, fragments, options, costs);
+        let (nodes, indices) = build_fragments(root, fragments, options, costs, bins);
         BoundsBvh {
             nodes,
             indices,
@@ -194,7 +195,13 @@ impl<'a> Bvh<'a> {
             })
             .collect();
         let costs = settings.costs;
-        let (nodes, indices) = build_fragments(root, fragments, settings.bounds_options(), costs);
+        let (nodes, indices) = build_fragments(
+            root,
+            fragments,
+            settings.bounds_options(),
+            costs,
+            settings.bins,
+        );
         BoundsBvh {
             nodes,
             indices,
@@ -299,6 +306,7 @@ pub(super) fn build_fragments(
     fragments: Vec<Node>,
     options: BuildOptions,
     costs: crate::SahCosts,
+    bins: u32,
 ) -> (Vec<Node>, Vec<Index>) {
     let n = root.tri_count;
     let BuildOptions {
@@ -326,11 +334,24 @@ pub(super) fn build_fragments(
             costs,
         );
     } else {
+        if method == BuildMethod::Binned {
+            assert!(
+                (2..=i32::MAX as u32).contains(&bins),
+                "invalid scalar SAH bin count"
+            );
+        }
+        // Each worker clones the initially empty scratch buffer once. It is
+        // allocated lazily only for nondefault bin counts and reused per node.
+        let mut scratch = Vec::new();
         Builder {
             root,
             fragments: &fragments,
-            split: |node, root, frags: &[Node], ids: &mut [Index]| {
-                sah::split(node, root, frags, ids, costs)
+            split: move |node, root, frags: &[Node], ids: &mut [Index]| {
+                if bins == 8 {
+                    sah::split::<true>(node, root, frags, ids, costs, bins, &mut scratch)
+                } else {
+                    sah::split::<false>(node, root, frags, ids, costs, bins, &mut scratch)
+                }
             },
             sah: method == BuildMethod::Binned,
             force: keep_splitting,
@@ -360,7 +381,7 @@ pub(super) fn longest_axis(n: Node) -> usize {
 }
 impl<S> Builder<'_, S>
 where
-    S: Fn(Node, Node, &[Node], &mut [Index]) -> Option<(Node, Node, Index)> + Sync,
+    S: FnMut(Node, Node, &[Node], &mut [Index]) -> Option<(Node, Node, Index)> + Clone + Sync,
 {
     fn forced(&self, node: Node, ids: &mut [Index]) -> (Node, Node, Index) {
         let k = longest_axis(node);
@@ -393,6 +414,7 @@ where
         workers: usize,
         deferred: usize,
     ) {
+        let mut split_node = self.split.clone();
         let mut tasks = vec![start];
         let base = nodes[start].left_first;
         while let Some(i) = tasks.pop() {
@@ -400,7 +422,7 @@ where
             let first = node.left_first;
             let end = first + node.tri_count;
             let (mut left, mut right, src) = if self.sah {
-                let split = (self.split)(
+                let split = split_node(
                     node,
                     self.root,
                     self.fragments,

@@ -44,9 +44,9 @@ impl<'a> Bvh<'a> {
                 threads: s.threads,
             };
             if let Some(factor) = s.presplit_factor {
-                Self::presplit_using(g, options, factor, s.presplit_post_pass, s.costs)
+                Self::presplit_using(g, options, factor, s.presplit_post_pass, s.costs, s.bins)
             } else {
-                Self::build_weighted(g, options, s.costs)
+                Self::build_weighted(g, options, s.costs, s.bins)
             }
         };
         let mut tree = if s.use_full_sweep {

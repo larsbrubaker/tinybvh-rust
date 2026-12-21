@@ -1,4 +1,4 @@
-// Scalar eight-bin surface area heuristic from BVH::Build(nodeIdx, depth).
+// Scalar binned surface area heuristic from BVH::Build(nodeIdx, depth).
 use super::{Float, Index, Node, Vec3, FAR};
 
 pub(super) fn area(n: Node) -> Float {
@@ -19,13 +19,16 @@ fn merge(n: &mut Node, other: Node) {
     n.tri_count += other.tri_count;
 }
 
-pub(super) fn split(
+pub(super) fn split<const EIGHT: bool>(
     node: Node,
     root: Node,
     frags: &[Node],
     ids: &mut [Index],
     costs: crate::SahCosts,
+    bins: u32,
+    scratch: &mut Vec<Node>,
 ) -> Option<(Node, Node, Index)> {
+    let bins = if EIGHT { 8 } else { bins };
     let parent = area(node);
     let stop = |cost: Float| {
         costs.traversal as Float + costs.intersection as Float * cost / parent
@@ -37,7 +40,7 @@ pub(super) fn split(
     let scale: Vec3 = std::array::from_fn(|a| {
         let extent = node.max[a] - node.min[a];
         if extent > (root.max[a] - root.min[a]) * (1e-20_f32 as Float) {
-            8. / extent
+            bins as Float / extent
         } else {
             0.
         }
@@ -45,7 +48,12 @@ pub(super) fn split(
     let bin = |id: Index, a: usize| {
         let f = frags[id as usize];
         let c = (f.min[a] + f.max[a]) * 0.5;
-        (((c - node.min[a]) * scale[a]) as u8).min(7) as usize
+        let position = (c - node.min[a]) * scale[a];
+        if EIGHT {
+            (position as u8).min(7) as usize
+        } else {
+            crate::partition::regular_bin(position as i32, bins)
+        }
     };
     // For two primitives all viable planes produce the same cost. The
     // reference's strict comparison takes the first separating axis.
@@ -69,12 +77,52 @@ pub(super) fn split(
         }
         return None;
     }
+    let (cost, best) = if EIGHT {
+        histogram(
+            frags,
+            ids,
+            scale,
+            bin,
+            &mut [[Node::empty(); 8]; 3],
+            &mut [Node::empty(); 7],
+        )
+    } else {
+        let n = bins as usize;
+        let len = n.checked_mul(4).expect("bin storage exceeds address space") - 1;
+        scratch.clear();
+        scratch.resize(len, Node::empty());
+        let (x, rest) = scratch.split_at_mut(n);
+        let (y, rest) = rest.split_at_mut(n);
+        let (z, right) = rest.split_at_mut(n);
+        histogram(frags, ids, scale, bin, &mut [x, y, z], right)
+    };
+    if stop(cost) {
+        return None;
+    }
+    let (axis, pos, left, right) = best?;
+    let i = crate::partition::partition_ids(ids, |id| bin(id, axis) <= pos);
+    Some((left, right, node.left_first + i as Index))
+}
+
+type Plane = (usize, usize, Node, Node);
+
+// The default eight-bin specialization keeps fixed-size arrays on the stack.
+// Nondefault counts reuse worker-local storage with the same sweep order.
+#[inline(always)]
+fn histogram(
+    frags: &[Node],
+    ids: &[Index],
+    scale: Vec3,
+    bin: impl Fn(Index, usize) -> usize,
+    by_axis: &mut [impl AsMut<[Node]> + AsRef<[Node]>; 3],
+    right: &mut [Node],
+) -> (Float, Option<Plane>) {
+    let n = right.len() + 1;
     // Process a fragment's three coordinates while its bounds are hot.
-    let mut by_axis = [[Node::empty(); 8]; 3];
     for &id in ids.iter() {
         let f = frags[id as usize];
         for (axis, bins) in by_axis.iter_mut().enumerate() {
-            let b = &mut bins[bin(id, axis)];
+            let b = &mut bins.as_mut()[bin(id, axis)];
             b.grow(f.min, f.max);
             b.tri_count += 1;
         }
@@ -85,14 +133,14 @@ pub(super) fn split(
         if scale[axis] == 0. {
             continue;
         }
-        let mut right = [Node::empty(); 7];
+        let bins = bins.as_ref();
         let mut acc = Node::empty();
-        for j in (0..7).rev() {
+        for j in (0..n - 1).rev() {
             merge(&mut acc, bins[j + 1]);
             right[j] = acc;
         }
         let mut left = Node::empty();
-        for j in 0..7 {
+        for j in 0..n - 1 {
             merge(&mut left, bins[j]);
             let c = weighted(left) + weighted(right[j]);
             if c < cost {
@@ -101,12 +149,7 @@ pub(super) fn split(
             }
         }
     }
-    if stop(cost) {
-        return None;
-    }
-    let (axis, pos, left, right) = best?;
-    let i = crate::partition::partition_ids(ids, |id| bin(id, axis) <= pos);
-    Some((left, right, node.left_first + i as Index))
+    (cost, best)
 }
 
 // MergeLeafs compares unnormalized costs, including the traversal saved

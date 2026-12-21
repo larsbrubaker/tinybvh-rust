@@ -188,14 +188,30 @@ impl Bvh<'_> {
     /// visibility mask. Select CpuKernel::Avx2 on packed instance trees too
     /// for the individual rays in mixed-direction packets.
     pub fn intersect_bundle_avx2(&self, rays: &mut [Ray; 64]) -> i32 {
+        self.intersect_bundle_avx2_sized(rays)
+    }
+
+    /// Like [Self::intersect_bundle_avx2] for any multiple of eight rays from 8 to 256.
+    /// Panics if the bundle size is outside that set.
+    pub fn intersect_bundle_avx2_sized<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
         assert!(self.is_tlas());
-        cpu::packets::run::<false>(instance::Blas::Binary(self), rays, &mut [false; 64])
+        cpu::packets::run::<false, N>(instance::Blas::Binary(self), rays, &mut [false; N])
     }
 
     /// Shadow counterpart of [Self::intersect_bundle_avx2]. Returns work units.
     pub fn is_occluded_bundle_avx2(&self, rays: &[Ray; 64], occluded: &mut [bool; 64]) -> i32 {
+        self.is_occluded_bundle_avx2_sized(rays, occluded)
+    }
+
+    /// Like [Self::is_occluded_bundle_avx2] for any multiple of eight rays from 8 to 256.
+    /// Panics if the bundle size is outside that set.
+    pub fn is_occluded_bundle_avx2_sized<const N: usize>(
+        &self,
+        rays: &[Ray; N],
+        occluded: &mut [bool; N],
+    ) -> i32 {
         assert!(self.is_tlas());
-        cpu::packets::run::<true>(instance::Blas::Binary(self), &mut { *rays }, occluded)
+        cpu::packets::run::<true, N>(instance::Blas::Binary(self), &mut { *rays }, occluded)
     }
 }
 

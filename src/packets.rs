@@ -9,7 +9,7 @@ use super::{
 use crate::partition::bundle_lane;
 use std::array::from_fn;
 
-fn packets(mut bits: u8) -> impl Iterator<Item = usize> {
+fn packets(mut bits: u32) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         if bits == 0 {
             return None;
@@ -19,24 +19,25 @@ fn packets(mut bits: u8) -> impl Iterator<Item = usize> {
         Some(p)
     })
 }
-fn lanes(bits: u8) -> impl Iterator<Item = usize> {
+fn lanes(bits: u32) -> impl Iterator<Item = usize> {
     packets(bits).flat_map(|p| (0..8).map(move |k| bundle_lane(p, k)))
 }
 
-pub(in super::super) fn run<const ANY: bool>(
+pub(in super::super) fn run<const ANY: bool, const N: usize>(
     tree: Blas<'_>,
-    rays: &mut [Ray; 64],
-    done: &mut [bool; 64],
+    rays: &mut [Ray; N],
+    done: &mut [bool; N],
 ) -> i32 {
+    let selected = crate::partition::bundle_mask(N);
     done.fill(false);
-    trace::<ANY>(tree, rays, done, 255, 0, rays[0].mask)
+    trace::<ANY, N>(tree, rays, done, selected, 0, rays[0].mask)
 }
 
-fn trace<const ANY: bool>(
+fn trace<const ANY: bool, const N: usize>(
     tree: Blas<'_>,
-    rays: &mut [Ray; 64],
-    done: &mut [bool; 64],
-    selected: u8,
+    rays: &mut [Ray; N],
+    done: &mut [bool; N],
+    selected: u32,
     inst: Index,
     mask: u32,
 ) -> i32 {
@@ -45,14 +46,14 @@ fn trace<const ANY: bool>(
         Blas::Binary(b) => b.is_tlas(),
         _ => false,
     };
-    let inv = from_fn(|i| rays[i].reciprocal());
+    let inv: [Vec3; N] = from_fn(|i| rays[i].reciprocal());
     let octant = |i: usize| {
         inv[i]
             .iter()
             .enumerate()
             .fold(0usize, |o, (k, &d)| o | (((d >= 0.) as usize) << k))
     };
-    let mut buckets = [0u8; 8];
+    let mut buckets = [0u32; 8];
     let mut cost = 0;
     for p in packets(selected) {
         let bit = 1 << p;
@@ -110,21 +111,21 @@ fn distance(a: Vec3, b: Vec3, t: Float) -> Float {
     }
 }
 
-struct Group<'a> {
-    inv: &'a [Vec3; 64],
-    offset: [Vec3; 64],
+struct Group<'a, const N: usize> {
+    inv: &'a [Vec3; N],
+    offset: [Vec3; N],
     oct: usize,
-    bits: u8,
+    bits: u32,
     rd_min: Vec3,
     rd_max: Vec3,
     ro_min: Vec3,
     ro_max: Vec3,
 }
-impl<'a> Group<'a> {
-    fn new(rays: &[Ray; 64], inv: &'a [Vec3; 64], oct: usize, bits: u8) -> Self {
+impl<'a, const N: usize> Group<'a, N> {
+    fn new(rays: &[Ray; N], inv: &'a [Vec3; N], oct: usize, bits: u32) -> Self {
         let mut g = Self {
             inv,
-            offset: [[0.; 3]; 64],
+            offset: [[0.; 3]; N],
             oct,
             bits,
             rd_min: [Float::MAX; 3],
@@ -175,7 +176,7 @@ impl<'a> Group<'a> {
             t,
         )
     }
-    fn entering(&self, s: Slab, rays: &[Ray; 64], done: &[bool; 64], leaf: bool) -> u8 {
+    fn entering(&self, s: Slab, rays: &[Ray; N], done: &[bool; N], leaf: bool) -> u32 {
         let mut active = 0;
         for p in packets(self.bits) {
             if lanes(1 << p).any(|i| {
@@ -194,15 +195,15 @@ impl<'a> Group<'a> {
     fn walk<const ANY: bool>(
         &self,
         tree: Blas<'_>,
-        rays: &mut [Ray; 64],
-        done: &mut [bool; 64],
+        rays: &mut [Ray; N],
+        done: &mut [bool; N],
         inst: Index,
         mask: u32,
     ) -> i32 {
         let mut stack = Vec::with_capacity(32);
         stack.push((0u32, None));
         let mut steps = 0;
-        let limit = |r: &[Ray; 64], d: &[bool; 64]| {
+        let limit = |r: &[Ray; N], d: &[bool; N]| {
             lanes(self.bits)
                 .filter(|&i| !d[i])
                 .map(|i| r[i].hit.t)
@@ -223,7 +224,7 @@ impl<'a> Group<'a> {
                 Blas::Four(b) => {
                     let data = &b.data[(addr & MASK) as usize..];
                     if leaf {
-                        if triangles::<ANY>(data, rays, done, active, inst) {
+                        if triangles::<ANY, N>(data, rays, done, active, inst) {
                             far = limit(rays, done)
                         }
                     } else {
@@ -269,7 +270,7 @@ impl<'a> Group<'a> {
                             for i in lanes(active) {
                                 local[i] = obj.local_ray(&rays[i])
                             }
-                            steps += trace::<ANY>(obj.blas, &mut local, done, active, id, mask);
+                            steps += trace::<ANY, N>(obj.blas, &mut local, done, active, id, mask);
                             if !ANY {
                                 for i in lanes(active) {
                                     if local[i].hit.t < rays[i].hit.t {
@@ -316,11 +317,11 @@ fn dot(a: Vec3, b: Vec3) -> Float {
     a[2].mul_add(b[2], a[0].mul_add(b[0], a[1] * b[1]))
 }
 
-fn triangles<const ANY: bool>(
+fn triangles<const ANY: bool, const N: usize>(
     data: &[CacheLine],
-    rays: &mut [Ray; 64],
-    done: &mut [bool; 64],
-    active: u8,
+    rays: &mut [Ray; N],
+    done: &mut [bool; N],
+    active: u32,
     inst: Index,
 ) -> bool {
     let id = |i: usize| Index::from_ne_bytes(read(data, (36 + i) * S));

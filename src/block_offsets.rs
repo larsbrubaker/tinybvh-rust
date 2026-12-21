@@ -78,3 +78,26 @@ pub(crate) fn wide_offsets(counts: &mut [usize], base: usize) -> Option<usize> {
     }
     Some(next)
 }
+
+// Exclusive end of one CPU interior node and its consecutive Tri4 leaves.
+// A child address has 29 offset bits. Only the exclusive end may reach 2^29.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 1 <= node <= 7, 1 <= stride <= 5, count <= 8,
+    ensures
+        r.is_some() == (base + node + stride * count <= 536870912),
+        r.is_some() ==> r.unwrap() == base + node + stride * count,
+))]
+#[inline]
+pub(crate) fn emission_end(base: u32, node: u32, stride: u32, count: u32) -> Option<u32> {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(stride * count <= 40) by(nonlinear_arith)
+            requires stride <= 5, count <= 8;
+    }
+    let length = node + stride * count;
+    if base <= 536870912 - length {
+        Some(base + length)
+    } else {
+        None
+    }
+}

@@ -143,6 +143,7 @@ impl<'a> Bvh<'a> {
             options.factor,
             options.post_pass,
             Default::default(),
+            8,
         )
     }
     pub(in super::super) fn presplit_using(
@@ -151,6 +152,7 @@ impl<'a> Bvh<'a> {
         factor: f32,
         post_pass: bool,
         costs: crate::SahCosts,
+        bins: u32,
     ) -> Self {
         let (root, frags) = fragments(geometry, factor, settings.threads);
         let (mut nodes, mut indices) = build_fragments(
@@ -158,6 +160,7 @@ impl<'a> Bvh<'a> {
             frags.iter().map(|f| f.bounds).collect(),
             settings,
             costs,
+            bins,
         );
         finish(
             &mut nodes,

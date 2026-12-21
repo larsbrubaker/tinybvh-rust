@@ -9,6 +9,8 @@ use super::{
 use crate::{BuildSettings, CpuKernel, SahCosts};
 #[path = "dynamic.rs"]
 mod dynamic;
+#[path = "cpu_emit.rs"]
+mod emit;
 #[path = "cpu_leaf.rs"]
 mod leaf;
 #[path = "cpu_neon.rs"]
@@ -160,7 +162,10 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     }
 }
 impl<'a, const M: usize> CpuBvh<'a, M> {
-    const NODE_LINES: usize = (M * (6 * S + 8)).div_ceil(64);
+    /// Number of cache lines occupied by one interior node.
+    pub const NODE_LINES: usize = (M * (6 * S + 8)).div_ceil(64);
+    /// Number of cache lines occupied by one four-triangle leaf.
+    pub const LEAF_LINES: usize = LEAF_LINES;
     const CHILD: usize = 6 * M * S;
     /// Attach one packed bit map per original triangle without rebuilding.
     /// A resolution of zero disables opacity testing.
@@ -261,7 +266,14 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             let base = layout.base[order[0] as usize] as usize;
             for &i in order {
                 let start = layout.base[i as usize] as usize - base;
-                Self::emit(&mut out[start..], i as usize, &layout, wide.nodes(), tree);
+                Self::emit::<false>(
+                    &mut out[start..],
+                    i as usize,
+                    &layout.base,
+                    layout.blocks[0],
+                    wide.nodes(),
+                    tree,
+                );
             }
         };
         if workers == 1 {
@@ -297,95 +309,6 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             nodes: wide.nodes().len(),
             kernel: CpuKernel::Scalar,
             root: tree.nodes()[0],
-        }
-    }
-    fn emit(
-        out: &mut [CacheLine],
-        id: usize,
-        layout: &BlockLayout,
-        nodes: &[WideNode<M>],
-        tree: &Bvh<'_>,
-    ) {
-        let node = &nodes[id];
-        if M == 4 {
-            // Gather each child once and sort all eight octants with the
-            // reference's five compare-exchanges, preserving the lane bits.
-            let mut keys = [[0i32; 8]; 4];
-            for (i, row) in keys.iter_mut().enumerate() {
-                let j = node.child[i] as usize;
-                if j == 0 {
-                    row.fill(((1e30f32.to_bits() & !3) | i as u32) as i32);
-                    continue;
-                }
-                let child = &nodes[j];
-                for (oct, key) in row.iter_mut().enumerate() {
-                    let p = |k: usize| {
-                        if oct & (1 << k) != 0 {
-                            child.min[k]
-                        } else {
-                            -child.max[k]
-                        }
-                    };
-                    // TinyBVH uses 32-bit sort keys even on double-precision trees.
-                    let distance: Float = p(0) + p(1) + p(2);
-                    let bits = (distance as f32).to_bits();
-                    *key = crate::octant_sort::key(bits as i32, i as i32);
-                }
-            }
-            let keys = crate::octant_sort::sort(keys);
-            for (i, row) in keys.into_iter().enumerate() {
-                let mut perm = 0u32;
-                for (oct, k) in row.into_iter().enumerate() {
-                    perm |= (crate::octant_sort::lane(k) as u32) << (2 * oct);
-                }
-                write(out, Self::CHILD + 16 + i * 4, perm.to_ne_bytes());
-            }
-        }
-        // Four-way f32 fills its last line. Every other node has a half-line
-        // of alignment padding or unused BVH8 words after its active fields.
-        if M == 8 || S == 8 {
-            out[Self::NODE_LINES - 1].0[32..].fill(0);
-        }
-        let mut cursor = Self::NODE_LINES;
-        for (i, &index) in node.child.iter().enumerate() {
-            let j = index as usize;
-            let c = &nodes[j];
-            let (lo, hi, addr) = if j == 0 {
-                (
-                    [FAR; 3],
-                    [-FAR; 3],
-                    if M == 4 {
-                        EMPTY
-                    } else {
-                        crate::partition::cpu_leaf(layout.blocks[0])
-                    },
-                )
-            } else if c.is_leaf() {
-                let addr = layout.base[id] + cursor as u32;
-                let leaf = &mut out[cursor..cursor + LEAF_LINES];
-                cursor += LEAF_LINES;
-                if S == 4 {
-                    leaf[LEAF_LINES - 1].0[32..].fill(0);
-                }
-                for lane in 0..4 {
-                    let slot = crate::partition::leaf_slot(
-                        c.first_tri as usize,
-                        c.tri_count as usize,
-                        lane,
-                    );
-                    let p = tree.primitive_indices()[slot];
-                    let [a, b, d] = tree.geometry.triangle(p);
-                    leaf::store(leaf, a, sub(b, a), sub(d, a), p, lane);
-                }
-                (c.min, c.max, crate::partition::cpu_leaf(addr))
-            } else {
-                (c.min, c.max, layout.base[j])
-            };
-            for k in 0..3 {
-                write(out, (2 * k * M + i) * S, lo[k].to_ne_bytes());
-                write(out, ((2 * k + 1) * M + i) * S, hi[k].to_ne_bytes());
-            }
-            write(out, Self::CHILD + 4 * i, addr.to_ne_bytes());
         }
     }
 }
@@ -597,32 +520,50 @@ pub(super) mod packets;
 impl CpuBvh<'_, 4> {
     /// The single precision AVX2 path groups eight-ray packets by octant.
     pub fn intersect_bundle(&self, rays: &mut [Ray; 64]) -> i32 {
+        self.intersect_bundle_sized(rays)
+    }
+
+    /// Like [Self::intersect_bundle] for any multiple of eight rays from 8 to 256.
+    /// Panics if the bundle size is outside that set.
+    pub fn intersect_bundle_sized<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
         if S == 4 && self.kernel == CpuKernel::Avx2 {
-            return packets::run::<false>(
+            return packets::run::<false, N>(
                 super::instance::Blas::Four(self),
                 rays,
-                &mut [false; 64],
+                &mut [false; N],
             );
         }
+        crate::partition::bundle_mask(N);
         let mut stack = Vec::with_capacity(32);
         rays.iter_mut()
             .map(|ray| self.trace::<false>(ray, &mut stack))
             .sum()
     }
     pub fn is_occluded_bundle(&self, rays: &[Ray; 64], occluded: &mut [bool; 64]) -> i32 {
+        self.is_occluded_bundle_sized(rays, occluded)
+    }
+
+    /// Like [Self::is_occluded_bundle] for any multiple of eight rays from 8 to 256.
+    /// Panics if the bundle size is outside that set.
+    pub fn is_occluded_bundle_sized<const N: usize>(
+        &self,
+        rays: &[Ray; N],
+        occluded: &mut [bool; N],
+    ) -> i32 {
         if S == 4 && self.kernel == CpuKernel::Avx2 {
-            return packets::run::<true>(
+            return packets::run::<true, N>(
                 super::instance::Blas::Four(self),
                 &mut { *rays },
                 occluded,
             );
         }
+        crate::partition::bundle_mask(N);
         let mut stack = Vec::with_capacity(32);
         for (mut_flag, &ray) in occluded.iter_mut().zip(rays) {
             let mut copy = ray;
             *mut_flag = self.trace::<true>(&mut copy, &mut stack) != 0;
         }
-        64
+        N as i32
     }
 }
 

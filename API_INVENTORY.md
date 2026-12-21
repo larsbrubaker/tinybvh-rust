@@ -17,7 +17,7 @@ The 51 declarations below include overloads. The links identify evidence and ope
 | --- | ---: | --- |
 | `operator=`, `ReferenceFrom`, `ReleaseOwnership`, `DropReference` | 4 | [Binary ownership tests](tests/binary_reload.rs) cover moves, borrowed observations and release. Mutable aliases and allocator effects remain open. |
 | `Save`, `Load`, `FreeGeometry` | 6 | [Cache exchange](tests/cache.rs), [replacement](tests/binary_reload.rs) and [detachment](tests/free_geometry.rs) cover embedded and caller-supplied buffers. See the cache ABI limits in the parity plan. |
-| `BuildQuick`, `Build` | 9 | [Midpoint and binned builds](tests/support/corpus.rs), [custom callbacks](tests/custom.rs) and [instances](tests/tlas_state.rs). Both [precomputed instance](tests/precomputed_tlas.rs) overloads take bounds and inverse transforms as given. Rust keeps a borrowed BLAS for traversal. |
+| `BuildQuick`, `Build` | 9 | [Midpoint and binned builds](tests/support/corpus.rs), [regular bin counts](tests/regular_bins.rs), [custom callbacks](tests/custom.rs) and [instances](tests/tlas_state.rs). Both [precomputed instance](tests/precomputed_tlas.rs) overloads take bounds and inverse transforms as given. Rust keeps a borrowed BLAS for traversal. |
 | `BuildAABB` | 1 | [Bounds-only builds](tests/bounds.rs) use a separate type. [Edits](tests/bounds_edit.rs) compare splitting, fitting, compaction, merging and optimization. The pin rejects refitting without vertices. |
 | `BuildHQ`, `BuildSIMD` | 8 | [Spatial builders](tests/hq_pairs.rs) and [SIMD reference](tests/simd_reference.rs). SIMD builds depend on the target and use single precision. |
 | `Intersect`, `IsOccluded`, `IntersectSphere`, `IntersectBundle`, `IsOccludedBundle` | 5 | [Scalar queries](tests/parity.rs), [instance transforms](tests/transforms.rs) and [bundles](tests/support/packets.rs). |
@@ -73,9 +73,9 @@ The layouts share 21 declarations each. BVH4_CPU adds two bundle queries.
 | `Build`, `BuildHQ` | 8 | The [wide oracle](tests/wide.cpp) and [Rust comparisons](tests/support/wide.rs) exercise triangle soup, indexed, strided and indexed strided inputs. |
 | `Save`, `Load` | 3 | [Cache exchange](tests/cache.rs) and [member reloads](tests/cpu_reload.rs) cover both widths. |
 | `operator=`, `ConvertFrom`, `Optimize`, `Refit`, `SAHCost` | 5 | [Conversion](tests/cpu_conversion.rs), [dynamic edits](tests/dynamic.rs) and [subtree costs](tests/packed_sah.rs) exercise owned sources. Compare edits immediately after conversion of an externally owned MBVH, including the source's observable state and independent costs. |
-| `EmitNode` | 1 | The [internal emitter](src/cpu.rs) packs a complete layout. Direct calls with caller-selected block offsets, individual leaf no-ops and the explicit BVH8 null-leaf address remain open. |
+| `EmitNode` | 1 | [Direct emission](tests/emit_node.rs) checks shifted addresses, sparse children, leaf no-ops and BVH8 null leaves. [Invalid ranges](tests/emit_limits.rs) are rejected before writing. |
 | `Intersect`, `IsOccluded`, `IntersectOctant`, `IsOccludedOctant` | 4 | [Kernel tests](tests/simd_reference.rs) exercise runtime octant dispatch. Audit direct entry into the specialized kernels separately. |
-| `IntersectBundle`, `IsOccludedBundle` | 2 for BVH4 only | [Packet comparisons](tests/support/packets.rs) use the default 64 rays. Other multiples of eight through 256 remain open. |
+| `IntersectBundle`, `IsOccludedBundle` | 2 for BVH4 only | [Packet comparisons](tests/support/packets.rs) use the default 64 rays. [Alternate sizes](tests/bundle_sizes.rs) compare 8, 24, 72 and 256 rays. AVX2 reference runs require native x86 support. |
 
 ## Counting rules
 
