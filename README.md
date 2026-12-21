@@ -157,7 +157,7 @@ The parity test compiles the upstream camera and secondary-ray loops. It checks 
 
 Choose **DOBB** to see an eight-way tree with rotated bounds. The node count covers packed interior nodes. A leaf occupies a slot in its parent. The level slider stops at 3 for this layout to keep the overlay readable, then restores your previous setting when you return to a binary tree. DOBB requires at least three triangles.
 
-Drag to orbit, middle-drag to pan and scroll to zoom. Click a face, edge or corner on the AGG tumble cube to align the view. Arrow keys rotate, Shift + arrows pan and + / − zoom. **F** fits, **O** switches projection, **T** switches between turntable and free rotation, and **Home** resets.
+Drag to orbit, middle-drag to pan and scroll to zoom. Hold Command or Ctrl and drag to rotate from any tool. Add Shift to pan or Option/Alt to zoom. Right drag accepts the same modifiers. The ring shows the temporary tool until release. Click a face, edge or corner on the AGG tumble cube to align the view. Arrow keys rotate, Shift + arrows pan and + / − zoom. **F** fits, **O** switches projection, **T** switches between turntable and free rotation, and **Home** resets.
 
 The browser remembers the preset, builder, display settings and camera. Local STL files stay in memory. Physics reopens paused.
 

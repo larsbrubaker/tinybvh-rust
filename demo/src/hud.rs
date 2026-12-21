@@ -2,7 +2,7 @@
 use agg_gui::{Event, Framebuffer, GfxCtx, MouseButton, Point, Rect};
 use agg_view3d::{
     camera::{OrbitMode, Projection},
-    navigation::{HudElement, NavigationMode},
+    navigation::{HudElement, NavigationMode, PressKeys},
     MeshViewer,
 };
 use glam::{Quat, Vec3};
@@ -81,6 +81,32 @@ impl Hud {
     }
     pub fn mode(&self) -> String {
         self.0.navigation.mode.name().into()
+    }
+    pub fn active_mode(&self) -> String {
+        self.0.navigation.active_mode().name().into()
+    }
+    pub fn begin_drag(
+        &mut self,
+        x: f64,
+        y: f64,
+        button: i16,
+        control: bool,
+        shift: bool,
+        alt: bool,
+    ) {
+        self.0.navigation.begin_scene_drag(
+            Point::new(x, y),
+            PressKeys {
+                middle_button: button == 1,
+                right_button: button == 2,
+                control,
+                shift,
+                alt,
+            },
+        );
+    }
+    pub fn end_drag(&mut self) {
+        self.0.navigation.end_scene_drag();
     }
     pub fn orbit(&mut self, x: f32, y: f32) {
         self.0.navigation.cancel_turn();
@@ -161,6 +187,7 @@ pub struct Lens {
     pub ortho: bool,
 }
 
+#[cfg(target_arch = "wasm32")]
 pub fn lens(eye: Vec3, dir: Vec3) -> Option<Lens> {
     lens_at(eye, dir, 18.)
 }

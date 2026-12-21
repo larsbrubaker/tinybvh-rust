@@ -7,7 +7,7 @@ const ctx=canvas.getContext('2d');
 let kind,frame,pressed,hover,change,fit,snapshot,interrupt;
 function paint(){
   ctx.putImageData(new ImageData(new Uint8ClampedArray(hud.paint()),360),0,0);
-  canvas.dataset.mode=hud.mode();
+  canvas.dataset.mode=hud.active_mode();
 }
 function cancel(){cancelAnimationFrame(frame);pressed=hover=null}
 function animate(last){
@@ -27,7 +27,13 @@ export const nav={
   },
   reset(){cancel();hud.reset(kind);paint()},
   pose:()=>hud.pose(),
-  mode:()=>hud.mode(),
+  beginDrag(e,p){
+    cancelAnimationFrame(frame);
+    hud.begin_drag(p.x,720-p.y,e.button,e.metaKey||e.ctrlKey,e.shiftKey,e.altKey);
+    paint();
+    return hud.active_mode();
+  },
+  endDrag(){hud.end_drag();paint()},
   snapshot:()=>snapshot&&{pose:Array.from(hud.pose()),mode:hud.mode(),...snapshot()},
   orbit(x,y){cancel();hud.orbit(x,y);paint();change(true)}
 };

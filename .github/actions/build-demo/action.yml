@@ -6,7 +6,7 @@ runs:
     - uses: actions/checkout@v7
       with:
         repository: larsbrubaker/agg-gui
-        ref: f45f9731d255206deb5a39b179f214237f363ee9
+        ref: 66eecc6a16c40993d7b835b8d9274d54cc5bb177
         path: agg-gui
         persist-credentials: false
     - uses: actions/checkout@v7

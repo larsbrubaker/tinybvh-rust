@@ -15,6 +15,47 @@ const assert=require('node:assert/strict');
       const r=await hud.boundingBox();
       await page.mouse.click(r.x+x*r.width/180,r.y+y*r.height/180);
     };
+    async function overrides(){
+      await click(33,54);
+      const box=await page.locator('#view').boundingBox();
+      const x=box.x+box.width*.4,y=box.y+box.height*.55;
+      const state=()=>page.evaluate(async()=> (await import('./navigation.js')).nav.snapshot());
+      for(const [button,keys,expected] of [
+        ['left',['Meta'],'Rotate'],['left',['Meta','Shift'],'Translate'],
+        ['left',['Meta','Alt'],'Scale'],['left',['Control','Shift','Alt'],'Translate'],
+        ['right',[],'Rotate'],['right',['Shift'],'Translate'],['right',['Alt'],'Scale'],
+        ['middle',[],'Translate']
+      ]){
+        const before=await state();
+        await page.mouse.move(x,y);
+        for(const key of keys)await page.keyboard.down(key);
+        await page.mouse.down({button});
+        assert.equal(await hud.getAttribute('data-mode'),expected,[button,...keys].join('+'));
+        for(const key of keys.reverse())await page.keyboard.up(key);
+        await page.mouse.move(x+25,y-18);
+        assert.equal(await hud.getAttribute('data-mode'),expected);
+        assert.equal((await state()).mode,'PartSelect','temporary tool must not be persisted');
+        await page.mouse.up({button});
+        assert.equal(await hud.getAttribute('data-mode'),'PartSelect');
+        const after=await state();
+        if(expected==='Rotate')assert.notDeepEqual(before.pose,after.pose);
+        if(expected==='Scale')assert.ok(after.zoom>before.zoom);
+        if(expected==='Translate' && before.offset?.length===2)assert.notDeepEqual(before.offset,after.offset);
+      }
+      await page.keyboard.down('Meta');
+      await page.mouse.down();
+      await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+      assert.equal(await hud.getAttribute('data-mode'),'PartSelect');
+      await page.mouse.up();
+      await page.keyboard.up('Meta');
+      const zoom=(await state()).zoom;
+      await page.keyboard.press('Meta+=');
+      assert.ok((await state()).zoom>zoom);
+      await page.keyboard.press('Control+-');
+      assert.ok(Math.abs((await state()).zoom-zoom)<1e-6);
+      await click(23,116);
+      console.log('Temporary camera modes, capture loss and zoom shortcuts passed');
+    }
     const read=()=>page.locator('#view').evaluate(c=>c.toDataURL());
     const wait=async (image,match)=>page.waitForFunction(([src,same])=>
       (document.querySelector('#view').toDataURL()===src)===same,[image,match]);
@@ -42,6 +83,7 @@ const assert=require('node:assert/strict');
     await page.selectOption('#model','minimal');
     await ready();
     const original=await read();
+    await overrides();await ready();
     for(const [x,y,mode] of [[33,54,'PartSelect'],[112,28,'Translate'],[147,54,'Scale'],[68,28,'Rotate']]){
       await click(x,y);
       assert.equal(await hud.getAttribute('data-mode'),mode);
@@ -78,6 +120,7 @@ const assert=require('node:assert/strict');
     assert.ok(turned===await read(),'unexpected WASD movement');
     await click(23,116);
     await wait(scene,true);
+    await overrides();
     assert.deepEqual(errors,[]);
     console.log('Double precision example projection and reset passed');
   }finally{await browser.close()}

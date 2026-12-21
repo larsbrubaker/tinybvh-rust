@@ -180,7 +180,7 @@ const stop=turntable(overlay,{
   hover(p){if(!pinned){point=p;if(p)inspect();else clear()}},
   pick(p){worker.postMessage({pick:[(p.x-540)/720,(360-p.y)/720,zoom]})},
   pin(p){point=p;pin(!pinned);inspect()},
-  mode:nav.mode,orbit:nav.orbit,
+  beginDrag:nav.beginDrag,endDrag:nav.endDrag,orbit:nav.orbit,
   pan(dx,dy){point=null;pin(false);move(dx,dy);render(true)},
   zoom(p,factor){
     const next=Math.max(.35,Math.min(5,zoom*factor));

@@ -73,7 +73,7 @@ export function selectExample(id,worker,status,nav,restored){
   const view=$('view');
   const stop=turntable(view,{
     ready:()=>!signal.aborted,
-    mode:nav.mode,orbit:nav.orbit,
+    beginDrag:nav.beginDrag,endDrag:nav.endDrag,orbit:nav.orbit,
     pick(){},hover(){},finish(){},
     pin(p){
       offsetX+=(p.x/1080-.5)*30*panScale*(viewer?1600/900:1)/zoom;

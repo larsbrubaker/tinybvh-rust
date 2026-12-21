@@ -61,11 +61,11 @@ impl Viewer {
         let mut mesh = Vec::<Triangle>::with_capacity(count);
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = -lo;
-        for face in bytes[84..].chunks_exact(50) {
+        for face in bytes[84..].as_chunks::<50>().0 {
             let mut tri = [[0.; 3]; 3];
-            for (p, xyz) in tri.iter_mut().zip(face[12..48].chunks_exact(12)) {
-                for (x, b) in p.iter_mut().zip(xyz.chunks_exact(4)) {
-                    *x = f32::from_le_bytes(b.try_into().unwrap());
+            for (p, xyz) in tri.iter_mut().zip(face[12..48].as_chunks::<12>().0) {
+                for (x, b) in p.iter_mut().zip(xyz.as_chunks::<4>().0) {
+                    *x = f32::from_le_bytes(*b);
                     if !x.is_finite() {
                         return Err(invalid.into());
                     }
@@ -188,7 +188,13 @@ impl Viewer {
         let rot = self.2.rot;
         let light = rot * Vec3::new(-0.55, 0.72, 0.55).normalize();
         let scale = h as f32 * 0.39 * zoom;
-        for (i, pixel) in frame.pixels_mut().chunks_exact_mut(4).enumerate() {
+        for (i, pixel) in frame
+            .pixels_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let x = (i as u32 % w) as f32 + 0.5 - w as f32 * 0.5;
             let y = (i as u32 / w) as f32 + 0.5 - h as f32 * 0.5;
             let mut ray = self.2.ray(x / scale, y / scale);

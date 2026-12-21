@@ -4,6 +4,7 @@ export function turntable(canvas, controls,signal) {
   function stop() {
     clearTimeout(wheel);
     clearTimeout(fling);
+    if(drag)controls.endDrag();
     drag=null;
   }
   const coords=e=>{
@@ -13,11 +14,11 @@ export function turntable(canvas, controls,signal) {
   const turn=(dx,dy)=>controls.orbit(-dx/(720*.225),-dy/(720*.225));
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onpointerdown=e=>{
-    if(!controls.ready())return;
+    if(!controls.ready()||!e.isPrimary||e.button>2)return;
     stop();
     canvas.setPointerCapture(e.pointerId);
     const p=coords(e);
-    drag={...p,id:e.pointerId,button:e.button,mode:e.button===1?"Translate":e.button===2?"Rotate":controls.mode(),history:[]};
+    drag={...p,id:e.pointerId,button:e.button,mode:controls.beginDrag(e,p),history:[]};
     controls.pick(p);
   };
   canvas.onpointermove=e=>{
@@ -38,6 +39,7 @@ export function turntable(canvas, controls,signal) {
   canvas.onpointerup=e=>{
     if(drag?.id!==e.pointerId)return;
     const {button,mode,history,moved}=drag;
+    controls.endDrag();
     drag=null;
     const p=coords(e);
     if(!moved||mode==="PartSelect"){if(button===0)controls.pin(p);return}
@@ -53,7 +55,14 @@ export function turntable(canvas, controls,signal) {
     }
     fling=setTimeout(coast,33);
   };
-  canvas.onpointercancel=()=>{stop();controls.finish()};
+  function cancelDrag(e){
+    if(drag && (e.pointerId===undefined||drag.id===e.pointerId)){
+      stop();controls.finish();
+    }
+  }
+  canvas.onpointercancel=cancelDrag;
+  canvas.addEventListener('lostpointercapture',cancelDrag,{signal});
+  window.addEventListener('blur',cancelDrag,{signal});
   canvas.onpointerleave=()=>{if(!drag)controls.hover(null)};
   canvas.onwheel=e=>{
     e.preventDefault();
@@ -63,7 +72,7 @@ export function turntable(canvas, controls,signal) {
     wheel=setTimeout(controls.finish,120);
   };
   window.addEventListener('keydown',e=>{
-    if(!controls.ready()||e.ctrlKey||e.altKey||e.metaKey||e.target.matches('input,select,textarea'))return;
+    if(!controls.ready()||drag||e.altKey||e.target.matches('input,select,textarea'))return;
     const arrows={ArrowLeft:[-50,0],ArrowRight:[50,0],ArrowUp:[0,50],ArrowDown:[0,-50]};
     const delta=arrows[e.key];
     if(!delta&&!['+','=','-','_'].includes(e.key))return;
