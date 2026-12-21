@@ -138,3 +138,67 @@ fn single_axis_rays() {
         check!(CwBvh::from_bvh(&mut tree, 1), 1);
     }
 }
+
+#[test]
+fn simd_bonsai_axis_rays() {
+    use tinybvh_rust::*;
+    type Float = f32;
+    let tris = plates();
+    for builder in [SimdBuilder::Avx, SimdBuilder::Neon] {
+        for spatial_splits in [false, true] {
+            let mut options = SimdBuildOptions::new(builder);
+            options.spatial_splits = spatial_splits;
+            let mut tree = Bvh::build_simd(&tris, options);
+            check!(tree, 1);
+            check!(GpuBvh::from_bvh(&tree), 1);
+            check!(Gpu4Bvh::from_bvh(&tree), 1);
+            check!(CwBvh::from_bvh(&mut tree, 1), 1);
+            let mut four = CpuBvh::<4>::from_bvh(&mut tree, 1);
+            for kernel in [CpuKernel::Neon, CpuKernel::Sse42, CpuKernel::Avx2] {
+                four.set_kernel(kernel);
+                check!(four, 1);
+                let instances: [_; 4] =
+                    std::array::from_fn(|i| Instance::from_cpu4(&four, transform(i)));
+                let tlas = Bvh::build_instances(&instances);
+                check!(tlas, 4);
+                if kernel == CpuKernel::Avx2 {
+                    rays(4, |o, d, t| {
+                        let mut bundle = [Ray::new(o, d, FAR); 64];
+                        let mut occluded = [false; 64];
+                        for r in bundle.iter_mut().step_by(2) {
+                            r.hit.t = t * 0.99;
+                        }
+                        tlas.is_occluded_bundle_avx2(&bundle, &mut occluded);
+                        tlas.intersect_bundle_avx2(&mut bundle);
+                        for (i, r) in bundle.iter().enumerate() {
+                            assert_eq!(occluded[i], i % 2 == 1, "{o:?} {d:?}");
+                            if i % 2 == 0 {
+                                assert_eq!(r.hit.t, t * 0.99)
+                            } else {
+                                assert!((r.hit.t - t).abs() <= t * 1e-4, "{o:?} {d:?} {:?}", r.hit)
+                            }
+                        }
+                    });
+                }
+            }
+            let mut eight = CpuBvh::<8>::from_bvh(&mut tree, 1);
+            eight.set_kernel(CpuKernel::Avx2);
+            check_instances!(eight, from_cpu8);
+        }
+    }
+}
+
+#[test]
+fn double_packed_axis_rays() {
+    use tinybvh_rust::{double::*, CpuKernel};
+    type Float = f64;
+    let tris: Vec<_> = plates()
+        .into_iter()
+        .map(|t| t.map(|v| v.map(f64::from)))
+        .collect();
+    for kernel in [CpuKernel::Neon, CpuKernel::Avx2] {
+        let mut tree = CpuBvh::<4>::build_hq(&tris, 1);
+        tree.set_kernel(kernel);
+        check_instances!(tree, from_cpu4);
+    }
+}
