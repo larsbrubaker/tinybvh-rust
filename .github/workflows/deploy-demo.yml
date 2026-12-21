@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    # Match the WebGPU job's libm for native sky projection generation.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
