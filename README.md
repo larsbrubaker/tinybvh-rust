@@ -91,3 +91,5 @@ Example 07 runs the upstream `minimal_gpu` batch of 1,024 rays on WebGPU when av
 `GpuBvh::from_bvh` exports 64-byte nodes and ordered triangle data. Leaf references have a seven-bit count and a 24-bit offset. Keep both within range before conversion. The Rust converter populates vertices even for a single root leaf, where upstream returns early.
 
 `Gpu4Bvh::from_bvh` converts the single-precision tree to the uncompressed BVH4_GPU format. `blocks()` returns four 32-bit words per block, including the byte-quantized bounds, child references and triangle data. The CPU emulation follows the upstream child sorting network. Leaf sizes must fit 15 bits and relative offsets must fit 16 bits.
+
+Example 08 reproduces the 1600 × 900 Sponza viewer. It maps the sum of node visits and triangle tests to the upstream heat palette, saturating at 256. White pixels miss the scene. Use the camera controls or WASD, R/F and the arrow keys. The browser uses fused single-precision ray-box arithmetic to match C++ hosts advertising FP_FAST_FMAF. This example starts with the default camera on each load and skips desktop cache and camera file writes.

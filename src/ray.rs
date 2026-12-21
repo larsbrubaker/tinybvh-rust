@@ -122,7 +122,7 @@ impl Ray {
 }
 
 #[inline(always)]
-fn distance(node: &Node, inv: Vec3, offset: Vec3, limit: Float) -> Float {
+fn distance<const FUSED: bool>(node: &Node, inv: Vec3, offset: Vec3, limit: Float) -> Float {
     let mut near = [0.; 3];
     let mut far = [0.; 3];
     for k in 0..3 {
@@ -133,8 +133,7 @@ fn distance(node: &Node, inv: Vec3, offset: Vec3, limit: Float) -> Float {
         };
         // The reference uses fmaf on targets advertising FP_FAST_FMAF.
         let slab = |x: Float| {
-            if size_of::<Float>() == 4 && cfg!(any(target_arch = "aarch64", target_feature = "fma"))
-            {
+            if FUSED {
                 x.mul_add(inv[k], -offset[k])
             } else {
                 x * inv[k] - offset[k]
@@ -170,15 +169,17 @@ impl Bvh<'_> {
     }
 
     fn trace<const ANY: bool>(&self, ray: &mut Ray, visit: impl FnMut(usize)) -> (i32, bool) {
+        const FUSED: bool =
+            size_of::<Float>() == 4 && cfg!(any(target_arch = "aarch64", target_feature = "fma"));
         // Select the common triangle path once per query, outside the node loop.
         if let Geometry::Soup(mesh) = self.geometry {
             if !self.watertight && self.opacity.is_none() {
-                return self.walk::<ANY, true>(ray, visit, mesh);
+                return self.walk::<ANY, true, FUSED>(ray, visit, mesh);
             }
         }
-        self.walk::<ANY, false>(ray, visit, &[])
+        self.walk::<ANY, false, FUSED>(ray, visit, &[])
     }
-    fn walk<const ANY: bool, const PLAIN: bool>(
+    pub(super) fn walk<const ANY: bool, const PLAIN: bool, const FUSED: bool>(
         &self,
         ray: &mut Ray,
         mut visit: impl FnMut(usize),
@@ -252,8 +253,8 @@ impl Bvh<'_> {
                 }
             } else {
                 let pair = &self.nodes[first..first + 2];
-                let a = distance(&pair[0], inv, offset, ray.hit.t);
-                let b = distance(&pair[1], inv, offset, ray.hit.t);
+                let a = distance::<FUSED>(&pair[0], inv, offset, ray.hit.t);
+                let b = distance::<FUSED>(&pair[1], inv, offset, ray.hit.t);
                 let (near, far) = if a > b {
                     ((first + 1, b), (first, a))
                 } else {

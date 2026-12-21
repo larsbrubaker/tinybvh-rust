@@ -69,3 +69,15 @@ pub use wide::{BlockLayout, Mbvh, WideNode};
 #[path = "gpu4.rs"]
 mod gpu4;
 pub use gpu4::Gpu4Bvh;
+
+#[cfg(all(target_arch = "wasm32", feature = "diagnostics"))]
+impl Bvh<'_> {
+    /// Replay the FP_FAST_FMAF host cost heatmap without changing regular WASM traversal.
+    pub fn intersect_fused_mesh(&self, ray: &mut Ray) -> i32 {
+        let geometry::Geometry::Soup(mesh) = self.geometry else {
+            panic!("viewer requires triangle soup")
+        };
+        assert!(!self.watertight && self.opacity.is_none());
+        self.walk::<false, true, true>(ray, |_| {}, mesh).0
+    }
+}

@@ -12,14 +12,14 @@ const cp=require('node:child_process');
  const ready=()=>p.waitForFunction(()=>document.querySelector('#status').hidden,null,{timeout:45000});
  await ready();
  const read=()=>p.locator('#view').evaluate(c=>{
-   const bytes=c.getContext('2d').getImageData(0,0,800,600).data;
+   const bytes=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
    let text='';
    for(let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));
    return btoa(text);
  });
- for(const id of ['collide','instancing','instancing_double','custom','custom_double']){
+ for(const id of ['viewer','collide','instancing','instancing_double','custom','custom_double']){
    const exe=process.cwd()+'/target/'+id+'-web-test';
-   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
+   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='viewer'?['-DVIEWER','-DWEB_FMA']:[]),...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
    const info=cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
    if(id==='collide'){
      const url=new URL(p.url());
@@ -31,7 +31,7 @@ const cp=require('node:child_process');
    await p.selectOption('#model',id);await ready();
    const original=await read();
    assert.ok(expected.equals(Buffer.from(original,'base64')),id+' differs from C++');
-   console.log(id,'all 480,000 pixels match');
+   console.log(id,'all',expected.length/4,'pixels match');
    if(id==='collide'){
      await p.click('[data-key="32"]');await ready();
      assert.equal(await p.locator('#tick').textContent(),'2');

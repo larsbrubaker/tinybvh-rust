@@ -7,15 +7,15 @@ export function selectExample(id,worker,status){
   controller=new AbortController();
   const {signal}=controller;
   const grid=id==='instancing'||id==='instancing_double';
-  const collision=id==='collide';
+  const collision=id==='collide',viewer=id==='viewer';
   $('physics').hidden=!collision;
-  const active=collision||grid||id==='custom'||id==='custom_double';
+  const active=viewer||collision||grid||id==='custom'||id==='custom_double';
   for(const name of ['explorer','modes','builder','overlay'])$(name).hidden=active;
   $('sphereControls').hidden=!active;
-  $('view').width=active?800:1080;
-  $('view').height=active?600:720;
+  $('view').width=viewer?1600:active?800:1080;
+  $('view').height=viewer?900:active?600:720;
   $('hint').textContent=active?'WASD to move · R / F for height · Arrows to turn':'Drag to orbit · Middle drag to pan · Scroll to zoom · Click to pin';
-  $('label').textContent=grid||collision?'Instances':active?'Spheres':'Triangles';
+  $('label').textContent=grid||collision?'Instances':active&&!viewer?'Spheres':'Triangles';
   if(!active)return false;
   $('key').hidden=true;
   $('credit').hidden=true;
@@ -48,7 +48,7 @@ export function selectExample(id,worker,status){
   worker.onmessage=({data:d})=>{
     if(signal.aborted)return;
     if(d.error){status(d.error);return}
-    $('view').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),800),0,0);
+    $('view').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),$('view').width),0,0);
     $('faces').textContent=(collision?2:grid?9:262267).toLocaleString();
     $('nodes').textContent=d.nodes.toLocaleString();
     status('');tracing=false;
@@ -64,8 +64,8 @@ export function selectExample(id,worker,status){
   }
   Promise.all([read(url),grid?read(new URL('bunny.bin',url)):new Uint8Array()]).then(([spheres,bunny])=>{
     if(signal.aborted)return;
-    status(grid?'Tracing instances…':'Tracing spheres and shadows…');
-    worker.postMessage({spheres,bunny,collision,wideFabs:new URLSearchParams(location.search).get('fabs')==='64',wide:id.endsWith('_double')},[spheres.buffer,bunny.buffer]);
+    status(viewer?'Tracing Sponza heatmap…':grid?'Tracing instances…':'Tracing spheres and shadows…');
+    worker.postMessage({spheres,bunny,collision,viewer,wideFabs:new URLSearchParams(location.search).get('fabs')==='64',wide:id.endsWith('_double')},[spheres.buffer,bunny.buffer]);
   }).catch(e=>{if(!signal.aborted)status(String(e))});
   $('model').blur();
   return true;

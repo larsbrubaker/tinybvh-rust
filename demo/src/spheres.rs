@@ -3,15 +3,22 @@
 use tinybvh_rust::{self as single, double};
 #[path = "collide.rs"]
 mod collide;
+#[path = "viewer.rs"]
+mod viewer;
 #[cfg(test)]
 pub use collide::collision;
+#[cfg(test)]
+pub use viewer::viewer;
 
 // Preserve scanline order across worker counts without a shared framebuffer lock.
 fn pixels(shade: impl Fn(usize, usize) -> u32 + Sync) -> Vec<u8> {
-    let mut pixels = vec![0; 800 * 600 * 4];
+    frame(800, 600, shade)
+}
+fn frame(width: usize, height: usize, shade: impl Fn(usize, usize) -> u32 + Sync) -> Vec<u8> {
+    let mut pixels = vec![0; width * height * 4];
     let fill = |start: usize, chunk: &mut [u8]| {
         for (i, px) in chunk.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            *px = shade(i % 800, start + i / 800).to_ne_bytes();
+            *px = shade(i % width, start + i / width).to_ne_bytes();
         }
     };
     let workers = if cfg!(target_family = "wasm") {
@@ -22,10 +29,10 @@ fn pixels(shade: impl Fn(usize, usize) -> u32 + Sync) -> Vec<u8> {
     if workers == 1 {
         fill(0, &mut pixels)
     } else {
-        let rows = 600usize.div_ceil(workers);
+        let rows = height.div_ceil(workers);
         std::thread::scope(|scope| {
             let fill = &fill;
-            for (j, chunk) in pixels.chunks_mut(800 * 4 * rows).enumerate() {
+            for (j, chunk) in pixels.chunks_mut(width * 4 * rows).enumerate() {
                 scope.spawn(move || fill(j * rows, chunk));
             }
         });
@@ -360,6 +367,7 @@ mod web {
         Single(narrow::Scene),
         Double(wide::Scene),
         Collision(super::collide::Room, bool),
+        Viewer(super::collide::Room),
     }
     #[wasm_bindgen]
     pub struct SphereView(Precision, usize);
@@ -372,6 +380,7 @@ mod web {
             bunny: &[u8],
             collision: bool,
             wide_fabs: bool,
+            viewer: bool,
         ) -> Result<SphereView, JsValue> {
             if bytes.len() != 4 + 262267 * 48 || bytes[..4] != 262267u32.to_le_bytes() {
                 return Err("Invalid Sponza data".into());
@@ -382,7 +391,9 @@ mod web {
                 return Err("Invalid bunny data".into());
             }
             Ok(Self(
-                if collision {
+                if viewer {
+                    Precision::Viewer(super::collide::Room::load(bytes))
+                } else if collision {
                     Precision::Collision(super::collide::Room::load(bytes), wide_fabs)
                 } else if double {
                     Precision::Double(wide::Scene::load(bytes, bunny))
@@ -397,6 +408,7 @@ mod web {
         }
         pub fn render(&mut self, moves: &[u8]) -> Vec<u8> {
             let (mut pixels, count) = match &self.0 {
+                Precision::Viewer(s) => super::viewer::draw(s.borrow_dependent(), moves),
                 Precision::Collision(s, wide) => s.frame(moves, *wide),
                 Precision::Single(s) => s.frame(moves),
                 Precision::Double(s) => s.frame(moves),

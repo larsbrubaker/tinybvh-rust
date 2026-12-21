@@ -6,7 +6,7 @@ onmessage = async ({data}) => {
   try {
     await ready;
     if(data.spheres || data.moves){
-      if(data.spheres)scene=new SphereView(data.spheres,data.wide,data.bunny,data.collision,data.wideFabs);
+      if(data.spheres)scene=new SphereView(data.spheres,data.wide,data.bunny,data.collision,data.wideFabs,data.viewer);
       const pixels=scene.render(data.moves||new Uint8Array());
       postMessage({nodes:scene.nodes(),pixels},[pixels.buffer]);
     }else if (data.bytes || data.minimal) {

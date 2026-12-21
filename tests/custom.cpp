@@ -7,7 +7,23 @@
 #define TINYBVH_NO_SIMD
 struct fenster {int keys[256]={};};
 void fenster_update_title(fenster*,const char*){}
-#if defined(COLLIDE)
+#if defined(VIEWER)
+#ifdef WEB_FMA
+#include <cmath>
+#ifndef FP_FAST_FMAF
+#define FP_FAST_FMAF 1
+#endif
+#endif
+// Stub Windows-only console setup. Drive AddMesh and Build directly to
+// avoid writing a cache or reading a saved camera in the reference checkout.
+struct CONSOLE_SCREEN_BUFFER_INFO { struct { int X,Y; } dwSize; };
+#define AllocConsole()
+#define GetConsoleScreenBufferInfo(...)
+#define SetConsoleScreenBufferSize(...)
+#define freopen_s(...)
+#define SetWindowPos(...)
+#include "examples/tiny_bvh_viewer.cpp"
+#elif defined(COLLIDE)
 #include "examples/tiny_bvh_collide.cpp"
 #elif defined(INSTANCING) && defined(WIDE)
 #include "examples/tiny_bvh_instancing_double.cpp"
@@ -24,7 +40,12 @@ int main(int, char**argv){
     // the legacy double function. Report the expression type before rendering.
     std::printf("fabs-width=%zu\n",sizeof(fabs(0.0f)));
 #endif
+#ifdef VIEWER
+    AddMesh("./testdata/cryteksponza.bin");
+    bvh.Build(verts,triCount);
+#else
     Init();
+#endif
     fenster f;
     auto buffer=new uint32_t[SCRWIDTH*SCRHEIGHT];
     Tick(0,f,buffer);
@@ -33,6 +54,10 @@ int main(int, char**argv){
     auto count=std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file);
     std::fclose(file);
     delete[] buffer;
+#ifdef VIEWER
+    free64(verts);
+#else
     Shutdown();
+#endif
     return count==SCRWIDTH*SCRHEIGHT?0:1;
 }

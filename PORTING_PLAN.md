@@ -24,7 +24,7 @@ The pinned examples directory has 24 translation units. The groups below use fil
 | Group | Sources | Status |
 | --- | --- | --- |
 | First ray | minimal | Demo and native example, deterministic random stream. The original host rand sequence varies by platform. |
-| CPU | viewer, renderer, pt, raybundle, speedtest | Pending. Validate camera, shading, path sampling, bundles and benchmark correctness separately. |
+| CPU | viewer, renderer, pt, raybundle, speedtest | viewer first frame compared at 1600 × 900 in native and browser tests. The browser targets FP_FAST_FMAF. Camera persistence and the other CPU examples are pending. |
 | Custom geometry | custom, custom_double | Both initial frames compared pixel by pixel against the original Tick functions. Interactive keyboard timing differs. |
 | Instancing | instancing, instancing_double, collide | Native and browser first frames compared with the upstream examples. Collision replay advances in discrete ticks. Long-run simulation parity pending. |
 | Geometry | foliage, voxel | Pending opacity maps and voxel traversal. |
@@ -45,7 +45,7 @@ The pinned examples directory has 24 translation units. The groups below use fil
 
 Measure both precisions in release mode on identical data and compiler targets. Compare construction, closest-hit and any-hit timings at one worker and at native parallelism. Record cold and steady-state costs where caches matter. Compare scalar paths first and optimized upstream defaults separately. Account for differences in layout, instruction selection, thread scheduling and allocation. Investigate reproducible regressions and document any remaining hardware or safe Rust constraint before claiming performance parity.
 
-On one Apple Silicon run, the 69,630-triangle bunny took 3.08 ms to build with ten Rust workers and 2.71 ms in upstream Bonsai. One worker took 10.30 ms and 6.66 ms respectively. Both matched hit fields and costs for 65,536 rays. These timings are workload-specific. The portable Rust implementation has a remaining speed gap. Parallel output uses the serial reference's node order. Scheduling-dependent C++ pool allocation order and other SIMD paths remain separate work.
+After packing the ARM bin bounds for vectorization, the 69,630-triangle bunny took 2.84 ms to build with ten Rust workers and 2.68 ms in upstream Bonsai on Apple Silicon. One worker took 9.12 ms and 6.74 ms respectively. Both matched hit fields and costs for 65,536 rays. These timings are workload-specific. The portable Rust implementation has a remaining speed gap. Parallel output uses the serial reference's node order. Scheduling-dependent C++ pool allocation order and other SIMD paths remain separate work.
 
 
 The wide-tree benchmark times four-way then eight-way conversion on the same tree. Upstream can reorder an unordered input during its first conversion. Rust leaves the input unchanged. The first conversion includes that difference. On the same Apple Silicon host, specializing the slot search reduced single-worker eight-way conversion from 2.46 to 1.26 ms for f32 and 3.11 to 1.41 ms for f64. The corresponding C++ medians were 1.35 and 1.44 ms. At a ten-worker limit, f32 eight-way conversion took 1.39 ms against 1.12 ms. Only large independent layers parallelize in the Rust converter.
