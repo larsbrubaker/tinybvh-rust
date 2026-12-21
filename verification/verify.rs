@@ -94,4 +94,13 @@ fn compact_round_trip(count:u32,start:u32)
         requires count<=127,start<=0xffffff,
                  r==(0x80000000u32 | (count << 24) | (start & 0xffffffu32));
 }
+
+fn wide_leaf_round_trip(count:u32,offset:u32)
+    requires count<32768,offset<=65535,
+{
+    let r=partition::wide_leaf(count,offset);
+    assert(r >> 31 == 1 && (r >> 16) & 32767 == count && r & 65535 == offset) by(bit_vector)
+        requires count<32768,offset<=65535,
+                 r==(0x80000000u32 | (count << 16) | offset);
+}
 }

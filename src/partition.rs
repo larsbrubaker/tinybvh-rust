@@ -132,3 +132,12 @@ pub(crate) fn wide_split(
     debug_assert!(left > 0 && left < slots && pending + slots <= width);
     (slots - left, pending + 2)
 }
+
+// BVH4_GPU stores the relative offset in blocks of 16 bytes.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires count<32768, offset<=65535,
+    ensures r==(0x80000000u32 | (count<<16) | offset),
+))]
+pub(crate) fn wide_leaf(count: u32, offset: u32) -> u32 {
+    0x80000000 | (count << 16) | offset
+}

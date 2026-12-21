@@ -1,7 +1,9 @@
 #[path = "../demo/src/minimal.rs"]
 mod minimal;
 use std::process::Command;
-use tinybvh_rust::{BuildMethod, BuildOptions, Bvh, GpuBvh, GpuNode, Ray, VertexSlice, FAR};
+use tinybvh_rust::{
+    BuildMethod, BuildOptions, Bvh, Gpu4Bvh, GpuBvh, GpuNode, Ray, VertexSlice, FAR,
+};
 #[test]
 fn gpu_layout_and_host_traversal() {
     assert_eq!(size_of::<GpuNode>(), 64);
@@ -106,25 +108,49 @@ fn gpu_layout_and_host_traversal() {
         );
         if mode == 0 {
             assert_eq!(gpu.vertices().len(), 3);
-            continue;
+        } else {
+            check(&mut input, &gpu.vertex_bytes(), "ordered vertex layout");
         }
-        check(&mut input, &gpu.vertex_bytes(), "ordered vertex layout");
-        let root = tree.nodes()[0];
-        let mut out = Vec::new();
-        for y in 0..64 {
-            for x in 0..64 {
-                let f = [(x as f32 + 0.5) / 64., (y as f32 + 0.5) / 64., 1.25];
-                let p = std::array::from_fn(|k| root.min[k] + (root.max[k] - root.min[k]) * f[k]);
-                let mut ray = Ray::new(p, [0., -0., -1.], if x % 3 != 0 { FAR } else { 1. });
-                out.extend((gpu.is_occluded(&ray) as u32).to_ne_bytes());
-                out.extend(gpu.intersect(&mut ray).to_ne_bytes());
-                for val in [ray.hit.t, ray.hit.u, ray.hit.v] {
-                    out.extend(val.to_ne_bytes());
-                }
-                out.extend(ray.hit.prim.to_ne_bytes());
+        let wide = Gpu4Bvh::from_bvh(&tree);
+        for four in [false, true] {
+            if four {
+                check(
+                    &mut input,
+                    &(wide.blocks().len() as u32).to_ne_bytes(),
+                    "wide block count",
+                );
+                let data: Vec<_> = wide
+                    .blocks()
+                    .iter()
+                    .flatten()
+                    .flat_map(|v| v.to_ne_bytes())
+                    .collect();
+                check(&mut input, &data, "wide packed blocks");
+            } else if mode == 0 {
+                continue;
             }
+            let root = tree.nodes()[0];
+            let mut out = Vec::new();
+            for y in 0..64 {
+                for x in 0..64 {
+                    let f = [(x as f32 + 0.5) / 64., (y as f32 + 0.5) / 64., 1.25];
+                    let p =
+                        std::array::from_fn(|k| root.min[k] + (root.max[k] - root.min[k]) * f[k]);
+                    let mut ray = Ray::new(p, [0., -0., -1.], if x % 3 != 0 { FAR } else { 1. });
+                    if four {
+                        out.extend(wide.intersect(&mut ray).to_ne_bytes());
+                    } else {
+                        out.extend((gpu.is_occluded(&ray) as u32).to_ne_bytes());
+                        out.extend(gpu.intersect(&mut ray).to_ne_bytes());
+                    }
+                    for val in [ray.hit.t, ray.hit.u, ray.hit.v] {
+                        out.extend(val.to_ne_bytes());
+                    }
+                    out.extend(ray.hit.prim.to_ne_bytes());
+                }
+            }
+            check(&mut input, &out, "rays");
         }
-        check(&mut input, &out, "rays");
     }
     assert!(input.is_empty());
 }

@@ -58,13 +58,27 @@ int main(int argc,char**){
         for(uint32_t i=0;i<gpu.usedNodes;i++)emit(gpu.bvhNode[i]);
         emit(gpu.orderedVerts.count);
         for(uint32_t i=0;i<gpu.orderedVerts.count;i++)emit(gpu.orderedVerts[i]);
-        // Upstream returns before packing vertices on a single leaf.
-        if(!gpu.orderedVerts.count)continue;
+        // Upstream omits vertex data for a single root leaf.
+        if(gpu.orderedVerts.count){
+            for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+                bvhvec3 p=tree.aabbMin+(tree.aabbMax-tree.aabbMin)*bvhvec3((x+.5f)/64,(y+.5f)/64,1.25f);
+                Ray ray(p,bvhvec3(0,-0.f,-1),x%3?BVH_FAR:1.f);
+                emit(uint32_t(gpu.IsOccluded(ray)));
+                emit(gpu.Intersect(ray));
+                emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
+            }
+        }
+        MBVH<4> wide;
+        wide.settings.enableThreading=false;
+        wide.ConvertFrom(tree);
+        BVH4_GPU four;
+        four.ConvertFrom(wide);
+        emit(four.usedBlocks);
+        for(uint32_t i=0;i<four.usedBlocks;i++)emit(four.bvh4Data[i]);
         for(int y=0;y<64;y++)for(int x=0;x<64;x++){
             bvhvec3 p=tree.aabbMin+(tree.aabbMax-tree.aabbMin)*bvhvec3((x+.5f)/64,(y+.5f)/64,1.25f);
             Ray ray(p,bvhvec3(0,-0.f,-1),x%3?BVH_FAR:1.f);
-            emit(uint32_t(gpu.IsOccluded(ray)));
-            emit(gpu.Intersect(ray));
+            emit(four.Intersect(ray));
             emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
         }
     }
