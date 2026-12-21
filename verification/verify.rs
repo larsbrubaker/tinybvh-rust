@@ -2,6 +2,8 @@
 mod partition;
 #[path="../examples/gpu2/state.rs"]
 mod state;
+#[path="../examples/gpu_hair/indices.rs"]
+mod hair_indices;
 use vstd::prelude::*;
 verus! {
 fn reciprocal_root_interval(relative:u32) {
