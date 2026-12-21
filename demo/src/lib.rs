@@ -352,3 +352,11 @@ impl Batch {
             .collect()
     }
 }
+
+mod renderer;
+#[wasm_bindgen]
+pub fn ascii_frame(stats: &mut [u32]) -> String {
+    let (text, nodes) = renderer::render();
+    stats[0] = nodes;
+    text
+}

@@ -24,12 +24,12 @@ The pinned examples directory has 24 translation units. The groups below use fil
 | Group | Sources | Status |
 | --- | --- | --- |
 | First ray | minimal | Demo and native example, deterministic random stream. The original host rand sequence varies by platform. |
-| CPU | viewer, renderer, pt, raybundle, speedtest | viewer first frame compared at 1600 × 900 in native and browser tests. The browser targets FP_FAST_FMAF. Camera persistence and the other CPU examples are pending. |
+| CPU | viewer, renderer, pt, raybundle, speedtest | viewer first frame compared at 1600 × 900 in native and browser tests. The browser targets FP_FAST_FMAF. Renderer compared all 6,089 bytes in the browser and native Rust. Camera persistence and the other CPU examples are pending. |
 | Custom geometry | custom, custom_double | Both initial frames compared pixel by pixel against the original Tick functions. Interactive keyboard timing differs. |
 | Instancing | instancing, instancing_double, collide | Native and browser first frames compared with the upstream examples. Collision replay advances in discrete ticks. Long-run simulation parity pending. |
-| Geometry | foliage, voxel | Pending opacity maps and voxel traversal. |
+| Geometry | foliage, voxel | Opacity lookup implemented. Scene loading, material setup and voxels remain pending. |
 | Scene loading | gltf, gltf_lib | Pending shared loader and material support. |
-| Maintenance | optimizer, dobb_test | Pending tree edits and oriented bounds. |
+| Maintenance | optimizer, dobb_test | Explorer offers four reinsertion iterations. Full optimizer benchmark and oriented bounds pending. |
 | GPU | minimal_gpu, gpu, gpu2, gpu_hair | minimal_gpu batch on WebGPU compared with the C++ host traversal. OpenCL comparison and the remaining examples are pending. |
 | Hardware-specific | minimal_amd_hwrt, amd_hwrt, amd_hwrt_bvh8 | Pending native hardware validation. Track portable shader adaptations separately. |
 

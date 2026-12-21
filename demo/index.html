@@ -7,7 +7,7 @@
 <section><article>
 <div class="bar"><b>Ray explorer</b><div id="modes"><button aria-pressed="true">Shaded</button><button>Depth</button><button>Cost</button></div></div>
 <div id="stage"><canvas id="view" width="1080" height="720"></canvas><canvas id="overlay" width="1080" height="720"></canvas>
-<div id="status" role="status">Loading mesh…</div>
+<pre id="ascii" hidden aria-label="Sphere flake rendered as text"></pre><div id="status" role="status">Loading mesh…</div>
 <div id="sample" hidden></div><div id="key" hidden></div></div>
 <div class="bar hint"><span id="hint">Drag to orbit · Middle drag to pan · Scroll to zoom · Click to pin</span><button id="reset">Reset view</button></div>
 </article>
@@ -23,6 +23,7 @@
 <option value="collide">Example 06 · Collision</option>
 <option value="minimal_gpu">Example 07 · WebGPU batch</option>
 <option value="viewer">Example 08 · Sponza heatmap</option>
+<option value="renderer">Example 09 · ASCII sphere flake</option>
 </select>
 <select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option><option value="sweep">Build · Full sweep</option>
 <option value="hploc">Build · H-PLOC</option>

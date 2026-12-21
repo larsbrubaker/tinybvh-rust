@@ -11,6 +11,14 @@ const cp=require('node:child_process');
  await p.goto(process.argv[2]||'http://127.0.0.1:8743/');
  const ready=()=>p.waitForFunction(()=>document.querySelector('#status').hidden,null,{timeout:45000});
  await ready();
+ const ascii='target/ascii-'+process.pid;
+ cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-pthread','-Icpp-reference','cpp-reference/examples/tiny_bvh_renderer.cpp','-o',ascii]);
+ try{
+   await p.selectOption('#model','renderer');await ready();
+   const text=await p.locator('#ascii').textContent();
+   assert.equal(text,cp.execFileSync(ascii,{encoding:'utf8'}));
+   console.log('renderer all',text.length,'bytes match');
+ }finally{fs.unlinkSync(ascii)}
  const read=()=>p.locator('#view').evaluate(c=>{
    const bytes=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
    let text='';

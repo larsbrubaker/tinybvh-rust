@@ -9,9 +9,13 @@ export function selectExample(id,worker,status){
   const grid=id==='instancing'||id==='instancing_double';
   const collision=id==='collide',viewer=id==='viewer';
   $('physics').hidden=!collision;
-  const active=viewer||collision||grid||id==='custom'||id==='custom_double';
+  const ascii=id==='renderer';
+  $('ascii').hidden=!ascii;
+  $('ascii').textContent='';
+  $('reset').hidden=ascii;
+  const active=ascii||viewer||collision||grid||id==='custom'||id==='custom_double';
   for(const name of ['explorer','modes','builder','overlay'])$(name).hidden=active;
-  $('sphereControls').hidden=!active;
+  $('sphereControls').hidden=ascii||!active;
   $('view').width=viewer?1600:active?800:1080;
   $('view').height=viewer?900:active?600:720;
   $('hint').textContent=active?'WASD to move · R / F for height · Arrows to turn':'Drag to orbit · Middle drag to pan · Scroll to zoom · Click to pin';
@@ -19,6 +23,23 @@ export function selectExample(id,worker,status){
   if(!active)return false;
   $('key').hidden=true;
   $('credit').hidden=true;
+  if(ascii){
+    $('view').width=1080;$('view').height=720;
+    $('label').textContent='Triangles';
+    $('hint').textContent='120 × 50 characters · 16 samples per character';
+    status('Tracing 96,000 rays…');
+    worker.onmessage=({data:d})=>{
+      if(signal.aborted)return;
+      if(d.error){status(d.error);return}
+      $('ascii').textContent=d.text;
+      $('nodes').textContent=d.nodes.toLocaleString();
+      $('faces').textContent=(152292).toLocaleString();
+      $('report').textContent='259 spheres · 96,000 primary rays';
+      status('');
+    };
+    worker.postMessage({renderer:true});
+    return true;
+  }
   const moves=[];
   let tracing=true,dirty=false,playing=false,tick=1;
   function play(active){
