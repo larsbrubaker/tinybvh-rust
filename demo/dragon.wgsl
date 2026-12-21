@@ -93,6 +93,73 @@ struct Camera {
 @group(0) @binding(10) var<storage,read_write> sum:array<vec4f>;
 @group(0) @binding(11) var<uniform> camera:Camera;
 
+// Evaluate the same M5 native_rsqrt model as examples/gpu2/normalize.rs.
+// The one-word buffer selects the hardware reciprocal square root on Apple.
+@group(0) @binding(14) var<storage,read> rsqrtTable:array<u32>;
+fn timesFraction(a:i32,t:i32)->i32{
+    // Split before multiplying to keep both products within 32 bits.
+    return (a>>14u)*t+(((a&16383)*t)>>14u);
+}
+fn inverseLength(norm:f32)->f32{
+    if arrayLength(&rsqrtTable)==1u || norm<1.17549435e-38f || norm>3.4028234e38f {
+        return inverseSqrt(norm);
+    }
+    let relative=bitcast<i32>(norm)-0x3f800000;
+    let key=u32(relative)&0xffffffu;
+    let t=i32(key&16383u);
+    let start=(key>>14u)*8u;
+    let q=i32(rsqrtTable[start+3u])+timesFraction(i32(rsqrtTable[start+4u]),t);
+    let r=i32(rsqrtTable[start+2u])+timesFraction(q,t);
+    let y=i32(rsqrtTable[start+1u])+timesFraction(r,t);
+    var result=i32(rsqrtTable[start])+(y>>16u)-((relative>>24u)<<23u);
+    let frac=y&65535;
+    if min(frac,65535-frac)<i32(rsqrtTable[start+7u]){
+        var lo=rsqrtTable[start+5u];
+        var hi=rsqrtTable[start+6u];
+        while lo<hi{
+            let mid=(lo+hi)>>1u;
+            let word=rsqrtTable[8192u+(mid>>1u)];
+            let term=(word>>((mid&1u)*16u))&65535u;
+            let index=i32(term>>1u);
+            if index<t{lo=mid+1u;}
+            else if index>t{hi=mid;}
+            else{result+=select(-1,1,(term&1u)!=0u);break;}
+        }
+    }
+    return bitcast<f32>(result);
+}
+
+// SwiftShader's built-in sin/cos can differ from OpenCL by hundreds
+// of float steps. Reduce the path sampler's [0,4*pi] range to +/-pi/4.
+fn angleVector(phi:f32,depth:u32,u:f32)->vec2f{
+    if arrayLength(&rsqrtTable)==1u{return vec2f(cos(phi),sin(phi));}
+    // The blue-noise sampler has exactly 256 possible azimuths.
+    if depth==0u && camera.sampleIndex<4u{
+        let j=21824u+2u*u32(round(u*255.));
+        return bitcast<vec2f>(vec2u(rsqrtTable[j],rsqrtTable[j+1u]));
+    }
+    let quadrant=round(phi*0.63661977236758134f);
+    let a=fma(quadrant,-1.5707963705062866f,phi);
+    let x=fma(quadrant,4.371138828673793e-8f,a);
+    let z=rounded(x*x);
+    var c=fma(z,-2.75573192e-7f,2.48015873e-5f);
+    c=fma(z,c,-1.38888889e-3f);
+    c=fma(z,c,4.16666667e-2f);
+    c=fma(z,c,-0.5);
+    c=fma(z,c,1.);
+    var s=fma(z,-2.50521084e-8f,2.75573192e-6f);
+    s=fma(z,s,-1.98412698e-4f);
+    s=fma(z,s,8.33333333e-3f);
+    s=fma(z,s,-0.166666667f);
+    s=fma(x*z,s,x);
+    switch u32(quadrant)&3u{
+        case 1u:{return vec2f(-s,c);}
+        case 2u:{return vec2f(-c,-s);}
+        case 3u:{return vec2f(s,-c);}
+        default:{return vec2f(c,s);}
+    }
+}
+
 fn wang(value:u32)->u32{
     var s=(value^61u)^(value>>16u);
     s*=9u;
@@ -104,7 +171,9 @@ fn random(seed:ptr<function,u32>)->f32{
     var s=*seed;
     s^=s<<13u;s^=s>>17u;s^=s<<5u;
     *seed=s;
-    return f32(s)*2.3283064365387e-10f;
+    // Some software adapters double-round integers with the top bit set.
+    // Both halves are exact in binary32, leaving one rounding at the sum.
+    return (f32(s>>16u)*65536.+f32(s&65535u))*2.3283064365387e-10f;
 }
 fn blue(id:u32,page:u32)->vec2f{
     let x=(id%camera.height)&127u;
@@ -128,7 +197,7 @@ fn pathRay(o:vec3f,d:vec3f,t:f32)->Ray{
     return Ray(vec4f(o,1.),vec4f(d,0.),vec4f(inverseDir(d),1.),Hit(t,0.,0.,0u));
 }
 fn round3(v:vec3f)->vec3f{return min(v,vec3f(3.4028234e38f));}
-fn fastNormalize(v:vec3f)->vec3f{return round3(v*inverseSqrt(fusedDot(v,v)));}
+fn fastNormalize(v:vec3f)->vec3f{return round3(v*inverseLength(fusedDot(v,v)));}
 // OpenCL sqrt rounds to binary32. Some WGSL backends approximate it with
 // x * inverseSqrt(x), which changes the next ray. Unpack two significand
 // bits per iteration and round by comparing the remainder with the root.
@@ -172,7 +241,7 @@ fn generate(p:vec3u)->PathState{
     let plane=min(a+min(u*(b-a),cap),cap)+min(v*(c-a),cap);
     let ray=min(plane,cap)-o;
     let length2=fma(ray.z,ray.z,fma(ray.y,ray.y,rounded(ray.x*ray.x)));
-    var d=ray*inverseSqrt(length2);
+    var d=ray*inverseLength(length2);
     if camera.eye.w>0.{
         o+=(2.*u-1.)*right+(1.-2.*v)*up;
         d=camera.dir.xyz;
@@ -266,7 +335,7 @@ fn shadePaths(@builtin(global_invocation_id) p:vec3u){
         if (flags&2u)!=0u{return;}
         let radius=exactSqrt(1.-rounded(r.w*r.w));
         let phi=12.56637061436*r.z;
-        d=fastNormalize(n+round3(vec3f(cos(phi)*radius,sin(phi)*radius,r.w)));
+        d=fastNormalize(n+round3(vec3f(angleVector(phi,depth,r.z)*radius,r.w)));
         pdf=fusedDot(n,d)*invpi;
         T*=round3(fusedDot(n,d)*brdf);
         flags=2u;

@@ -1,6 +1,7 @@
 // TinyBVH gpu2 uses one compressed dragon and a grid of BLASInstance(1).
 use tinybvh_rust::{BuildSettings, Bvh, CwBvh, Instance, Ray, Triangle, FAR};
 
+pub const SCALE: f32 = 0.07;
 pub const SIDE: usize = 15;
 pub const COUNT: usize = SIDE * SIDE * SIDE;
 pub const WIDTH: usize = 160;
@@ -52,7 +53,7 @@ pub fn instances(dragon: &CwBvh) -> Vec<Instance<'_>> {
             Instance::from_cwbvh(
                 dragon,
                 [
-                    0.07, 0., 0., x, 0., 0.07, 0., y, 0., 0., 0.07, z, 0., 0., 0., 1.,
+                    SCALE, 0., 0., x, 0., SCALE, 0., y, 0., 0., SCALE, z, 0., 0., 0., 1.,
                 ],
             )
         })

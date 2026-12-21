@@ -1,8 +1,12 @@
 // The scene, traversal and shadow stages of tiny_bvh_gpu2.cpp.
+#[path = "gpu2/finalize.rs"]
+mod finalize;
 #[path = "gpu2/path.rs"]
 mod path;
 #[path = "gpu2/scene.rs"]
 mod scene;
+#[path = "gpu2/wavefront.rs"]
+mod wavefront;
 use tinybvh_rust::{Bvh, FAR};
 
 fn main() {
@@ -12,11 +16,8 @@ fn main() {
         0
     };
     let start = std::time::Instant::now();
-    let mut dragon = scene::dragon(
-        &std::fs::read("cpp-reference/testdata/dragon.bin").unwrap(),
-        threads,
-        false,
-    );
+    let mesh = std::fs::read("cpp-reference/testdata/dragon.bin").unwrap();
+    let mut dragon = scene::dragon(&mesh, threads, false);
     let grid = scene::instances(&dragon);
     let tree = Bvh::build_instances_with_threads(&grid, threads);
     println!(
@@ -36,7 +37,11 @@ fn main() {
         start.elapsed()
     );
 
-    if std::env::args().any(|s| s == "--camera") {
+    let mut args = std::env::args_os();
+    let output = args
+        .any(|s| s == "--render")
+        .then(|| args.next().expect("--render requires an output file"));
+    if output.is_some() || std::env::args_os().any(|s| s == "--camera") {
         dragon.set_kernel(tinybvh_rust::CwKernel::OpenClFused);
         let grid = scene::instances(&dragon);
         let tree = Bvh::build_instances_with_threads(&grid, threads);
@@ -46,6 +51,28 @@ fn main() {
             right: [1., 0., 0.],
             up: [0., 0.8, 0.],
         };
+        if let Some(file) = output {
+            let render = wavefront::Render {
+                width: 1280,
+                height: 720,
+                mesh: &mesh,
+                noise: &std::fs::read("cpp-reference/testdata/blue_noise_128x128x8_2d.raw")
+                    .unwrap(),
+            };
+            let mut sum = vec![[0.; 4]; 1280 * 720];
+            let start = std::time::Instant::now();
+            for spp in 1..=5 {
+                render.accumulate(&tree, &camera, spp, &mut sum, threads);
+            }
+            let pixels = finalize::rgba(sum.as_flattened(), 5).unwrap();
+            let mut ppm = b"P6\n1280 720\n255\n".to_vec();
+            for p in pixels.as_chunks::<4>().0 {
+                ppm.extend_from_slice(&p[..3]);
+            }
+            std::fs::write(&file, ppm).unwrap();
+            println!("Rendered 5 samples to {file:?} in {:.2?}", start.elapsed());
+            return;
+        }
         let mut paths = camera.generate(1280, 720, 1);
         let start = std::time::Instant::now();
         path::extend(&tree, &mut paths, threads);

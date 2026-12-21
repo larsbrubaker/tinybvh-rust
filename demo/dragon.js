@@ -1,4 +1,16 @@
 import {dragon_pixels} from './pkg/tinybvh_demo.js';
+export async function normalizationBuffer(device,adapter){
+  let data=new Uint32Array(1);
+  if(adapter.info?.vendor!=='apple'){
+    const response=await fetch('m5-math.bin');
+    if(!response.ok)throw Error('Missing M5 math tables');
+    data=new Uint32Array(await response.arrayBuffer());
+    if(data.length!==21824+512)throw Error('Invalid M5 math tables');
+  }
+  const buffer=device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  device.queue.writeBuffer(buffer,0,data);
+  return {binding:14,resource:{buffer}};
+}
 // The Rust worker owns the scene. Retain GPU buffers across progressive samples.
 export async function dragonRenderer(scene,mesh,noise,adapter,resolution){
   const device=await adapter.requestDevice();
@@ -70,12 +82,13 @@ export async function dragonRenderer(scene,mesh,noise,adapter,resolution){
     const colors=scratch(10,width*height*16);
     const pixelsFrom=readback(colors.resource.buffer);
     const geometry=upload(8,mesh.subarray(4)),blue=upload(9,noise);
+    const model=await normalizationBuffer(device,adapter);
     const strips=[];
     for(let row=0;row<height;row+=rows){
       const params=upload(11,new Uint32Array(20),GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
-      const start=stage(generate,[params,paths]);
+      const start=stage(generate,[params,paths,model]);
       const trace=stage(extend,[...common,params,paths]);
-      const light=stage(shade,[common[4],geometry,blue,colors,params,paths,shadows]);
+      const light=stage(shade,[common[4],geometry,blue,colors,params,paths,shadows,model]);
       const finish=stage(connect,[...common,colors,params,shadows]);
       const gx=Math.ceil(width/8),gy=Math.ceil(Math.min(rows,height-row)/8);
       strips.push((encoder,camera)=>{

@@ -73,3 +73,6 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
           node demo/batch-test.cjs
           node demo/dragon-test.cjs
+          node demo/generate-test.cjs
+          EXTEND=1 node demo/generate-test.cjs
+          node demo/lighting-test.cjs

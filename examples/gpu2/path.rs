@@ -2,12 +2,23 @@
 // bit patterns must survive a trip through subnormal and NaN float ranges.
 use tinybvh_rust::{Bvh, Ray, FAR};
 
+#[path = "normalize.rs"]
+pub mod normalize;
 #[path = "state.rs"]
-mod state;
+pub(super) mod state;
 
 pub type PathState = [u32; 16];
 
-fn sample(seed: &mut u32) -> f32 {
+pub(super) fn wang(mut seed: u32) -> u32 {
+    seed = (seed ^ 61) ^ (seed >> 16);
+    seed = seed.wrapping_mul(9);
+    seed ^= seed >> 4;
+    seed = seed.wrapping_mul(0x27d4eb2d);
+    seed ^= seed >> 15;
+    seed
+}
+
+pub(super) fn sample(seed: &mut u32) -> f32 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 17;
     *seed ^= *seed << 5;
@@ -45,11 +56,7 @@ impl Camera {
         (0..count)
             .map(|i| {
                 let mut seed = i.wrapping_mul(13131).wrapping_add(spp.wrapping_mul(19191));
-                seed = (seed ^ 61) ^ (seed >> 16);
-                seed = seed.wrapping_mul(9);
-                seed ^= seed >> 4;
-                seed = seed.wrapping_mul(0x27d4eb2d);
-                seed ^= seed >> 15;
+                seed = wang(seed);
                 let u = ((i % width) as f32 + sample(&mut seed)) / width as f32;
                 let v = ((i / width) as f32 + sample(&mut seed)) / height as f32;
                 let d: [f32; 3] = std::array::from_fn(|k| {
@@ -57,8 +64,7 @@ impl Camera {
                 });
                 let norm2 = d[2].mul_add(d[2], d[1].mul_add(d[1], d[0] * d[0]));
                 observe(d, norm2);
-                // A CPU reciprocal square root need not match device fast_normalize.
-                let inv = (1.0 / f64::from(norm2).sqrt()) as f32;
+                let inv = normalize::inverse_length(norm2);
                 let mut path = [0u32; 16];
                 path[..4].fill(1f32.to_bits());
                 path[4..7].copy_from_slice(&self.eye.map(f32::to_bits));

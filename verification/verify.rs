@@ -4,6 +4,21 @@ mod partition;
 mod state;
 use vstd::prelude::*;
 verus! {
+fn reciprocal_root_interval(relative:u32) {
+    let (bin,t)=state::interval(relative);
+    assert(bin<1024 && t<16384 && (bin<<14 | t)==(relative & 0xffffffu32)
+        && bin*32u32+31u32<32768u32) by(bit_vector)
+        requires bin==((relative & 0xffffffu32)>>14), t==(relative & 0x3fffu32);
+}
+
+fn bounce_fields(primary:u32,depth:u32,flags:u32)
+    requires depth < 16, flags < 16,
+{
+    let w=state::bounce(primary,depth,flags);
+    assert(w >> 8 == primary >> 8 && ((w >> 4) & 15u32) == depth && (w & 15u32) == flags) by(bit_vector)
+        requires depth < 16, flags < 16, w == (primary & 0xffffff00u32) | (depth << 4) | flags;
+}
+
 fn primary_pixel_word(pixel:u32)
     requires pixel < 0x1000000,
 {

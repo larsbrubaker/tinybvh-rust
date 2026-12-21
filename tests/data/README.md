@@ -44,7 +44,7 @@ The OpenCL adapter compiles the [pinned wavefront kernels](https://github.com/jb
 
 **Why order the shadows?** Connect pops shadow rays in descending order and uses a non-atomic addition to the pixel accumulator. Two parallel runs on the M5 differed in 6, 6, 7, 10 and 14 pixels respectively. The small fixture runs the original Connect with one worker. For 720p, the adapter records the queue length after each Shade, then feeds each range to Connect in reverse depth order. Within a range a pixel can have only one contribution, so independent workers can process that range in parallel. The demo uses the same addition order. WebGPU stores one path and three potential shadows per pixel in the current 64-row strip. A zero ray limit marks an inactive slot. The camera and noise calculations use absolute image coordinates. To exercise the original unordered scheduling, run `(cd cpp-reference && ../target/edges extend-render-parallel) > target/unordered.bin` with the executable built above.
 
-The live Rust test rechecks the compact fixtures and can also compare the threaded implementation against both full-resolution Extend passes. The browser tests require Playwright and a local demo server on port 8743. Omit OPENCL for compact fixture comparisons. With OPENCL set, the tests compile the device oracle, use 1280 × 720 and compare the lighting output to the visible canvas as the UI advances.
+The live Rust test rechecks the compact fixtures and can also compare the threaded implementation against both full-resolution Generate and Extend passes. The browser tests require Playwright and a local demo server on port 8743. Omit OPENCL for compact fixture comparisons. With OPENCL set, the tests compile the device oracle, use 1280 × 720 and compare the lighting output to the visible canvas as the UI advances.
 
 ```sh
 FULL_CAMERA=1 cargo test --release --test dragon opencl_dragon_instances -- --ignored --nocapture
@@ -53,9 +53,28 @@ OPENCL=1 EXTEND=1 node demo/generate-test.cjs
 OPENCL=1 node demo/lighting-test.cjs
 ```
 
-The Apple M5 run matched all 117,964,800 bytes per stage on Metal and all 4,608,000 displayed RGB pixels. Rust matched both pre-normalization camera buffers, and its Extend test uses ray directions captured on the device. The CPU reciprocal square root differs from Apple fast_normalize in 204 of the 4,608 compact paths. SwiftShader differs in 3,452 direction words. These strict comparisons expose the remaining discrepancies and currently fail.
+Native Rust, Metal and SwiftShader matched all 117,964,800 bytes per stage. Metal matched all 4,608,000 displayed RGB pixels. The compact lighting test matches every pixel on all three paths. At 720p both Rust and SwiftShader differ from ordered OpenCL at 0, 1, 1, 0 and 8 pixels for the five frames. These opt-in full-resolution lighting comparisons still fail. The software browser test runs the production shader directly to override the interactive software resolution.
 
 ```sh
-cargo test --release --test dragon cpu_generate_matches_m5 -- --ignored
-SOFTWARE=1 node demo/generate-test.cjs
+(cd cpp-reference && ../target/edges extend-render-full) > target/lighting-full.bin
+GPU2_LIGHTING_720P=target/lighting-full.bin cargo test --release --test dragon replay_m5_opencl
+SOFTWARE=1 OPENCL=1 node demo/lighting-test.cjs
+```
+
+### M5 math tables
+
+The CPU and non-Apple WebGPU paths emulate the M5 native reciprocal square root. The inputs to the generator are scalar numbers independent of the mesh, camera and image. A 10-bit interval index selects a fixed-point cubic. A 14-bit coordinate locates the input within that interval. The table stores 27,264 one-ULP corrections near rounding boundaries. The standard test checks the SHA-256 of all 16,777,216 binary32 results in [1, 4). The device test also compares 4,096 inputs for each of the 254 normal exponents. Subnormal inputs are outside this model.
+
+The second table holds cosine and sine for all 256 azimuths possible from one blue-noise byte. Later random samples use Rust sine and cosine or a range-reduced polynomial in WGSL. Apple WebGPU uses the device functions directly. The tables are example assets and the library has no OpenCL dependency.
+
+Rebuild and verify the tables on an Apple M5 with these commands.
+
+```sh
+c++ -std=c++17 -O2 tests/rsqrt.cpp -framework OpenCL -o target/rsqrt
+rustc -O --edition 2021 tools/m5_rsqrt.rs -o target/m5-rsqrt
+target/rsqrt | target/m5-rsqrt > target/rebuilt.bin
+cmp examples/gpu2/m5-rsqrt.bin target/rebuilt.bin
+target/rsqrt angles > target/angles.bin
+cmp examples/gpu2/m5-angles.bin target/angles.bin
+cargo test --release --test dragon m5_inverse_length_device -- --ignored
 ```

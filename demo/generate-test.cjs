@@ -57,8 +57,10 @@ function reference(full,extend){
         const size=width*height*64;
         const out=device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
         const read=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+        const {normalizationBuffer}=await import('./dragon.js');
+        const model=await normalizationBuffer(device,adapter);
         const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
-          {binding:11,resource:{buffer:params}},{binding:12,resource:{buffer:out}}]});
+          {binding:11,resource:{buffer:params}},{binding:12,resource:{buffer:out}},model]});
         let trace,sceneGroup;
         if(extend){
           const {Dragons,default:init}=await import('./pkg/tinybvh_demo.js');

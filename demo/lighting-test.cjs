@@ -35,7 +35,7 @@ const assert=require('node:assert/strict');
       }
       offset+=bytes.length;
     });
-    if(full){
+    if(full&&!process.env.SOFTWARE){
       // Read the visible canvas, including sample advancement through the UI.
       page.setDefaultTimeout(180000);
       const wait=()=>page.waitForFunction(()=>document.querySelector('#status').hidden);
@@ -52,7 +52,7 @@ const assert=require('node:assert/strict');
         });
         assert.equal(offset,i*size);
       }
-    }else await page.evaluate(async resolution=>{
+    }else assert.equal(await page.evaluate(async resolution=>{
       const {dragonRenderer}=await import('./dragon.js');
       const {Dragons,default:init}=await import('./pkg/tinybvh_demo.js');
       await init();
@@ -63,13 +63,15 @@ const assert=require('node:assert/strict');
       };
       const [mesh,noise]=await Promise.all([read('dragon.bin'),read('blue_noise_128x128x8_2d.raw')]);
       const scene=new Dragons(mesh);
-      const view=await dragonRenderer(scene,mesh,noise,await navigator.gpu.requestAdapter(),resolution);
+      const adapter=await navigator.gpu.requestAdapter();
+      const view=await dragonRenderer(scene,mesh,noise,adapter,resolution);
       for(let i=1;i<=5;i++){
         const {pixels}=await view.draw(i);
         for(let j=0;j<pixels.length;j+=1048576)await window.compareFrame(pixels.subarray(j,j+1048576).toBase64());
       }
       scene.free();
-    },[width,height]);
+      return !!adapter.info?.isFallbackAdapter;
+    },[width,height]),!!process.env.SOFTWARE);
     console.log(width,height,'different pixels per sample',diffs);
     assert.equal(offset,expected.length);
     assert.deepEqual(diffs,[0,0,0,0,0]);

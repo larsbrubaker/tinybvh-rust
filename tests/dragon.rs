@@ -85,8 +85,20 @@ fn replay_m5_opencl() {
         let grid = scene::instances(&dragon);
         let tree = Bvh::build_instances_with_threads(&grid, 4);
         if !precomputed {
+            if let Some(file) = std::env::var_os("GPU2_LIGHTING_720P") {
+                check_lighting(&tree, 0, 1280, 720, &std::fs::read(file).unwrap());
+            }
             check_primary(&tree, GENERATED, EXTENDED, 1);
             check_primary(&tree, GENERATED, EXTENDED, 4);
+            for threads in [1, 4] {
+                check_lighting(
+                    &tree,
+                    threads,
+                    64,
+                    36,
+                    include_bytes!("data/gpu2-m5-lighting.bin"),
+                );
+            }
         }
         let records = scene::records(&tree, 4);
         check_records(
@@ -154,6 +166,17 @@ fn opencl_dragon_instances() {
                 };
                 let input = run("full");
                 let extended = run("extend-full");
+                let mut expected = input.as_chunks::<64>().0.iter();
+                for (cam, spp) in cameras() {
+                    for (i, state) in cam.generate(1280, 720, spp).iter().enumerate() {
+                        assert_eq!(
+                            state.map(u32::to_le_bytes).as_flattened(),
+                            expected.next().unwrap(),
+                            "spp={spp} path={i}"
+                        );
+                    }
+                }
+                assert!(expected.next().is_none());
                 let mut hits = Vec::with_capacity(input.len() / 4);
                 for (a, b) in input
                     .as_chunks::<64>()
@@ -268,6 +291,8 @@ fn replay_m5_finalize() {
 
 #[path = "../examples/gpu2/path.rs"]
 mod path;
+#[path = "../examples/gpu2/wavefront.rs"]
+mod wavefront;
 const GENERATED: &[u8] = include_bytes!("data/gpu2-m5-generate.bin");
 const EXTENDED: &[u8] = include_bytes!("data/gpu2-m5-extend.bin");
 
@@ -340,7 +365,6 @@ fn camera_plane_and_path_initialization() {
 }
 
 #[test]
-#[ignore = "Known CPU reciprocal square root vs Apple M5 fast_normalize discrepancy"]
 fn cpu_generate_matches_m5() {
     let mut states = GENERATED.as_chunks::<64>().0.iter();
     let mut mismatches = 0;
@@ -352,4 +376,100 @@ fn cpu_generate_matches_m5() {
         }
     }
     assert_eq!(mismatches, 0, "differing primary ray records");
+}
+
+#[test]
+fn m5_inverse_length_all_mantissas() {
+    use std::io::{BufWriter, Write};
+    // Pin the entire independent 64 MiB device sweep without shipping it.
+    let mut check = Command::new("python3")
+        .args([
+            "-c",
+            "import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut dst = BufWriter::new(check.stdin.take().unwrap());
+    for word in 0x3f800000..0x40800000 {
+        let result = path::normalize::inverse_length(f32::from_bits(word));
+        dst.write_all(&result.to_le_bytes()).unwrap();
+    }
+    dst.flush().unwrap();
+    drop(dst);
+    let output = check.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "8efe56273aa38e6ec8e21084c3ddf23dcd378095cc9b61192ca6f59e443736fe"
+    );
+}
+
+#[test]
+#[ignore = "Requires an Apple M5 OpenCL device"]
+fn m5_inverse_length_device() {
+    let exe = format!("target/rsqrt-{}", std::process::id());
+    let mut cmd = Command::new("c++");
+    cmd.args(["-std=c++17", "-O2", "tests/rsqrt.cpp", "-o", &exe]);
+    if cfg!(target_os = "macos") {
+        cmd.args(["-framework", "OpenCL"]);
+    } else {
+        cmd.arg("-lOpenCL");
+    }
+    assert!(cmd.status().unwrap().success());
+    let angles = Command::new(&exe).arg("angles").output().unwrap();
+    assert!(angles.status.success());
+    assert_eq!(
+        angles.stdout,
+        include_bytes!("../examples/gpu2/m5-angles.bin").as_slice()
+    );
+    for scaled in [false, true] {
+        let result = Command::new(&exe)
+            .args(scaled.then_some("scaled"))
+            .stderr(Stdio::inherit())
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let count = if scaled { 254 * 4096 } else { 1 << 24 };
+        assert_eq!(result.stdout.len(), count * 4);
+        for (i, &bytes) in result.stdout.as_chunks::<4>().0.iter().enumerate() {
+            let i = i as u32;
+            let m = i & 4095;
+            let bits = if scaled {
+                (((i >> 12) + 1) << 23) | (m << 11) | ((m & 1) * 2047)
+            } else {
+                0x3f800000 + i
+            };
+            let actual = path::normalize::inverse_length(f32::from_bits(bits));
+            assert_eq!(actual.to_bits(), u32::from_ne_bytes(bytes), "x={bits:08x}");
+        }
+    }
+    std::fs::remove_file(exe).unwrap();
+}
+
+fn check_lighting(tree: &Bvh<'_>, threads: usize, width: u32, height: u32, expected: &[u8]) {
+    let render = wavefront::Render {
+        mesh: &std::fs::read("cpp-reference/testdata/dragon.bin").unwrap(),
+        noise: &std::fs::read("cpp-reference/testdata/blue_noise_128x128x8_2d.raw").unwrap(),
+        width,
+        height,
+    };
+    let mut sum = vec![[0.; 4]; (width * height) as usize];
+    let mut diffs = [0; 5];
+    assert_eq!(expected.len(), sum.len() * 4 * 5);
+    for (idx, frame) in expected.chunks_exact(sum.len() * 4).enumerate() {
+        let spp = idx as u32 + 1;
+        render.accumulate(tree, &cameras()[1].0, spp, &mut sum, threads);
+        let rgba = finalize::rgba(sum.as_flattened(), spp).unwrap();
+        for (p, original) in rgba.as_chunks::<4>().0.iter().zip(frame.as_chunks::<4>().0) {
+            if [p[2], p[1], p[0], 0] != *original {
+                diffs[idx] += 1;
+            }
+        }
+    }
+    assert_eq!(
+        diffs, [0; 5],
+        "different pixels per frame, {threads} workers"
+    );
 }
