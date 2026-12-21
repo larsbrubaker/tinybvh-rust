@@ -41,6 +41,9 @@ int main(int, char**argv){
     std::printf("fabs-width=%zu\n",sizeof(fabs(0.0f)));
 #endif
 #ifdef VIEWER
+    // Unfused arithmetic rounds this product to 1 before subtracting 1.
+    volatile float a=1.0f+0x1p-23f, b=1.0f-0x1p-23f;
+    std::printf("fused=%d\n",tinybvh_fma(a,b,-1.f)!=0.f);
     AddMesh("./testdata/cryteksponza.bin");
     bvh.Build(verts,triCount);
 #else

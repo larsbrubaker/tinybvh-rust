@@ -4,9 +4,9 @@ use super::narrow::{add, cross, scale, sub, unit};
 use tinybvh_rust::{Bvh, Ray, FAR};
 
 #[cfg(test)]
-pub fn viewer(bytes: &[u8]) -> (Vec<u8>, usize) {
+pub fn viewer(bytes: &[u8], fused: bool) -> (Vec<u8>, usize) {
     let mesh: Vec<_> = super::narrow::triangles(bytes).collect();
-    draw(&Bvh::build(&mesh), &[])
+    draw(&Bvh::build(&mesh), &[], fused)
 }
 fn heat(t: f32) -> u32 {
     let channel = |[a, b, c, d, e, f]: [f32; 6]| {
@@ -18,7 +18,7 @@ fn heat(t: f32) -> u32 {
     let b = channel([0.1067, 12.5925, -60.1097, 109.0745, -88.5066, 26.8183]);
     (r << 16) | (g << 8) | b
 }
-pub(super) fn draw(tree: &Bvh<'_>, moves: &[u8]) -> (Vec<u8>, usize) {
+pub(super) fn draw(tree: &Bvh<'_>, moves: &[u8], fused: bool) -> (Vec<u8>, usize) {
     let mut eye = [0., 30., 0.];
     let mut view = [-1., 0., 0.];
     let basis = |v| {
@@ -65,10 +65,7 @@ pub(super) fn draw(tree: &Bvh<'_>, moves: &[u8]) -> (Vec<u8>, usize) {
             scale(sub(p3, p1), y as f32 / 900.),
         );
         let mut r = Ray::new(eye, unit(sub(p, eye)), FAR);
-        #[cfg(target_arch = "wasm32")]
-        let cost = tree.intersect_fused_mesh(&mut r);
-        #[cfg(not(target_arch = "wasm32"))]
-        let cost = tree.intersect(&mut r);
+        let cost = tree.intersect_mesh_with_fma(&mut r, fused);
         if r.hit.t == FAR {
             0xffffff
         } else {

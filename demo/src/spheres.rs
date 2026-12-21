@@ -408,7 +408,7 @@ mod web {
         }
         pub fn render(&mut self, moves: &[u8]) -> Vec<u8> {
             let (mut pixels, count) = match &self.0 {
-                Precision::Viewer(s) => super::viewer::draw(s.borrow_dependent(), moves),
+                Precision::Viewer(s) => super::viewer::draw(s.borrow_dependent(), moves, true),
                 Precision::Collision(s, wide) => s.frame(moves, *wide),
                 Precision::Single(s) => s.frame(moves),
                 Precision::Double(s) => s.frame(moves),

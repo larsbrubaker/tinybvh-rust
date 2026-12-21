@@ -48,7 +48,12 @@ fn custom_example_frames() {
         );
         let cpp = std::fs::read(&frame).unwrap();
         let (rust, _) = if viewer {
-            spheres::viewer(&bytes)
+            let fused = match run.stdout.split(|&c| c == b'\n').next().unwrap() {
+                b"fused=1" => true,
+                b"fused=0" => false,
+                _ => panic!("unexpected FMA probe"),
+            };
+            spheres::viewer(&bytes, fused)
         } else if collide {
             let wide_fabs = match run.stdout.split(|&c| c == b'\n').next().unwrap() {
                 b"fabs-width=4" => false,
@@ -72,7 +77,7 @@ fn custom_example_frames() {
             assert_eq!(
                 u32::from_ne_bytes(*a),
                 u32::from_ne_bytes(*b),
-                "collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
+                "viewer={viewer} collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
                 i % width,
                 i / width
             );

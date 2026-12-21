@@ -70,14 +70,18 @@ pub use wide::{BlockLayout, Mbvh, WideNode};
 mod gpu4;
 pub use gpu4::Gpu4Bvh;
 
-#[cfg(all(target_arch = "wasm32", feature = "diagnostics"))]
 impl Bvh<'_> {
-    /// Replay the FP_FAST_FMAF host cost heatmap without changing regular WASM traversal.
-    pub fn intersect_fused_mesh(&self, ray: &mut Ray) -> i32 {
+    /// Replay the C++ slab arithmetic selected by the host compiler.
+    /// Only valid for plain triangle soup without opacity or watertight tests.
+    pub fn intersect_mesh_with_fma(&self, ray: &mut Ray, fused: bool) -> i32 {
         let geometry::Geometry::Soup(mesh) = self.geometry else {
-            panic!("viewer requires triangle soup")
+            panic!("expected triangle soup")
         };
         assert!(!self.watertight && self.opacity.is_none());
-        self.walk::<false, true, true>(ray, |_| {}, mesh).0
+        if fused {
+            self.walk::<false, true, true>(ray, |_| {}, mesh).0
+        } else {
+            self.walk::<false, true, false>(ray, |_| {}, mesh).0
+        }
     }
 }
