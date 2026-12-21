@@ -137,6 +137,7 @@ impl<'a> VerboseBvh<'a> {
             spatial: self.spatial,
             watertight: self.watertight,
             opacity: self.opacity,
+            leaf_limit: 0,
             ordered: true,
         }
     }

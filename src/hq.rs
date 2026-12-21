@@ -694,6 +694,11 @@ impl<'a> Bvh<'a> {
             geometry,
             nodes,
             indices,
+            leaf_limit: if options.keep_splitting {
+                options.leaf_prims.max(1) as Index
+            } else {
+                0
+            },
             ordered: true,
             spatial: true,
             watertight: false,

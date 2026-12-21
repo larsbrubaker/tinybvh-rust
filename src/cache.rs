@@ -181,6 +181,7 @@ impl<'a> Bvh<'a> {
             nodes,
             indices,
             ordered,
+            leaf_limit: 0, // Load discards the untrusted leaf size hint.
             spatial,
             watertight: false,
             opacity: None,
@@ -211,15 +212,52 @@ fn validate(nodes: &[Node], ids: &[Index], n: usize, ordered: bool, spatial: boo
                 covered[k] = true;
             }
         } else {
-            require(start >= 2 && cache_span(start, 2, nodes.len()) && (!ordered || i < start))?;
+            require(
+                start >= 2
+                    && start % 2 == 0
+                    && cache_span(start, 2, nodes.len())
+                    && (!ordered || i < start),
+            )?;
             pending.extend([start + 1, start]);
         }
     }
-    require(
-        seen.into_iter().all(|x| x)
-            && present.into_iter().all(|x| x)
-            && (spatial || n == ids.len()),
-    )
+    require(present.into_iter().all(|x| x) && (spatial || n == ids.len()))?;
+    if seen.iter().all(|&x| x) {
+        return Ok(());
+    }
+    // FitLeafs retains the old children in storage. They may cover the
+    // same primitives as a newly merged leaf, but cannot be reached from
+    // that leaf. A later FitLeafs can split these detached nodes again.
+    require(ordered && covered.into_iter().all(|slot| slot))?;
+    let mut detached = vec![None; nodes.len()];
+    for i in (2..nodes.len()).rev() {
+        if seen[i] {
+            continue;
+        }
+        let node = nodes[i];
+        let start = usize::try_from(node.left_first).map_err(|_| invalid())?;
+        let span = if node.is_leaf() {
+            let len = usize::try_from(node.tri_count).map_err(|_| invalid())?;
+            require(cache_span(start, len, ids.len()))?;
+            (start, len)
+        } else {
+            require(i < start && start % 2 == 0 && cache_span(start, 2, nodes.len()))?;
+            let (a, l) = detached[start].take().ok_or_else(invalid)?;
+            let (b, r) = detached[start + 1].take().ok_or_else(invalid)?;
+            require(a + l == b)?;
+            (a, l + r)
+        };
+        detached[i] = Some(span);
+    }
+    // Each detached root pair was once the two halves of one leaf.
+    for pair in detached[2..].as_chunks::<2>().0 {
+        match pair {
+            [Some((a, l)), Some((b, r))] => require(a + l == *b || b + r == *a)?,
+            [None, None] => {}
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(())
 }
 
 impl<'a> Geometry<'a> {
@@ -274,6 +312,7 @@ impl Bvh<'_> {
         obj[1] = 1;
         obj[3] = u8::from(self.ordered);
         obj[5] = u8::from(faces.is_some());
+        obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
         settings(&mut obj);
         put32(&mut obj, 120, 1);
         let capacity = n

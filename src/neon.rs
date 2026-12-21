@@ -314,6 +314,7 @@ impl<'a> Bvh<'a> {
         Self {
             watertight: false,
             opacity: None,
+            leaf_limit: u32::from(force),
             ordered: bonsai.is_none(),
             spatial: pieces.is_some(),
             geometry,

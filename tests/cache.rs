@@ -85,6 +85,13 @@ macro_rules! cases {
             "hq_indexed",
             "hq_external",
             "hq_indexed_external",
+            "fit",
+            "fit_root",
+            "fit_indexed",
+            "fit_external",
+            "fit_indexed_external",
+            "fit_compact",
+            "split",
         ] {
             let oracle = |op: &str| {
                 assert!(
@@ -100,15 +107,24 @@ macro_rules! cases {
             let indexed = mode.contains("indexed");
             let embedded = !mode.contains("external");
             let bytes = fs::read(&path).unwrap();
-            let tree = match (mode.starts_with("hq"), indexed) {
+            let mut tree = match (mode.starts_with("hq"), indexed) {
                 (false, false) => Bvh::build(&mesh),
                 (false, true) => Bvh::build_indexed(mesh.as_flattened(), &faces),
                 (true, false) => Bvh::build_hq(&mesh),
                 (true, true) => Bvh::build_hq_indexed(mesh.as_flattened(), &faces, 1, false),
             };
+            if mode.starts_with("fit") {
+                tree.fit_leaves(if mode == "fit_root" { 32 } else { 4 });
+                assert!(tree.nodes().len() > tree.node_count() as usize + 1);
+                if mode == "fit_compact" {
+                    tree.compact()
+                }
+            }
+            if mode == "split" {
+                tree.split_leaves(3)
+            }
             let mut rust = Vec::new();
             tree.save(&mut rust, embedded).unwrap();
-            compare(&bytes, &rust, w, mode);
             for file in [&bytes, &rust] {
                 let loaded = if embedded {
                     Bvh::load(file).unwrap()
@@ -139,6 +155,7 @@ macro_rules! cases {
                     indexed
                 );
             }
+            compare(&bytes, &rust, w, mode);
             fs::write(&path, &rust).unwrap();
             oracle("load");
         }
@@ -606,4 +623,36 @@ fn avx2_cache_both_directions() {
         gpu_caches(&exe, transformed, true);
     }
     fs::remove_file(exe).unwrap();
+}
+
+#[test]
+fn validate_detached_fit_children_and_reset_untrusted_hint() {
+    use tinybvh_rust::Bvh;
+    let mesh: Vec<_> = (0..32)
+        .map(|i| {
+            let x = i as f32;
+            [[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    let mut b = Bvh::build(&mesh);
+    b.fit_leaves(4);
+    let mut file = Vec::new();
+    b.save(&mut file, true).unwrap();
+    let reachable = b.collect_nodes(0);
+    let detached = (2..b.nodes().len())
+        .find(|&i| !reachable.contains(&(i as u32)))
+        .unwrap();
+    let offset = 408 + 32 * detached;
+    for (start, count) in [(u32::MAX, 2), (0, u32::MAX), (detached as u32, 0), (2, 0)] {
+        let mut bad = file.clone();
+        bad[offset + 12..offset + 16].copy_from_slice(&start.to_ne_bytes());
+        bad[offset + 28..offset + 32].copy_from_slice(&count.to_ne_bytes());
+        assert!(Bvh::load(&bad).is_err());
+    }
+    file[16..20].copy_from_slice(&1u32.to_ne_bytes());
+    let mut restored = Bvh::load(&file).unwrap();
+    restored.split_leaves(1);
+    restored.compact();
+    assert_eq!(restored.leaf_count(), mesh.len() as u32);
+    assert_eq!(restored.nodes().len(), 2 * mesh.len());
 }

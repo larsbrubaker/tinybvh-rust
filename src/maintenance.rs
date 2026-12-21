@@ -1,4 +1,8 @@
 use super::{Bvh, Float, Index, Node};
+#[path = "compact.rs"]
+mod compact;
+#[path = "fit.rs"]
+mod fit;
 
 impl Bvh<'_> {
     pub(super) fn split_at(&mut self, i: usize, count: Index) {
@@ -31,6 +35,10 @@ impl Bvh<'_> {
         if !self.ordered {
             self.compact();
         }
+        if self.leaf_limit != 0 && self.leaf_limit <= limit {
+            return;
+        }
+        self.leaf_limit = limit;
         let original = self.nodes.len();
         let mut reachable = vec![false; original];
         reachable[0] = true;
@@ -70,40 +78,29 @@ impl Bvh<'_> {
 
     // A presplit post-pass can leave gaps between adjacent leaves. Collapsing
     // their ranges by count is only valid after removing those gaps.
-    fn prepare_collapse(&mut self) {
+    fn prepare_collapse(&mut self, threads: usize) {
         if !self.ordered || (self.spatial && self.primitive_count() as usize != self.indices.len())
         {
-            self.compact();
+            self.compact_with_threads(threads);
         }
     }
 
     /// Collapse subtrees that fit the limit, then split off full groups from
     /// large leaves. As in FitLeafs, collapsed descendants remain in storage.
     pub fn fit_leaves(&mut self, limit: Index) {
-        assert_ne!(limit, 0);
-        self.prepare_collapse();
-        let counts = self.subtree_counts();
-        for (i, &count) in counts.iter().enumerate().rev() {
-            if i == 1 || self.nodes[i].is_leaf() || count > limit {
-                continue;
-            }
-            let first = self.nodes[i].left_first as usize;
-            self.nodes[i].left_first = self.nodes[first]
-                .left_first
-                .min(self.nodes[first + 1].left_first);
-            self.nodes[i].tri_count = count;
-        }
-        for mut i in 0..counts.len() {
-            while self.nodes[i].tri_count > limit {
-                self.split_at(i, limit);
-                i = self.nodes.len() - 1;
-            }
-        }
+        self.fit_leaves_with_threads(limit, 0);
     }
-
+    /// Fit leaves with a native worker limit. The output retains the
+    /// original node numbering and appends split pairs in source order.
+    pub fn fit_leaves_with_threads(&mut self, limit: Index, threads: usize) {
+        assert_ne!(limit, 0);
+        self.prepare_collapse(threads);
+        fit::run(&mut self.nodes, limit, threads);
+        self.leaf_limit = limit;
+    }
     /// Merge subtrees when the unsplit SAH cost is no greater, up to limit.
     pub fn merge_leaves(&mut self, limit: Index) {
-        self.prepare_collapse();
+        self.prepare_collapse(0);
         let counts = self.subtree_counts();
         let mut work = vec![0];
         while let Some(i) = work.pop() {
@@ -125,17 +122,29 @@ impl Bvh<'_> {
                 work.extend([child + 1, child]);
             }
         }
-        self.reorder();
+        self.reorder(0);
+        self.leaf_limit = 0;
     }
     /// Rewrite reachable sibling pairs and leaf primitive spans in depth-first order.
     /// TinyBVH leaves storage unchanged when the root alone is a leaf.
     pub fn compact(&mut self) {
+        self.compact_with_threads(0);
+    }
+    /// Compact with a native worker limit. One uses a single walk, zero
+    /// selects available CPUs. All worker counts produce the same order.
+    pub fn compact_with_threads(&mut self, threads: usize) {
         self.ordered = true;
         if !self.nodes[0].is_leaf() {
-            self.reorder();
+            self.reorder(threads);
         }
     }
-    fn reorder(&mut self) {
+    fn reorder(&mut self, threads: usize) {
+        if self.nodes.len() >= 8192 && !self.nodes[0].is_leaf() {
+            let workers = crate::parallel::workers(threads);
+            if workers > 1 && compact::parallel(self, workers) {
+                return;
+            }
+        }
         let mut nodes = Vec::with_capacity(self.nodes.len());
         nodes.extend_from_slice(&self.nodes[..2]);
         let mut ids = Vec::with_capacity(self.indices.len());

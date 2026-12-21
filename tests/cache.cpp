@@ -64,6 +64,11 @@ int run(const std::string &mode, const char *path, bool read) {
             tree.Build(v.data(), faces, 19);
         else
             tree.Build(v.data(), 19);
+        if constexpr (!packed) {
+            if (mode.find("fit") == 0) tree.FitLeafs(mode == "fit_root" ? 32 : 4);
+            if (mode == "split") tree.SplitLeafs(3);
+            if (mode == "fit_compact") tree.Compact();
+        }
         if constexpr (packed) {
             if (!tree.Save(path))
                 return 2;

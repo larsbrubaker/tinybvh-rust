@@ -164,7 +164,7 @@ impl<'a> Bvh<'a> {
             Geometry::Custom(_) | Geometry::Instances(_)
         ));
         if !self.ordered {
-            self.compact();
+            self.compact_with_threads(threads);
         }
         match geometry {
             Geometry::Soup(triangles) => self.refit_nodes(threads, |id| triangles[id as usize]),

@@ -258,4 +258,15 @@ fn proportional_hq_split(cap:usize,left:usize,right:usize)
     let (lc,rc)=partition::hq_capacity(cap,left,right);
     assert(left<=lc<cap && right<=rc<cap && lc+rc==cap);
 }
+
+fn exact_fit_pairs(count:u64,limit:u64)
+    requires 0<limit<count,
+{
+    let pairs=partition::fit_pairs(count,limit);
+    proof {
+        let n=count-1;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n,limit as int);
+        assert(limit*pairs<count<=limit*pairs+limit);
+    }
+}
 }

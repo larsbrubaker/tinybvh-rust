@@ -124,10 +124,12 @@ void run(const std::string& mode) {
             for(auto& v:vertices)v.z+=F(0.375);
             tree.Refit();
         }
+        if(mode=="fit" || mode=="compact") tree.settings.enableThreading=true;
         if(mode=="fit") tree.FitLeafs(2);
         if(mode=="split") tree.SplitLeafs(2);
         if(mode=="merge") tree.MergeLeafs(8);
         if(mode=="compact") {tree.FitLeafs(3);tree.Compact();}
+        if(mode=="presplit_compact"){tree.settings.enableThreading=true;tree.Compact();}
         // N=6 leaves all boundary indices in the second allocated word.
         std::vector<uint32_t> opacity;
         if(mode=="opacity"||mode=="indexed_opacity"){

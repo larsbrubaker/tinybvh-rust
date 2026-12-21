@@ -276,3 +276,49 @@ fn arm_builders_keep_shared_vertex_ids_and_ignore_attributes() {
         }
     }
 }
+
+// Repeated triangles make some leaves exceed the target while isolated
+// triangles merge. Exercise partitions cutting through sibling pairs.
+#[test]
+fn fit_and_compact_cross_worker_boundaries() {
+    macro_rules! test_width {
+        ($api:path,$f:ty) => {{
+            use $api as b;
+            let mesh: Vec<b::Triangle> = (0..35003)
+                .map(|i| {
+                    let j = (i * 3711) % 35003;
+                    let x = (if j % 31 < 12 { j / 31 * 31 } else { j }) as $f;
+                    [[x, 0., -0.], [x + 0.5, 1., 0.], [x, 1., -0.]]
+                })
+                .collect();
+            let build = |threads, compact| {
+                let mut t = b::Bvh::build_with_threads(&mesh, 1);
+                let original = t.nodes().len();
+                t.fit_leaves_with_threads(3, threads);
+                assert!(t.nodes().len() > original);
+                assert!(t.node_count() as usize + 1 < t.nodes().len());
+                if compact {
+                    t.compact_with_threads(threads);
+                    assert_eq!(t.node_count() as usize + 1, t.nodes().len());
+                }
+                let mut data = Vec::new();
+                t.save(&mut data, false).unwrap();
+                let loaded = b::Bvh::load_with_mesh(&data, &mesh).unwrap();
+                assert_eq!(loaded.nodes(), t.nodes());
+                let mut ids = t.primitive_indices().to_vec();
+                ids.sort_unstable();
+                assert!(ids.iter().enumerate().all(|(i, &v)| v as usize == i));
+                data
+            };
+            for compact in [false, true] {
+                let serial = build(1, compact);
+                for threads in [2, 3, 7] {
+                    let parallel = build(threads, compact);
+                    assert!(serial == parallel, "threads={threads} compact={compact}");
+                }
+            }
+        }};
+    }
+    test_width!(tinybvh_rust, f32);
+    test_width!(tinybvh_rust::double, f64);
+}

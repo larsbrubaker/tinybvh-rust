@@ -98,3 +98,20 @@ macro_rules! batch_queries {
     };
 }
 pub(crate) use batch_queries;
+
+// Consecutive groups of already-sized subtree or slice jobs.
+pub(crate) fn batches<T: Send>(jobs: &mut [T], workers: usize, process: impl Fn(&mut [T]) + Sync) {
+    if workers <= 1 || jobs.len() < 2 {
+        return process(jobs);
+    }
+    let size = jobs.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let mut parts = jobs.chunks_mut(size);
+        let first = parts.next().unwrap();
+        let process = &process;
+        for part in parts {
+            scope.spawn(move || process(part));
+        }
+        process(first)
+    });
+}

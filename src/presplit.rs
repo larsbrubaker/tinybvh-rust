@@ -145,6 +145,7 @@ impl<'a> Bvh<'a> {
             geometry,
             nodes,
             indices,
+            leaf_limit: Index::from(options.keep_splitting),
             ordered: true,
             spatial: true,
             watertight: false,

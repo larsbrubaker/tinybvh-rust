@@ -377,3 +377,25 @@ pub(crate) fn hq_capacity(cap: usize, left: usize, right: usize) -> (usize, usiz
     let first = left + ((spare as u64 * left as u64) / used as u64) as usize;
     (first, cap - first)
 }
+
+// A worker writes sibling pairs at even offsets in its own descendant
+// range. Translating the pointer must leave both slots in the same range.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires base%2==0, offset%2==0, offset+1<len, base+len<=usize::MAX,
+    ensures r==base+offset, r%2==0, base<=r, r+1<base+len,
+))]
+#[inline]
+#[allow(clippy::manual_is_multiple_of)] // Keep the same remainder expression as the Verus contract.
+pub(crate) fn compact_child(base: usize, offset: usize, len: usize) -> usize {
+    debug_assert!(base % 2 == 0 && offset % 2 == 0 && offset + 1 < len);
+    base + offset
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires 0<limit<count,
+    ensures r==(count-1)/(limit as int),
+))]
+#[inline]
+pub(crate) fn fit_pairs(count: u64, limit: u64) -> u64 {
+    (count - 1) / limit
+}

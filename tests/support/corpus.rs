@@ -125,6 +125,7 @@ pub fn run(exe: &str, watertight: bool) {
         "split",
         "merge",
         "compact",
+        "presplit_compact",
         "instances",
         "instances_mixed",
         "quick",
@@ -363,12 +364,13 @@ pub fn run(exe: &str, watertight: bool) {
                     _ => Bvh::build_with_threads(scene, threads),
                 };
                 match mode {
-                    "fit" => tree.fit_leaves(2),
+                    "fit" => tree.fit_leaves_with_threads(2,threads),
                     "split" => tree.split_leaves(2),
                     "merge" => tree.merge_leaves(8),
+                    "presplit_compact"=>tree.compact_with_threads(threads),
                     "compact" => {
-                        tree.fit_leaves(3);
-                        tree.compact();
+                        tree.fit_leaves_with_threads(3,threads);
+                        tree.compact_with_threads(threads);
                     }
                     _ => {}
                 }
@@ -399,7 +401,7 @@ pub fn run(exe: &str, watertight: bool) {
             let parallel = build(4);
             assert_eq!(tree.primitive_indices(), parallel.primitive_indices());
             assert_eq!(tree.nodes(), parallel.nodes());
-            if mode.ends_with("refit") {
+            if mode.ends_with("refit") || mode.ends_with("compact") || mode=="fit" {
                 for (a, b) in tree.nodes().iter().zip(parallel.nodes()) {
                     assert_eq!(a.min.map(Float::to_bits), b.min.map(Float::to_bits));
                     assert_eq!(a.max.map(Float::to_bits), b.max.map(Float::to_bits));
