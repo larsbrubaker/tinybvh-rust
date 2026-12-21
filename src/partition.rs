@@ -471,3 +471,14 @@ pub(crate) fn quad_prims(count: u64) -> u64 {
     let end = count + 3;
     end - end % 4
 }
+
+// BVHTri4Leaf repeats the final primitive for each unused lane.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 1 <= count <= 4, lane < 4, first + count <= usize::MAX,
+    ensures first <= r < first + count,
+        lane < count ==> r == first + lane,
+        lane >= count ==> r + 1 == first + count,
+))]
+pub(crate) fn leaf_slot(first: usize, count: usize, lane: usize) -> usize {
+    first + if lane < count { lane } else { count - 1 }
+}

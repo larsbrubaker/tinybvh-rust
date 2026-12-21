@@ -7,6 +7,10 @@ use super::{
     BlockLayout, Bvh, Float, Hit, Index, Mbvh, Ray, Triangle, Vec3, WideNode, FAR,
 };
 use crate::{BuildSettings, CpuKernel, SahCosts};
+#[path = "dynamic.rs"]
+mod dynamic;
+pub use dynamic::DynamicCpuBvh;
+
 const LEAF: u32 = 1 << 30;
 const EMPTY: u32 = 1 << 31;
 const MASK: u32 = 0x1fffffff;
@@ -62,10 +66,10 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             settings,
         )
     }
-    fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
+    fn binary(g: Geometry<'_>, settings: BuildSettings) -> Bvh<'_> {
         // PassSettingsTo copies BVHBuildSettings and costs. The binary
         // tree keeps its own SBVH bin counts and CPU-specific leaf limit.
-        let mut tree = Bvh::configured(
+        Bvh::configured(
             g,
             BuildSettings {
                 keep_splitting: true,
@@ -74,7 +78,10 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 hq_odd_even: false,
                 ..settings
             },
-        );
+        )
+    }
+    fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
+        let mut tree = Self::binary(g, settings);
         let mut packed = Self::pack(&mut tree, settings.threads, None, settings.costs);
         packed.info.saved_settings = Some(Box::new(settings.into()));
         packed
@@ -169,6 +176,15 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         opacity: Option<Opacity<'a>>,
         costs: SahCosts,
     ) -> Self {
+        Self::pack_into(tree, threads, opacity, costs, Vec::new())
+    }
+    fn pack_into(
+        tree: &mut Bvh<'_>,
+        threads: usize,
+        opacity: Option<Opacity<'a>>,
+        costs: SahCosts,
+        mut data: Vec<CacheLine>,
+    ) -> Self {
         assert!(matches!(
             tree.geometry,
             Geometry::Soup(_) | Geometry::Indexed(..) | Geometry::Strided(..)
@@ -177,7 +193,12 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         let layout = wide.block_layout(Self::NODE_LINES as u32, LEAF_LINES as u32);
         let len = layout.blocks[0] as usize + if M == 8 { LEAF_LINES } else { 0 };
         assert!(len <= MASK as usize);
-        let mut data = vec![CacheLine([0; 64]); len];
+        // Reuse the allocation across edits. Workers overwrite the active fields
+        // and padding, leaving just the BVH8 null leaf outside their spans.
+        data.resize(len, CacheLine([0; 64]));
+        if M == 8 {
+            data[len - LEAF_LINES..].fill(CacheLine([0; 64]));
+        }
         let n = layout.order.len();
         let workers = if n >= 4096 {
             crate::parallel::workers(threads).min(n / 1024)
@@ -258,6 +279,11 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 write(out, Self::CHILD + 16 + i * 4, x.to_ne_bytes());
             }
         }
+        // Four-way f32 fills its last line. Every other node has a half-line
+        // of alignment padding or unused BVH8 words after its active fields.
+        if M == 8 || S == 8 {
+            out[Self::NODE_LINES - 1].0[32..].fill(0);
+        }
         let mut cursor = Self::NODE_LINES;
         for (i, &index) in node.child.iter().enumerate() {
             let j = index as usize;
@@ -276,9 +302,16 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 let addr = layout.base[id] + cursor as u32;
                 let leaf = &mut out[cursor..cursor + LEAF_LINES];
                 cursor += LEAF_LINES;
+                if S == 4 {
+                    leaf[LEAF_LINES - 1].0[32..].fill(0);
+                }
                 for lane in 0..4 {
-                    let p = tree.primitive_indices()
-                        [c.first_tri as usize + lane.min(c.tri_count as usize - 1)];
+                    let slot = crate::partition::leaf_slot(
+                        c.first_tri as usize,
+                        c.tri_count as usize,
+                        lane,
+                    );
+                    let p = tree.primitive_indices()[slot];
                     let [a, b, d] = tree.geometry.triangle(p);
                     for (k, x) in [a, sub(b, a), sub(d, a)].into_iter().flatten().enumerate() {
                         write(leaf, (4 * k + lane) * S, x.to_ne_bytes());

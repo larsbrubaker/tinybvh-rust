@@ -90,16 +90,17 @@ macro_rules! bench {
         for r in &rays{for x in r.origin.into_iter().chain(r.direction){input.extend(x.to_ne_bytes());}}
         let width=size_of::<F>();
         if std::env::var_os("PACKED").is_some(){
-            let (baseline,expected)=cpp::<{3*$layouts}>(&input,width,$threads,$native);
+            let (baseline,expected)=cpp::<{3*$layouts+4}>(&input,width,$threads,$native);
             let mut times=Vec::new();
             let mut bytes=Vec::new();
+            let mut maintenance=Vec::new();
+            let mut moved=triangles.clone();
+            for v in moved.iter_mut().flatten(){v[2]+=0.25;}
             for rep in 0..6 {
-                let mut row=[0.;3*$layouts];
-                macro_rules! profile {
-                    ($builder:expr,$offset:literal)=>{{
-                        let start=Instant::now();
-                        let tree=$builder;
-                        row[$offset]=start.elapsed().as_secs_f64()*1000.;
+                let mut row=[0.;3*$layouts+4];
+                macro_rules! queries {
+                    ($tree:expr,$offset:literal)=>{{
+                        let tree=$tree;
                         let mut out=rays.clone();
                         let start=Instant::now();
                         let costs=tree.intersect_batch(&mut out,$threads);
@@ -115,16 +116,37 @@ macro_rules! bench {
                     }}
                 }
                 macro_rules! cpu {
-                    ($lanes:literal)=>{{
-                        let mut tree=$module::CpuBvh::<$lanes>::build(&triangles,$threads);
+                    ($lanes:literal,$offset:literal)=>{{
+                        let cfg=tinybvh_rust::BuildSettings{threads:$threads,simd:None,..Default::default()};
+                        let start=Instant::now();
+                        let mut tree=$module::DynamicCpuBvh::<$lanes>::build(&triangles,cfg);
+                        row[$offset]=start.elapsed().as_secs_f64()*1000.;
                         tree.set_kernel(packed_kernel($native));
-                        tree
+                        queries!(tree.packed(),$offset);
+                        for step in 0..2 {
+                            let start=Instant::now();
+                            if step==0 {tree.refit(&moved)} else {tree.optimize(4,8)}
+                            row[$offset+3+step]=start.elapsed().as_secs_f64()*1000.;
+                            if rep==5 {
+                                maintenance.extend(tree.packed().sah_cost().to_ne_bytes());
+                                maintenance.extend((tree.packed().lines().len() as u32).to_ne_bytes());
+                            }
+                        }
                     }}
                 }
-                profile!(cpu!(4),0);
-                profile!(cpu!(8),3);
+                cpu!(4,0);
+                cpu!(8,5);
+                #[allow(unused_macros)]
+                macro_rules! profile {
+                    ($builder:expr,$offset:literal)=>{{
+                        let start=Instant::now();
+                        let owner=$builder;
+                        row[$offset]=start.elapsed().as_secs_f64()*1000.;
+                        queries!(&owner,$offset);
+                    }}
+                }
                 macro_rules! oriented {
-                    (single)=>{profile!(single::DobbBvh::build(&triangles,$threads),6)};
+                    (single)=>{profile!(single::DobbBvh::build(&triangles,$threads),10)};
                     (double)=>{};
                 }
                 oriented!($module);
@@ -133,7 +155,7 @@ macro_rules! bench {
                         let mut options=single::SimdBuildOptions::new(SimdBuilder::native().unwrap());
                         options.threads=$threads;
                         options.spatial_splits=true;
-                        profile!(Bvh::build_simd(&triangles, options),9);
+                        profile!(Bvh::build_simd(&triangles, options),13);
                     }};
                     (3)=>{};
                     (2)=>{};
@@ -141,9 +163,10 @@ macro_rules! bench {
                 bonsai_hq!($layouts);
                 times.push(row);
             }
-            assert_eq!(bytes.len(),expected.len());
+            let (expected,stats)=expected.split_at(bytes.len());
+            assert_eq!(stats,maintenance,"refit and optimization SAH and block counts");
             let result=median(times);
-            let ratio:[f64;3*$layouts]=std::array::from_fn(|i|result[i]/baseline[i]);
+            let ratio:[f64;3*$layouts+4]=std::array::from_fn(|i|result[i]/baseline[i]);
             let stride=4*width+5;
             let mut diffs=[[0usize;3];$layouts];
             for (i,(a,b)) in bytes.chunks(stride).zip(expected.chunks(stride)).enumerate(){
@@ -256,7 +279,7 @@ fn main() {
     let count = std::thread::available_parallelism().map_or(1, usize::from);
     let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
     if packed {
-        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion] for CPU4, CPU8, f32 DOBB and native f32 Bonsai HQ. Differences [hit, occlusion, cost].");
+        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion, refit, optimize] for CPU4 and CPU8, then [build, closest, occlusion] for f32 DOBB and native f32 Bonsai HQ. Differences [hit, occlusion, cost].");
     } else {
         println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit, fit leaves, compact] after warmup.");
     }

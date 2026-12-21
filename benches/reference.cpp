@@ -69,11 +69,31 @@ void run(unsigned threads,bool native){
                 std::fwrite(&costs[i],4,1,stdout);
             }
         };
+        F costs[4];
+        uint32_t counts[4];
+        auto maintain=[&](auto& tree,unsigned i){
+            auto original=triangles;
+            for(auto& p:triangles)p.z+=F(.25);
+            auto start=Clock::now();
+            tree.Refit();
+            double refit=ms(start);
+            costs[i]=tree.SAHCost(0);
+            counts[i]=tree.usedBlocks;
+            start=Clock::now();
+            tree.Optimize(4,8);
+            double optimize=ms(start);
+            costs[i+1]=tree.SAHCost(0);
+            counts[i+1]=tree.usedBlocks;
+            std::fprintf(stderr," %f %f",refit,optimize);
+            std::copy(original.begin(),original.end(),triangles.begin());
+        };
         impl::BVH4_CPU<F,I> four;
         impl::BVH8_CPU<F,I> eight;
         std::fprintf(stderr,"TIMING");
         profile(four);
+        maintain(four,0);
         profile(eight);
+        maintain(eight,2);
         if constexpr (sizeof(F)==4) {
             BVH_DOBB oriented;
             profile(oriented);
@@ -83,6 +103,10 @@ void run(unsigned threads,bool native){
                 profile(bonsai);
             }
 #endif
+        }
+        if(repeat==5)for(unsigned i=0;i<4;i++){
+            std::fwrite(&costs[i],sizeof(F),1,stdout);
+            std::fwrite(&counts[i],4,1,stdout);
         }
         std::fprintf(stderr,"\n");
     }
