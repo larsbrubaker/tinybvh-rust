@@ -96,11 +96,20 @@ int main(int argc, char **argv) {
             emit(bvh.SAHCost());
             emit(RRSTraceCost(&bvh));
             emit(bvh.EPOCost());
+            // ConvertForCPULayout splits leaves at four. Apply this to
+            // the owner before making a shallow reference. Otherwise the
+            // shared nodes grow but Optimize sees a stale usedNodes count.
+            bvh.SplitLeafs(4);
             BVH8_CPU fastbvh;
             fastbvh.bvh8.bvh.context = fastbvh.bvh8.context = bvh.context;
             fastbvh.bvh8.bvh.ReferenceFrom(bvh);
             fastbvh.bvh8.ownBVH = false;
             fastbvh.ConvertFrom(fastbvh.bvh8);
+            if (fastbvh.bvh8.bvh.usedNodes != bvh.usedNodes) {
+                std::fprintf(stderr, "stale owner after conversion: %u owner nodes, %u referenced nodes\n",
+                    bvh.usedNodes, fastbvh.bvh8.bvh.usedNodes);
+                std::abort();
+            }
             for (int i = 0; i < RRS_SIZE; i++) {
                 Ray r = rayset[i];
                 emit(int(fastbvh.Intersect(r)));
