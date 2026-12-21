@@ -436,6 +436,9 @@ pub(super) fn weighted_area(costs: crate::SahCosts, area: Float, count: Index) -
     }
 }
 
+#[path = "block_layout.rs"]
+mod block_layout;
+
 /// Block offsets and lengths are meaningful for interior nodes only.
 #[derive(Debug)]
 pub struct BlockLayout {
@@ -446,6 +449,9 @@ pub struct BlockLayout {
 impl<const M: usize> Mbvh<M> {
     /// Assign each node its own storage, its leaves and then its subtrees.
     pub fn block_layout(&self, node_blocks: u32, leaf_blocks: u32) -> BlockLayout {
+        self.block_layout_with_threads(node_blocks, leaf_blocks, 0)
+    }
+    fn serial_layout(&self, node_blocks: u32, leaf_blocks: u32) -> BlockLayout {
         let mut blocks = vec![0u32; self.nodes.len()];
         let mut base = vec![0u32; self.nodes.len()];
         let mut order = Vec::new();

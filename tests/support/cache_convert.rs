@@ -184,5 +184,15 @@ fn unordered_wide(exe: &str) {
     }
     check::<4>(exe, &path, &bytes);
     check::<8>(exe, &path, &bytes);
+    let packed = format!("{path}.packed");
+    assert!(Command::new(exe)
+        .args(["4", "gpu4", &path, "convert"])
+        .status()
+        .unwrap()
+        .success());
+    let mut converted = Vec::new();
+    Gpu4Bvh::load(&bytes).unwrap().save(&mut converted).unwrap();
+    compare(&fs::read(&packed).unwrap(), &converted, 4, "gpu4");
+    fs::remove_file(packed).unwrap();
     fs::remove_file(path).unwrap();
 }

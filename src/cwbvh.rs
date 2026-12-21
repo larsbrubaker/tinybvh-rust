@@ -1,9 +1,12 @@
 // Ylitie et al. compressed wide GPU layout, TinyBVH BVH8_CWBVH.
+#[path = "cwbvh_dynamic.rs"]
+mod dynamic;
 use super::{
     ray::{cross, dot, sub},
     tree::{max, min},
     Bvh, Hit, Mbvh, Ray, Vec3, WideNode, FAR,
 };
+pub use dynamic::DynamicCwBvh;
 
 fn exponent(extent: f32) -> u8 {
     if extent <= 0. || extent.is_nan() {

@@ -26,17 +26,23 @@ AREAS = {
     "DOBB_LUT": ("dobb/lut", "dobb"),
     "BVH_DOBB": ("dobb/mod", "dobb"),
     "BLASInstance": ("instance", "transforms"),
+    "BVHBase::Fragment": ("hq", "parity"),
+    "BVH::BVHNode": ("sphere", "parity"),
+    "BVH_GPU::BVHNode": ("gpu", "gpu_dynamic"),
+    "BVH_Verbose::BVHNode": ("verbose", "verbose"),
+    "MBVH::MBVHNode": ("wide", "wide"),
+    "BVH_DOBB::BVHNode": ("dobb/mod", "dobb"),
     "VoxelSet": ("voxel", "custom"),
 }
 
 
 C_GROUPS = [
     ("Errors", "result_string get_last_error set_error_callback",
-     "Open. Error callbacks and thread-local text require comparison."),
+     "The C driver runs upstream error and allocation-failure tests. Rust error reporting remains open."),
     ("Configuration", "layout_supported get_config shutdown_thread_pool abi_ok",
-     "Open. Rust uses typed layouts and scoped workers. ABI checks apply to the C executable."),
+     "The C driver checks its ABI and shuts down its pool. Rust uses typed layouts and scoped workers."),
     ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
-     "[Ray](src/ray.rs) and [axis cases](tests/axis.rs). Check C inline initialization separately."),
+     "[Ray](src/ray.rs) and [axis cases](tests/axis.rs). The [C driver](tests/c_double.rs) compares both inline initializers, setters and reciprocal clamps."),
     ("Instances", "instance_init instanced_init build_tlas build_tlasd",
      "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and C TLAS fixtures."),
     ("Lifetime", "context_default create destroy get_layout",
@@ -67,6 +73,9 @@ def records(node):
     for child in node.get("inner", []):
         if child["kind"] == "AccessSpecDecl":
             public = child["access"] == "public"
+        if public and child["kind"] in {"CXXRecordDecl", "ClassTemplateDecl"}:
+            for name, nested in records(child):
+                yield node["name"] + "::" + name, nested
         if (public and child["kind"] in {"CXXMethodDecl", "FunctionTemplateDecl"}
                 and not child.get("isImplicit")):
             methods[child["name"]] += 1

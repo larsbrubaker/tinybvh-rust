@@ -172,6 +172,11 @@ pub struct DobbNode {
     pub hi: [[u8; 8]; 3],
 }
 impl DobbNode {
+    /// Store the low 24 bits of the child index and the eight-bit rotation.
+    pub fn set_child_base_index_rotation(&mut self, base: u32, rotation: u8) {
+        self.child_rotation = crate::partition::dobb_address(base, rotation);
+    }
+
     pub fn rotation(&self) -> u8 {
         (self.child_rotation >> 24) as u8
     }
@@ -352,7 +357,7 @@ impl<'a> DobbBvh<'a> {
                     packed.meta[slot] = 56 + slot as u8;
                 }
             }
-            packed.child_rotation = crate::partition::dobb_address(base, rotation);
+            packed.set_child_base_index_rotation(base, rotation);
             nodes[out] = packed;
         }
         Self {

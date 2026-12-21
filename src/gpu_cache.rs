@@ -16,7 +16,7 @@ const GFX12: u32 = 11;
 
 #[derive(Debug)]
 pub(super) struct Metadata {
-    info: PackedInfo,
+    pub(super) info: PackedInfo,
     pub(super) root: Node,
     wide_nodes: Option<usize>,
 }
@@ -393,6 +393,15 @@ fn check_record(words: &[u32], pairs: u32, ids: &mut [bool]) -> Result<()> {
 macro_rules! packed_build {
     ($layout:ident, $width:literal, $split:literal, $merge:literal, $pack:expr) => {
         impl $layout {
+            pub(super) fn prepare_wide(tree: &mut Bvh<'_>, threads: usize) -> u32 {
+                if !tree.has_ordered_nodes() {
+                    tree.compact_with_threads(threads);
+                }
+                if $split != 0 {
+                    tree.split_leaves($split);
+                }
+                $merge
+            }
             pub fn costs(&self) -> SahCosts {
                 self.cache.info.costs
             }
@@ -432,12 +441,11 @@ macro_rules! packed_build {
             fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
                 Self::configured_with(g, settings, Self::pack_default)
             }
-            fn configured_with(
-                g: Geometry<'_>,
+            pub(super) fn configured_source<'a>(
+                g: Geometry<'a>,
                 settings: BuildSettings,
-                pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
-            ) -> Self {
-                let mut tree = Bvh::configured(
+            ) -> Bvh<'a> {
+                Bvh::configured(
                     g,
                     BuildSettings {
                         keep_splitting: $split == 1 || settings.keep_splitting,
@@ -446,7 +454,14 @@ macro_rules! packed_build {
                         hq_odd_even: false,
                         ..settings
                     },
-                );
+                )
+            }
+            fn configured_with(
+                g: Geometry<'_>,
+                settings: BuildSettings,
+                pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
+            ) -> Self {
+                let mut tree = Self::configured_source(g, settings);
                 let mut packed = Self::collapse(&mut tree, settings.threads, settings.costs, pack)
                     .expect("tree exceeds packed layout limits");
                 packed.cache.info.saved_settings = Some(Box::new(settings.into()));
@@ -458,15 +473,13 @@ macro_rules! packed_build {
                 costs: SahCosts,
                 pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
             ) -> Result<Self> {
-                if $split != 0 {
-                    tree.split_leaves($split);
-                }
+                let leaf_limit = Self::prepare_wide(tree, threads);
                 let wide = Mbvh::<$width>::from_bvh_configured(
                     tree,
                     WideOptions {
                         costs,
                         threads,
-                        leaf_limit: $merge,
+                        leaf_limit,
                         ..Default::default()
                     },
                 );

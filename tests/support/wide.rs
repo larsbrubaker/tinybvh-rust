@@ -267,7 +267,15 @@ fn compare_weights<const M: usize>(
                 w.refit(&tree);
             }
             let mut out = Vec::new();
-            let layout = w.block_layout(M as u32 / 2, 3);
+            let layout = w.block_layout_with_threads(M as u32 / 2, 3, 1);
+            if n >= 32768 {
+                for workers in [2, 7] {
+                    let parallel = w.block_layout_with_threads(M as u32 / 2, 3, workers);
+                    assert_eq!(parallel.blocks, layout.blocks);
+                    assert_eq!(parallel.base, layout.base);
+                    assert_eq!(parallel.order, layout.order);
+                }
+            }
             out.extend((layout.order.len() as Index).to_ne_bytes());
             for i in layout.order {
                 out.extend(i.to_ne_bytes());

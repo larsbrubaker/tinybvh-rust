@@ -160,6 +160,11 @@ pub fn compare(input: &mut &[u8], kernel: CpuKernel, source: &[tinybvh_rust::dou
     if !cfg!(debug_assertions) {
         threaded(input, kernel, settings);
     }
+    // Upstream test_errors continues to trace the original BVH8 after
+    // an invalid NaN ray and a fatal build on a separate DOBB handle.
+    let mut recovered = CpuBvh::<8>::build_configured(&mesh, settings);
+    recovered.set_kernel(kernel);
+    trace!(input, "BVH8 after fatal errors", 3000, recovered);
 }
 
 #[derive(Debug)]

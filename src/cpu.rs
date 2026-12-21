@@ -202,7 +202,8 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             Geometry::Soup(_) | Geometry::Indexed(..) | Geometry::Strided(..)
         ));
         let wide = Mbvh::<M>::for_cpu_with_costs(tree, threads, costs);
-        let layout = wide.block_layout(Self::NODE_LINES as u32, LEAF_LINES as u32);
+        let layout =
+            wide.block_layout_with_threads(Self::NODE_LINES as u32, LEAF_LINES as u32, threads);
         let len = layout.blocks[0] as usize + if M == 8 { LEAF_LINES } else { 0 };
         assert!(len <= MASK as usize);
         // Reuse the allocation across edits. Workers overwrite the active fields

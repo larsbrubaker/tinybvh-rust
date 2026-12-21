@@ -12,6 +12,14 @@ template <typename T> void emit(const T &x) {
         std::abort();
 }
 int main() {
+    BVH_DOBB::BVHNode node{};
+    for (unsigned base : {0u, 1u, 0xffffffu, 0x1000000u, 0xabcdefffu, 0xffffffffu})
+        for (unsigned r=0; r<256; r++) {
+            node.SetChildBaseIndexRotation(base, uint8_t(r));
+            emit(node.childBaseIndexRotation);
+            emit(node.ChildBaseIndex());
+            emit(node.Rotation());
+        }
     const auto &lut = BVH_DOBB::GetLUT();
     for (unsigned i = 0; i < 104; i++) {
         emit(BVH_DOBB::GetLUTEntry(i));

@@ -66,7 +66,7 @@ mod triangle;
 
 #[path = "gpu.rs"]
 mod gpu;
-pub use gpu::{GpuBvh, GpuNode};
+pub use gpu::{DynamicGpuBvh, GpuBvh, GpuNode};
 
 #[path = "wide.rs"]
 mod wide;
@@ -155,7 +155,7 @@ pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh};
 
 #[path = "cwbvh.rs"]
 mod cwbvh;
-pub use cwbvh::{CwBvh, CwKernel};
+pub use cwbvh::{CwBvh, CwKernel, DynamicCwBvh};
 
 #[path = "amd4.rs"]
 mod amd4;
@@ -170,6 +170,9 @@ mod cache;
 #[path = "gpu_cache.rs"]
 mod gpu_cache;
 pub use gpu_cache::CwFormat;
+#[path = "gpu_wide_dynamic.rs"]
+mod gpu_wide_dynamic;
+pub use gpu_wide_dynamic::{DynamicAmd4Bvh, DynamicAmd8Bvh, DynamicGpu4Bvh};
 
 #[path = "voxel.rs"]
 mod voxel;

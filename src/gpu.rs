@@ -3,6 +3,10 @@ use super::{geometry::Geometry, ray::sub, Bvh, Node, Ray, Triangle, Vec3, Vertex
 
 use crate::{BuildSettings, SahCosts};
 
+#[path = "gpu_dynamic.rs"]
+mod dynamic;
+pub use dynamic::DynamicGpuBvh;
+
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[repr(C)]
 pub struct GpuNode {
@@ -87,23 +91,28 @@ impl GpuBvh {
             tree.geometry,
             Geometry::Instances(_) | Geometry::Custom(_)
         ));
-        let source = tree.nodes();
-        let nodes = convert_nodes(source);
-        let mut vertices = Vec::with_capacity(tree.indices.len() * 3);
+        let mut gpu = Self {
+            costs,
+            nodes: Vec::new(),
+            vertices: Vec::new(),
+        };
+        gpu.update(tree);
+        gpu
+    }
+
+    fn update(&mut self, tree: &Bvh<'_>) {
+        convert_nodes_into(tree.nodes(), &mut self.nodes);
+        self.vertices.clear();
+        self.vertices.reserve(tree.indices.len() * 3);
         for &id in tree.primitive_indices() {
             let [a, b, c] = tree.geometry.triangle(id);
             let [wa, wb, wc] = tree.geometry.attributes(id);
             let pack = |[x, y, z]: Vec3, w| [x, y, z, w];
-            vertices.extend([
+            self.vertices.extend([
                 pack(a, f32::from_bits(id)),
                 pack(sub(b, a), wb),
                 pack(sub(c, a), wc - wa),
             ]);
-        }
-        Self {
-            costs,
-            nodes,
-            vertices,
         }
     }
     /// Native-endian bytes in upstream field order. No layout casts.
@@ -200,6 +209,12 @@ impl Geometry<'_> {
 crate::parallel::batch_queries!(GpuBvh);
 
 impl GpuNode {
+    /// Upstream node-level leaf flag. Packed child references have their
+    /// own high bit and can point to triangles even when this is false.
+    pub fn is_leaf(&self) -> bool {
+        self.tri_count > 0
+    }
+
     pub fn to_ne_bytes(&self) -> [u8; 64] {
         let mut out = [0; 64];
         let mut words = out.as_chunks_mut::<4>().0.iter_mut();
@@ -232,8 +247,15 @@ impl super::BoundsBvh {
     }
 }
 fn convert_nodes(source: &[Node]) -> Vec<GpuNode> {
+    let mut nodes = Vec::new();
+    convert_nodes_into(source, &mut nodes);
+    nodes
+}
+
+fn convert_nodes_into(source: &[Node], nodes: &mut Vec<GpuNode>) {
     let root = source[0];
-    let mut nodes = Vec::with_capacity(source.len() / 2 + 1);
+    nodes.clear();
+    nodes.reserve(source.len() / 2 + 1);
     nodes.push(GpuNode::default());
     if root.is_leaf() {
         nodes[0] = GpuNode {
@@ -280,5 +302,4 @@ fn convert_nodes(source: &[Node]) -> Vec<GpuNode> {
             }
         }
     }
-    nodes
 }

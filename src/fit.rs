@@ -3,22 +3,30 @@
 // of pairs, one full left leaf at a time.
 use super::{Index, Node};
 
-fn collapse(nodes: &mut [Node], counts: &mut [Index], base: usize, i: usize, limit: Index) -> bool {
-    let n = nodes[i];
-    if n.is_leaf() {
-        counts[i] = n.tri_count;
+// In reverse order, a resolved child that remains interior is already
+// too large to merge. Only unresolved ancestors need a separate marker.
+fn collapse(
+    nodes: &mut [Node],
+    deferred: &mut [bool],
+    base: usize,
+    i: usize,
+    limit: Index,
+) -> bool {
+    let first = nodes[i].left_first as usize;
+    if first <= base + i {
         return true;
     }
-    let left = n.left_first as usize - base;
-    if left + 1 >= nodes.len() || counts[left] == Index::MAX || counts[left + 1] == Index::MAX {
-        counts[i] = Index::MAX;
+    let left = first - base;
+    if left + 1 >= nodes.len() || deferred[left] || deferred[left + 1] {
+        deferred[i] = true;
         return false;
     }
-    let total = counts[left] + counts[left + 1];
-    counts[i] = total;
-    if total <= limit {
+    let l = nodes[left].tri_count;
+    let r = nodes[left + 1].tri_count;
+    let count = crate::fit_count::merged_count(l as u64, r as u64, limit as u64);
+    if count != 0 {
         nodes[i].left_first = nodes[left].left_first.min(nodes[left + 1].left_first);
-        nodes[i].tri_count = total;
+        nodes[i].tri_count = count as Index;
     }
     true
 }
@@ -26,8 +34,9 @@ fn collapse(nodes: &mut [Node], counts: &mut [Index], base: usize, i: usize, lim
 struct Slice<'a> {
     base: usize,
     nodes: &'a mut [Node],
-    counts: &'a mut [Index],
+    deferred: &'a mut [bool],
     pending: Vec<usize>,
+    oversized: Vec<usize>,
     pairs: usize,
 }
 
@@ -70,16 +79,17 @@ pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
         crate::parallel::workers(threads).min(tasks)
     };
     let width = n.div_ceil(if workers == 1 { 1 } else { tasks });
-    let mut counts = vec![0; n];
+    let mut deferred = vec![false; n];
     let mut jobs: Vec<_> = nodes
         .chunks_mut(width)
-        .zip(counts.chunks_mut(width))
+        .zip(deferred.chunks_mut(width))
         .enumerate()
-        .map(|(j, (part, counts))| Slice {
+        .map(|(j, (part, deferred))| Slice {
             base: j * width,
             nodes: part,
-            counts,
+            deferred,
             pending: Vec::new(),
+            oversized: Vec::new(),
             pairs: 0,
         })
         .collect();
@@ -91,21 +101,26 @@ pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
                 }
                 let count = s.nodes[i].tri_count;
                 if count > limit {
+                    s.oversized.push(i);
                     s.pairs += crate::partition::fit_pairs(count as u64, limit as u64) as usize;
                 }
-                if !collapse(s.nodes, s.counts, s.base, i, limit) {
+                if count == 0 && !collapse(s.nodes, s.deferred, s.base, i, limit) {
                     s.pending.push(s.base + i);
                 }
             }
         }
     });
     // Only ancestors that depend on later slices need the global sweep.
-    let plans: Vec<_> = jobs.into_iter().map(|s| (s.pairs, s.pending)).collect();
+    let plans: Vec<_> = jobs
+        .into_iter()
+        .map(|s| (s.pairs, s.pending, s.oversized))
+        .collect();
     let mut pairs = 0usize;
-    for (count, pending) in plans.iter().rev() {
+    for (count, pending, _) in plans.iter().rev() {
         pairs += *count;
         for &i in pending.iter() {
-            let resolved = collapse(nodes, &mut counts, 0, i, limit);
+            deferred[i] = false;
+            let resolved = collapse(nodes, &mut deferred, 0, i, limit);
             debug_assert!(resolved);
         }
     }
@@ -120,22 +135,29 @@ pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
     let (original, mut extra) = nodes.split_at_mut(n);
     let mut base = n;
     let mut work = Vec::new();
-    for (j, (part, (count, _))) in original.chunks_mut(width).zip(plans).enumerate() {
+    for (part, (count, _, oversized)) in original.chunks_mut(width).zip(plans) {
         if count == 0 {
             continue;
         }
         let (children, rest) = extra.split_at_mut(count * 2);
         extra = rest;
-        work.push((j * width, part, children, base));
+        work.push((oversized, part, children, base));
         base += 2 * count;
     }
-    crate::parallel::batches(&mut work, workers, |group| {
-        for (start, part, children, base) in group {
+    // Most fitted trees need only a handful of splits. Revisit only the
+    // oversized leaves in ascending order and avoid a second worker launch
+    // for short chains. Each job still owns its exact output range.
+    let split_workers = workers.min(pairs.div_ceil(256));
+    crate::parallel::batches(&mut work, split_workers, |group| {
+        for (oversized, part, children, base) in group {
             let mut written = 0;
-            for (k, node) in part.iter_mut().enumerate() {
-                if *start + k != 1 && node.tri_count > limit {
-                    written += split(node, &mut children[written..], *base + written, limit);
-                }
+            for &k in oversized.iter().rev() {
+                written += split(
+                    &mut part[k],
+                    &mut children[written..],
+                    *base + written,
+                    limit,
+                );
             }
             debug_assert_eq!(written, children.len());
         }

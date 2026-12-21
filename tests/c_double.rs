@@ -74,9 +74,56 @@ fn c_api_queries() {
     kernels::x86(compare);
 }
 
+fn ray_setup(input: &mut &[u8]) {
+    let mut single = tinybvh_rust::Ray::new([-0., 7., -3.], [1., -0., 0.], tinybvh_rust::FAR);
+    let mut double = Ray::new([-0., 7., -3.], [1., -0., 0.], FAR);
+    macro_rules! fields {
+        ($r:ident) => {{
+            let h = $r.hit;
+            for value in $r
+                .origin
+                .into_iter()
+                .chain($r.direction)
+                .chain($r.reciprocal())
+            {
+                assert_eq!(value.to_ne_bytes(), read(input));
+            }
+            assert_eq!($r.mask.to_ne_bytes(), read(input));
+            for value in [h.t, h.u, h.v] {
+                assert_eq!(value.to_ne_bytes(), read(input));
+            }
+            for value in [h.prim, h.inst] {
+                assert_eq!(value.to_ne_bytes(), read(input));
+            }
+        }};
+    }
+    fields!(single);
+    fields!(double);
+    for (x, y, z) in [
+        (
+            f32::from_bits((27 << 23) - 1),
+            f64::from_bits((23 << 52) - 1),
+            -3.25,
+        ),
+        (f32::from_bits(27 << 23), f64::from_bits(23 << 52), -3.25),
+        (
+            f32::from_bits((27 << 23) + 1),
+            f64::from_bits((23 << 52) + 1),
+            -3.25,
+        ),
+        (f32::from_bits(1), f64::from_bits(1), f64::INFINITY),
+    ] {
+        single.direction = [x, -x, z as f32];
+        double.direction = [y, -y, z];
+        fields!(single);
+        fields!(double);
+    }
+}
+
 fn compare(kernel: CpuKernel) {
     let data = oracle(kernel);
     let mut input = data.as_slice();
+    ray_setup(&mut input);
     let mesh: Vec<Triangle> = (0..6000)
         .map(|_| {
             std::array::from_fn(|_| {

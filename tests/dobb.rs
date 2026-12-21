@@ -10,6 +10,15 @@ fn word(input: &mut &[u8]) -> u32 {
     u32::from_ne_bytes(read(input))
 }
 fn check_tables(input: &mut &[u8]) {
+    let mut node = tinybvh_rust::DobbNode::default();
+    for base in [0, 1, 0xffffff, 0x1000000, 0xabcdefff, u32::MAX] {
+        for r in 0..=255 {
+            node.set_child_base_index_rotation(base, r);
+            assert_eq!(node.child_rotation, word(input));
+            assert_eq!(node.child_base(), word(input));
+            assert_eq!(node.rotation(), read::<1>(input)[0]);
+        }
+    }
     let lut = DobbLut::get();
     for i in 0..104 {
         for (j, &f) in lut.rotations[i].iter().flatten().enumerate() {

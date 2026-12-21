@@ -2,6 +2,8 @@
 #![feature(proc_macro_hygiene)]
 #[path="../demo/scene/src/opacity.rs"]
 mod scene_opacity;
+#[path="../src/fit_count.rs"]
+mod fit_count;
 #[path="../src/partition.rs"]
 mod partition;
 #[path="../examples/gpu2/state.rs"]
@@ -325,11 +327,10 @@ fn octant_key_preserves_lane_and_distance(bits:u32,lane:u32)
 }
 
 fn oriented_child_and_frame(base:u32,rotation:u8)
-    requires base<0x1000000,
 {
     let v=partition::dobb_address(base,rotation);
-    assert((v&0xffffff)==base && (v>>24)==rotation as u32) by(bit_vector)
-        requires base<0x1000000, v==(base | ((rotation as u32)<<24));
+    assert((v&0xffffff)==(base & 0xffffff) && (v>>24)==rotation as u32) by(bit_vector)
+        requires v==((base & 0xffffff) | ((rotation as u32)<<24));
 }
 
 fn consecutive_bonsai_cells(start:usize, a:usize, b:usize, len:usize, i:usize, j:usize)
@@ -490,5 +491,72 @@ fn resume(s:&mut partition::DeferredNodes, current:usize,
         }
     }
     r
+}
+
+// One leaf occupies exactly stride cache lines. A node can start on a
+// nonmultiple of stride, so show that division still separates all leaves.
+fn leaf_slots(blocks: usize, stride: usize, first: usize, second: usize)
+    requires stride == 3 || stride == 5,
+        first + stride <= second, second + stride <= blocks,
+{
+    let len = partition::count_bytes(blocks,stride);
+    let a = first / stride;
+    let b = second / stride;
+    assert(a < b);
+    assert(a / 4 < len && b / 4 < len);
+    if first + stride == second {
+        assert(a+1 == b);
+    }
+}
+
+proof fn packed_fields(before:u8, after:u8, n:u8, pos:u8, other:u8)
+    requires 1<=n<=4, pos<4, other<4,
+        ((before >> (2 * pos)) & 3u8) == 0,
+        after == before | (((n-1) as u8) << (2 * pos)),
+    ensures ((after >> (2 * pos)) & 3u8) + 1 == n,
+        pos != other ==> ((before >> (2 * other)) & 3u8) == ((after >> (2 * other)) & 3u8),
+{
+    assert(((after >> (2u8 * pos)) & 3u8) == (n - 1u8) &&
+        (pos == other || ((before >> (2u8 * other)) & 3u8) == ((after >> (2u8 * other)) & 3u8)))
+        by(bit_vector)
+        requires 1<=n<=4, pos<4, other<4,
+            ((before >> (2u8 * pos)) & 3u8) == 0,
+            after == before | (((n-1u8) as u8) << (2u8 * pos));
+}
+
+// The side table starts zeroed. Writing any fresh field leaves all other
+// slots intact, including the three sharing the same byte.
+fn packed_count(data:&mut [u8], blocks:usize, stride:usize, block:usize, n:u8, other:usize)
+    requires stride == 3 || stride == 5,
+        old(data)@.len() == (blocks / stride + 3) / 4,
+        block + stride <= blocks, 1<=n<=4,
+        other / 4 < old(data)@.len(),
+        ((old(data)@[(block / stride) as int / 4] >> (2 * ((block / stride) % 4))) & 3u8) == 0,
+{
+    let slot = block / stride;
+    let original = partition::read_count(data,other);
+    partition::write_count(data,slot,n);
+    let result = partition::read_count(data,slot);
+    let neighbor = partition::read_count(data,other);
+    proof {
+        let byte = slot as int / 4;
+        packed_fields(old(data)@[byte],data@[byte],n,(slot % 4) as u8,(other % 4) as u8);
+        assert(result == n);
+        assert(slot != other ==> original == neighbor);
+    }
+}
+
+// Inductive collapse step. A child retains its exact subtree size unless
+// it remains an interior node too large to fit. Oversized leaves are
+// allowed to retain their original counts until the subsequent split.
+fn fit_equivalence(left:u64, right:u64, l:u64, r:u64, limit:u64)
+    requires left > 0, right > 0, left + right <= u64::MAX,
+        l == left || (l == 0 && left > limit),
+        r == right || (r == 0 && right > limit),
+{
+    let merged = fit_count::merged_count(l,r,limit);
+    assert(merged == if left + right <= limit {left + right} else {0});
+    assert(merged <= limit);
+    assert(merged == 0 ==> left + right > limit);
 }
 }

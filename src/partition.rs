@@ -311,12 +311,11 @@ pub(crate) fn local_children(
 // Interior offsets use the low 24 bits. The high byte selects a frame,
 // with 255 denoting the identity transform.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires base < 0x1000000,
-    ensures r == (base | ((rotation as u32) << 24)),
+    ensures r == ((base & 0xffffff) | ((rotation as u32) << 24)),
 ))]
 #[inline]
 pub(crate) fn dobb_address(base: u32, rotation: u8) -> u32 {
-    base | ((rotation as u32) << 24)
+    (base & 0xffffff) | ((rotation as u32) << 24)
 }
 
 // Linear address of a rotation sample in the 16 × 16 × 32 grid.
@@ -758,4 +757,41 @@ impl DeferredNodes {
         }
         Some(id)
     }
+}
+
+// Tri4 leaves occupy three lines for f32 and five for f64. The side table
+// stores four counts per byte, with each two-bit field written once.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires stride == 3 || stride == 5,
+    ensures r == (blocks / stride + 3) / 4,
+))]
+#[allow(
+    clippy::manual_div_ceil,
+    reason = "Verus verifies the addition for both strides"
+)]
+pub(crate) fn count_bytes(blocks: usize, stride: usize) -> usize {
+    (blocks / stride + 3) / 4
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires slot / 4 < old(data)@.len(), 1 <= n <= 4,
+    ensures final(data)@ == old(data)@.update(slot as int / 4,
+        old(data)@[slot as int / 4] | (((n - 1) as u8) << (2 * (slot % 4)))),
+))]
+pub(crate) fn write_count(data: &mut [u8], slot: usize, n: u8) {
+    data[slot / 4] |= (n - 1) << (2 * (slot % 4));
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires slot as int / 4 < data@.len(),
+    ensures 1 <= r <= 4, r == 1 + ((data@[slot as int / 4] >> (2 * (slot % 4))) & 3u8),
+))]
+pub(crate) fn read_count(data: &[u8], slot: usize) -> u8 {
+    let bits = data[slot / 4] >> (2 * (slot % 4));
+    #[cfg(verus_keep_ghost)]
+    proof! { assert((bits & 3u8) <= 3) by(bit_vector); }
+    1 + (bits & 3)
 }

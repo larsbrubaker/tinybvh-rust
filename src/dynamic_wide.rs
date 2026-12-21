@@ -79,6 +79,12 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
         })
     }
 
+    /// Retained source for geometry and primitive order. After a wide-only
+    /// refit its binary bounds still describe the previous geometry.
+    pub fn binary(&self) -> &Bvh<'a> {
+        &self.binary
+    }
+
     pub fn wide(&self) -> &Mbvh<M> {
         &self.wide
     }

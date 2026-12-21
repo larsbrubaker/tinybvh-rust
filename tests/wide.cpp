@@ -114,6 +114,20 @@ void compare(){
             std::vector<uint32_t> blocks(w.usedNodes),base(w.usedNodes);
             std::vector<I> order(w.usedNodes);
             I count=w.BlockLayout(M/2,3,blocks.data(),base.data(),order.data());
+            if (n >= 32768) {
+                std::vector<uint32_t> spans(w.usedNodes),starts(w.usedNodes);
+                std::vector<I> visits(w.usedNodes);
+                w.settings.enableThreading=true;
+                for (unsigned tasks : {2u, 7u}) {
+                    I total=w.BlockLayoutParallel(tasks,M/2,3,spans.data(),starts.data(),visits.data());
+                    if (total!=count) std::abort();
+                    for(I k=0;k<count;k++){
+                        const auto id=order[k];
+                        if(visits[k]!=id || spans[id]!=blocks[id] || starts[id]!=base[id]) std::abort();
+                    }
+                }
+                w.settings.enableThreading=false;
+            }
             emit(count);
             for(I i=0;i<count;i++){auto id=order[i];emit(id);emit(blocks[id]);emit(base[id]);}
             emit(w.usedNodes);emit(w.LeafCount());emit(w.SAHCost());

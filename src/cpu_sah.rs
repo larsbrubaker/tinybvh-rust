@@ -3,6 +3,7 @@ use super::super::{wide::weighted_area, Node};
 use super::{
     read, BlockLayout, CacheLine, CpuBvh, Float, Index, Mbvh, EMPTY, LEAF, LEAF_LINES, MASK, S,
 };
+use crate::partition::{count_bytes, read_count, write_count};
 
 // The packer repeats the final primitive to fill unused lanes.
 pub(super) fn unpadded_count(ids: [Index; 4]) -> Index {
@@ -32,14 +33,14 @@ impl<const M: usize> CpuBvh<'_, M> {
     // exact counts for spatial trees. Leaf starts are at least LEAF_LINES
     // apart, so dividing their offsets by that stride gives unique slots.
     pub(super) fn spatial_counts(wide: &Mbvh<M>, layout: &BlockLayout) -> Box<[u8]> {
-        let mut counts = vec![0; (layout.blocks[0] as usize / LEAF_LINES).div_ceil(4)];
+        let mut counts = vec![0; count_bytes(layout.blocks[0] as usize, LEAF_LINES)];
         for &id in &layout.order {
             let node = &wide.nodes()[id as usize];
             let mut slot = (layout.base[id as usize] as usize + Self::NODE_LINES) / LEAF_LINES;
             for &child in &node.child[..node.child_count as usize] {
                 let n = wide.nodes()[child as usize].tri_count;
                 if n != 0 {
-                    counts[slot / 4] |= (n as u8 - 1) << (2 * (slot % 4));
+                    write_count(&mut counts, slot, n as u8);
                     slot += 1;
                 }
             }
@@ -103,10 +104,31 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }))
             } else {
                 let slot = block / LEAF_LINES;
-                1 + ((self.spatial_counts[slot / 4] >> (2 * (slot % 4))) & 3) as Index
+                read_count(&self.spatial_counts, slot) as Index
             };
             cost += weighted_area(self.costs(), area, count);
         }
         cost as Float
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn spatial_leaf_counts_round_trip_every_byte_and_alignment() {
+    for start in 0..4 * LEAF_LINES {
+        let slot = start / LEAF_LINES;
+        let len = count_bytes(start + 4 * LEAF_LINES, LEAF_LINES);
+        assert_eq!(len, if slot == 0 { 1 } else { 2 });
+        for byte in 0..=u8::MAX {
+            let mut data = vec![0; len];
+            let counts: [u8; 4] = std::array::from_fn(|i| 1 + ((byte >> (2 * i)) & 3));
+            for (i, &n) in counts.iter().enumerate() {
+                write_count(&mut data, slot + i, n);
+            }
+            for (i, &n) in counts.iter().enumerate() {
+                let block = start + i * LEAF_LINES;
+                assert_eq!(read_count(&data, block / LEAF_LINES), n);
+            }
+        }
     }
 }

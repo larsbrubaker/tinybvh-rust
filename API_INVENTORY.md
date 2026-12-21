@@ -7,15 +7,15 @@ Use this list alongside the [parity plan](PORTING_PLAN.md) when reviewing the up
 - **Ownership and state.** Rust borrows input geometry and owns nodes. Compare observable state changes for reference, release, rebuild, compaction, and failed loads. Check the remaining base flags and cache header fields.
 - **Packed layouts.** Audit each overload for retained source trees, subtree SAH, optimization, decoding and reordering. Confirm which upstream templates actually instantiate for each precision. Check SIMD configurations separately.
 - **C interface.** [C fixtures](tests/c_double.c) run in a separate process. [Rust comparisons](tests/c_double.rs) check corresponding operations. Allocation callbacks, error reporting, thread pool lifecycle, raw buffer access, ABI validation and failure behavior need their own review. The crate exports a safe Rust API.
-- **Other configurations.** Check nested node methods, nonmember functions, compile-time switches, SIMD headers and hardware-specific kernels separately.
+- **Other configurations.** Check nonmember functions, compile-time switches, SIMD headers and hardware-specific kernels separately.
 
 ## Counting rules
 
-Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. The scalar C++17 pass counts public methods declared directly on the listed types, including explicit assignment operators and overloads. It counts template declarations once across precisions and widths. It excludes implicit methods, constructors, destructors, inherited members and vector operators. The C header scan includes exported functions and inline helpers. These counts measure review scope. They cannot establish a completion percentage.
+Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. The scalar C++17 pass counts public methods declared directly on the listed types and their public nested records, including explicit assignment operators and overloads. It counts template declarations once across precisions and widths. It excludes implicit methods, constructors, destructors, inherited members and vector operators. The C header scan includes exported functions and inline helpers. These counts measure review scope. They cannot establish a completion percentage.
 
 <!-- generated -->
 
-**248 public C++ method declarations across 17 types and 43 C functions.**
+**261 public C++ method declarations across 23 types and 43 C functions.**
 
 | Upstream type | Declarations | Rust source | Test entry point | Methods and overload counts |
 | --- | ---: | --- | --- | --- |
@@ -35,15 +35,21 @@ Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. T
 | `DOBB_LUT` | 2 | [dobb/lut](src/dobb/lut.rs) | [dobb](tests/dobb.rs) | `GetRawEntry`, `GetRotationForBasis` |
 | `BVH_DOBB` | 10 | [dobb/mod](src/dobb/mod.rs) | [dobb](tests/dobb.rs) | `operator=`, `Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded`, `GetLUT`, `GetLUTEntry` |
 | `BLASInstance` | 2 | [instance](src/instance.rs) | [transforms](tests/transforms.rs) | `Update`, `InvertTransform` |
+| `BVHBase::Fragment` | 1 | [hq](src/hq.rs) | [parity](tests/parity.rs) | `Extend` |
+| `BVH::BVHNode` | 3 | [sphere](src/sphere.rs) | [parity](tests/parity.rs) | `isLeaf`, `Intersect`, `SurfaceArea` |
+| `BVH_GPU::BVHNode` | 1 | [gpu](src/gpu.rs) | [gpu_dynamic](tests/gpu_dynamic.rs) | `isLeaf` |
+| `BVH_Verbose::BVHNode` | 2 | [verbose](src/verbose.rs) | [verbose](tests/verbose.rs) | `isLeaf`, `SA` |
+| `MBVH::MBVHNode` | 1 | [wide](src/wide.rs) | [wide](tests/wide.rs) | `isLeaf` |
+| `BVH_DOBB::BVHNode` | 5 | [dobb/mod](src/dobb/mod.rs) | [dobb](tests/dobb.rs) | `ChildBaseIndex`, `Rotation`, `SetChildBaseIndexRotation`, `OccupiedMask`, `LeafMask` |
 | `VoxelSet` | 8 | [voxel](src/voxel.rs) | [custom](tests/custom.rs) | `operator=`, `Set`, `UpdateTopGrid`, `GetNormal`, `Intersect` ×2, `IsOccluded` ×2 |
 
 ### C entry points
 
 | Area | Functions | Evidence and outstanding checks |
 | --- | --- | --- |
-| Errors | `tbvh_result_string`, `tbvh_get_last_error`, `tbvh_set_error_callback` | Open. Error callbacks and thread-local text require comparison. |
-| Configuration | `tbvh_layout_supported`, `tbvh_get_config`, `tbvh_shutdown_thread_pool`, `tbvh_abi_ok` | Open. Rust uses typed layouts and scoped workers. ABI checks apply to the C executable. |
-| Ray setup | `tbvh_safe_rcp`, `tbvh_safe_rcpd`, `tbvh_ray_set_dir`, `tbvh_rayd_set_dir`, `tbvh_ray_init`, `tbvh_rayd_init` | [Ray](src/ray.rs) and [axis cases](tests/axis.rs). Check C inline initialization separately. |
+| Errors | `tbvh_result_string`, `tbvh_get_last_error`, `tbvh_set_error_callback` | The C driver runs upstream error and allocation-failure tests. Rust error reporting remains open. |
+| Configuration | `tbvh_layout_supported`, `tbvh_get_config`, `tbvh_shutdown_thread_pool`, `tbvh_abi_ok` | The C driver checks its ABI and shuts down its pool. Rust uses typed layouts and scoped workers. |
+| Ray setup | `tbvh_safe_rcp`, `tbvh_safe_rcpd`, `tbvh_ray_set_dir`, `tbvh_rayd_set_dir`, `tbvh_ray_init`, `tbvh_rayd_init` | [Ray](src/ray.rs) and [axis cases](tests/axis.rs). The [C driver](tests/c_double.rs) compares both inline initializers, setters and reciprocal clamps. |
 | Instances | `tbvh_instance_init`, `tbvh_instanced_init`, `tbvh_build_tlas`, `tbvh_build_tlasd` | [Instance](src/instance.rs), [transform checks](tests/transforms.rs) and C TLAS fixtures. |
 | Lifetime | `tbvh_context_default`, `tbvh_create`, `tbvh_destroy`, `tbvh_get_layout` | C context fixture. Rust ownership replaces handle lifetime. Allocator equivalence remains open. |
 | Settings | `tbvh_build_settings_default`, `tbvh_set_build_settings`, `tbvh_get_build_settings` | [BuildSettings](src/lib.rs) and [configured builds](src/settings.rs). Check default and invalid settings. |

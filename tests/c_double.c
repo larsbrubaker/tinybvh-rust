@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 
 static FILE* output;
+static int failure_tests;
 #define EMIT(x) do { if (fwrite(&(x), sizeof(x), 1, output) != 1) abort(); } while (0)
 
 // Serialize initialized fields individually, excluding alignment padding.
@@ -20,6 +21,7 @@ static FILE* output;
 
 static int32_t record(const tbvh_bvh* tree, tbvh_rayd* ray)
 {
+    if (failure_tests) return tbvh_intersectd(tree, ray); // wrong precision
     EMIT(ray->O);
     EMIT(ray->D);
     const int32_t shadow = tbvh_is_occludedd(tree, ray);
@@ -30,9 +32,12 @@ static int32_t record(const tbvh_bvh* tree, tbvh_rayd* ray)
 
 static int32_t record_single(const tbvh_bvh* tree, tbvh_ray* ray)
 {
-    const int32_t shadow = tbvh_is_occluded(tree, ray);
+    // During the error sweep only issue the extra shadow query after
+    // the original call succeeded. Keep the original distance limit.
+    tbvh_ray before = *ray;
     const int32_t cost = tbvh_intersect(tree, ray);
-    if (cost < 0) return cost; // unsupported AMD traversal is checked in test_layouts
+    if (cost < 0) return cost;
+    const int32_t shadow = tbvh_is_occluded(tree, &before);
     EMIT(ray->O);
     EMIT(ray->D);
     EMIT_RESULT(ray, shadow, cost);
@@ -169,9 +174,43 @@ static tbvh_result record_spheres(tbvh_bvh* tree, tbvh_aabb_fn callback, uint32_
     return tbvh_build_custom(tree, callback, n);
 }
 
+// Exercise all six inline ray helpers without serializing C padding.
+#define RAY_FIELDS(r) do { \
+    EMIT(r.O); EMIT(r.D); EMIT(r.rD); EMIT(r.mask); \
+    EMIT(r.hit.t); EMIT(r.hit.u); EMIT(r.hit.v); EMIT(r.hit.prim); EMIT(r.hit.inst); \
+    if (r.instIdx != 0) abort(); \
+} while (0)
+static void ray_setup(void)
+{
+    tbvh_ray f;
+    tbvh_rayd d;
+    tbvh_ray_init(&f, -0.f, 7, -3, 1, -0.f, 0.f, TBVH_FAR);
+    tbvh_rayd_init(&d, -0., 7, -3, 1, -0., 0., TBVH_DBL_FAR);
+    RAY_FIELDS(f);
+    RAY_FIELDS(d);
+    for (int i=-1; i<=1; ++i) {
+        float x = 0x1p-100f;
+        double y = 0x1p-1000;
+        if (i) {
+            x = nextafterf(x, i<0 ? 0.f : 1.f);
+            y = nextafter(y, i<0 ? 0. : 1.);
+        }
+        tbvh_ray_set_dir(&f,x,-x,-3.25f);
+        tbvh_rayd_set_dir(&d,y,-y,-3.25);
+        RAY_FIELDS(f);
+        RAY_FIELDS(d);
+    }
+    tbvh_ray_set_dir(&f,0x1p-149f,-0x1p-149f,INFINITY);
+    tbvh_rayd_set_dir(&d,0x1p-1074,-0x1p-1074,INFINITY);
+    RAY_FIELDS(f);
+    RAY_FIELDS(d);
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2 || !(output = fopen(argv[1], "wb"))) return 1;
+    if (!tbvh_abi_ok()) abort();
+    ray_setup();
     make_soup();
     make_indexed();
     make_rays();
@@ -194,6 +233,9 @@ int main(int argc, char** argv)
     test_context();
     test_save_load();
     if (argc == 3) test_threaded();
+    failure_tests = 1;
+    test_errors();
+    if (argc == 3) test_out_of_memory();
     tbvh_shutdown_thread_pool();
     return fclose(output) || failures;
 }
