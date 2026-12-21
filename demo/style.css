@@ -24,3 +24,5 @@ hr{border:none;border-top:1px solid #2a3b50;margin:18px 0}
 label{justify-content:start}input{accent-color:#52d6c3;margin:0}input[type=range]{width:100%}input[type=checkbox]{width:16px;height:16px}
 .hint,footer{font-size:14px;color:#9eb2c9}footer{padding:17px 0}
 @media(max-width:930px){section{display:block}aside{margin-top:12px}.bar,footer,header{flex-wrap:wrap;font-size:14px}.bar{padding:10px}nav{gap:10px}strong{font-size:20px}}
+
+#sample{position:absolute;top:10px;left:10px;background:#0c1420dd;padding:7px;font-size:13px;pointer-events:none}

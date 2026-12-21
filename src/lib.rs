@@ -1,4 +1,4 @@
-//! Scalar TinyBVH midpoint construction and ray traversal for triangle meshes.
+//! Scalar TinyBVH SAH and midpoint construction and ray traversal for triangle meshes.
 //!
 //! ```
 //! use tinybvh_rust::{Bvh, Ray, FAR};
@@ -13,6 +13,7 @@
 
 mod partition;
 mod ray;
+mod sah;
 pub use ray::{Hit, Ray};
 
 /// Three single-precision coordinates.
@@ -91,6 +92,18 @@ impl<'a> Bvh<'a> {
     /// # Panics
     /// Panics for empty meshes or vertex counts exceeding u32.
     pub fn build_quick(triangles: &'a [Triangle]) -> Self {
+        Self::construct(triangles, false)
+    }
+
+    /// Single-threaded scalar Build with eight SAH bins and default costs.
+    ///
+    /// # Panics
+    /// Panics for empty meshes or vertex counts exceeding u32.
+    pub fn build(triangles: &'a [Triangle]) -> Self {
+        Self::construct(triangles, true)
+    }
+
+    fn construct(triangles: &'a [Triangle], sah: bool) -> Self {
         assert!(!triangles.is_empty() && triangles.len() <= u32::MAX as usize / 3);
         let n = triangles.len() as u32;
         let mut root = Node {
@@ -116,31 +129,44 @@ impl<'a> Bvh<'a> {
         let mut tasks = vec![0usize];
         while let Some(i) = tasks.pop() {
             let node = nodes[i];
-            let [x, y, z]: Vec3 = std::array::from_fn(|k| node.max[k] - node.min[k]);
-            // Even a y/z tie falls back to x in BuildQuick.
-            let axis = if y > x && y > z {
-                1
-            } else if z > x && z > y {
-                2
-            } else {
-                0
-            };
-            let split = node.min[axis] + [x, y, z][axis] * 0.5;
             let first = node.left_first;
             let end = first + node.tri_count;
-            let (mut src, mut j) = (first, end);
-            let (mut left, mut right) = (Node::empty(), Node::empty());
-            while src < j {
-                let f = fragments[indices[src as usize] as usize];
-                if (f.min[axis] + f.max[axis]) * 0.5 < split {
-                    left.grow(f.min, f.max);
-                    src += 1;
+            let (mut left, mut right, src) = if sah {
+                let Some(split) = sah::split(
+                    node,
+                    root,
+                    &fragments,
+                    &mut indices[first as usize..end as usize],
+                ) else {
+                    continue;
+                };
+                split
+            } else {
+                let [x, y, z]: Vec3 = std::array::from_fn(|k| node.max[k] - node.min[k]);
+                // Even a y/z tie falls back to x in BuildQuick.
+                let axis = if y > x && y > z {
+                    1
+                } else if z > x && z > y {
+                    2
                 } else {
-                    right.grow(f.min, f.max);
-                    j -= 1;
-                    indices.swap(src as usize, j as usize);
+                    0
+                };
+                let split = node.min[axis] + [x, y, z][axis] * 0.5;
+                let (mut src, mut j) = (first, end);
+                let (mut left, mut right) = (Node::empty(), Node::empty());
+                while src < j {
+                    let f = fragments[indices[src as usize] as usize];
+                    if (f.min[axis] + f.max[axis]) * 0.5 < split {
+                        left.grow(f.min, f.max);
+                        src += 1;
+                    } else {
+                        right.grow(f.min, f.max);
+                        j -= 1;
+                        indices.swap(src as usize, j as usize);
+                    }
                 }
-            }
+                (left, right, src)
+            };
             // Failed partitions still change the primitive order.
             let Some((l, r)) = partition::split_counts(first, src, end) else {
                 continue;

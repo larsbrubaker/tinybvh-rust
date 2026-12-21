@@ -1,3 +1,4 @@
+mod minimal;
 use agg_gui::{Color, Framebuffer, GfxCtx};
 use glam::{Quat, Vec3};
 use tinybvh_rust::{Bvh, Ray, Triangle, FAR};
@@ -12,12 +13,12 @@ self_cell::self_cell!(
 );
 
 #[wasm_bindgen]
-pub struct Viewer(Scene, Vec<u32>);
+pub struct Viewer(Scene, Vec<u32>, Vec3);
 
 #[wasm_bindgen]
 impl Viewer {
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8]) -> Result<Viewer, JsValue> {
+    pub fn new(bytes: &[u8], sah: bool) -> Result<Viewer, JsValue> {
         let invalid = "Choose a binary STL with 1 to 1,000,000 finite triangles.";
         if bytes.len() < 84 {
             return Err(invalid.into());
@@ -50,7 +51,31 @@ impl Viewer {
         for v in mesh.iter_mut().flatten() {
             *v = (((Vec3::from(*v) - lo) / size - 0.5 * ((hi - lo) / size)) * 2.).to_array();
         }
-        let scene = Scene::new(mesh, |m| Bvh::build_quick(m));
+        Ok(Self::from_mesh(mesh, sah))
+    }
+    pub fn minimal() -> Viewer {
+        Self::from_mesh(minimal::triangles(), true)
+    }
+    pub fn sample(&self) -> String {
+        let mut ray = minimal::ray();
+        let cost = self.0.borrow_dependent().intersect(&mut ray);
+        if ray.hit.t < FAR {
+            format!(
+                "Example ray · face {} · t = {:.6} · {} steps",
+                ray.hit.prim, ray.hit.t, cost
+            )
+        } else {
+            format!("Example ray · miss · {cost} steps")
+        }
+    }
+    fn from_mesh(mesh: Vec<Triangle>, sah: bool) -> Viewer {
+        let scene = Scene::new(mesh, |m| {
+            if sah {
+                Bvh::build(m)
+            } else {
+                Bvh::build_quick(m)
+            }
+        });
         let nodes = scene.borrow_dependent().nodes();
         let mut levels = vec![0; nodes.len()];
         for (i, n) in nodes.iter().enumerate() {
@@ -60,7 +85,8 @@ impl Viewer {
                 levels[j + 1] = levels[i] + 1;
             }
         }
-        Ok(Self(scene, levels))
+        let center = (Vec3::from(nodes[0].min) + Vec3::from(nodes[0].max)) * 0.5;
+        Self(scene, levels, center)
     }
     pub fn nodes(&self) -> usize {
         self.0.borrow_dependent().nodes().len() - 1
@@ -68,7 +94,7 @@ impl Viewer {
     // Return face, deepest level, triangle tests and one projected box per visit.
     pub fn probe(&self, x: f32, y: f32, yaw: f32, pitch: f32, zoom: f32) -> Vec<f32> {
         let rot = Quat::from_rotation_z(yaw) * Quat::from_rotation_x(pitch);
-        let origin = rot * Vec3::new(x / (0.39 * zoom), y / (0.39 * zoom), 4.);
+        let origin = self.2 + rot * Vec3::new(x / (0.39 * zoom), y / (0.39 * zoom), 4.);
         let mut ray = Ray::new(origin.to_array(), (-(rot * Vec3::Z)).to_array(), FAR);
         let tree = self.0.borrow_dependent();
         let mut data = vec![-1., 0f32, 0.];
@@ -84,7 +110,7 @@ impl Viewer {
                         n.max[k]
                     }
                 }));
-                let v = rot.conjugate() * p * (0.39 * zoom);
+                let v = rot.conjugate() * (p - self.2) * (0.39 * zoom);
                 data.extend([v.x, v.y]);
             }
         });
@@ -106,7 +132,7 @@ impl Viewer {
         for (i, pixel) in frame.pixels_mut().chunks_exact_mut(4).enumerate() {
             let x = (i as u32 % w) as f32 + 0.5 - w as f32 * 0.5;
             let y = (i as u32 / w) as f32 + 0.5 - h as f32 * 0.5;
-            let origin = rot * Vec3::new(x / scale, y / scale, 4.);
+            let origin = self.2 + rot * Vec3::new(x / scale, y / scale, 4.);
             let mut ray = Ray::new(origin.to_array(), (-eye).to_array(), FAR);
             let mut deepest = 0;
             let cost = tree.intersect_with_visit(&mut ray, |j| deepest = deepest.max(self.1[j]));
@@ -172,7 +198,7 @@ impl Viewer {
                             n.max[k]
                         }
                     }));
-                    let v = rot.conjugate() * p * scale;
+                    let v = rot.conjugate() * (p - self.2) * scale;
                     ((v.x + w as f32 * 0.5) as f64, (v.y + h as f32 * 0.5) as f64)
                 };
                 ctx.begin_path();

@@ -42,14 +42,20 @@ function drawProbe(p){
   ctx.beginPath();ctx.arc(point.x,point.y,7,0,Math.PI*2);
   ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();ctx.lineWidth=1;
 }
+let localFile;
 async function load(file){
+  localFile=file;
   worker?.terminate();
   const w=worker=new Worker('./worker.js',{type:'module'});
   busy=ready=false;pending=null;reset();status('Loading mesh…');
   view.getContext('2d').clearRect(0,0,1080,720);
   $('nodes').textContent=$('faces').textContent='–';
   const id=$('model').value;
-  $('credit').hidden=!!file;
+  const minimal=id==='minimal';
+  $('sample').hidden=true;
+  $('builder').disabled=minimal;
+  if(minimal){$('builder').value='sah';zoom=1.55}
+  $('credit').hidden=!!file||minimal;
   $('source').href='https://www.thingiverse.com/thing:'+presets[id];
   $('source').textContent='Model '+id+' · Public domain';
   w.onerror=()=>status('Renderer unavailable. Reload to retry.');
@@ -57,6 +63,8 @@ async function load(file){
     if(d.error){status(d.error);return}
     if(d.nodes){
       for(const k of ['nodes','faces'])$(k).textContent=d[k].toLocaleString();
+      $('sample').hidden=!d.sample;
+      $('sample').textContent=d.sample||'';
       ready=true;render();
     }else if(d.pixels){
       const width=Math.sqrt(d.pixels.length*3/8);
@@ -68,13 +76,15 @@ async function load(file){
     }else if(d.id===serial)drawProbe(d.probe);
   };
   try{
+    if(minimal){w.postMessage({minimal:true});return}
     const source=file||await fetch(id+'.stl');
     if(file?.size>50000084)throw Error('STL exceeds one million triangles.');
     if(!file&&!source.ok)throw Error('Mesh unavailable. Choose another model.');
     const bytes=new Uint8Array(await source.arrayBuffer());
-    if(w===worker){status('Building BVH…');w.postMessage({bytes},[bytes.buffer])}
+    if(w===worker){status('Building BVH…');w.postMessage({bytes,sah:$('builder').value==='sah'},[bytes.buffer])}
   }catch(e){if(w===worker)status(String(e))}
 }
+$('builder').onchange=()=>load(localFile);
 $('model').onchange=()=>load();
 $('file').onchange=e=>{
   const file=e.target.files[0];if(!file)return;
@@ -102,7 +112,7 @@ overlay.onpointermove=e=>{
     const dx=p.x-drag.x,dy=p.y-drag.y;
     if(Math.hypot(dx,dy)>3||drag.moved){
       drag.moved=true;pin(false);point=null;
-      yaw=drag.yaw-dx/155;pitch=drag.pitch+dy/155;render(true);
+      yaw=drag.yaw-dx/155;pitch=drag.pitch-dy/155;render(true);
     }
   }else if(!pinned){point=p;inspect()}
 };

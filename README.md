@@ -6,7 +6,7 @@
 
 An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
 
-**0.1.0 is a partial port.** It implements the single-precision binary midpoint builder (`BuildQuick` with default settings), closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+**0.1.0 is a partial port.** It implements the single-precision midpoint and eight-bin SAH builders, closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
 
 ```sh
 cargo add tinybvh-rust
@@ -49,3 +49,6 @@ See the [porting plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PO
 The [demo](https://larsbrubaker.github.io/tinybvh-rust/) runs the Rust traversal in a WebAssembly worker. AGG GUI draws the hierarchy over the ray-traced framebuffer. Drag to orbit, scroll to zoom and click to pin a ray. Gold boxes represent the selected hierarchy level. Mint boxes show nodes actually entered. Depth measures the deepest level visited, starting at zero. Cost counts node visits plus triangle tests. The color ramps saturate at 24 and 85 respectively.
 
 Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public domain or CC0 models. Local binary STL files stay in your browser. To build, install the wasm32-unknown-unknown Rust target and wasm-bindgen-cli 0.2.130, run `bash demo/build.sh`, then serve `demo/site` with a local HTTP server.
+
+
+Choose **Example 01** to trace the upstream minimal example's ray through 8,192 random triangles. The same example runs with `cargo run --example minimal` in a checkout. A fixed Park-Miller sequence replaces platform-dependent C rand() for reproducibility. Both builders receive the same generated geometry in the C++ comparison. The [example inventory and integration notes](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) track the remaining work.

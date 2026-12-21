@@ -8,14 +8,16 @@
 <div class="bar"><b>Ray explorer</b><div id="modes"><button aria-pressed="true">Shaded</button><button>Depth</button><button>Cost</button></div></div>
 <div id="stage"><canvas id="view" width="1080" height="720"></canvas><canvas id="overlay" width="1080" height="720"></canvas>
 <div id="status" role="status">Loading mesh…</div>
-<div id="key" hidden></div></div>
+<div id="sample" hidden></div><div id="key" hidden></div></div>
 <div class="bar hint"><span>Drag to orbit · Scroll to zoom · Click to pin a ray</span><button id="reset">Reset view</button></div>
 </article>
 <aside>
 <h2>Mesh</h2>
 <select id="model" aria-label="Mesh">
 <option value="41909">Spiral shell</option><option value="80105">Roman lion</option><option value="40261">Economic spiral</option><option value="1716279">Sullivan · Stern</option><option value="45809">Moon scan</option>
+<option value="minimal">Example 01 · Random triangles</option>
 </select>
+<select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option></select>
 <label class="file">Open binary STL<input type="file" id="file" accept=".stl"></label>
 <div class="row">Triangles<b id="faces">–</b></div><div class="row">BVH nodes<b id="nodes">–</b></div>
 <hr><h2>Bounding volumes</h2>

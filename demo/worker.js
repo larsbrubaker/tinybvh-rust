@@ -4,11 +4,11 @@ let scene;
 onmessage = async ({data}) => {
   try {
     await ready;
-    if (data.bytes) {
-      const next = new Viewer(data.bytes);
+    if (data.bytes || data.minimal) {
+      const next = data.minimal ? Viewer.minimal() : new Viewer(data.bytes,data.sah);
       scene?.free();
       scene = next;
-      postMessage({nodes:scene.nodes(),faces:(data.bytes.length-84)/50});
+      postMessage({nodes:scene.nodes(),faces:data.minimal?8192:(data.bytes.length-84)/50,sample:data.minimal?scene.sample():null});
     } else if (data.probe) {
       postMessage({probe:scene.probe(...data.probe),id:data.id});
     } else {

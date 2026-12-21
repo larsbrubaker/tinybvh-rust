@@ -2,6 +2,7 @@
 // defined output fields, never pointers, reserved nodes or padding.
 #define TINYBVH_IMPLEMENTATION
 #define TINYBVH_NO_SIMD
+#define NO_THREADED_BUILDS
 #include "tiny_bvh.h"
 #include <cstdio>
 #include <vector>
@@ -20,14 +21,15 @@ bvhvec3 input() {
     return bvhvec3(x,y,z);
 }
 void xyz(bvhvec3 v) {emit(v.x); emit(v.y); emit(v.z);}
-int main() {
+int main(int argc, char**) {
     uint32_t n, queries;
     while (fread(&n,4,1,stdin)==1) {
         if (fread(&queries,4,1,stdin)!=1) return 2;
         std::vector<bvhvec4> vertices(n*3);
         for (auto& v:vertices) v=bvhvec4(input(),0);
         BVH tree;
-        tree.BuildQuick(vertices.data(),n);
+        if (argc>1) tree.Build(vertices.data(),n);
+        else tree.BuildQuick(vertices.data(),n);
         emit(tree.usedNodes);
         for (unsigned i=0;i<tree.usedNodes;i++) if(i!=1) {
             auto& node=tree.bvhNode[i];
