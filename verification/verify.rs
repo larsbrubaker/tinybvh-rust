@@ -1,7 +1,17 @@
 #[path="../src/partition.rs"]
 mod partition;
+#[path="../examples/gpu2/state.rs"]
+mod state;
 use vstd::prelude::*;
 verus! {
+fn primary_pixel_word(pixel:u32)
+    requires pixel < 0x1000000,
+{
+    let word=state::initial_state(pixel);
+    assert(word >> 8 == pixel && ((word >> 4) & 15u32) == 0 && (word & 15u32) == 1) by(bit_vector)
+        requires pixel < 0x1000000,word == (pixel << 8) | 1u32;
+}
+
 fn check_progress(start: u64, cut: u64, end: u64)
     requires start < cut < end,
 {

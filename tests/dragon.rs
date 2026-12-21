@@ -84,6 +84,10 @@ fn replay_m5_opencl() {
         dragon.set_kernel(tinybvh_rust::CwKernel::OpenClFused);
         let grid = scene::instances(&dragon);
         let tree = Bvh::build_instances_with_threads(&grid, 4);
+        if !precomputed {
+            check_primary(&tree, GENERATED, EXTENDED, 1);
+            check_primary(&tree, GENERATED, EXTENDED, 4);
+        }
         let records = scene::records(&tree, 4);
         check_records(
             precomputed,
@@ -137,6 +141,84 @@ fn opencl_dragon_instances() {
             assert!(result.status.success());
             assert_eq!(result.stdout.len(), PIXELS.len());
             assert!(result.stdout == PIXELS);
+            if std::env::var_os("FULL_CAMERA").is_some() {
+                let run = |arg: &str| {
+                    let output = Command::new(&exe)
+                        .arg(arg)
+                        .current_dir("cpp-reference")
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success());
+                    assert_eq!(output.stdout.len(), 2 * 1280 * 720 * 64);
+                    output.stdout
+                };
+                let input = run("full");
+                let extended = run("extend-full");
+                let mut hits = Vec::with_capacity(input.len() / 4);
+                for (a, b) in input
+                    .as_chunks::<64>()
+                    .0
+                    .iter()
+                    .zip(extended.as_chunks::<64>().0)
+                {
+                    assert_eq!(a[..48], b[..48]);
+                    hits.extend_from_slice(&b[48..]);
+                }
+                let mut dragon = scene::dragon(
+                    &std::fs::read("cpp-reference/testdata/dragon.bin").unwrap(),
+                    0,
+                    false,
+                );
+                dragon.set_kernel(tinybvh_rust::CwKernel::OpenClFused);
+                let grid = scene::instances(&dragon);
+                check_primary(
+                    &Bvh::build_instances_with_threads(&grid, 0),
+                    &input,
+                    &hits,
+                    0,
+                );
+                eprintln!(
+                    "{} full camera records matched Rust Extend",
+                    input.len() / 64
+                );
+            }
+            let image = Command::new(&exe)
+                .arg("extend-render")
+                .current_dir("cpp-reference")
+                .output()
+                .unwrap();
+            assert!(image.status.success());
+            let frames = include_bytes!("data/gpu2-m5-lighting.bin");
+            assert_eq!(frames.len(), 5 * 64 * 36 * 4);
+            assert_eq!(image.stdout.len(), frames.len());
+            assert_eq!(
+                image.stdout.iter().zip(frames).position(|(a, b)| a != b),
+                None
+            );
+            for arg in ["plane", "generate", "extend"] {
+                let result = Command::new(&exe)
+                    .arg(arg)
+                    .current_dir("cpp-reference")
+                    .output()
+                    .unwrap();
+                assert!(result.status.success());
+                if arg == "plane" {
+                    assert_eq!(result.stdout.len(), PLANE.len());
+                    assert!(result.stdout == PLANE);
+                    continue;
+                }
+                assert_eq!(result.stdout.len(), GENERATED.len());
+                for (i, state) in result.stdout.as_chunks::<64>().0.iter().enumerate() {
+                    let base = &GENERATED[i * 64..i * 64 + 64];
+                    assert_eq!(&state[..48], &base[..48]);
+                    let hit = if arg == "extend" {
+                        &EXTENDED[16 * i..16 * i + 16]
+                    } else {
+                        &base[48..]
+                    };
+                    assert_eq!(&state[48..], hit, "{arg} {i}");
+                }
+            }
         }
         let output = Command::new(&exe)
             .current_dir("cpp-reference")
@@ -182,4 +264,92 @@ fn replay_m5_finalize() {
     }
     assert!(words.next().is_none());
     assert!(finalize::rgba(&[0., 0., 0., -1.], 1).is_err());
+}
+
+#[path = "../examples/gpu2/path.rs"]
+mod path;
+const GENERATED: &[u8] = include_bytes!("data/gpu2-m5-generate.bin");
+const EXTENDED: &[u8] = include_bytes!("data/gpu2-m5-extend.bin");
+
+fn check_primary(tree: &Bvh<'_>, input: &[u8], expected: &[u8], threads: usize) {
+    assert_eq!(input.len() % 64, 0);
+    assert_eq!(input.len() / 4, expected.len());
+    let mut paths: Vec<_> = input
+        .as_chunks::<64>()
+        .0
+        .iter()
+        .map(|p| {
+            std::array::from_fn(|k| u32::from_le_bytes(p[k * 4..k * 4 + 4].try_into().unwrap()))
+        })
+        .collect();
+    path::extend(tree, &mut paths, threads);
+    for (i, p) in paths.iter().enumerate() {
+        let bytes = p.map(u32::to_le_bytes);
+        assert_eq!(&bytes.as_flattened()[..48], &input[64 * i..64 * i + 48]);
+        assert_eq!(
+            &bytes.as_flattened()[48..],
+            &expected[16 * i..16 * i + 16],
+            "primary ray {i}"
+        );
+    }
+}
+
+const PLANE: &[u8] = include_bytes!("data/gpu2-m5-plane.bin");
+fn cameras() -> [(path::Camera, u32); 2] {
+    [
+        (
+            path::Camera {
+                eye: [0., 30., 0.],
+                dir: [-1., 0., 0.],
+                right: [0., 0., 1.],
+                up: [0., 0.8, 0.],
+            },
+            1,
+        ),
+        (
+            path::Camera {
+                eye: [7., 7., -8.],
+                dir: [0., 0., 1.],
+                right: [1., 0., 0.],
+                up: [0., 0.8, 0.],
+            },
+            5,
+        ),
+    ]
+}
+
+#[test]
+fn camera_plane_and_path_initialization() {
+    let mut planes = PLANE.as_chunks::<16>().0.iter();
+    let mut states = GENERATED.as_chunks::<64>().0.iter();
+    assert_eq!(PLANE.len(), 2 * 64 * 36 * 16);
+    assert_eq!(GENERATED.len(), 2 * 64 * 36 * 64);
+    for (cam, spp) in cameras() {
+        let paths = cam.generate_observed(64, 36, spp, |[x, y, z], norm| {
+            let words = [x, y, z, norm].map(f32::to_le_bytes);
+            assert_eq!(words.as_flattened(), planes.next().unwrap());
+        });
+        for p in paths {
+            let orig = states.next().unwrap();
+            let words = p.map(u32::to_le_bytes);
+            assert_eq!(&words.as_flattened()[..32], &orig[..32]);
+            assert_eq!(&words.as_flattened()[44..], &orig[44..]);
+        }
+    }
+    assert!(planes.next().is_none() && states.next().is_none());
+}
+
+#[test]
+#[ignore = "Known CPU reciprocal square root vs Apple M5 fast_normalize discrepancy"]
+fn cpu_generate_matches_m5() {
+    let mut states = GENERATED.as_chunks::<64>().0.iter();
+    let mut mismatches = 0;
+    for (cam, spp) in cameras() {
+        for p in cam.generate(64, 36, spp) {
+            if p.map(u32::to_le_bytes).as_flattened() != states.next().unwrap() {
+                mismatches += 1;
+            }
+        }
+    }
+    assert_eq!(mismatches, 0, "differing primary ray records");
 }

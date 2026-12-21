@@ -17,6 +17,10 @@ static std::string read_kernel(const char* path) {
     data<<file.rdbuf();
     return data.str();
 }
+static const std::string scene_args=R"(
+        global const float4* dragonNodes, global const float4* dragonTris,
+        global struct BVHNode* tlasNodes, global uint* tlasIdx,
+        global struct Instance* instances)";
 static std::string source(){
     const auto wave=read_kernel("kernels/wavefront2.cl");
     auto tools=read_kernel("kernels/tools.cl");
@@ -28,10 +32,7 @@ static std::string source(){
         for(auto pos=s->find(type);pos!=std::string::npos;pos=s->find(type,pos+8))
             s->insert(pos,"global ");
     }
-    const std::string args=R"(
-        global const float4* dragonNodes, global const float4* dragonTris,
-        global struct BVHNode* tlasNodes, global uint* tlasIdx,
-        global struct Instance* instances)";
+    const auto& args=scene_args;
     for(auto name:{"float4 traverse_tlas(","bool isoccluded_tlas("})
         top.insert(top.find(name)+strlen(name),args+", ");
     auto section=[](const std::string& s,const char* a,const char* b){
@@ -82,7 +83,8 @@ static void finalize(cl_context ctx,cl_command_queue queue,cl_program program){
     }
     clReleaseMemObject(a);clReleaseMemObject(b);clReleaseKernel(k);
 }
-static int device(const std::vector<Probe>& rays){
+#include "generate_opencl.h"
+static int device(const std::vector<Probe>& rays,const char* mode=""){
     cl_platform_id platform;
     check(clGetPlatformIDs(1,&platform,nullptr));
     cl_device_id dev;
@@ -95,7 +97,8 @@ static int device(const std::vector<Probe>& rays){
     auto queue=clCreateCommandQueue(ctx,dev,0,&e); check(e);
     const auto wave=read_kernel("kernels/wavefront2.cl");
     const auto start=wave.find("void kernel Finalize(");
-    auto text=source()+"\n"+wave.substr(start,wave.find("}",start)-start+1);
+    auto text=source()+generate_source(wave)+"\n"+wave.substr(start,wave.find("}",start)-start+1);
+    if(strstr(mode,"render"))text+=lighting_source(wave);
 #ifdef CWBVH_COMPRESSED_TRIS
     text="#define CWBVH_COMPRESSED_TRIS\n"+text;
 #endif
@@ -110,7 +113,8 @@ static int device(const std::vector<Probe>& rays){
         fprintf(stderr,"%s\n",log.data());check(e);
     }
     if(rays.empty()){
-        finalize(ctx,queue,program);
+        if(!strcmp(mode,"finalize"))finalize(ctx,queue,program);
+        else generate(ctx,queue,program,mode);
         clReleaseProgram(program);clReleaseCommandQueue(queue);clReleaseContext(ctx);
         return 0;
     }

@@ -164,8 +164,33 @@ fn byteAt(base:u32,i:u32)->u32{
     return (wide[base+i/16u][(i/4u)%4u]>>((i%4u)*8u))&255u;
 }
 
+// OpenCL's compressed tree uses QUNPACK_BITTRICK and fused vector builtins.
+// Keep C++ host arithmetic for the standalone batches and the probe panel.
+override openCl:bool=false;
+fn fusedDot(a:vec3f,b:vec3f)->f32{
+    return fma(a.z,b.z,fma(a.y,b.y,rounded(a.x*b.x)));
+}
+fn fusedCross(a:vec3f,b:vec3f)->vec3f{
+    return fma(a.yzx,b.zxy,-min(a.zxy*b.yzx,vec3f(3.4028234e38f)));
+}
+fn edgeHit(o:vec3f,d:vec3f,a:vec3f,e1:vec3f,e2:vec3f,id:u32,hit:Hit)->Hit{
+    let r=fusedCross(d,e1);
+    let det=fusedDot(e2,r);
+    if det==0.{return hit;}
+    let f=quotient(1.,det);
+    let s=o-a;
+    let u=rounded(f*fusedDot(s,r));
+    let q=fusedCross(s,e2);
+    let v=rounded(f*fusedDot(d,q));
+    if u<0.||v<0.||u+v>1.{return hit;}
+    let t=f*fusedDot(e1,q);
+    if t>0.&&t<hit.t{return Hit(t,u,v,id);}
+    return hit;
+}
 fn boundsAt(base:u32,i:u32,scale:vec3f,offset:vec3f)->vec3f{
-    let q=vec3f(vec3u(byteAt(base,i),byteAt(base,i+8u),byteAt(base,i+16u)));
+    let bytes=vec3u(byteAt(base,i),byteAt(base,i+8u),byteAt(base,i+16u));
+    var q=vec3f(bytes);
+    if openCl{q=bitcast<vec3f>((bytes<<vec3u(15))|vec3u(0x3f800000u));}
     return min(q*scale,vec3f(3.4028234e38f))+offset;
 }
 
@@ -174,6 +199,7 @@ fn wideTriangle(j:u32,o:vec3f,d:vec3f,hit:Hit)->Hit{
     let b=bitcast<vec4f>(tris[j+1u]);
     let c=bitcast<vec4f>(tris[j+2u]);
     if stride==3u{
+        if openCl{return edgeHit(o,d,c.xyz,a.xyz,b.xyz,tris[j+2u].w,hit);}
         return triangle(o,d,c.xyz,b.xyz,a.xyz,tris[j+2u].w,hit,true);
     }
     let denom=dot3(c.xyz,d);
@@ -214,8 +240,12 @@ fn traceWide(ray:Ray,shadow:bool)->Hit{
         let refs=wide[base+1u].xy;
         let mask=head.w>>24u;
         let expBytes=(vec3u(head.w)>>vec3u(0,8,16))&vec3u(255);
-        let scale=bitcast<vec3f>(expBytes<<vec3u(23))*inv;
-        let offset=-(o-bitcast<vec3f>(head.xyz))*inv;
+        var scale=bitcast<vec3f>(expBytes<<vec3u(23))*inv;
+        var offset=-(o-bitcast<vec3f>(head.xyz))*inv;
+        if openCl{
+            scale*=256.;
+            offset=min(offset,vec3f(3.4028234e38f))-scale;
+        }
         var hits=0u;
         for(var s=0u;s<8u;s++){
             let descriptor=byteAt(base,24u+s);

@@ -1,6 +1,6 @@
 import {dragon_pixels} from './pkg/tinybvh_demo.js';
 // The Rust worker owns the scene. Retain GPU buffers across progressive samples.
-export async function dragonRenderer(scene,mesh,noise,adapter){
+export async function dragonRenderer(scene,mesh,noise,adapter,resolution){
   const device=await adapter.requestDevice();
   try{
     const sources=await Promise.all(['batch','dragon'].map(async name=>{
@@ -21,7 +21,7 @@ export async function dragonRenderer(scene,mesh,noise,adapter){
       upload(6,scene.indices()),upload(7,scene.placements())];
     async function compute(entryPoint,extra,output){
       const pipeline=await device.createComputePipelineAsync({layout:'auto',
-        compute:{module,entryPoint,constants:{stride:3}}});
+        compute:{module,entryPoint,constants:{stride:3,openCl:entryPoint==='renderGrid'?1:0}}});
       const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[...common,...extra]});
       const read=device.createBuffer({size:output.size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       return async(x,y=1)=>{
@@ -52,7 +52,7 @@ export async function dragonRenderer(scene,mesh,noise,adapter){
     const reference=scene.reference();
     const differences=records.reduce((count,w,i)=>count+Number(w!==reference[i]),0);
     const software=adapter.info?.isFallbackAdapter;
-    const width=software?320:1280,height=software?180:720;
+    const [width,height]=resolution??(software?[320,180]:[1280,720]);
     const params=upload(11,new Uint32Array(20),GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
     const colors=upload(10,new Float32Array(width*height*4));
     const render=await compute('renderGrid',[upload(8,mesh.subarray(4)),upload(9,noise),params,colors],colors.resource.buffer);

@@ -84,7 +84,7 @@ fn checkGrid(@builtin(global_invocation_id) id:vec3u){
 }
 
 // wavefront2.cl. Keep one path per invocation across the three extensions.
-// Resolve its shadow contributions after the last bounce in generation order.
+// Resolve its shadow contributions after the last bounce in reverse queue order.
 struct Camera {
     eye:vec4f, dir:vec4f, right:vec4f, up:vec4f,
     width:u32,height:u32,sampleIndex:u32,frameIndex:u32
@@ -128,28 +128,78 @@ fn samples(id:u32,state:u32,bounce:u32)->vec4f{
 fn pathRay(o:vec3f,d:vec3f,t:f32)->Ray{
     return Ray(vec4f(o,1.),vec4f(d,0.),vec4f(inverseDir(d),1.),Hit(t,0.,0.,0u));
 }
+fn round3(v:vec3f)->vec3f{return min(v,vec3f(3.4028234e38f));}
+fn fastNormalize(v:vec3f)->vec3f{return round3(v*inverseSqrt(fusedDot(v,v)));}
+// OpenCL sqrt rounds to binary32. Some WGSL backends approximate it with
+// x * inverseSqrt(x), which changes the next ray. Unpack two significand
+// bits per iteration and round by comparing the remainder with the root.
+fn exactSqrt(x:f32)->f32{
+    if x<=0.{return 0.;}
+    let bits=bitcast<u32>(x);
+    let exponent=i32(bits>>23u)-127;
+    if exponent< -126{return sqrt(x);}
+    var digits=((bits&0x7fffffu)|0x800000u)<<(7u+(u32(exponent)&1u));
+    var rem=0u;
+    var root=0u;
+    for(var i=0;i<24;i++){
+        rem=(rem<<2u)|(digits>>30u);
+        digits<<=2u;
+        root<<=1u;
+        let trial=(root<<1u)+1u;
+        if rem>=trial{rem-=trial;root++;}
+    }
+    if rem>root{root++;}
+    return bitcast<f32>((u32((exponent>>1u)+126)<<23u)+root);
+}
 fn lightPDF(dist:f32,d:vec3f)->f32{
-    return 1./min(6.28318530718,45.*(1./(dist*dist))*abs(d.y));
+    return quotient(1.,min(6.28318530718,rounded(45.*quotient(1.,dist*dist))*abs(d.y)));
+}
+struct PathState { T:vec4f, O:vec4f, D:vec4f, hit:Hit }
+fn generate(p:vec3u)->PathState{
+    let id=p.x+p.y*camera.width;
+    var seed=wang(id*13131u+(camera.sampleIndex+1u)*19191u);
+    let u=quotient(f32(p.x)+random(&seed),f32(camera.width));
+    let v=quotient(f32(p.y)+random(&seed),f32(camera.height));
+    let right=camera.right.xyz;
+    let up=camera.up.xyz;
+    var o=camera.eye.xyz;
+    // Round the three corners independently as in UpdateCamera, even when
+    // the compiler can cancel the eye translation in the corner differences.
+    let cap=vec3f(3.4028234e38f);
+    let center=o+1.2*camera.dir.xyz;
+    let a=min(center-right+up,cap);
+    let b=min(center+right+up,cap);
+    let c=min(center-right-up,cap);
+    let plane=min(a+min(u*(b-a),cap),cap)+min(v*(c-a),cap);
+    let ray=min(plane,cap)-o;
+    let length2=fma(ray.z,ray.z,fma(ray.y,ray.y,rounded(ray.x*ray.x)));
+    var d=ray*inverseSqrt(length2);
+    if camera.eye.w>0.{
+        o+=(2.*u-1.)*right+(1.-2.*v)*up;
+        d=camera.dir.xyz;
+    }
+    return PathState(vec4f(1.),vec4f(o,bitcast<f32>((id<<8u)+1u)),vec4f(d,1e30),Hit(1e30,0.,0.,0u));
+}
+@group(0) @binding(12) var<storage,read_write> paths:array<PathState>;
+@compute @workgroup_size(8,8)
+fn generatePaths(@builtin(global_invocation_id) p:vec3u){
+    if p.x>=camera.width||p.y>=camera.height{return;}
+    paths[p.x+p.y*camera.width]=generate(p);
+}
+@compute @workgroup_size(8,8)
+fn extendPaths(@builtin(global_invocation_id) p:vec3u){
+    if p.x>=camera.width||p.y>=camera.height{return;}
+    let id=p.x+p.y*camera.width;
+    let path=paths[id];
+    paths[id].hit=traceGrid(pathRay(path.O.xyz,path.D.xyz,path.D.w),false);
 }
 @compute @workgroup_size(8,8)
 fn renderGrid(@builtin(global_invocation_id) p:vec3u){
     if p.x>=camera.width||p.y>=camera.height{return;}
     let id=p.x+p.y*camera.width;
-    var seed=wang(id*13131u+(camera.sampleIndex+1u)*19191u);
-    let u=(f32(p.x)+random(&seed))/f32(camera.width);
-    let v=(f32(p.y)+random(&seed))/f32(camera.height);
-    let right=camera.right.xyz;
-    let up=camera.up.xyz;
-    var o=camera.eye.xyz;
-    let center=o+1.2*camera.dir.xyz;
-    let a=center-right+up;
-    let b=center+right+up;
-    let c=center-right-up;
-    var d=normalize(a+u*(b-a)+v*(c-a)-o);
-    if camera.eye.w>0.{
-        o+=(2.*u-1.)*right+(1.-2.*v)*up;
-        d=camera.dir.xyz;
-    }
+    let path=generate(p);
+    var o=path.O.xyz;
+    var d=path.D.xyz;
     var color=vec3f(0.);
     if camera.sampleIndex>0u{color=sum[id].xyz;}
     var T=vec3f(1.);
@@ -162,7 +212,7 @@ fn renderGrid(@builtin(global_invocation_id) p:vec3u){
     for(var depth=0u;depth<3u;depth++){
         let hit=traceGrid(pathRay(o,d,1e30),false);
         if hit.t<0.{sum[id]=vec4f(-1.);return;}
-        if hit.t==1e30{color+=T*vec3f(0.7,0.7,1.2);break;}
+        if hit.t==1e30{color+=round3(T*vec3f(0.7,0.7,1.2));break;}
         let inst=hit.prim>>24u;
         let k=(hit.prim&0xffffffu)*3u;
         let a0=mesh[k];
@@ -174,41 +224,42 @@ fn renderGrid(@builtin(global_invocation_id) p:vec3u){
             break;
         }
         let r=samples(id,(id<<8u)+(depth<<4u)+flags,depth);
-        T*=1./pdf;
-        let point=o+hit.t*d;
-        let face=cross(mesh[k+1u].xyz-a0.xyz,mesh[k+2u].xyz-a0.xyz);
-        var n=normalize(transformVector(inst*12u,face));
-        if dot(n,d)>0.{n=-n;}
+        T=round3(T*quotient(1.,pdf));
+        let point=round3(o+round3(hit.t*d));
+        let face=fusedCross(mesh[k+1u].xyz-a0.xyz,mesh[k+2u].xyz-a0.xyz);
+        var n=fastNormalize(transformVector(inst*12u,face));
+        if fusedDot(n,d)>0.{n=-n;}
         var albedo=vec3f(1.);
         if inst==0u{
             albedo=vec3f((vec3u(a0.data)>>vec3u(16,8,0))&vec3u(255))*0.00392;
         }else if inst==66u{albedo=vec3f(1.,1.,0.);material=2u;}
         else if (inst&1u)!=0u{albedo=vec3f(0.13,0.13,0.16);material=2u;}
         if material==2u{
-            d=reflect(d,n);
+            d=round3(d-round3(2.*n*fusedDot(n,d)));
             T*=albedo;pdf=1.;flags=1u;
         }else{
             let brdf=albedo*invpi;
-            let source=vec3f(-22.,12.,2.)+vec3f(r.x*9.-4.5,0.,r.y*5.-2.5);
-            let delta=source-point;
-            let dist=length(delta);
-            let l=delta/dist;
-            let cosL=dot(n,l);
+            let jitter=round3(vec3f(rounded(r.x*9.)-4.5,0.,rounded(r.y*5.)-2.5));
+            let source=round3(vec3f(-22.,12.,2.)+jitter);
+            let delta=round3(source-point);
+            let dist=exactSqrt(fusedDot(delta,delta));
+            let l=round3(delta*quotient(1.,dist));
+            let cosL=fusedDot(n,l);
             if cosL>0.{
                 let limit=dist-2.*eps;
-                let block=traceGrid(pathRay(point+l*eps,l,limit),true);
+                let block=traceGrid(pathRay(point+round3(l*eps),l,limit),true);
                 if block.t<0.{sum[id]=vec4f(-1.);return;}
-                if block.t==limit{direct[depth]=T*light*brdf*(cosL/(lightPDF(dist,l)+cosL*invpi));}
+                if block.t==limit{direct[depth]=round3(round3(round3(T*light)*brdf)*quotient(cosL,lightPDF(dist,l)+rounded(cosL*invpi)));}
             }
             if (flags&2u)!=0u{break;}
-            let radius=sqrt(1.-r.w*r.w);
+            let radius=exactSqrt(1.-rounded(r.w*r.w));
             let phi=12.56637061436*r.z;
-            d=normalize(n+vec3f(cos(phi)*radius,sin(phi)*radius,r.w));
-            pdf=dot(n,d)*invpi;
-            T*=dot(n,d)*brdf;
+            d=fastNormalize(n+round3(vec3f(cos(phi)*radius,sin(phi)*radius,r.w)));
+            pdf=fusedDot(n,d)*invpi;
+            T*=round3(fusedDot(n,d)*brdf);
             flags=2u;
         }
-        o=point+d*eps;
+        o=round3(point+round3(d*eps));
     }
-    sum[id]=vec4f(color+direct[0]+direct[1]+direct[2],1.);
+    sum[id]=vec4f(round3(round3(color+direct[2])+direct[1])+direct[0],1.);
 }

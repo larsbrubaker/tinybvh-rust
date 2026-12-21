@@ -51,7 +51,13 @@ struct Probe { bvhvec4 o,d,inv; };
 #endif
 int main(int argc, char** argv){
 #ifdef DRAGON_OPENCL
-    if(argc==2 && !strcmp(argv[1],"finalize"))return device({});
+    if(argc==2){
+        if(!strncmp(argv[1],"extend",6)){
+            dragon.settings.enableThreading=tlas.settings.enableThreading=false;
+            build();
+        }
+        return device({},argv[1]);
+    }
 #endif
     if(!std::ifstream("testdata/dragon.bin"))return 2;
     dragon.settings.enableThreading=tlas.settings.enableThreading=false;
