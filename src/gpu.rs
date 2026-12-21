@@ -3,6 +3,61 @@ use super::{geometry::Geometry, ray::sub, Bvh, Node, Ray, Triangle, Vec3, Vertex
 
 use crate::{BuildSettings, SahCosts};
 
+#[derive(Clone, Copy, Debug)]
+struct GpuFlags {
+    refittable: bool,
+    ordered: bool,
+    indexed: bool,
+    opacity: bool,
+    bounds: bool,
+}
+
+impl GpuFlags {
+    fn from_tree(tree: &Bvh<'_>) -> Self {
+        Self {
+            refittable: tree.is_refittable(),
+            ordered: tree.has_ordered_nodes(),
+            indexed: tree.is_over_indices(),
+            opacity: tree.has_opacity_micro_maps(),
+            bounds: tree.is_over_aabbs(),
+        }
+    }
+}
+
+// BVH_GPU::ConvertFrom copies source properties, keeps the destination's
+// rebuildable flag and emits contiguous nodes even for a sparse source.
+macro_rules! base_queries {
+    () => {
+        /// BVH_GPU layout identifier. Load accepts an embedded BVH2 cache.
+        pub fn cache_header(&self) -> u32 {
+            crate::single::cache::HEADER + (2 << 24)
+        }
+        /// Source builder metadata. BVH_GPU has no direct refit operation.
+        pub fn is_refittable(&self) -> bool {
+            self.flags().refittable
+        }
+        pub fn is_rebuildable(&self) -> bool {
+            true
+        }
+        pub fn may_have_holes(&self) -> bool {
+            false
+        }
+        pub fn has_ordered_nodes(&self) -> bool {
+            self.flags().ordered
+        }
+        pub fn is_over_aabbs(&self) -> bool {
+            self.flags().bounds
+        }
+        pub fn is_over_indices(&self) -> bool {
+            self.flags().indexed
+        }
+        /// Reports maps on the source. GPU traversal ignores opacity.
+        pub fn has_opacity_micro_maps(&self) -> bool {
+            self.flags().opacity
+        }
+    };
+}
+
 #[path = "gpu_dynamic.rs"]
 mod dynamic;
 pub use dynamic::{DynamicGpuBvh, GpuBoundsBvh};
@@ -30,11 +85,17 @@ fn leaf_ref(n: Node) -> u32 {
 /// of offset. Split large leaves before conversion to retain all hits.
 #[derive(Debug)]
 pub struct GpuBvh {
+    flags: GpuFlags,
     costs: SahCosts,
     nodes: Vec<GpuNode>,
     vertices: Vec<[f32; 4]>,
 }
 impl GpuBvh {
+    base_queries!();
+    fn flags(&self) -> GpuFlags {
+        self.flags
+    }
+
     /// Convert a BVH2 cache with embedded geometry into owned GPU buffers.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
         let tree = Bvh::load(bytes)?;
@@ -92,6 +153,7 @@ impl GpuBvh {
             Geometry::Instances(_) | Geometry::Custom(_)
         ));
         let mut gpu = Self {
+            flags: GpuFlags::from_tree(tree),
             costs,
             nodes: Vec::new(),
             vertices: Vec::new(),

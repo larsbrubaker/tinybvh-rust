@@ -21,10 +21,15 @@ impl Gpu4Bvh {
     }
     pub fn from_bvh(tree: &Bvh<'_>) -> Self {
         let wide = Mbvh::<4>::from_bvh(tree, 0);
-        Self::from_wide(tree, &wide)
+        Self::pack_wide(tree, &wide)
     }
     /// Use the same binary tree and primitive permutation used to build wide.
     pub fn from_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
+        let mut packed = Self::pack_wide(tree, wide);
+        packed.cache.owns_wide = false;
+        packed
+    }
+    pub(super) fn pack_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
         Self::try_from_wide(tree, wide).expect("split oversized leaves before GPU conversion")
     }
     pub(super) fn try_from_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> std::io::Result<Self> {
@@ -84,7 +89,7 @@ impl Gpu4Bvh {
         }
         Ok(Self {
             blocks,
-            cache: super::gpu_cache::Metadata::new(tree, nodes.len()),
+            cache: super::gpu_cache::Metadata::new(tree, wide),
         })
     }
 

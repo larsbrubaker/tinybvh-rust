@@ -220,6 +220,28 @@ fn map_lookup_fits(bit:u32,words:u32)
     assert(word<words && shift<32);
 }
 
+// Interior microtriangles in row r occupy slots 0..=2*r. Given the
+// three truncated barycentric coordinates, the diagonal selects one
+// of two orientations. Boundary rounding can put a coordinate outside
+// these assumptions. The production lookup also checks the slice end.
+proof fn opacity_row(n:int, row:int, col:int, diag:int)
+    requires
+        0 < n <= 46340, 0 <= row < n, 0 <= col <= row, 0 <= diag < n,
+        n-1 <= diag + row - col <= n,
+    ensures
+        row*row <= row*row + col + diag - (n-1-row) < (row+1)*(row+1),
+        (row+1)*(row+1) <= n*n <= 2147483647,
+        0 <= row*row + col + diag <= 2147483647,
+{
+    assert(0 <= col + diag - (n-1-row) <= 2*row);
+    assert((row+1)*(row+1) == row*row + 2*row + 1) by(nonlinear_arith);
+    assert((row+1)*(row+1) <= n*n && n*n <= 2147483647) by(nonlinear_arith)
+        requires 0 <= row < n, n <= 46340;
+    assert(0 <= row*row && row*row <= (n-1)*(n-1)) by(nonlinear_arith)
+        requires 0 <= row < n;
+    assert((n-1)*(n-1) + 2*(n-1) == n*n-1) by(nonlinear_arith);
+}
+
 // For an in-range microtriangle, the word belongs to this primitive's
 // record and its absolute address fits the slice accepted by Opacity::new.
 fn opacity_record(bit:u32, stride:usize, primitive:usize, triangles:usize, len:usize)

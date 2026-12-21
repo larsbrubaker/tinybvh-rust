@@ -12,6 +12,11 @@ pub struct DynamicGpuBvh<'a> {
 }
 
 impl<'a> DynamicGpuBvh<'a> {
+    base_queries!();
+    fn flags(&self) -> super::GpuFlags {
+        self.gpu.flags
+    }
+
     pub fn build(mesh: &'a [Triangle], settings: BuildSettings) -> Self {
         Self::from_bvh_with_costs(
             Bvh::build_configured(mesh, settings),
@@ -80,6 +85,7 @@ impl<'a> DynamicGpuBvh<'a> {
     pub fn optimize(&mut self, iterations: u32, mu: u32) {
         self.binary
             .optimize_with_threads(iterations, mu, 0.1, self.threads);
+        self.gpu.flags = super::GpuFlags::from_tree(&self.binary);
         self.gpu.update(&self.binary);
     }
 }
@@ -114,6 +120,17 @@ impl GpuBvh {
 }
 
 impl GpuBoundsBvh {
+    base_queries!();
+    fn flags(&self) -> super::GpuFlags {
+        super::GpuFlags {
+            refittable: true,
+            ordered: true,
+            bounds: true,
+            indexed: false,
+            opacity: false,
+        }
+    }
+
     pub fn binary(&self) -> &super::super::BoundsBvh {
         &self.binary
     }

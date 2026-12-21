@@ -44,10 +44,15 @@ impl Amd4Bvh {
     pub fn from_bvh(tree: &mut Bvh<'_>, threads: usize) -> Self {
         tree.split_leaves(1);
         let wide = Mbvh::<4>::with_threads(tree, 0, threads);
-        Self::from_wide(tree, &wide)
+        Self::pack_wide(tree, &wide)
     }
     /// The wide tree must use the same leaf ranges and primitive order as tree.
     pub fn from_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
+        let mut packed = Self::pack_wide(tree, wide);
+        packed.cache.owns_wide = false;
+        packed
+    }
+    pub(super) fn pack_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
         let nodes = wide.nodes();
         let mut blocks = Vec::<Block>::new();
         let mut pending = vec![(0usize, None::<(usize, usize)>)];
@@ -103,7 +108,7 @@ impl Amd4Bvh {
         Self {
             blocks,
             aligned: true,
-            cache: super::gpu_cache::Metadata::new(tree, nodes.len()),
+            cache: super::gpu_cache::Metadata::new(tree, wide),
         }
     }
 }

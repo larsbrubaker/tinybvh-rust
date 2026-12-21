@@ -374,7 +374,7 @@ impl CwBvh {
             .into_flattened()
         };
         Self {
-            cache: super::gpu_cache::Metadata::new(tree, src.len()),
+            cache: super::gpu_cache::Metadata::new(tree, wide),
             nodes,
             triangles,
             stride,

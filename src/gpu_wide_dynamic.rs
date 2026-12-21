@@ -49,7 +49,7 @@ macro_rules! retained {
                 assert!(!binary.is_tlas() && !binary.has_custom_geometry());
                 let leaf_limit = $packed::prepare_wide(&mut binary, threads);
                 let source = DynamicMbvh::from_bvh(binary, leaf_limit, false, threads);
-                let mut packed = $packed::from_wide(source.binary(), source.wide());
+                let mut packed = $packed::pack_wide(source.binary(), source.wide());
                 packed.cache.info.costs = source.binary().costs();
                 Self { source, packed }
             }
@@ -78,7 +78,7 @@ macro_rules! retained {
 
             pub fn optimize(&mut self, iterations: u32, mu: u32) {
                 self.source.optimize(iterations, mu);
-                let mut packed = $packed::from_wide(self.binary(), self.wide());
+                let mut packed = $packed::pack_wide(self.binary(), self.wide());
                 packed.cache.info.costs = self.packed.costs();
                 packed.cache.info.saved_settings = self.packed.cache.info.saved_settings.take();
                 self.packed = packed;

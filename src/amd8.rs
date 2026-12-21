@@ -155,10 +155,15 @@ impl Amd8Bvh {
     pub fn from_bvh(tree: &mut Bvh<'_>, threads: usize) -> Self {
         tree.split_leaves(2);
         let wide = Mbvh::<8>::with_threads(tree, 2, threads);
-        Self::from_wide(tree, &wide)
+        Self::pack_wide(tree, &wide)
     }
     /// Each leaf in the corresponding wide tree must contain one or two triangles.
     pub fn from_wide(tree: &Bvh<'_>, wide: &Mbvh<8>) -> Self {
+        let mut packed = Self::pack_wide(tree, wide);
+        packed.cache.owns_wide = false;
+        packed
+    }
+    pub(super) fn pack_wide(tree: &Bvh<'_>, wide: &Mbvh<8>) -> Self {
         let nodes = wide.nodes();
         let mut blocks = vec![[0; 4]; 8];
         let mut stack = vec![(0usize, 0usize, u32::MAX)];
@@ -276,7 +281,7 @@ impl Amd8Bvh {
         }
         Self {
             blocks,
-            cache: super::gpu_cache::Metadata::new(tree, nodes.len()),
+            cache: super::gpu_cache::Metadata::new(tree, wide),
         }
     }
 }

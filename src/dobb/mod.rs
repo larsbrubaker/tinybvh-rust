@@ -245,10 +245,47 @@ fn power(e: i32) -> f32 {
 #[derive(Debug)]
 pub struct DobbBvh<'a> {
     geometry: Geometry<'a>,
+    opacity: Option<super::triangle::Opacity<'a>>,
+    refittable: bool,
     nodes: Vec<DobbNode>,
     indices: Vec<u32>,
 }
 impl<'a> DobbBvh<'a> {
+    /// Native cache header for LAYOUT_DOBB (12), relative to LAYOUT_BVH (1).
+    pub fn cache_header(&self) -> u32 {
+        super::cache::HEADER + (11 << 24)
+    }
+    /// Source builder metadata. A packed DOBB has no in-place refit operation.
+    pub fn is_refittable(&self) -> bool {
+        self.refittable
+    }
+    /// Upstream drops external references on rebuild and keeps this flag set.
+    pub fn is_rebuildable(&self) -> bool {
+        true
+    }
+    pub fn may_have_holes(&self) -> bool {
+        false
+    }
+    /// Both widening paths place each child after its parent.
+    pub fn has_ordered_nodes(&self) -> bool {
+        true
+    }
+    pub fn is_over_aabbs(&self) -> bool {
+        false
+    }
+    pub fn is_over_indices(&self) -> bool {
+        matches!(
+            self.geometry,
+            Geometry::Indexed(..) | Geometry::Strided(_, Some(_))
+        )
+    }
+    pub fn has_opacity_micro_maps(&self) -> bool {
+        self.opacity.is_some()
+    }
+    /// Attach maps in original primitive order, or pass resolution zero to clear them.
+    pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
+        self.opacity = super::triangle::Opacity::new(data, resolution, self.geometry.count());
+    }
     pub fn nodes(&self) -> &[DobbNode] {
         &self.nodes
     }
@@ -362,6 +399,8 @@ impl<'a> DobbBvh<'a> {
         }
         Self {
             geometry: tree.geometry,
+            opacity: tree.opacity,
+            refittable: tree.is_refittable(),
             nodes,
             indices,
         }
@@ -457,6 +496,9 @@ impl DobbBvh<'_> {
                 let num = (n.meta[s] >> 5).count_ones() as usize;
                 for &id in &self.indices[first..first + num] {
                     if let Some(hit) = ray.triangle(self.geometry.triangle(id), id) {
+                        if self.opacity.is_some_and(|map| !map.opaque(hit)) {
+                            continue;
+                        }
                         if ANY {
                             return (steps, true);
                         }

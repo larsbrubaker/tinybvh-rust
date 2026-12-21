@@ -54,6 +54,10 @@ pub struct WideOptions<'a> {
 pub struct Mbvh<const M: usize> {
     costs: crate::SahCosts,
     nodes: Vec<WideNode<M>>,
+    refittable: bool,
+    over_aabbs: bool,
+    indexed: bool,
+    has_opacity: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -171,6 +175,37 @@ impl<const M: usize> Mbvh<M> {
         }
         let wide = Self::with_threads(&tree, 0, threads);
         Ok((wide, tree))
+    }
+    /// Both widths use LAYOUT_MBVH (4). Static load reads a BVH2 cache.
+    pub fn cache_header(&self) -> u32 {
+        super::cache::HEADER + (3 << 24)
+    }
+    /// The source builder's flag, including spatial split restrictions.
+    pub fn is_refittable(&self) -> bool {
+        self.refittable
+    }
+    /// External conversion leaves the destination rebuildable in MBVH.
+    pub fn is_rebuildable(&self) -> bool {
+        true
+    }
+    /// Collapse emits reachable nodes only, including the extra singleton root.
+    pub fn may_have_holes(&self) -> bool {
+        false
+    }
+    /// Children follow their parents even when the borrowed source is unordered.
+    pub fn has_ordered_nodes(&self) -> bool {
+        true
+    }
+    pub fn is_over_aabbs(&self) -> bool {
+        self.over_aabbs
+    }
+    pub fn is_over_indices(&self) -> bool {
+        self.indexed
+    }
+    /// Records whether maps were attached at conversion. The source tree
+    /// retains the maps, as it does the primitive permutation.
+    pub fn has_opacity_micro_maps(&self) -> bool {
+        self.has_opacity
     }
     pub fn nodes(&self) -> &[WideNode<M>] {
         &self.nodes
@@ -366,7 +401,14 @@ impl<const M: usize> Mbvh<M> {
             }
             pos += 1;
         }
-        Self { nodes, costs }
+        Self {
+            nodes,
+            costs,
+            refittable: tree.is_refittable(),
+            over_aabbs: tree.is_over_aabbs(),
+            indexed: tree.is_over_indices(),
+            has_opacity: tree.has_opacity_micro_maps(),
+        }
     }
 
     /// Refit from the same binary tree after updating its geometry.

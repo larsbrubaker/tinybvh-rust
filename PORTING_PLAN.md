@@ -18,7 +18,16 @@ Target [TinyBVH 1.9.2](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f
 | BVH_DOBB | Compare 104 frames, 624 reprojections, 8,192 angle selections, 80-byte nodes, primitive order, closest hits, costs and shadow flags against C++. Inputs include coincident triangles, planar quads, indexed and strided meshes, external MBVH8 and the bunny. ARM also exercises Bonsai. Native benchmarks compare build, closest hit and occlusion for the scalar input tree. Other architectures remain to be measured. |
 | Distribution | The C regression suite covers double queries, refit, instances, packets, custom geometry, layouts, contexts, saved trees and threaded builds. C allocator behavior, errors, out-of-memory handling, full C cache error semantics, ABI coverage, other upstream regressions and benchmarks remain open. Keep language bindings separate from the safe core. |
 
-The normalized ray oracle compares constructor fields and binary and CPU4 queries on 4,104 rays per precision and kernel. The lifecycle oracle compares 280 snapshots of flags and cache headers for binary, verbose and packed CPU layouts, including conversion, optimization, refit and reload. Other layouts still need an equivalent audit.
+The normalized ray oracle compares constructor fields and binary and CPU4 queries on 4,104 rays per precision and kernel. The lifecycle oracle compares 280 snapshots of flags and cache headers for binary, verbose and packed CPU layouts, including conversion, optimization, refit and reload. The remaining layout oracles compare all eight fields after construction, conversion and applicable maintenance steps.
+
+| Layout | Oracle coverage |
+| --- | --- |
+| MBVH4 and MBVH8 | [20 snapshots](tests/mbvh_flags.rs) across both precisions, including a singleton, spatial splits, unordered indexed nodes, opacity and embedded BVH2 reload. |
+| Binary GPU | [40 scalar snapshots and two more on supported native CPUs](tests/gpu_flags.rs) include indexed HQ, optimization, external conversion and fresh bounds builds. Reusing the same indexed C++ object for bounds can preserve a stale flag. Rust constructs a fresh bounds object. |
+| GPU4, CWBVH, BOX32 and GFX12 | [32 snapshots](tests/wide_gpu_flags.rs) compare ordinary, indexed, spatial and unordered H-PLOC Bonsai sources. All upload blocks, external wide ownership bytes and saved base flags are compared. The unordered binary tree stays intact when borrowed. |
+| DOBB | [42 snapshots and 42,174 ray records](tests/dobb_flags.rs) exercise direct and external construction, reversed face order, HQ, switching maps on and off and every microtriangle in two-word maps. |
+
+The opacity proof bounds the index within its row for consistent interior coordinates at resolutions 1 through 46,340. It assumes the three truncated coordinates satisfy the diagonal relation. Edge rounding and floating-point truncation remain outside that claim.
 
 On ARM, BVH4 descends directly into the first selected child and stacks deferred siblings. Closest-hit follows the octant permutation and shadows visit lanes in ascending order. Verus checks the BVH4 sort network from distance bits through lane recovery. Floating-point evaluation and the full packed walk remain outside that proof.
 

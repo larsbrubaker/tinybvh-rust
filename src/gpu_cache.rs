@@ -19,13 +19,23 @@ pub(super) struct Metadata {
     pub(super) info: PackedInfo,
     pub(super) root: Node,
     wide_nodes: Option<usize>,
+    opacity: bool,
+    pub(super) owns_wide: bool,
 }
 impl Metadata {
-    pub fn new(tree: &Bvh<'_>, wide_nodes: usize) -> Self {
+    pub fn new<const M: usize>(tree: &Bvh<'_>, wide: &Mbvh<M>) -> Self {
+        // CopyBasePropertiesFrom uses the collapsed tree. A borrowed binary
+        // source can still be unordered even when its wide copy is ordered.
+        let mut info = PackedInfo::from_tree(tree, Default::default());
+        info.ordered = wide.has_ordered_nodes();
+        info.indexed = wide.is_over_indices();
+        info.spatial = !wide.is_refittable();
         Self {
-            info: PackedInfo::from_tree(tree, Default::default()),
+            info,
             root: tree.nodes()[0],
-            wide_nodes: Some(wide_nodes),
+            wide_nodes: Some(wide.nodes().len()),
+            opacity: wide.has_opacity_micro_maps(),
+            owns_wide: true,
         }
     }
     fn write(
@@ -50,7 +60,7 @@ impl Metadata {
             u32::try_from(allocated).map_err(|_| invalid())?,
         );
         put32(&mut obj, offset + 4, count);
-        obj[offset + 624] = 1;
+        obj[offset + 624] = u8::from(self.owns_wide);
         if layout == CW {
             let count = u32::try_from(triangles.len()).map_err(|_| invalid())?;
             put32(&mut obj, 836, count);
@@ -99,6 +109,8 @@ impl Metadata {
                 info,
                 root,
                 wide_nodes: None,
+                opacity: false,
+                owns_wide: obj[if layout == CW { 832 } else { 824 }] != 0,
             },
             blocks,
             tris,
@@ -391,8 +403,38 @@ fn check_record(words: &[u32], pairs: u32, ids: &mut [bool]) -> Result<()> {
 // original settings in their cache header. Leaf restrictions apply only
 // to the intermediate BVH2 and MBVH.
 macro_rules! packed_build {
-    ($layout:ident, $width:literal, $split:literal, $merge:literal, $pack:expr) => {
+    ($layout:ident, $id:ident, $width:literal, $split:literal, $merge:literal, $pack:expr) => {
         impl $layout {
+            /// First word of this layout's native cache.
+            pub fn cache_header(&self) -> u32 {
+                HEADER + (($id - 1) << 24)
+            }
+            /// Reports the source flag. Packed blocks alone cannot be refitted.
+            pub fn is_refittable(&self) -> bool {
+                !self.cache.info.spatial
+            }
+            pub fn is_rebuildable(&self) -> bool {
+                self.cache.info.rebuildable
+            }
+            /// MBVH collapse emits consecutive nodes.
+            pub fn may_have_holes(&self) -> bool {
+                false
+            }
+            pub fn has_ordered_nodes(&self) -> bool {
+                self.cache.info.ordered
+            }
+            /// These four upload layouts require triangles.
+            pub fn is_over_aabbs(&self) -> bool {
+                false
+            }
+            pub fn is_over_indices(&self) -> bool {
+                self.cache.info.indexed
+            }
+            /// Records whether maps were attached at conversion. The blocks
+            /// do not include caller-owned maps, so a fresh load clears it.
+            pub fn has_opacity_micro_maps(&self) -> bool {
+                self.cache.opacity
+            }
             pub(super) fn prepare_wide(tree: &mut Bvh<'_>, threads: usize) -> u32 {
                 if !tree.has_ordered_nodes() {
                     tree.compact_with_threads(threads);
@@ -490,16 +532,16 @@ macro_rules! packed_build {
         }
     };
 }
-packed_build!(Gpu4Bvh, 4, 0, 0, |tree, wide, _| Gpu4Bvh::try_from_wide(
-    tree, wide
+packed_build!(Gpu4Bvh, FOUR, 4, 0, 0, |tree, wide, _| {
+    Gpu4Bvh::try_from_wide(tree, wide)
+});
+packed_build!(Amd4Bvh, AMD, 4, 1, 0, |tree, wide, _| Ok(
+    Amd4Bvh::pack_wide(tree, wide)
 ));
-packed_build!(Amd4Bvh, 4, 1, 0, |tree, wide, _| Ok(Amd4Bvh::from_wide(
-    tree, wide
-)));
-packed_build!(Amd8Bvh, 8, 2, 2, |tree, wide, _| Ok(Amd8Bvh::from_wide(
-    tree, wide
-)));
-packed_build!(CwBvh, 8, 3, 3, |tree, wide, threads| Ok(CwBvh::pack(
+packed_build!(Amd8Bvh, GFX12, 8, 2, 2, |tree, wide, _| Ok(
+    Amd8Bvh::pack_wide(tree, wide)
+));
+packed_build!(CwBvh, CW, 8, 3, 3, |tree, wide, threads| Ok(CwBvh::pack(
     tree, wide, false, false, threads
 )));
 
@@ -513,6 +555,14 @@ pub struct CwFormat {
     pub avx2_order: bool,
 }
 impl CwFormat {
+    /// Convert an external MBVH8 with up to three primitives per leaf.
+    /// The binary tree must supply the corresponding primitive permutation.
+    pub fn from_wide(self, tree: &Bvh<'_>, wide: &Mbvh<8>, threads: usize) -> CwBvh {
+        let mut packed = CwBvh::pack(tree, wide, self.precomputed, self.avx2_order, threads);
+        packed.cache.owns_wide = false;
+        packed
+    }
+
     /// Apply the selected order and encoding when converting a BVH2 cache.
     /// Native compressed caches already encode those choices.
     pub fn load(self, bytes: &[u8]) -> Result<CwBvh> {
