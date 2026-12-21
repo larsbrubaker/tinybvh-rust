@@ -51,13 +51,14 @@ function reference(full,extend){
       const device=await adapter.requestDevice();
       try{
         const code=(await Promise.all(['batch','dragon'].map(async name=>(await fetch(name+'.wgsl')).text()))).join('\n');
+        const {normalizationBuffer,pathConstants}=await import('./dragon.js');
+        const constants=pathConstants(adapter);
         const module=device.createShaderModule({code});
-        const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'generatePaths'}});
+        const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'generatePaths',constants}});
         const params=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
         const size=width*height*64;
         const out=device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
         const read=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-        const {normalizationBuffer}=await import('./dragon.js');
         const model=await normalizationBuffer(device,adapter);
         const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
           {binding:11,resource:{buffer:params}},{binding:12,resource:{buffer:out}},model]});
@@ -69,7 +70,7 @@ function reference(full,extend){
           if(!response.ok)throw Error('Failed to download dragon');
           const scene=new Dragons(new Uint8Array(await response.arrayBuffer()));
           trace=await device.createComputePipelineAsync({layout:'auto',
-            compute:{module,entryPoint:'extendPaths',constants:{openCl:1,stride:3}}});
+            compute:{module,entryPoint:'extendPaths',constants:{...constants,openCl:1,stride:3}}});
           function upload(binding,data){
             const buffer=device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
             device.queue.writeBuffer(buffer,0,data);

@@ -47,6 +47,44 @@ fn quotient(x:f32,y:f32)->f32{
     return bitcast<f32>(((a^b)&0x80000000u)|magnitude);
 }
 
+// WGSL permits fma to round twice. Linux SwiftShader does so even when
+// the host CPU supports FMA. For the normal-range gpu2 inputs, recover
+// the exact product error with a Dekker split and the sum error with
+// TwoSum. Keep the residual when the correction lands on a halfway case.
+override portableFma:bool=false;
+fn highPart(x:f32)->f32{
+    let t=rounded(4097.*x);
+    return rounded(t-rounded(t-x));
+}
+fn sumError(a:f32,b:f32,s:f32)->f32{
+    let v=rounded(s-a);
+    return rounded(rounded(a-rounded(s-v))+rounded(b-v));
+}
+fn pathFma(a:f32,b:f32,c:f32)->f32{
+    if !portableFma{return fma(a,b,c);}
+    let p=rounded(a*b);
+    let ah=highPart(a);
+    let al=rounded(a-ah);
+    let bh=highPart(b);
+    let bl=rounded(b-bh);
+    let d=rounded(rounded(ah*bh)-p);
+    let e=rounded(d+rounded(al*bh));
+    let f=rounded(e+rounded(ah*bl));
+    let pe=rounded(f+rounded(al*bl));
+    let s=rounded(p+c);
+    let se=sumError(p,c,s);
+    let correction=rounded(pe+se);
+    let result=rounded(s+correction);
+    let residual=sumError(pe,se,correction);
+    let delta=sumError(s,correction,result);
+    let adjacent=rounded(result+2.*delta);
+    let toward=(residual>0.)==(delta>0.);
+    return select(result,adjacent,(residual!=0.) & toward & (adjacent-result==2.*delta));
+}
+fn pathFma3(a:vec3f,b:vec3f,c:vec3f)->vec3f{
+    return vec3f(pathFma(a.x,b.x,c.x),pathFma(a.y,b.y,c.y),pathFma(a.z,b.z,c.z));
+}
+
 fn slab(lo:vec3f,hi:vec3f,inv:vec3f,offset:vec3f,limit:f32)->f32{
     let a=fma(lo,inv,offset);
     let b=fma(hi,inv,offset);
@@ -168,10 +206,10 @@ fn byteAt(base:u32,i:u32)->u32{
 // Keep C++ host arithmetic for the standalone batches and the probe panel.
 override openCl:bool=false;
 fn fusedDot(a:vec3f,b:vec3f)->f32{
-    return fma(a.z,b.z,fma(a.y,b.y,rounded(a.x*b.x)));
+    return pathFma(a.z,b.z,pathFma(a.y,b.y,rounded(a.x*b.x)));
 }
 fn fusedCross(a:vec3f,b:vec3f)->vec3f{
-    return fma(a.yzx,b.zxy,-min(a.zxy*b.yzx,vec3f(3.4028234e38f)));
+    return pathFma3(a.yzx,b.zxy,-min(a.zxy*b.yzx,vec3f(3.4028234e38f)));
 }
 fn edgeHit(o:vec3f,d:vec3f,a:vec3f,e1:vec3f,e2:vec3f,id:u32,hit:Hit)->Hit{
     let r=fusedCross(d,e1);

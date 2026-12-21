@@ -139,19 +139,19 @@ fn angleVector(phi:f32,depth:u32,u:f32)->vec2f{
         return bitcast<vec2f>(vec2u(rsqrtTable[j],rsqrtTable[j+1u]));
     }
     let quadrant=round(phi*0.63661977236758134f);
-    let a=fma(quadrant,-1.5707963705062866f,phi);
-    let x=fma(quadrant,4.371138828673793e-8f,a);
+    let a=pathFma(quadrant,-1.5707963705062866f,phi);
+    let x=pathFma(quadrant,4.371138828673793e-8f,a);
     let z=rounded(x*x);
-    var c=fma(z,-2.75573192e-7f,2.48015873e-5f);
-    c=fma(z,c,-1.38888889e-3f);
-    c=fma(z,c,4.16666667e-2f);
-    c=fma(z,c,-0.5);
-    c=fma(z,c,1.);
-    var s=fma(z,-2.50521084e-8f,2.75573192e-6f);
-    s=fma(z,s,-1.98412698e-4f);
-    s=fma(z,s,8.33333333e-3f);
-    s=fma(z,s,-0.166666667f);
-    s=fma(x*z,s,x);
+    var c=pathFma(z,-2.75573192e-7f,2.48015873e-5f);
+    c=pathFma(z,c,-1.38888889e-3f);
+    c=pathFma(z,c,4.16666667e-2f);
+    c=pathFma(z,c,-0.5);
+    c=pathFma(z,c,1.);
+    var s=pathFma(z,-2.50521084e-8f,2.75573192e-6f);
+    s=pathFma(z,s,-1.98412698e-4f);
+    s=pathFma(z,s,8.33333333e-3f);
+    s=pathFma(z,s,-0.166666667f);
+    s=pathFma(x*z,s,x);
     switch u32(quadrant)&3u{
         case 1u:{return vec2f(-s,c);}
         case 2u:{return vec2f(-c,-s);}
@@ -240,7 +240,7 @@ fn generate(p:vec3u)->PathState{
     let c=min(center-right-up,cap);
     let plane=min(a+min(u*(b-a),cap),cap)+min(v*(c-a),cap);
     let ray=min(plane,cap)-o;
-    let length2=fma(ray.z,ray.z,fma(ray.y,ray.y,rounded(ray.x*ray.x)));
+    let length2=fusedDot(ray,ray);
     var d=ray*inverseLength(length2);
     if camera.eye.w>0.{
         o+=(2.*u-1.)*right+(1.-2.*v)*up;

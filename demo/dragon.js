@@ -1,4 +1,5 @@
 import {dragon_pixels} from './pkg/tinybvh_demo.js';
+export const pathConstants=adapter=>({portableFma:adapter.info?.vendor!=='apple'});
 export async function normalizationBuffer(device,adapter){
   let data=new Uint32Array(1);
   if(adapter.info?.vendor!=='apple'){
@@ -32,7 +33,7 @@ export async function dragonRenderer(scene,mesh,noise,adapter,resolution){
     const common=[upload(0,scene.top()),upload(4,scene.wide()),upload(5,scene.triangles()),
       upload(6,scene.indices()),upload(7,scene.placements())];
     const pipeline=(entryPoint,constants={})=>device.createComputePipelineAsync({
-      layout:'auto',compute:{module,entryPoint,constants}});
+      layout:'auto',compute:{module,entryPoint,constants:{...pathConstants(adapter),...constants}}});
     function stage(pipe,entries){
       const group=device.createBindGroup({layout:pipe.getBindGroupLayout(0),entries});
       return (pass,x,y=1)=>{
