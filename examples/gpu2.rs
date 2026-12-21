@@ -7,7 +7,7 @@ mod path;
 mod scene;
 #[path = "gpu2/wavefront.rs"]
 mod wavefront;
-use tinybvh_rust::{Bvh, FAR};
+use tinybvh_rust::{BuildSettings, Bvh, GpuBvh, FAR};
 
 fn main() {
     let threads = if std::env::args().any(|s| s == "--serial") {
@@ -19,16 +19,22 @@ fn main() {
     let mesh = std::fs::read("cpp-reference/testdata/dragon.bin").unwrap();
     let mut dragon = scene::dragon(&mesh, threads, false);
     let grid = scene::instances(&dragon);
-    let tree = Bvh::build_instances_with_threads(&grid, threads);
+    let tree = GpuBvh::build_instances_configured(
+        &grid,
+        BuildSettings {
+            threads,
+            ..Default::default()
+        },
+    );
     println!(
         "{} instances, {} TLAS nodes, {} dragon nodes built in {:.2?}",
         grid.len(),
-        tree.gpu_instance_nodes().len(),
+        tree.nodes().len(),
         dragon.node_blocks().len() / 5,
         start.elapsed()
     );
     let start = std::time::Instant::now();
-    let records = scene::records(&tree, threads);
+    let records = scene::records(tree.binary(), threads);
     println!(
         "{} rays, {} hits and {} blocked shadows in {:.2?}",
         records.len(),

@@ -4,7 +4,7 @@ use std::{
     io::{BufReader, Read},
     process::{Command, Stdio},
 };
-use tinybvh_rust::Bvh;
+use tinybvh_rust::{BuildSettings, Bvh, GpuBvh};
 #[test]
 fn compressed_dragon_instances() {
     let exe = std::env::current_dir()
@@ -43,8 +43,15 @@ fn compressed_dragon_instances() {
         }
     }
     let grid = scene::instances(&dragon);
-    let tree = Bvh::build_instances_with_threads(&grid, 4);
-    let nodes = tree.gpu_instance_nodes();
+    let gpu = GpuBvh::build_instances_configured(
+        &grid,
+        BuildSettings {
+            threads: 4,
+            ..Default::default()
+        },
+    );
+    let tree = gpu.binary();
+    let nodes = gpu.nodes();
     compare("TLAS size", 0, &(nodes.len() as u32).to_ne_bytes());
     for (i, n) in nodes.iter().enumerate() {
         compare("TLAS", i, &n.to_ne_bytes());
@@ -55,8 +62,8 @@ fn compressed_dragon_instances() {
     for (i, item) in grid.iter().enumerate() {
         compare("instance", i, &item.to_ne_bytes(1)[..160]);
     }
-    let records = scene::records(&tree, 4);
-    assert_eq!(records, scene::records(&tree, 1));
+    let records = scene::records(tree, 4);
+    assert_eq!(records, scene::records(tree, 1));
     for (i, r) in records.iter().enumerate() {
         compare("hit and shadow", i, r.map(u32::to_ne_bytes).as_flattened());
     }

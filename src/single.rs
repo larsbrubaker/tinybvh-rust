@@ -66,7 +66,7 @@ mod triangle;
 
 #[path = "gpu.rs"]
 mod gpu;
-pub use gpu::{DynamicGpuBvh, GpuBoundsBvh, GpuBvh, GpuNode};
+pub use gpu::{DynamicGpuBvh, GpuBoundsBvh, GpuBvh, GpuInstanceBvh, GpuNode};
 
 #[path = "wide.rs"]
 mod wide;

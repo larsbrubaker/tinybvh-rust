@@ -66,6 +66,52 @@ impl<'a> Instance<'a> {
     pub fn new(blas: &'a Bvh<'a>, transform: [Float; 16]) -> Self {
         Self::place(Blas::Binary(blas), blas.nodes[0], transform)
     }
+    /// Bind an already updated instance to a binary BLAS. As in a TinyBVH TLAS
+    /// build with a null BLAS list, the supplied inverse and world-space bounds
+    /// are used verbatim. The retained BLAS keeps the Rust TLAS traversable.
+    ///
+    /// For correct queries, `inverse` must invert the row-major `transform`,
+    /// and the (minimum, maximum) bounds must enclose the transformed geometry.
+    pub fn from_precomputed(
+        blas: &'a Bvh<'a>,
+        transform: [Float; 16],
+        inverse: [Float; 16],
+        bounds: (Vec3, Vec3),
+    ) -> Self {
+        Self::precomputed(Blas::Binary(blas), transform, inverse, bounds, 0xffff)
+    }
+
+    /// Replace the placement of any supported BLAS, preserving its visibility
+    /// mask. The same requirements as [Self::from_precomputed] apply.
+    pub fn with_precomputed(
+        self,
+        transform: [Float; 16],
+        inverse: [Float; 16],
+        bounds: (Vec3, Vec3),
+    ) -> Self {
+        Self::precomputed(self.blas, transform, inverse, bounds, self.mask)
+    }
+
+    fn precomputed(
+        blas: Blas<'a>,
+        transform: [Float; 16],
+        inverse: [Float; 16],
+        (min, max): (Vec3, Vec3),
+        mask: u32,
+    ) -> Self {
+        Self {
+            blas,
+            bounds: Node {
+                min,
+                max,
+                ..Node::default()
+            },
+            transform,
+            inverse,
+            mask,
+        }
+    }
+
     pub fn from_cpu4(blas: &'a CpuBvh<'a, 4>, transform: [Float; 16]) -> Self {
         Self::place(Blas::Four(blas), blas.root, transform)
     }
@@ -85,13 +131,13 @@ impl<'a> Instance<'a> {
             let p = point(&transform, corner);
             bounds.grow(p, p);
         }
-        Self {
+        Self::precomputed(
             blas,
-            bounds,
             transform,
-            inverse: invert(&transform),
-            mask: 0xffff,
-        }
+            invert(&transform),
+            (bounds.min, bounds.max),
+            0xffff,
+        )
     }
     /// Serialize the aligned TinyBVH BLASInstance record. The caller supplies
     /// the BLAS list index used by the receiving scene. Padding is zeroed.

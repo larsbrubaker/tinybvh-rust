@@ -207,10 +207,10 @@ impl<'a> Bvh<'a> {
 /// A bounds-only tree has a primitive order and no built-in triangle intersections.
 #[derive(Debug)]
 pub struct BoundsBvh {
-    leaf_limit: Index,
-    costs: crate::SahCosts,
-    nodes: Vec<Node>,
-    indices: Vec<Index>,
+    pub(super) leaf_limit: Index,
+    pub(super) costs: crate::SahCosts,
+    pub(super) nodes: Vec<Node>,
+    pub(super) indices: Vec<Index>,
 }
 impl BoundsBvh {
     pub(super) fn detach(tree: Bvh<'_>) -> Self {
@@ -220,6 +220,11 @@ impl BoundsBvh {
             nodes: tree.nodes,
             indices: tree.indices,
         }
+    }
+
+    /// Optimize using the available native workers and the current bounds.
+    pub fn optimize(&mut self, iterations: u32, mu: u32, epsilon: Float) {
+        self.optimize_with_threads(iterations, mu, epsilon, 0);
     }
 
     /// Reinsert nodes using their existing bounds, then sort the primitive

@@ -1,6 +1,10 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[path = "balanced_cut.rs"]
+mod balanced;
+pub(crate) use balanced::{balanced_cut, right_span};
+
 // Both children must be nonempty and exactly cover the parent's index range.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     requires first <= mid, mid <= end,
@@ -65,17 +69,6 @@ pub(crate) fn forced_cut(n: usize, candidate: usize) -> usize {
 ))]
 pub(crate) fn pack(instance: u32, primitive: u32, shift: u32) -> u32 {
     (instance << shift) | (primitive & (u32::MAX >> (32 - shift)))
-}
-
-// Compute the second leaf's primitive span in the original permutation.
-#[cfg_attr(verus_keep_ghost,verus_spec(r =>
-    requires 0 < left < total, first + total <= u64::MAX,
-    ensures r.0 == first + left,
-            r.0 + r.1 == first + total,
-            0 < r.1 < total,
-))]
-pub(crate) fn right_span(first: u64, total: u64, left: u64) -> (u64, u64) {
-    (first + left, total - left)
 }
 
 // Top tree slot 1 is reserved. Each sibling pair maps to one entry in

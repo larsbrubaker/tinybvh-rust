@@ -1,6 +1,6 @@
 // CompactWalk and CollectSubtreeRoots. At one depth, the interior nodes in
 // breadth-first order occur in the same order as a stopped depth-first walk.
-use super::{Bvh, Index, Node};
+use super::{Index, Node};
 
 struct Job {
     root: usize,
@@ -57,15 +57,13 @@ struct Output<'a> {
     id_start: usize,
 }
 
-pub(super) fn parallel(tree: &mut Bvh<'_>, workers: usize) -> bool {
-    let tasks = (tree.nodes.len() / 4096).min(32);
-    let (depth, mut jobs) = frontier(&tree.nodes, tasks * 64);
+pub(super) fn parallel(source: &mut Vec<Node>, indices: &mut Vec<Index>, workers: usize) -> bool {
+    let tasks = (source.len() / 4096).min(32);
+    let (depth, mut jobs) = frontier(source, tasks * 64);
     if jobs.len() < 2 {
         return false;
     }
     let workers = workers.min(tasks);
-    let source = &tree.nodes;
-    let indices = &tree.indices;
     crate::parallel::batches(&mut jobs, workers, |part| {
         let mut stack = Vec::with_capacity(32);
         for job in part {
@@ -160,7 +158,7 @@ pub(super) fn parallel(tree: &mut Bvh<'_>, workers: usize) -> bool {
             debug_assert_eq!((np, ip), (out.nodes.len(), out.ids.len()));
         }
     });
-    tree.nodes = nodes;
-    tree.indices = ids;
+    *source = nodes;
+    *indices = ids;
     true
 }

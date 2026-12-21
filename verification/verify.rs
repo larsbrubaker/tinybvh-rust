@@ -16,6 +16,7 @@ mod move_claims;
 mod octant_sort;
 #[path="../src/partition.rs"]
 mod partition;
+mod split_groups;
 #[path="../src/refit_order.rs"]
 mod refit_order;
 #[path="../src/reload_policy.rs"]

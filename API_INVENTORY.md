@@ -17,8 +17,8 @@ The 51 declarations below include overloads. The links identify evidence and ope
 | --- | ---: | --- |
 | `operator=`, `ReferenceFrom`, `ReleaseOwnership`, `DropReference` | 4 | [Binary ownership tests](tests/binary_reload.rs) cover moves, borrowed observations and release. Mutable aliases and allocator effects remain open. |
 | `Save`, `Load`, `FreeGeometry` | 6 | [Cache exchange](tests/cache.rs), [replacement](tests/binary_reload.rs) and [detachment](tests/free_geometry.rs) cover embedded and caller-supplied buffers. See the cache ABI limits in the parity plan. |
-| `BuildQuick`, `Build` | 9 | [Midpoint and binned builds](tests/support/corpus.rs), [custom callbacks](tests/custom.rs) and [instances](tests/tlas_state.rs). Review precomputed instance bounds with no BLAS list. |
-| `BuildAABB` | 1 | [Bounds-only builds](tests/bounds.rs) use a separate type. Leaf edits and compaction on that type remain open. |
+| `BuildQuick`, `Build` | 9 | [Midpoint and binned builds](tests/support/corpus.rs), [custom callbacks](tests/custom.rs) and [instances](tests/tlas_state.rs). Both [precomputed instance](tests/precomputed_tlas.rs) overloads take bounds and inverse transforms as given. Rust keeps a borrowed BLAS for traversal. |
+| `BuildAABB` | 1 | [Bounds-only builds](tests/bounds.rs) use a separate type. [Edits](tests/bounds_edit.rs) compare splitting, fitting, compaction, merging and optimization. The pin rejects refitting without vertices. |
 | `BuildHQ`, `BuildSIMD` | 8 | [Spatial builders](tests/hq_pairs.rs) and [SIMD reference](tests/simd_reference.rs). SIMD builds depend on the target and use single precision. |
 | `Intersect`, `IsOccluded`, `IntersectSphere`, `IntersectBundle`, `IsOccludedBundle` | 5 | [Scalar queries](tests/parity.rs), [instance transforms](tests/transforms.rs) and [bundles](tests/support/packets.rs). |
 | `ConvertFrom` | 1 | [Fresh destination](tests/verbose_destination.rs), [spare vertices](tests/verbose_spare.rs) and [editing](tests/verbose.rs). Allocation capacity for `compact=false` remains outside the comparison. |
@@ -41,6 +41,41 @@ The 25 declarations below exclude the nested node’s `isLeaf`. Each comparison 
 | `ConvertForCPULayout` | 1 | [Standalone conversion](tests/cpu_conversion.rs) checks the four-primitive cap with and without quad pricing and per-node probabilities. |
 | `BlockLayout`, `BlockLayoutParallel` | 2 | [Block placement](tests/wide.cpp) and [explicit task counts](tests/block_parallel.rs) check offsets, traversal order, untouched scratch and the zero return on narrow trees. |
 | Move assignment, `ReferenceFrom`, `ReleaseOwnership`, `DropReference` | 4 | [MbvhSlot](src/wide_slot.rs) tracks both levels. [Borrowed sources](tests/mbvh_ownership.rs) and [owned sources](tests/mbvh_owned.rs) cover 108 snapshots including reset, release, assignment over live storage, opacity and strided HQ rebuilds. Aliases are read-only. Allocator contexts and concurrent mutation through C++ aliases remain outside these comparisons. |
+
+## BVH_Verbose review
+
+| C++ operations | Count | Rust coverage and limits |
+| --- | ---: | --- |
+| `operator=`, `ConvertFrom` | 2 | [Conversion](tests/verbose_destination.rs) checks fresh receiver costs. Rust moves transfer ownership. The editable tree owns its permutation, so sorting does not write through to a borrowed source. The pin ignores the verbose conversion's compact parameter. |
+| `SAHCost`, `NodeCount`, `Compact`, `SortIndices`, `SplitLeafs`, `MergeLeafs` | 6 | [Editing sequences](tests/verbose.rs) and [state flags](tests/flags.rs) compare topology, order and costs. |
+| `Refit`, `CheckFit` | 2 | [Bounds checks](tests/check_fit.rs) and [refit](src/verbose_refit.rs) cover whole trees and selected subtrees. Rust restricts leaf updates to supported geometry. |
+| `Optimize` | 1 | [Serial example](tests/optimizer.rs) and [parallel moves](tests/parallel_optimize.rs) compare the resulting tree. Worker scheduling can differ. |
+
+## BVH_GPU review
+
+These 17 declarations apply to the single-precision GPU layout. See the [parity plan](PORTING_PLAN.md) for double-precision instantiation limits.
+
+| C++ operations | Count | Rust coverage and limits |
+| --- | ---: | --- |
+| `operator=`, `ConvertFrom` | 2 | [Conversion](tests/gpu_dynamic.rs) and [metadata](tests/gpu_flags.rs) check source and destination state. Rust transfers ownership of the retained tree. Moved-from C++ storage and allocator callbacks remain outside this comparison. |
+| `Build` (triangle forms), `BuildHQ` | 8 | [Dynamic triangle layouts](src/gpu_dynamic.rs) use the binary builder and pack triangle records. [GPU comparisons](tests/gpu.rs) cover direct and indexed construction. Review each strided overload separately. |
+| `Build` (instances), `BuildAABB` | 2 | [Top-level instances](tests/gpu_instances.rs) and [boxes](tests/gpu_bounds.rs) check the two buffers used for upload. These trees do not store ordered triangle vertices. |
+| `Optimize`, `SAHCost` | 2 | [Retained trees](tests/gpu_dynamic.rs) use binary node IDs and costs. The instance and box tests also compare compact node bytes after optimization. |
+| `Load` | 1 | [Cache conversion](tests/support/cache_convert.rs) loads a binary tree with embedded vertices. |
+| `Intersect`, `IsOccluded` | 2 | [Host triangle queries](tests/gpu_dynamic.rs) use packed data. Rust supplies vertices for single-leaf roots where the pin returns before filling the buffer. |
+
+## BVH4_CPU and BVH8_CPU review
+
+The layouts share 21 declarations each. BVH4_CPU adds two bundle queries.
+
+| C++ operations | Count per layout | Rust coverage and limits |
+| --- | ---: | --- |
+| `Build`, `BuildHQ` | 8 | The [wide oracle](tests/wide.cpp) and [Rust comparisons](tests/support/wide.rs) exercise triangle soup, indexed, strided and indexed strided inputs. |
+| `Save`, `Load` | 3 | [Cache exchange](tests/cache.rs) and [member reloads](tests/cpu_reload.rs) cover both widths. |
+| `operator=`, `ConvertFrom`, `Optimize`, `Refit`, `SAHCost` | 5 | [Conversion](tests/cpu_conversion.rs), [dynamic edits](tests/dynamic.rs) and [subtree costs](tests/packed_sah.rs) exercise owned sources. Compare edits immediately after conversion of an externally owned MBVH, including the source's observable state and independent costs. |
+| `EmitNode` | 1 | The [internal emitter](src/cpu.rs) packs a complete layout. Direct calls with caller-selected block offsets, individual leaf no-ops and the explicit BVH8 null-leaf address remain open. |
+| `Intersect`, `IsOccluded`, `IntersectOctant`, `IsOccludedOctant` | 4 | [Kernel tests](tests/simd_reference.rs) exercise runtime octant dispatch. Audit direct entry into the specialized kernels separately. |
+| `IntersectBundle`, `IsOccludedBundle` | 2 for BVH4 only | [Packet comparisons](tests/support/packets.rs) use the default 64 rays. Other multiples of eight through 256 remain open. |
 
 ## Counting rules
 

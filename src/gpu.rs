@@ -60,7 +60,7 @@ macro_rules! base_queries {
 
 #[path = "gpu_dynamic.rs"]
 mod dynamic;
-pub use dynamic::{DynamicGpuBvh, GpuBoundsBvh};
+pub use dynamic::{DynamicGpuBvh, GpuBoundsBvh, GpuInstanceBvh};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[repr(C)]

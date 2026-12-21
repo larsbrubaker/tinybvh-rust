@@ -1,4 +1,5 @@
 // BVH_GPU::Build, Optimize and SAHCost, tiny_bvh_base.h.
+use super::super::Instance;
 use super::{BuildSettings, Bvh, GpuBvh, SahCosts, Triangle, Vec3, VertexSlice};
 
 /// Two-way GPU buffers with the source BVH2 retained for optimization and SAH.
@@ -119,8 +120,36 @@ impl GpuBvh {
     }
 }
 
+// Both bounds layouts retain the binary tree and its permutation. The
+// triangle layout instead emits ordered vertices, so it uses a separate update.
+macro_rules! bounds_methods {
+    () => {
+        base_queries!();
+        /// Two-child records for upload. Leaf offsets address the primitive permutation.
+        pub fn nodes(&self) -> &[super::GpuNode] {
+            &self.nodes
+        }
+        pub fn primitive_indices(&self) -> &[u32] {
+            self.binary.primitive_indices()
+        }
+        pub fn sah_cost(&self) -> f32 {
+            self.binary.sah_cost()
+        }
+        /// Index into the retained binary tree, not the compact GPU records.
+        pub fn subtree_sah_cost(&self, index: u32) -> f32 {
+            self.binary.subtree_sah_cost(index)
+        }
+        /// Optimize the binary tree and update the compact records in place.
+        pub fn optimize(&mut self, iterations: u32, mu: u32) {
+            self.binary
+                .optimize_with_threads(iterations, mu, 0.1, self.threads);
+            super::convert_nodes_into(self.binary.nodes(), &mut self.nodes);
+        }
+    };
+}
+
 impl GpuBoundsBvh {
-    base_queries!();
+    bounds_methods!();
     fn flags(&self) -> super::GpuFlags {
         super::GpuFlags {
             refittable: true,
@@ -134,22 +163,68 @@ impl GpuBoundsBvh {
     pub fn binary(&self) -> &super::super::BoundsBvh {
         &self.binary
     }
-    pub fn nodes(&self) -> &[super::GpuNode] {
-        &self.nodes
+}
+
+/// A GPU top-level tree over instances. Upload the compact nodes, permutation
+/// and instance records together. For host queries use [Self::binary].
+/// Leaf references encode at most 127 instances and a 24-bit offset.
+#[derive(Debug)]
+pub struct GpuInstanceBvh<'a> {
+    binary: Bvh<'a>,
+    nodes: Vec<super::GpuNode>,
+    threads: usize,
+    costs: SahCosts,
+}
+
+impl GpuBvh {
+    /// Build a two-way GPU layout from transformed bottom-level trees.
+    pub fn build_instances<'a>(instances: &'a [Instance<'a>]) -> GpuInstanceBvh<'a> {
+        Self::build_instances_configured(instances, BuildSettings::default())
     }
-    pub fn primitive_indices(&self) -> &[u32] {
-        self.binary.primitive_indices()
+
+    /// Build the binary and GPU layouts with the same costs. Set
+    /// `keep_splitting` for large groups of coincident instances.
+    pub fn build_instances_configured<'a>(
+        instances: &'a [Instance<'a>],
+        settings: BuildSettings,
+    ) -> GpuInstanceBvh<'a> {
+        let binary = Bvh::build_instances_configured(instances, settings);
+        GpuInstanceBvh {
+            costs: settings.costs,
+            ..GpuInstanceBvh::from_bvh(binary, settings.threads)
+        }
     }
-    pub fn sah_cost(&self) -> f32 {
-        self.binary.sah_cost()
+}
+
+impl<'a> GpuInstanceBvh<'a> {
+    bounds_methods!();
+
+    /// Convert an existing top-level tree, retaining its binary costs for
+    /// SAH and optimization. A fresh GPU destination uses default costs.
+    ///
+    /// # Panics
+    /// Panics if the source is not an instance hierarchy.
+    pub fn from_bvh(binary: Bvh<'a>, threads: usize) -> Self {
+        let nodes = binary.gpu_instance_nodes();
+        Self {
+            binary,
+            nodes,
+            threads,
+            costs: SahCosts::default(),
+        }
     }
-    /// Index into the retained binary tree, not the compact GPU records.
-    pub fn subtree_sah_cost(&self, index: u32) -> f32 {
-        self.binary.subtree_sah_cost(index)
+
+    fn flags(&self) -> super::GpuFlags {
+        super::GpuFlags::from_tree(&self.binary)
     }
-    pub fn optimize(&mut self, iterations: u32, mu: u32) {
-        self.binary
-            .optimize_with_threads(iterations, mu, 0.1, self.threads);
-        super::convert_nodes_into(self.binary.nodes(), &mut self.nodes);
+
+    /// The retained hierarchy for closest-hit and occlusion queries.
+    pub fn binary(&self) -> &Bvh<'a> {
+        &self.binary
+    }
+
+    /// The GPU destination's configured traversal and intersection costs.
+    pub fn costs(&self) -> SahCosts {
+        self.costs
     }
 }

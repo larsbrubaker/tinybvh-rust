@@ -38,7 +38,7 @@ fn quadify(tree: &mut Bvh<'_>, threads: usize) {
             }
         }
         tree.indices.swap(first + 1, pair);
-        tree.split_at(i, 2);
+        super::super::maintenance::split_at(&mut tree.nodes, i, 2);
         stack.push(tree.nodes.len() - 1);
     }
     tree.update_bounds(tree.geometry, threads);
