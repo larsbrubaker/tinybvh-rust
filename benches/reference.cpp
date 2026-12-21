@@ -56,7 +56,17 @@ void run(unsigned threads,bool native){
         std::vector<unsigned char> shadow(m);
         batch([&](unsigned i){shadow[i]=tree.IsOccluded(rays[i]);});
         double any=ms(start);
-        std::fprintf(stderr,"TIMING %f %f %f\n",build,closest,any);
+        using I=std::conditional_t<sizeof(F)==4,uint32_t,uint64_t>;
+        tinybvh::impl::MBVH<4,F,I> wide4;
+        tinybvh::impl::MBVH<8,F,I> wide8;
+        wide4.settings.enableThreading=wide8.settings.enableThreading=threads>1;
+        start=Clock::now();
+        wide4.ConvertFrom(tree);
+        double four=ms(start);
+        start=Clock::now();
+        wide8.ConvertFrom(tree);
+        double eight=ms(start);
+        std::fprintf(stderr,"TIMING %f %f %f %f %f\n",build,closest,any,four,eight);
         if(repeat==5)for(unsigned i=0;i<m;i++){
             auto& h=out[i].hit;
             for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);

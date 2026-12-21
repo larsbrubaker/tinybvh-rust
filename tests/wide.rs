@@ -1,0 +1,153 @@
+use std::process::Command;
+macro_rules! check {
+    ($module:ident,$f:ty,$idx:ty,$path:path) => {
+        mod $module {
+            use $path as b;
+            pub fn compare<const M: usize>(input: &mut &[u8]) {
+                for n in [1, 3, 37, 32768] {
+                    let mut seed = 47u32;
+                    let mut rnd = || {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        (seed >> 16) as $f / 65536.
+                    };
+                    let mesh: Vec<b::Triangle> = (0..n)
+                        .map(|_| {
+                            let p = [rnd(), rnd(), rnd()];
+                            std::array::from_fn(|_| p.map(|v| v + rnd() / 4.))
+                        })
+                        .collect();
+                    let mut moved = mesh.clone();
+                    for v in moved.as_flattened_mut() {
+                        v[1] = v[0] - v[1] * 2.;
+                    }
+                    let faces: Vec<[$idx; 3]> = (0..n)
+                        .map(|i| std::array::from_fn(|k| (3 * n - 1 - 3 * i - k) as $idx))
+                        .collect();
+                    let mut tree = if n == 37 {
+                        b::Bvh::build_indexed(mesh.as_flattened(), &faces)
+                    } else {
+                        b::Bvh::build(&mesh)
+                    };
+                    for limit in [0, 2, 3, 4] {
+                        let mut w = match limit {
+                            2 => {
+                                let weights: Vec<_> = (0..tree.nodes().len())
+                                    .map(|i| (1 + i % 16) as $f / 16.)
+                                    .collect();
+                                b::Mbvh::<M>::with_probabilities(&tree, 2, &weights, 0)
+                            }
+                            3 => b::Mbvh::<M>::for_cpu_layout(&mut tree, 0),
+                            _ => {
+                                let w = b::Mbvh::<M>::from_bvh(&tree, limit);
+                                assert_eq!(
+                                    w.nodes(),
+                                    b::Mbvh::<M>::with_threads(&tree, limit, 1).nodes()
+                                );
+                                w
+                            }
+                        };
+                        if limit == 4 {
+                            if n == 37 {
+                                tree.refit_indexed(moved.as_flattened(), &faces);
+                            } else {
+                                tree.refit(&moved);
+                            }
+                            w.refit(&tree);
+                        }
+                        let mut out = Vec::new();
+                        let layout = w.block_layout(M as u32 / 2, 3);
+                        out.extend((layout.order.len() as $idx).to_ne_bytes());
+                        for i in layout.order {
+                            out.extend(i.to_ne_bytes());
+                            out.extend(layout.blocks[i as usize].to_ne_bytes());
+                            out.extend(layout.base[i as usize].to_ne_bytes());
+                        }
+                        out.extend((w.nodes().len() as $idx).to_ne_bytes());
+                        for root in [0, 1] {
+                            out.extend(w.leaf_count(root).to_ne_bytes());
+                            out.extend(w.sah_cost(root).to_ne_bytes());
+                        }
+                        let mut seen = vec![false; n];
+                        for a in w.nodes() {
+                            for x in a.min {
+                                out.extend(x.to_ne_bytes());
+                            }
+                            out.extend(a.first_tri.to_ne_bytes());
+                            for x in a.max {
+                                out.extend(x.to_ne_bytes());
+                            }
+                            out.extend(a.tri_count.to_ne_bytes());
+                            for j in a.child {
+                                out.extend(j.to_ne_bytes());
+                            }
+                            out.extend(a.child_count.to_ne_bytes());
+                            for i in a.first_tri..a.first_tri + a.tri_count {
+                                assert!(!std::mem::replace(&mut seen[i as usize], true));
+                            }
+                        }
+                        assert!(seen.into_iter().all(|x| x));
+                        let (expected, rest) = input.split_at(out.len());
+                        if let Some(i) = expected.iter().zip(&out).position(|(x, y)| x != y) {
+                            panic!(
+                                "{} M={M} n={n} limit={limit} byte={i} cpp={} rust={}",
+                                stringify!($f),
+                                expected[i],
+                                out[i]
+                            );
+                        }
+                        *input = rest;
+                    }
+                }
+            }
+        }
+    };
+}
+check!(single, f32, u32, tinybvh_rust);
+check!(double, f64, u64, tinybvh_rust::double);
+#[test]
+fn wide_node_fields_and_costs() {
+    let exe = format!("target/mbvh-{}", std::process::id());
+    assert!(
+        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args([
+                "-std=c++17",
+                "-O2",
+                "-ffp-contract=off",
+                "-pthread",
+                "-Icpp-reference",
+                "tests/wide.cpp",
+                "-o",
+                &exe
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let result = Command::new(&exe).output().unwrap();
+    std::fs::remove_file(exe).unwrap();
+    assert!(result.status.success());
+    let mut input = result.stdout.as_slice();
+    single::compare::<4>(&mut input);
+    single::compare::<8>(&mut input);
+    double::compare::<4>(&mut input);
+    double::compare::<8>(&mut input);
+    assert!(input.is_empty());
+}
+
+#[test]
+fn large_parallel_collapse_matches_serial() {
+    use tinybvh_rust::{Bvh, Mbvh};
+    let mesh: Vec<_> = (0..65536)
+        .map(|i| {
+            let x = (i % 256) as f32;
+            let y = (i / 256) as f32;
+            [[x, y, 0.], [x + 0.5, y, 0.], [x, y + 0.5, 0.]]
+        })
+        .collect();
+    let tree = Bvh::build_quick(&mesh);
+    assert!(tree.nodes().len() >= 100_000);
+    let a = Mbvh::<8>::with_threads(&tree, 4, 1);
+    let b = Mbvh::<8>::with_threads(&tree, 4, 0);
+    assert!(a.nodes() == b.nodes());
+    assert_eq!(a.sah_cost(0).to_bits(), b.sah_cost(0).to_bits());
+}

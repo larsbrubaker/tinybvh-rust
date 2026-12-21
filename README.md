@@ -52,6 +52,8 @@ The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM b
 
 Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `compact` to reorder a branching tree and remove unreachable storage. Compare `sah_cost` and `epo_cost` on the same mesh. The endpoint overlap calculation clips triangles against node bounds and is much more expensive than SAH.
 
+Use `Mbvh::<4>::from_bvh(&tree, 0)` or `Mbvh::<8>::from_bvh(&tree, 4)` to collapse a binary tree. The second argument limits leaf merging. Zero disables merging. After updating the original geometry, call `wide.refit(&tree)` with the same primitive order. Both precisions support `Mbvh::with_threads` for explicit CPU limits.
+
 The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. Floating-point geometry and traversal remain outside that proof.
 
 See the [porting plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) for scope and missing features. MIT licensed. Upstream notices are retained in LICENSE.

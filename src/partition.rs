@@ -117,3 +117,18 @@ pub(crate) fn compact_leaf(count: u32, start: u32) -> u32 {
     let size = if count > 127 { 127 } else { count };
     0x80000000 | (size << 24) | (start & 0xffffff)
 }
+
+// A wide-node split replaces one pending task with two smaller tasks.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires 0<left<slots, pending+slots<=width, width<=8,
+    ensures r.0>0, r.0+left==slots, r.1==pending+2, r.1<=width,
+))]
+pub(crate) fn wide_split(
+    pending: usize,
+    slots: usize,
+    left: usize,
+    width: usize,
+) -> (usize, usize) {
+    debug_assert!(left > 0 && left < slots && pending + slots <= width);
+    (slots - left, pending + 2)
+}

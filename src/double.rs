@@ -44,3 +44,7 @@ mod hploc;
 
 #[path = "triangle.rs"]
 mod triangle;
+
+#[path = "wide.rs"]
+mod wide;
+pub use wide::{BlockLayout, Mbvh, WideNode};

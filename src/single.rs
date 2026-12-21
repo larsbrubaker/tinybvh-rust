@@ -61,3 +61,7 @@ mod triangle;
 #[path = "gpu.rs"]
 mod gpu;
 pub use gpu::{GpuBvh, GpuNode};
+
+#[path = "wide.rs"]
+mod wide;
+pub use wide::{BlockLayout, Mbvh, WideNode};
