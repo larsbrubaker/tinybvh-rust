@@ -1,5 +1,7 @@
 #define TINYBVH_IMPLEMENTATION
+#ifndef ARM_KERNEL
 #define TINYBVH_NO_SIMD
+#endif
 #include "tiny_bvh.h"
 #include <vector>
 #include <cstdio>
@@ -17,11 +19,31 @@ void compare(){
                 V& v=vertices[i*3+k];v.x=x+rnd()/4;v.y=y+rnd()/4;v.z=z+rnd()/4;
             }
         }
-        B b;b.settings.enableThreading=false;
+        B b;b.settings.enableThreading=false;b.settings.useSIMDifavailable=false;
         std::vector<I> idx(n*3);
         for(I i=0;i<3*n;i++)idx[i]=3*n-1-i;
         if(n==37)b.Build(vertices.data(),idx.data(),n);
         else b.Build(vertices.data(),n);
+        using Cpu=std::conditional_t<M==4,impl::BVH4_CPU<F,I>,impl::BVH8_CPU<F,I>>;
+        BVHContext ctx;
+        ctx.malloc=[](size_t bytes,void*){return memset(malloc64(bytes),0,bytes);};
+        Cpu cpu(ctx);
+        cpu.settings.enableThreading=false;
+        cpu.settings.useSIMDifavailable=false;
+        if(n==37)cpu.Build(vertices.data(),idx.data(),n);
+        else cpu.Build(vertices.data(),n);
+        emit(cpu.usedBlocks);
+        if constexpr(M==4)fwrite(cpu.bvh4Data,64,cpu.usedBlocks,stdout);
+        else fwrite(cpu.bvh8Data,64,cpu.usedBlocks,stdout);
+        for(int j=0;j<1024;j++){
+            using Vec=typename Cpu::Vec3;
+            F x=rnd(),y=rnd(),z=rnd(),dx=rnd(),dy=rnd(),dz=rnd();
+            typename Cpu::Ray ray(Vec(x,y,z),Vec(dx-F(.5),dy-F(.5),dz-F(.5)));
+            emit(uint8_t(cpu.IsOccluded(ray)));
+            emit(cpu.Intersect(ray));
+            emit(ray.hit.t);
+            if(ray.hit.t<1000){emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);}
+        }
         for(I limit:{0,2,3,4}){
             tinybvh::impl::MBVH<M,F,I> w;
             w.settings.enableThreading=false;

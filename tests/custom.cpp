@@ -7,7 +7,9 @@
 #define TINYBVH_NO_SIMD
 struct fenster {int keys[256]={};};
 void fenster_update_title(fenster*,const char*){}
-#if defined(VIEWER)
+#if defined(BUNDLE)
+#include "examples/tiny_bvh_raybundle.cpp"
+#elif defined(VIEWER)
 #ifdef WEB_FMA
 #include <cmath>
 #ifndef FP_FAST_FMAF
@@ -40,7 +42,10 @@ int main(int, char**argv){
     // the legacy double function. Report the expression type before rendering.
     std::printf("fabs-width=%zu\n",sizeof(fabs(0.0f)));
 #endif
-#ifdef VIEWER
+#if defined(BUNDLE)
+    AddMesh("./testdata/cryteksponza.bin");
+    bvh.BuildHQ(verts,triCount);
+#elif defined(VIEWER)
     // Unfused arithmetic rounds this product to 1 before subtracting 1.
     volatile float a=1.0f+0x1p-23f, b=1.0f-0x1p-23f;
     std::printf("fused=%d\n",tinybvh_fma(a,b,-1.f)!=0.f);
@@ -57,7 +62,7 @@ int main(int, char**argv){
     auto count=std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file);
     std::fclose(file);
     delete[] buffer;
-#ifdef VIEWER
+#if defined(VIEWER) || defined(BUNDLE)
     free64(verts);
 #else
     Shutdown();

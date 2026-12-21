@@ -125,4 +125,12 @@ fn exact_fragment_order(a:u64,b:u64,x:u64,y:u64)
     assert(a<=0xffffffff ==> lo<=0xffffffff) by(bit_vector)
         requires x<8,lo==((a & !7u64)|x);
 }
+
+fn packed_cpu_address(block:u32)
+    requires block<=0x1fffffff,
+{
+    let addr=partition::cpu_leaf(block);
+    assert(addr >> 29 == 2 && addr & 0x1fffffff == block) by(bit_vector)
+        requires block<=0x1fffffff,addr==(block|0x40000000u32);
+}
 }

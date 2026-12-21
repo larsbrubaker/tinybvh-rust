@@ -3,7 +3,7 @@ macro_rules! check {
     ($module:ident,$f:ty,$idx:ty,$path:path) => {
         mod $module {
             use $path as b;
-            pub fn compare<const M: usize>(input: &mut &[u8]) {
+            pub fn compare<const M: usize>(input: &mut &[u8], arm: bool) {
                 for n in [1, 3, 37, 32768] {
                     let mut seed = 47u32;
                     let mut rnd = || {
@@ -28,6 +28,56 @@ macro_rules! check {
                     } else {
                         b::Bvh::build(&mesh)
                     };
+                    let mut cpu = if n == 37 {
+                        b::CpuBvh::<M>::build_indexed(mesh.as_flattened(), &faces, 4)
+                    } else {
+                        b::CpuBvh::<M>::build(&mesh, 4)
+                    };
+                    cpu.set_arm_kernel(arm);
+                    if n == 32768 {
+                        assert_eq!(cpu.lines(), b::CpuBvh::<M>::build(&mesh, 1).lines());
+                    }
+                    let mut packed = Vec::new();
+                    packed.extend((cpu.lines().len() as u32).to_ne_bytes());
+                    for line in cpu.lines() {
+                        packed.extend(line.0);
+                    }
+                    let boundary = packed.len();
+                    let rays: Vec<_> = (0..1024)
+                        .map(|_| {
+                            b::Ray::new(
+                                [rnd(), rnd(), rnd()],
+                                [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5],
+                                b::FAR,
+                            )
+                        })
+                        .collect();
+                    let flags = cpu.occluded_batch(&rays, 4);
+                    let mut batch = rays.clone();
+                    let costs = cpu.intersect_batch(&mut batch, 4);
+                    for (i, mut ray) in rays.into_iter().enumerate() {
+                        assert_eq!(cpu.is_occluded(&ray), flags[i]);
+                        assert_eq!(cpu.intersect(&mut ray), costs[i]);
+                        assert_eq!(ray.hit, batch[i].hit);
+                        packed.push(flags[i] as u8);
+                        packed.extend(costs[i].to_ne_bytes());
+                        packed.extend(ray.hit.t.to_ne_bytes());
+                        if ray.hit.t < 1000. {
+                            packed.extend(ray.hit.u.to_ne_bytes());
+                            packed.extend(ray.hit.v.to_ne_bytes());
+                            packed.extend(ray.hit.prim.to_ne_bytes());
+                        }
+                    }
+                    let (expected, rest) = input.split_at(packed.len());
+                    if let Some(i) = expected.iter().zip(&packed).position(|(a, b)| a != b) {
+                        panic!(
+                            "packed {} M={M} n={n} byte={i} rays start={boundary} cpp={} rust={}",
+                            stringify!($f),
+                            expected[i],
+                            packed[i]
+                        );
+                    }
+                    *input = rest;
                     for limit in [0, 2, 3, 4] {
                         let mut w = match limit {
                             2 => {
@@ -106,9 +156,16 @@ check!(single, f32, u32, tinybvh_rust);
 check!(double, f64, u64, tinybvh_rust::double);
 #[test]
 fn wide_node_fields_and_costs() {
-    let exe = format!("target/mbvh-{}", std::process::id());
+    compare_layout(false);
+    if cfg!(target_arch = "aarch64") {
+        compare_layout(true);
+    }
+}
+fn compare_layout(arm: bool) {
+    let exe = format!("target/mbvh-{}-{arm}", std::process::id());
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args(arm.then_some("-DARM_KERNEL"))
             .args([
                 "-std=c++17",
                 "-O2",
@@ -127,10 +184,10 @@ fn wide_node_fields_and_costs() {
     std::fs::remove_file(exe).unwrap();
     assert!(result.status.success());
     let mut input = result.stdout.as_slice();
-    single::compare::<4>(&mut input);
-    single::compare::<8>(&mut input);
-    double::compare::<4>(&mut input);
-    double::compare::<8>(&mut input);
+    single::compare::<4>(&mut input, arm);
+    single::compare::<8>(&mut input, arm);
+    double::compare::<4>(&mut input, arm);
+    double::compare::<8>(&mut input, arm);
     assert!(input.is_empty());
 }
 

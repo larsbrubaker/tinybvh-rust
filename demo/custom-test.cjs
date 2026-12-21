@@ -25,9 +25,9 @@ const cp=require('node:child_process');
    for(let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));
    return btoa(text);
  });
- for(const id of ['viewer','collide','instancing','instancing_double','custom','custom_double']){
+ for(const id of ['raybundle','viewer','collide','instancing','instancing_double','custom','custom_double']){
    const exe=process.cwd()+'/target/'+id+'-web-test';
-   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='viewer'?['-DVIEWER','-DWEB_FMA']:[]),...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
+   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='raybundle'?['-DBUNDLE']:[]),...(id==='viewer'?['-DVIEWER','-DWEB_FMA']:[]),...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
    const info=cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
    if(id==='collide'){
      const url=new URL(p.url());

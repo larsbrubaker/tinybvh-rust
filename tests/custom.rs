@@ -9,14 +9,20 @@ fn custom_example_frames() {
     let frame = program.with_extension("raw");
     let bytes = std::fs::read("cpp-reference/testdata/cryteksponza.bin").unwrap();
     let bunny = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
-    for (viewer, instancing, wide, collide) in [
-        (true, false, false, false),
-        (false, false, false, true),
-        (false, true, false, false),
-        (false, true, true, false),
-        (false, false, false, false),
-        (false, false, true, false),
+    for case in [
+        "raybundle",
+        "viewer",
+        "collide",
+        "instancing",
+        "instancing_double",
+        "custom",
+        "custom_double",
     ] {
+        let bundle = case == "raybundle";
+        let viewer = case == "viewer";
+        let collide = case == "collide";
+        let instancing = case.starts_with("instancing");
+        let wide = case.ends_with("_double");
         assert!(
             Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
                 .args([
@@ -26,6 +32,7 @@ fn custom_example_frames() {
                     "-ffp-contract=off",
                     "-Icpp-reference"
                 ])
+                .args(bundle.then_some("-DBUNDLE"))
                 .args(viewer.then_some("-DVIEWER"))
                 .args(collide.then_some("-DCOLLIDE"))
                 .args(instancing.then_some("-DINSTANCING"))
@@ -47,7 +54,9 @@ fn custom_example_frames() {
             String::from_utf8_lossy(&run.stderr)
         );
         let cpp = std::fs::read(&frame).unwrap();
-        let (rust, _) = if viewer {
+        let (rust, _) = if bundle {
+            spheres::Bundle::load(&bytes).draw(&[])
+        } else if viewer {
             let fused = match run.stdout.split(|&c| c == b'\n').next().unwrap() {
                 b"fused=1" => true,
                 b"fused=0" => false,
@@ -64,7 +73,13 @@ fn custom_example_frames() {
         } else {
             spheres::render(&bytes, wide, &[], if instancing { &bunny } else { &[] })
         };
-        let (width, height) = if viewer { (1600, 900) } else { (800, 600) };
+        let (width, height) = if bundle {
+            (800, 800)
+        } else if viewer {
+            (1600, 900)
+        } else {
+            (800, 600)
+        };
         assert_eq!(cpp.len(), width * height * 4);
         assert_eq!(rust.len(), cpp.len());
         for (i, (a, b)) in cpp
@@ -77,7 +92,7 @@ fn custom_example_frames() {
             assert_eq!(
                 u32::from_ne_bytes(*a),
                 u32::from_ne_bytes(*b),
-                "viewer={viewer} collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
+                "bundle={bundle} viewer={viewer} collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
                 i % width,
                 i / width
             );

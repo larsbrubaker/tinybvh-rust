@@ -40,6 +40,41 @@ void run(unsigned threads,bool native){
         work(0);
         for(auto &t:workers)t.join();
     };
+#ifdef PACKED
+    using I=std::conditional_t<sizeof(F)==4,uint32_t,uint64_t>;
+    for(int repeat=0;repeat<6;repeat++){
+        auto profile=[&](auto& cpu){
+            cpu.settings.enableThreading=threads>1;
+            cpu.settings.useSIMDifavailable=false; // keep the binary tree fixed
+            auto start=Clock::now();
+            cpu.Build(triangles.data(),n);
+            double build=ms(start);
+            auto out=rays;
+            start=Clock::now();
+            std::vector<int> costs(m);
+            batch([&](unsigned i){costs[i]=cpu.Intersect(out[i]);});
+            double closest=ms(start);
+            start=Clock::now();
+            std::vector<unsigned char> shadow(m);
+            batch([&](unsigned i){shadow[i]=cpu.IsOccluded(rays[i]);});
+            double any=ms(start);
+            std::fprintf(stderr," %f %f %f",build,closest,any);
+            if(repeat==5)for(unsigned i=0;i<m;i++){
+                const auto& h=out[i].hit;
+                for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
+                std::fwrite(&h.prim,sizeof(I),1,stdout);
+                std::fwrite(&shadow[i],1,1,stdout);
+                std::fwrite(&costs[i],4,1,stdout);
+            }
+        };
+        impl::BVH4_CPU<F,I> four;
+        impl::BVH8_CPU<F,I> eight;
+        std::fprintf(stderr,"TIMING");
+        profile(four);
+        profile(eight);
+        std::fprintf(stderr,"\n");
+    }
+#else
     for(int repeat=0;repeat<6;repeat++){
         Tree tree;
         tree.settings.enableThreading=threads>1;
@@ -98,6 +133,7 @@ void run(unsigned threads,bool native){
             std::fwrite(bvh->primIdx,sizeof(I),bvh->idxCount,stdout);
         }
     }
+#endif
 }
 int main(int, char** args){
     unsigned workers=std::atoi(args[2]);

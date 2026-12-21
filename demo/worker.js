@@ -10,7 +10,7 @@ onmessage = async ({data}) => {
       const text=ascii_frame(stats);
       postMessage({text,nodes:stats[0]});
     }else if(data.spheres || data.moves){
-      if(data.spheres)scene=new SphereView(data.spheres,data.wide,data.bunny,data.collision,data.wideFabs,data.viewer);
+      if(data.spheres)scene=new SphereView(data.spheres,data.wide,data.bunny,data.collision,data.wideFabs,data.viewer,data.bundle);
       const pixels=scene.render(data.moves||new Uint8Array());
       postMessage({nodes:scene.nodes(),pixels},[pixels.buffer]);
     }else if (data.bytes || data.minimal) {

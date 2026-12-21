@@ -167,3 +167,13 @@ pub(crate) fn slack_cut(a: usize, b: usize) -> usize {
 pub(crate) fn fragment_key(ordered: u64, slot: u64) -> u64 {
     (ordered & !7) | slot
 }
+
+// Wide CPU nodes reserve the top three bits of each child address.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires block<=0x1fffffff,
+    ensures r==(block|0x40000000u32),
+))]
+#[inline]
+pub(crate) fn cpu_leaf(block: u32) -> u32 {
+    block | 0x40000000
+}
