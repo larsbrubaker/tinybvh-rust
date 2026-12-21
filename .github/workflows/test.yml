@@ -49,3 +49,25 @@ jobs:
         with:
           persist-credentials: false
       - run: bash verification/check.sh --install-toolchain
+  webgpu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: tinybvh-rust
+          submodules: true
+          persist-credentials: false
+      - uses: ./tinybvh-rust/.github/actions/build-demo
+      - name: Compare WebGPU hit records and shadow flags with C++
+        working-directory: tinybvh-rust
+        env:
+          SOFTWARE: "1"
+          REQUIRE_GPU: "1"
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.59.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium --only-shell
+          python3 -m http.server 8743 --bind 127.0.0.1 --directory demo/site &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --silent --fail --retry 5 --retry-connrefused http://127.0.0.1:8743/ >/dev/null
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node demo/batch-test.cjs

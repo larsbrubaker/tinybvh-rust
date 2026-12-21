@@ -23,24 +23,28 @@ fn cross3(a:vec3f,b:vec3f)->vec3f{
     let q=min(a.zxy*b.yzx,vec3f(3.4028234e38f));
     return p-q;
 }
-// Device division may differ from correctly rounded f32. Divide the
-// significands using integer remainders, then round to nearest, ties to even.
-// This example has normal nonzero determinants and normal reciprocals.
-fn reciprocal(x:f32)->f32{
-    let bits=bitcast<u32>(x);
-    let exponent=(bits>>23u)&255u;
-    if exponent==0u||exponent>=253u{return 1./x;}
-    let divisor=(bits&0x7fffffu)|0x800000u;
-    var rem=0x800000u;
+// Match the host's single f32 division for both reciprocal determinants
+// and transformed planes. The demo's nonzero inputs and quotients are
+// normal. Round the quotient to nearest, ties to even, using the remainder.
+fn quotient(x:f32,y:f32)->f32{
+    let a=bitcast<u32>(x);
+    let b=bitcast<u32>(y);
+    let ea=(a>>23u)&255u;
+    let eb=(b>>23u)&255u;
+    var rem=(a&0x7fffffu)|0x800000u;
+    let divisor=(b&0x7fffffu)|0x800000u;
+    var e=i32(ea)-i32(eb)+127;
+    if rem<divisor{rem<<=1u;e--;}
+    if ea==0u||eb==0u||e<1||e>=255{return x/y;}
     var q=0u;
-    for(var i=0u;i<25u;i++){
+    for(var i=0u;i<24u;i++){
         q<<=1u;
         if rem>=divisor{rem-=divisor;q++;}
         rem<<=1u;
     }
     if rem>divisor||(rem==divisor&&(q&1u)!=0u){q++;}
-    let magnitude=((253u-exponent)<<23u)+(q-0x800000u);
-    return bitcast<f32>((bits&0x80000000u)|magnitude);
+    let magnitude=(u32(e)<<23u)+(q-0x800000u);
+    return bitcast<f32>(((a^b)&0x80000000u)|magnitude);
 }
 
 fn slab(lo:vec3f,hi:vec3f,inv:vec3f,offset:vec3f,limit:f32)->f32{
@@ -53,18 +57,18 @@ fn slab(lo:vec3f,hi:vec3f,inv:vec3f,offset:vec3f,limit:f32)->f32{
     return select(-1.0,t,t<=end);
 }
 
-fn triangle(origin:vec3f,d:vec3f,a:vec3f,e1:vec3f,e2:vec3f,prim:u32,hit:Hit)->Hit{
+fn triangle(origin:vec3f,d:vec3f,a:vec3f,e1:vec3f,e2:vec3f,prim:u32,hit:Hit,includeOrigin:bool)->Hit{
     let h=cross3(d,e2);
     let det=dot3(e1,h);
     if det==0.{return hit;}
-    let f=reciprocal(det);
+    let f=quotient(1.,det);
     let s=origin-a;
     let u=f*dot3(s,h);
     let q=cross3(s,e1);
     let v=f*dot3(d,q);
     if u<0.||v<0.||u+v>1.{return hit;}
     let t=f*dot3(e2,q);
-    if t>0.&&t<hit.t{return Hit(t,u,v,prim);}
+    if (t>0.||(includeOrigin&&t==0.))&&t<hit.t{return Hit(t,u,v,prim);}
     return hit;
 }
 
@@ -88,7 +92,7 @@ fn batch_nearest(@builtin(global_invocation_id) id:vec3u){
                 let a=vertices[j];
                 let e1=vertices[j+1u].xyz;
                 let e2=vertices[j+2u].xyz;
-                hit=triangle(origin,d,a.xyz,e1,e2,a.data,hit);
+                hit=triangle(origin,d,a.xyz,e1,e2,a.data,hit,false);
             }
         }else{
             let node=nodes[index];
@@ -134,7 +138,7 @@ fn batch_box32(@builtin(global_invocation_id) id:vec3u){
         let base=(ptr & ~7u)*2u;
         if (ptr & 7u)==0u{
             let a=xyz(base);
-            hit=triangle(origin,ray.direction.xyz,a,xyz(base+3u)-a,xyz(base+6u)-a,boxes[base+12u],hit);
+            hit=triangle(origin,ray.direction.xyz,a,xyz(base+3u)-a,xyz(base+6u)-a,boxes[base+12u],hit,false);
         }else{
             for(var i=0u;i<4u;i++){
                 let child=boxes[base+i];
@@ -147,5 +151,95 @@ fn batch_box32(@builtin(global_invocation_id) id:vec3u){
             }
         }
     }
+    rays[id.x].hit=hit;
+}
+
+// BVH8_CWBVH: five blocks per node. Keep exponent bytes, child masks,
+// references and primitive IDs as integers, including subnormal patterns.
+@group(0) @binding(4) var<storage, read> wide:array<vec4u>;
+@group(0) @binding(5) var<storage, read> tris:array<vec4u>;
+override stride:u32=3u;
+
+fn byteAt(base:u32,i:u32)->u32{
+    return (wide[base+i/16u][(i/4u)%4u]>>((i%4u)*8u))&255u;
+}
+
+fn boundsAt(base:u32,i:u32,scale:vec3f,offset:vec3f)->vec3f{
+    let q=vec3f(vec3u(byteAt(base,i),byteAt(base,i+8u),byteAt(base,i+16u)));
+    return min(q*scale,vec3f(3.4028234e38f))+offset;
+}
+
+fn wideTriangle(j:u32,o:vec3f,d:vec3f,hit:Hit)->Hit{
+    let a=bitcast<vec4f>(tris[j]);
+    let b=bitcast<vec4f>(tris[j+1u]);
+    let c=bitcast<vec4f>(tris[j+2u]);
+    if stride==3u{
+        return triangle(o,d,c.xyz,b.xyz,a.xyz,tris[j+2u].w,hit,true);
+    }
+    let denom=dot3(c.xyz,d);
+    if denom==0.{return hit;}
+    let t=quotient(-(dot3(c.xyz,o)+c.w),denom);
+    if !(t>0.&&t<hit.t){return hit;}
+    let p=o+min(t*d,vec3f(3.4028234e38f));
+    let u=dot3(a.xyz,p)+a.w;
+    let v=dot3(b.xyz,p)+b.w;
+    if u>=0.&&v>=0.&&u+v<=1.{return Hit(t,u,v,tris[j+3u].w);}
+    return hit;
+}
+
+@compute @workgroup_size(64)
+fn batch_wide(@builtin(global_invocation_id) id:vec3u){
+    let n=arrayLength(&rays);
+    if id.x>=n{return;}
+    let shadow=id.x>=n/2u;
+    let ray=rays[id.x];
+    let o=ray.origin.xyz;
+    let d=ray.direction.xyz;
+    let inv=ray.inv.xyz;
+    let oct=select(4u,0u,d.x<0.)|select(2u,0u,d.y<0.)|select(1u,0u,d.z<0.);
+    var hit=ray.hit;
+    var stack:array<u32,64>;
+    stack[0]=0u;
+    var sp=1u;
+    while sp>0u{
+        sp--;
+        let base=stack[sp]*5u;
+        let head=wide[base];
+        let refs=wide[base+1u].xy;
+        let mask=head.w>>24u;
+        let expBytes=(vec3u(head.w)>>vec3u(0,8,16))&vec3u(255);
+        let scale=bitcast<vec3f>(expBytes<<vec3u(23))*inv;
+        let offset=-(o-bitcast<vec3f>(head.xyz))*inv;
+        var hits=0u;
+        for(var s=0u;s<8u;s++){
+            let descriptor=byteAt(base,24u+s);
+            if descriptor==0u{continue;}
+            let a=boundsAt(base,32u+s,scale,offset);
+            let b=boundsAt(base,56u+s,scale,offset);
+            let lo=min(a,b);
+            let hi=max(a,b);
+            if max(max(lo.x,lo.y),max(lo.z,0.))<=min(min(hi.x,hi.y),min(hi.z,hit.t)){
+                let bit=select(descriptor&31u,24u+(s^oct),(mask&(1u<<s))!=0u);
+                hits|=(descriptor>>5u)<<bit;
+            }
+        }
+        // Interior nodes occupy the high byte. Push low priorities first.
+        var inner=hits>>24u;
+        while inner!=0u{
+            let slot=firstTrailingBit(inner)^oct;
+            inner&=inner-1u;
+            if sp>=64u{rays[id.x].hit=Hit(-1.,0.,0.,0u);return;}
+            stack[sp]=refs.x+countOneBits(mask&((1u<<slot)-1u));
+            sp++;
+        }
+        hits&=0xffffffu;
+        while hits!=0u{
+            let i=firstLeadingBit(hits);
+            hits^=1u<<i;
+            hit=wideTriangle(refs.y+stride*i,o,d,hit);
+            if shadow&&hit.t<ray.hit.t{rays[id.x].hit.t=1.;return;}
+        }
+    }
+    if shadow{hit.t=0.;}
     rays[id.x].hit=hit;
 }

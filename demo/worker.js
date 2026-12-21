@@ -35,7 +35,7 @@ onmessage = async ({data}) => {
       postMessage({nodes:scene.nodes(),voxels:scene.voxels?.(),pixels},[pixels.buffer]);
     }else if (data.bytes || data.minimal) {
       scene = data.minimal ? Viewer.minimal() : new Viewer(data.bytes,data.method);
-      const result=data.gpu?await runBatch(scene.batch(),data.amd?scene.amd_nodes():null):{sample:data.minimal?scene.sample():null};
+      const result=data.gpu?await runBatch(scene.batch(data.cw,data.precomputed),data.amd?scene.amd_nodes():null,data.cw?(data.precomputed?4:3):0):{sample:data.minimal?scene.sample():null};
       postMessage({nodes:scene.nodes(),rotated:scene.rotated(),faces:data.minimal?8192:(data.bytes.length-84)/50,...result});
     } else if (data.rebuild) {
       const start=performance.now();

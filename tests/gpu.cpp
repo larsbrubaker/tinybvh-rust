@@ -3,6 +3,7 @@
 #include "tiny_bvh.h"
 #include <vector>
 #include <cstdio>
+#include <cstring>
 using namespace tinybvh;
 
 template<typename T> void emit(const T& v){
@@ -84,7 +85,7 @@ void weightedWide(const std::vector<bvhvec4>& verts) {
 }
 // Input convention shared with demo/src/minimal.rs. The reference uses
 // BVH_GPU::Intersect on the host, independent of WebGPU availability.
-void batch(bool includeAmd){
+void batch(bool includeAmd, bool compressedWide){
     uint64_t state=1;
     auto random=[&](){state=state*16807%2147483647;return float(state)/2147483647.f;};
     std::vector<bvhvec4> vertices(8192*3);
@@ -94,6 +95,30 @@ void batch(bool includeAmd){
             auto& v=vertices[3*j+k];
             v.x=x+.1f*random();v.y=y+.1f*random();v.z=z+.1f*random();v.w=0.f;
         }
+    }
+    if(compressedWide){
+        BVH8_CWBVH cw;
+        cw.settings.enableThreading=false;
+        cw.settings.useSIMDifavailable=false;
+        cw.c_trav=1.75f;
+        cw.c_int=.625f;
+        cw.BuildHQ(vertices.data(),8192);
+        for(unsigned j=0;j<1024;j++){
+            bvhvec3 origin(.5f,.5f,-1.f), direction(.1f,random()-.5f,2.f);
+            if(j>=512){
+                if(j&1) direction.x=-direction.x;
+                if(j&2) direction.y=-direction.y;
+                if(j&4) origin.z=2.f,direction.z=-2.f;
+                direction.y*=3.f;
+            }
+            Ray ray(origin,direction);
+            cw.Intersect(ray);
+            emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
+            const float limit=.5f+float(j%32)/64.f;
+            Ray shadow(origin,direction,limit);
+            emit(uint32_t(cw.IsOccluded(shadow)));
+        }
+        return;
     }
     BVH tree;
     tree.settings.enableThreading=false;
@@ -125,8 +150,8 @@ void gfx12Build(const bvhvec4* vertices,uint32_t count,bool hq){
     for(uint32_t i=0;i<gfx.usedBlocks;i++)emit(gfx.bvh8Data[i]);
 }
 #endif
-int main(int argc,char**){
-    batch(argc==1);
+int main(int argc,char** argv){
+    batch(argc==1,argc==2 && std::strcmp(argv[1],"cw")==0);
     if(argc>1)return 0;
     static_assert(sizeof(BVH_GPU::BVHNode)==64);
     auto file=std::fopen("cpp-reference/testdata/bunny.bin","rb");

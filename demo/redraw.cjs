@@ -19,6 +19,25 @@ const assert = require('node:assert/strict');
     await page.goto(process.argv[2] || 'http://127.0.0.1:8743/');
     const wait = () => page.waitForFunction(()=>document.querySelector('#status').hidden);
     await wait();
+    // A display mode change renders asynchronously without a loading banner.
+    // Wait for the full-resolution draw, even when the mode is already active.
+    const models=await page.locator('#model option').evaluateAll(options=>
+      options.map(o=>o.value).filter(value=>/^\d+$/.test(value)));
+    assert.ok(models.length>=5);
+    for(const id of models){
+      await page.selectOption('#model',id);
+      await wait();
+      for(const name of ['Shaded','Depth','Cost']){
+        const before=await page.evaluate(()=>framesDrawn.length);
+        await page.getByRole('button',{name,exact:true}).click();
+        await page.waitForFunction(n=>framesDrawn.length>n,before);
+      }
+      assert.equal(await page.evaluate(()=>new Set(framesDrawn.slice(-3)).size),3,id);
+      console.log(id,'three distinct views');
+      await page.evaluate(()=>{framesDrawn.length=0});
+    }
+    await page.getByRole('button',{name:'Shaded',exact:true}).click();
+    await page.waitForFunction(()=>framesDrawn.length===1);
     await page.selectOption('#model','45809');
     await wait();
     await page.getByRole('button',{name:'Cost'}).click();

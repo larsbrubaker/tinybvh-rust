@@ -9,7 +9,8 @@ let worker, zoom, mode=0, busy, pending, pinned, ready, serial=0, point;
 const clear=()=>{ctx.clearRect(0,0,1080,720);for(const id of ['face','depth','visited','tests']) $(id).textContent='–';serial++};
 function pin(v){pinned=v;$('unpin').hidden=!v}
 function status(s){$('status').textContent=s;$('status').hidden=!s}
-function reset(){nav.reset();zoom=$('model').value.startsWith('minimal')?1.55:1;point=null;pin(false);render()}
+const minimalScene=id=>id.startsWith('minimal')||id.startsWith('cw_');
+function reset(){nav.reset();zoom=minimalScene($('model').value)?1.55:1;point=null;pin(false);render()}
 function render(preview=false){
   clear();
   if(!ready)return;
@@ -66,8 +67,9 @@ async function load(file){
   view.getContext('2d').clearRect(0,0,1080,720);
   $('nodes').textContent=$('faces').textContent='–';
   const id=$('model').value;
-  const amd=id==='minimal_amd',gpu=amd||id==='minimal_gpu',minimal=id==='minimal'||gpu;
+  const amd=id==='minimal_amd',cw=id.startsWith('cw_'),gpu=amd||cw||id==='minimal_gpu',minimal=minimalScene(id);
   $('export').hidden=true;
+  $('export').textContent=cw?'Download hits and shadows':'Download 1,024 rays';
   $('export').onclick=null;
   $('sample').hidden=true;
   $('builder').disabled=true;
@@ -136,7 +138,7 @@ async function load(file){
     }else if(d.id===serial)drawProbe(d.probe);
   };
   try{
-    if(minimal){if(gpu)status('Tracing 1,024 rays…');w.postMessage({minimal:true,gpu,amd});return}
+    if(minimal){if(gpu)status(cw?'Tracing primary and shadow rays…':'Tracing 1,024 rays…');w.postMessage({minimal:true,gpu,amd,cw,precomputed:id==='cw_transform'});return}
     const source=file||await fetch(id+'.stl');
     if(file?.size>50000084)throw Error('STL exceeds one million triangles.');
     if(!file&&!source.ok)throw Error('Mesh unavailable. Choose another model.');
