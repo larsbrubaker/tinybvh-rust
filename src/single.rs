@@ -96,3 +96,7 @@ mod hq;
 #[path = "cpu.rs"]
 mod cpu;
 pub use cpu::{CacheLine, CpuBvh};
+
+#[path = "cwbvh.rs"]
+mod cwbvh;
+pub use cwbvh::CwBvh;

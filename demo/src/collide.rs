@@ -15,11 +15,11 @@ impl Room {
     pub fn load(bytes: &[u8]) -> Self {
         Self::new(triangles(bytes).collect(), |mesh| Bvh::build(mesh))
     }
-    pub fn frame(&self, moves: &[u8], wide_fabs: bool) -> (Vec<u8>, usize) {
+    pub fn frame(&self, tick: usize, wide_fabs: bool) -> (Vec<u8>, usize) {
         draw(
             self.borrow_owner(),
             self.borrow_dependent(),
-            moves,
+            tick,
             wide_fabs,
         )
     }
@@ -27,13 +27,13 @@ impl Room {
 #[cfg(test)]
 pub fn collision(bytes: &[u8], wide_fabs: bool) -> (Vec<u8>, usize) {
     let mesh: Vec<_> = triangles(bytes).collect();
-    draw(&mesh, &Bvh::build(&mesh), &[], wide_fabs)
+    draw(&mesh, &Bvh::build(&mesh), 1, wide_fabs)
 }
-fn draw(mesh: &[Triangle], room: &Bvh<'_>, moves: &[u8], wide_fabs: bool) -> (Vec<u8>, usize) {
+fn draw(mesh: &[Triangle], room: &Bvh<'_>, tick: usize, wide_fabs: bool) -> (Vec<u8>, usize) {
     let mut y = 20.;
     let mut velocity = 0.;
     // Replay fixed ticks so reset and camera motion are deterministic.
-    for _ in 0..=moves.iter().filter(|&&k| k == b' ').count() {
+    for _ in 0..tick {
         velocity -= 0.05;
         y += velocity;
         if room.intersect_sphere([0., y, 0.], 2.) {
@@ -52,9 +52,9 @@ fn draw(mesh: &[Triangle], room: &Bvh<'_>, moves: &[u8], wide_fabs: bool) -> (Ve
         Instance::new(&sphere, translation(y)),
     ];
     let tree = Bvh::build_instances(&instances);
-    let (eye, primary, light) = camera(moves, true);
+    let (primary, light) = camera(true);
     let pixels = super::pixels(|x, row| {
-        let d = primary(x, row);
+        let (eye, d) = primary(x, row);
         let mut ray = Ray::new(eye, d, FAR);
         tree.intersect(&mut ray);
         if ray.hit.t >= FAR {

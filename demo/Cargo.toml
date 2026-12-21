@@ -9,7 +9,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 tinybvh-rust = { path = "..", features = ["diagnostics"] }
-agg-gui = { version = "0.9.0", default-features = false }
+agg-view3d = { path = "../../agg-gui/agg-view3d" }
+agg-gui = { path = "../../agg-gui/agg-gui", default-features = false }
 glam = "0.30"
 self_cell = "1.3"
 wasm-bindgen = "=0.2.130"

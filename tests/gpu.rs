@@ -71,7 +71,7 @@ fn gpu_layout_and_host_traversal() {
         .collect();
     for mode in 0..4 {
         let slice = VertexSlice::new(vertices, if mode == 0 { 3 } else { count * 3 }, 16).unwrap();
-        let tree = Bvh::build_strided(
+        let mut tree = Bvh::build_strided(
             slice,
             (mode == 3).then_some(&faces),
             BuildOptions {
@@ -151,6 +151,55 @@ fn gpu_layout_and_host_traversal() {
             }
             check(&mut input, &out, "rays");
         }
+        let cw = tinybvh_rust::CwBvh::from_bvh(&mut tree, 4);
+        for (name, blocks) in [
+            ("CWBVH nodes", cw.node_blocks()),
+            ("CWBVH triangles", cw.triangle_blocks()),
+        ] {
+            check(&mut input, &(blocks.len() as u32).to_ne_bytes(), name);
+            let bytes: Vec<_> = blocks
+                .iter()
+                .flatten()
+                .flat_map(|w| w.to_ne_bytes())
+                .collect();
+            check(&mut input, &bytes, name);
+        }
+        let root = tree.nodes()[0];
+        let mut rays: Vec<_> = (0..4096)
+            .map(|i| {
+                let (x, y) = (i % 64, i / 64);
+                let f = [
+                    (x as f32 + 0.5) / 64.,
+                    (y as f32 + 0.5) / 64.,
+                    if y & 1 != 0 { 1.25 } else { -0.25 },
+                ];
+                let p = std::array::from_fn(|k| root.min[k] + (root.max[k] - root.min[k]) * f[k]);
+                Ray::new(
+                    p,
+                    [
+                        if x & 1 != 0 { 0.125 } else { -0.125 },
+                        if x & 2 != 0 { 0.0625 } else { -0.0625 },
+                        if y & 1 != 0 { -1. } else { 1. },
+                    ],
+                    if x % 3 != 0 { FAR } else { 1. },
+                )
+            })
+            .collect();
+        let shadow = cw.occluded_batch(&rays, 4);
+        let costs = cw.intersect_batch(&mut rays, 4);
+        let mut out = Vec::new();
+        for (i, r) in rays.iter().enumerate() {
+            out.extend(costs[i].to_ne_bytes());
+            for v in [r.hit.t, r.hit.u, r.hit.v] {
+                out.extend(v.to_ne_bytes());
+            }
+            out.extend(r.hit.prim.to_ne_bytes());
+            assert_eq!(
+                shadow[i],
+                r.hit.t < if (i % 64) % 3 != 0 { FAR } else { 1. }
+            );
+        }
+        check(&mut input, &out, "CWBVH rays");
     }
     assert!(input.is_empty());
 }

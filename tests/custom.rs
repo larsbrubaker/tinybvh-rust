@@ -55,7 +55,7 @@ fn custom_example_frames() {
         );
         let cpp = std::fs::read(&frame).unwrap();
         let (rust, _) = if bundle {
-            spheres::Bundle::load(&bytes).draw(&[])
+            spheres::Bundle::load(&bytes).draw()
         } else if viewer {
             let fused = match run.stdout.split(|&c| c == b'\n').next().unwrap() {
                 b"fused=1" => true,
@@ -71,7 +71,7 @@ fn custom_example_frames() {
             };
             spheres::collision(&bytes, wide_fabs)
         } else {
-            spheres::render(&bytes, wide, &[], if instancing { &bunny } else { &[] })
+            spheres::render(&bytes, wide, if instancing { &bunny } else { &[] })
         };
         let (width, height) = if bundle {
             (800, 800)

@@ -149,9 +149,9 @@ macro_rules! sphere_renderer {
                         mesh: (!data.1.is_empty()).then(|| Bvh::build(&data.1)),
                     }
                 }
-                fn frame(&self, data: &Spheres, moves: &[u8]) -> (Vec<u8>, usize) {
+                fn frame(&self, data: &Spheres) -> (Vec<u8>, usize) {
                     let Some(mesh) = &self.mesh else {
-                        return draw(&self.obj, data, moves);
+                        return draw(&self.obj, data);
                     };
                     let mut instances = Vec::with_capacity(9);
                     let room = Instance::new(
@@ -196,11 +196,13 @@ macro_rules! sphere_renderer {
                     }
                     let tree = Bvh::build_instances(&instances);
                     // Both instancing examples use float camera and light vectors.
-                    let (eye, primary, light) = super::narrow::camera(moves, false);
-                    let eye = eye.map(|v| v as F);
+                    let (primary, light) = super::narrow::camera(false);
+
                     let light = light.map(|v| v as F);
                     let pixels = super::pixels(|x, y| {
-                        let d = primary(x, y).map(|v| v as F);
+                        let (eye, d) = primary(x, y);
+                        let eye = eye.map(|v| v as F);
+                        let d = d.map(|v| v as F);
                         let mut ray = Ray::new(eye, d, 1e30f32 as F);
                         tree.intersect(&mut ray);
                         if ray.hit.t >= 10000. {
@@ -242,9 +244,9 @@ macro_rules! sphere_renderer {
                 }
             }
             #[cfg(test)]
-            pub fn render(bytes: &[u8], moves: &[u8], bunny: &[u8]) -> (Vec<u8>, usize) {
+            pub fn render(bytes: &[u8], bunny: &[u8]) -> (Vec<u8>, usize) {
                 let data = load(bytes, bunny);
-                Trees::build(&data).frame(&data, moves)
+                Trees::build(&data).frame(&data)
             }
             #[cfg(target_arch = "wasm32")]
             self_cell::self_cell!(
@@ -259,16 +261,13 @@ macro_rules! sphere_renderer {
                 pub fn load(bytes: &[u8], bunny: &[u8]) -> Self {
                     Self::new(load(bytes, bunny), |data| Trees::build(data))
                 }
-                pub fn frame(&self, moves: &[u8]) -> (Vec<u8>, usize) {
-                    self.borrow_dependent().frame(self.borrow_owner(), moves)
+                pub fn frame(&self) -> (Vec<u8>, usize) {
+                    self.borrow_dependent().frame(self.borrow_owner())
                 }
             }
-            pub(super) fn camera(
-                moves: &[u8],
-                collision: bool,
-            ) -> (V, impl Fn(usize, usize) -> V + Sync, V) {
-                let mut eye = [-15.24, 21.5, 2.54];
-                let mut view = unit(if collision {
+            pub(super) fn camera(collision: bool) -> (impl Fn(usize, usize) -> (V, V) + Sync, V) {
+                let eye = [-15.24, 21.5, 2.54];
+                let view = unit(if collision {
                     [0.83, -0.44, -0.36]
                 } else {
                     [0.826, -0.438, -0.356]
@@ -278,60 +277,50 @@ macro_rules! sphere_renderer {
                     let right = unit(cross([0., 1., 0.], view));
                     (right, scale(cross(view, right), 0.8))
                 };
-                for &key in moves {
-                    let (right, up) = basis(view);
-                    let speed = 10. * (0.05f32 as F);
-                    match key {
-                        b'A' | b'D' => {
-                            eye = add(eye, scale(right, if key == b'A' { -speed } else { speed }))
-                        }
-                        b'S' | b'W' => {
-                            eye = add(eye, scale(view, if key == b'S' { -speed } else { speed }))
-                        }
-                        b'F' | b'R' => {
-                            eye = add(
-                                eye,
-                                scale(scale(up, 2.), if key == b'F' { -speed } else { speed }),
-                            )
-                        }
-                        19 | 20 => {
-                            view = unit(add(
-                                view,
-                                scale(scale(right, if key == 20 { -0.1 } else { 0.1 }), speed),
-                            ))
-                        }
-                        17 | 18 => {
-                            view = unit(add(
-                                view,
-                                scale(scale(up, if key == 18 { -0.1 } else { 0.1 }), speed),
-                            ))
-                        }
-                        _ => {}
+                #[cfg(not(target_arch = "wasm32"))]
+                let (eye, view, (right, up), ortho) = (eye, view, basis(view), false);
+                #[cfg(target_arch = "wasm32")]
+                let (eye, view, (right, up), ortho) = {
+                    let input = |v: V| glam::Vec3::from(v.map(|a| a as f32));
+                    let output = |v: glam::Vec3| v.to_array().map(|a| a as F);
+                    if let Some(l) = crate::hud::lens(input(eye), input(view)) {
+                        (
+                            output(l.eye),
+                            output(l.dir),
+                            (output(l.right), output(l.up)),
+                            l.ortho,
+                        )
+                    } else {
+                        (eye, view, basis(view), false)
                     }
-                }
-                let (right, up) = basis(view);
+                };
                 let center = add(eye, scale(view, 1.2));
                 let p1 = add(sub(center, right), up);
                 let p2 = add(add(center, right), up);
                 let p3 = sub(sub(center, right), up);
                 (
-                    eye,
                     move |x: usize, y: usize| {
                         let u = x as F / 800.;
                         let v = y as F / 600.;
+                        if ortho {
+                            return (
+                                add(eye, add(scale(right, 2. * u - 1.), scale(up, 1. - 2. * v))),
+                                view,
+                            );
+                        }
                         let d = unit(sub(
                             add(add(p1, scale(sub(p2, p1), u)), scale(sub(p3, p1), v)),
                             eye,
                         ));
-                        d
+                        (eye, d)
                     },
                     light,
                 )
             }
-            fn draw(tree: &Bvh<'_>, spheres: &Spheres, moves: &[u8]) -> (Vec<u8>, usize) {
-                let (eye, primary, light) = camera(moves, false);
+            fn draw(tree: &Bvh<'_>, spheres: &Spheres) -> (Vec<u8>, usize) {
+                let (primary, light) = camera(false);
                 let pixels = super::pixels(|x, y| {
-                    let d = primary(x, y);
+                    let (eye, d) = primary(x, y);
                     let mut ray = Ray::new(eye, d, FAR);
                     tree.intersect(&mut ray);
                     let mut color = 0xaaaaffu32;
@@ -356,13 +345,13 @@ sphere_renderer!(narrow, single, f32, u32);
 sphere_renderer!(wide, double, f64, u64);
 
 #[cfg(test)]
-pub fn render(bytes: &[u8], wide: bool, moves: &[u8], bunny: &[u8]) -> (Vec<u8>, usize) {
+pub fn render(bytes: &[u8], wide: bool, bunny: &[u8]) -> (Vec<u8>, usize) {
     let count = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
     assert!(count > 0 && count == (bytes.len() - 4) / 48 && (bytes.len() - 4).is_multiple_of(48));
     if wide {
-        wide::render(bytes, moves, bunny)
+        wide::render(bytes, bunny)
     } else {
-        narrow::render(bytes, moves, bunny)
+        narrow::render(bytes, bunny)
     }
 }
 
@@ -417,13 +406,13 @@ mod web {
         pub fn nodes(&self) -> usize {
             self.1
         }
-        pub fn render(&mut self, moves: &[u8]) -> Vec<u8> {
+        pub fn render(&mut self, tick: usize) -> Vec<u8> {
             let (mut pixels, count) = match &self.0 {
-                Precision::Bundle(s) => s.draw(moves),
-                Precision::Viewer(s) => super::viewer::draw(s.borrow_dependent(), moves, true),
-                Precision::Collision(s, wide) => s.frame(moves, *wide),
-                Precision::Single(s) => s.frame(moves),
-                Precision::Double(s) => s.frame(moves),
+                Precision::Bundle(s) => s.draw(),
+                Precision::Viewer(s) => super::viewer::draw(s.borrow_dependent(), true),
+                Precision::Collision(s, wide) => s.frame(tick, *wide),
+                Precision::Single(s) => s.frame(),
+                Precision::Double(s) => s.frame(),
             };
             self.1 = count;
             for pixel in pixels.as_chunks_mut::<4>().0 {

@@ -1,18 +1,20 @@
+import {remember,restore,previous} from './preferences.js';
+import {nav} from './navigation.js';
 import {selectExample} from './spheres.js';
 import {turntable} from './orbit.js';
 const $=id=>document.getElementById(id);
 const view=$('view'), overlay=$('overlay'), ctx=overlay.getContext('2d');
 const presets={41909:12784,80105:26867,40261:12460,1716279:1092050,45809:14011};
-let worker, yaw, pitch, zoom, mode=0, busy, pending, pinned, ready, serial=0, point;
+let worker, zoom, mode=0, busy, pending, pinned, ready, serial=0, point;
 const clear=()=>{ctx.clearRect(0,0,1080,720);for(const id of ['face','depth','visited','tests']) $(id).textContent='–';serial++};
 function pin(v){pinned=v;$('unpin').hidden=!v}
 function status(s){$('status').textContent=s;$('status').hidden=!s}
-function reset(){yaw=-0.45;pitch=1.05;zoom=1;point=null;pin(false);render()}
+function reset(){nav.reset();zoom=$('model').value.startsWith('minimal')?1.55:1;point=null;pin(false);render()}
 function render(preview=false){
   clear();
   if(!ready)return;
   const width=preview?300:1080;
-  pending=[width,yaw,pitch,zoom,$('boxes').checked?+$('level').value:-1,mode];
+  pending=[width,zoom,$('boxes').checked?+$('level').value:-1,mode];
   if(!busy)send();
 }
 function send(){
@@ -22,7 +24,7 @@ function send(){
 }
 function inspect(){
   if(!point||busy||!ready)return;
-  worker.postMessage({probe:[(point.x-540)/720,(360-point.y)/720,yaw,pitch,zoom],id:++serial});
+  worker.postMessage({probe:[(point.x-540)/720,(360-point.y)/720,zoom],id:++serial});
 }
 function drawProbe(p){
   clear();
@@ -44,7 +46,7 @@ function drawProbe(p){
   ctx.beginPath();ctx.arc(point.x,point.y,7,0,Math.PI*2);
   ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();ctx.lineWidth=1;
 }
-let revision=0, rebuildInfo;
+let revision=0, rebuildInfo,offset,preferredBuilder;
 async function load(file){
   stop();revision++;rebuildInfo=null;$('report').textContent="";
   worker?.terminate();
@@ -59,9 +61,27 @@ async function load(file){
   $('sample').hidden=true;
   $('builder').disabled=true;
   w.onerror=()=>w===worker&&status('Renderer unavailable. Reload to retry.');
-  if(selectExample(id,w,status))return;
+  const restored=previous(id);
+  if(selectExample(id,w,status,nav,restored))return;
+  const state=restored?.offset.length===9?restored:null;
+  offset=state?.offset;
+  if(state?.point&&Number.isFinite(state.point.x)&&Number.isFinite(state.point.y)){
+    point=state.point;pin(true);
+  }
+  nav.start(id,preview=>{
+    if(!ready)return;
+    point=null;pin(false);
+    worker.postMessage({orbit:nav.pose()});render(preview);
+  },()=>{
+    if(!ready)return;
+    worker.postMessage({reset:true});
+    worker.postMessage({orbit:nav.pose()});
+    zoom=minimal?1.55:1;point=null;pin(false);render();
+  },state,()=>({offset,zoom,point:pinned?point:null}),stop);
   $('key').hidden=mode===0;
+  $('builder').value=preferredBuilder;
   if(minimal){$('builder').value='sah';zoom=1.55}
+  if(state)zoom=state.zoom;
   $('credit').hidden=!!file||minimal;
   $('source').href='https://www.thingiverse.com/thing:'+presets[id];
   $('source').textContent='Model '+id+' · Public domain';
@@ -86,8 +106,10 @@ async function load(file){
           setTimeout(()=>URL.revokeObjectURL(link.href),1000);
         };
       }
+      if(state)w.postMessage({restore:state});
       ready=true;$('builder').disabled=minimal;render();
     }else if(d.pixels){
+      offset=Array.from(d.offset);
       const width=Math.sqrt(d.pixels.length*3/8);
       const off=new OffscreenCanvas(width,width*2/3);
       off.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),width),0,0);
@@ -111,6 +133,7 @@ async function load(file){
   }catch(e){if(w===worker)status(String(e))}
 }
 $('builder').onchange=()=>{
+  preferredBuilder=$('builder').value;
   stop();clear();ready=false;pending=null;rebuildInfo=null;
   status('Rebuilding and tracing…');
   worker.postMessage({rebuild:true,method:$('builder').selectedIndex,revision:++revision});
@@ -120,7 +143,7 @@ $('file').onchange=e=>{
   const file=e.target.files[0];if(!file)return;
   $('model').selectedIndex=-1;e.target.value='';load(file);
 };
-$('reset').onclick=()=>{stop();if(ready)worker.postMessage({reset:true});reset()};
+$('reset').onclick=()=>{stop();if(ready){worker.postMessage({reset:true});reset()}};
 $('boxes').onchange=()=>render();
 $('level').oninput=e=>{$('value').textContent=e.target.value;$('boxes').checked=true;render()};
 $('probe').onchange=inspect;
@@ -132,17 +155,14 @@ modes.forEach((b,i)=>b.onclick=()=>{
   render();
 });
 function move(dx,dy){
-  worker.postMessage({pan:[dx/(720*.39*zoom),dy/(720*.39*zoom),yaw,pitch]});
+  worker.postMessage({pan:[dx/(720*.39*zoom),dy/(720*.39*zoom)]});
 }
 const stop=turntable(overlay,{
   ready:()=>ready,
   hover(p){if(!pinned){point=p;if(p)inspect();else clear()}},
-  pick(p){worker.postMessage({pick:[(p.x-540)/720,(360-p.y)/720,yaw,pitch,zoom]})},
+  pick(p){worker.postMessage({pick:[(p.x-540)/720,(360-p.y)/720,zoom]})},
   pin(p){point=p;pin(!pinned);inspect()},
-  orbit(dx,dy){
-    point=null;pin(false);yaw+=dx;pitch+=dy;
-    worker.postMessage({orbit:[yaw,pitch]});render(true);
-  },
+  mode:nav.mode,orbit:nav.orbit,
   pan(dx,dy){point=null;pin(false);move(dx,dy);render(true)},
   zoom(p,factor){
     const next=Math.max(.35,Math.min(5,zoom*factor));
@@ -151,4 +171,8 @@ const stop=turntable(overlay,{
   },
   finish:()=>render()
 });
+const initial=restore();
+preferredBuilder=$('builder').value;
+modes[initial].click();
+remember(()=>({mode,builder:preferredBuilder,camera:nav.snapshot()}));
 load();

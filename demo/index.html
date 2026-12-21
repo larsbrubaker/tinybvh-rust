@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TinyBVH Rust · Ray explorer</title><link rel="stylesheet" href="style.css"></head>
+<link rel="icon" href="data:,"><title>TinyBVH Rust · Ray explorer</title><link rel="stylesheet" href="style.css"></head>
 <body><main>
 <header><strong><svg viewBox="0 0 32 32" width="32" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 2 30 9v14l-14 7-14-7V9zM2 9l14 7 14-7M16 16v14M9 13v13M9 13l14-7"/></svg>TinyBVH <span>Rust</span></strong>
 <nav><a href="https://github.com/larsbrubaker/rust-apps">Rust apps</a><a href="https://github.com/larsbrubaker/tinybvh-rust">GitHub ↗</a></nav></header>
 <section><article>
 <div class="bar"><b>Ray explorer</b><div id="modes"><button aria-pressed="true">Shaded</button><button>Depth</button><button>Cost</button></div></div>
-<div id="stage"><canvas id="view" width="1080" height="720"></canvas><canvas id="overlay" width="1080" height="720"></canvas>
+<div id="stage"><canvas id="view" width="1080" height="720"></canvas><canvas id="overlay" width="1080" height="720"></canvas><canvas id="navigation" aria-label="View cube, select, orbit, pan, zoom, home, fit, projection and turntable" width="360" height="360"></canvas>
 <pre id="ascii" hidden aria-label="Sphere flake rendered as text"></pre><div id="status" role="status">Loading mesh…</div>
 <div id="sample" hidden></div><div id="key" hidden></div></div>
 <div class="bar hint"><span id="hint">Drag to orbit · Middle drag to pan · Scroll to zoom · Click to pin</span><button id="reset">Reset view</button></div>
@@ -46,20 +46,10 @@
 </div>
 <div id="sphereControls" hidden>
 <div id="physics" hidden><hr><h2>Sphere collision</h2>
-<button id="play">Play</button> <button data-key="32">Step</button>
+<button id="play">Play</button> <button id="step">Step</button>
 <div class="row">Tick<b id="tick">1</b></div></div>
-<hr><h2>Pinhole camera</h2>
-<p>Move</p>
-<button data-key="87">Forward</button> <button data-key="83">Back</button>
-<button data-key="65">Left</button> <button data-key="68">Right</button>
-<button data-key="82">Up</button> <button data-key="70">Down</button>
-<p>Look</p>
-<button data-key="20" aria-label="Look left">←</button>
-<button data-key="17" aria-label="Look up">↑</button>
-<button data-key="18" aria-label="Look down">↓</button>
-<button data-key="19" aria-label="Look right">→</button>
 <hr><a href="https://github.com/jbikker/tinybvh/tree/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2/examples">TinyBVH examples ↗</a>
-<p>One sphere per triangle in Crytek’s Sponza scene. Shadow rays test occlusion against the same tree.</p>
+<p id="exampleInfo"></p>
 </div></aside></section>
 <footer><span>Rust + <a href="https://larsbrubaker.github.io/agg-gui/">AGG GUI</a> · WebAssembly</span><span id="credit"><a href="https://larsbrubaker.github.io/Thingi10K/">Thingi10K</a> / <a id="source"></a></span></footer>
 </main><script type="module" src="app.js"></script></body></html>

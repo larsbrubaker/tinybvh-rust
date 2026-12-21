@@ -6,7 +6,7 @@ use tinybvh_rust::{Bvh, CpuBvh, Ray, Vec3, FAR};
 #[cfg(test)]
 pub fn viewer(bytes: &[u8], fused: bool) -> (Vec<u8>, usize) {
     let mesh: Vec<_> = super::narrow::triangles(bytes).collect();
-    draw(&Bvh::build(&mesh), &[], fused)
+    draw(&Bvh::build(&mesh), fused)
 }
 fn heat(t: f32) -> u32 {
     let channel = |[a, b, c, d, e, f]: [f32; 6]| {
@@ -18,57 +18,50 @@ fn heat(t: f32) -> u32 {
     let b = channel([0.1067, 12.5925, -60.1097, 109.0745, -88.5066, 26.8183]);
     (r << 16) | (g << 8) | b
 }
-fn camera(moves: &[u8], aspect: f32) -> [Vec3; 4] {
-    let mut eye = [0., 30., 0.];
-    let mut view = [-1., 0., 0.];
+fn camera(aspect: f32) -> impl Fn(f32, f32) -> Ray + Sync {
+    let eye = [0., 30., 0.];
+    let view = [-1., 0., 0.];
     let basis = |v| {
         let right = unit(cross([0., 1., 0.], v));
         (right, scale(cross(v, right), 0.8))
     };
-    for &key in moves {
-        let (right, up) = basis(view);
-        let dt = 0.05;
-        match key {
-            b'A' | b'D' => {
-                eye = add(
-                    eye,
-                    scale(scale(right, if key == b'A' { -dt } else { dt }), 10.),
-                )
-            }
-            b'W' | b'S' => {
-                eye = add(
-                    eye,
-                    scale(scale(view, if key == b'S' { -dt } else { dt }), 10.),
-                )
-            }
-            b'R' | b'F' => {
-                eye = add(
-                    eye,
-                    scale(scale(up, if key == b'F' { -dt } else { dt }), 20.),
-                )
-            }
-            19 | 20 => view = unit(add(view, scale(right, if key == 20 { -dt } else { dt }))),
-            17 | 18 => view = unit(add(view, scale(up, if key == 17 { -dt } else { dt }))),
-            _ => {}
-        }
-    }
-    let (right, up) = basis(view);
+    #[cfg(not(target_arch = "wasm32"))]
+    let (eye, view, (right, up), ortho) = (eye, view, basis(view), false);
+    #[cfg(target_arch = "wasm32")]
+    let (eye, view, (right, up), ortho) = if let Some(l) = crate::hud::lens(eye.into(), view.into())
+    {
+        (
+            l.eye.to_array(),
+            l.dir.to_array(),
+            (l.right.to_array(), l.up.to_array()),
+            l.ortho,
+        )
+    } else {
+        (eye, view, basis(view), false)
+    };
     let center = add(eye, scale(view, 1.2));
     let across = scale(right, aspect);
     let p1 = add(sub(center, across), up);
     let p2 = add(add(center, across), up);
     let p3 = sub(sub(center, across), up);
-    [eye, p1, sub(p2, p1), sub(p3, p1)]
+    let (du, dv) = (sub(p2, p1), sub(p3, p1));
+    move |u, v| {
+        if ortho {
+            return Ray::new(
+                add(eye, add(scale(across, 2. * u - 1.), scale(up, 1. - 2. * v))),
+                view,
+                FAR,
+            );
+        }
+        let p = add(add(p1, scale(du, u)), scale(dv, v));
+        Ray::new(eye, unit(sub(p, eye)), FAR)
+    }
 }
-pub(super) fn draw(tree: &Bvh<'_>, moves: &[u8], fused: bool) -> (Vec<u8>, usize) {
-    let [eye, p1, du, dv] = camera(moves, 1600. / 900.);
+pub(super) fn draw(tree: &Bvh<'_>, fused: bool) -> (Vec<u8>, usize) {
+    let primary = camera(1600. / 900.);
     let palette: [u32; 257] = std::array::from_fn(|i| heat(i as f32 / 256.));
     let pixels = super::frame(1600, 900, |x, y| {
-        let p = add(
-            add(p1, scale(du, x as f32 / 1600.)),
-            scale(dv, y as f32 / 900.),
-        );
-        let mut r = Ray::new(eye, unit(sub(p, eye)), FAR);
+        let mut r = primary(x as f32 / 1600., y as f32 / 900.);
         let cost = tree.intersect_mesh_with_fma(&mut r, fused);
         if r.hit.t == FAR {
             0xffffff
@@ -96,8 +89,8 @@ impl Bundle {
             normals,
         }
     }
-    pub fn draw(&self, moves: &[u8]) -> (Vec<u8>, usize) {
-        let [eye, p1, du, dv] = camera(moves, 1.);
+    pub fn draw(&self) -> (Vec<u8>, usize) {
+        let primary = camera(1.);
         let pixels = super::rows(800, 800, 16, |start, chunk| {
             for (strip, band) in chunk
                 .as_chunks_mut::<{ 800 * 4 * 4 }>()
@@ -109,8 +102,7 @@ impl Bundle {
                     let mut batch = std::array::from_fn(|i| {
                         let u = (x + i % 16) as f32 / 800.;
                         let v = (start + strip * 4 + i / 16) as f32 / 800.;
-                        let p = add(add(p1, scale(du, u)), scale(dv, v));
-                        Ray::new(eye, unit(sub(p, eye)), FAR)
+                        primary(u, v)
                     });
                     self.tree.intersect_bundle(&mut batch);
                     for (i, r) in batch.iter().enumerate() {

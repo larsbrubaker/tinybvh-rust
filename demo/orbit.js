@@ -1,5 +1,5 @@
 // Match MatterCAD's turntable in its Y-up coordinates. Browser Y increases down.
-export function turntable(canvas, controls) {
+export function turntable(canvas, controls,signal) {
   let drag, fling, wheel;
   function stop() {
     clearTimeout(wheel);
@@ -17,7 +17,7 @@ export function turntable(canvas, controls) {
     stop();
     canvas.setPointerCapture(e.pointerId);
     const p=coords(e);
-    drag={...p,id:e.pointerId,button:e.button,history:[]};
+    drag={...p,id:e.pointerId,button:e.button,mode:e.button===1?"Translate":e.button===2?"Rotate":controls.mode(),history:[]};
     controls.pick(p);
   };
   canvas.onpointermove=e=>{
@@ -30,17 +30,19 @@ export function turntable(canvas, controls) {
     Object.assign(drag,p);
     drag.history.push({...p,t:e.timeStamp});
     if(drag.history.length>4)drag.history.shift();
-    if(drag.button===1)controls.pan(dx,-dy);
+    if(drag.mode==="Translate")controls.pan(dx,-dy);
+    else if(drag.mode==="Scale")controls.zoom({x:540,y:360},Math.exp(-dy*.01));
+    else if(drag.mode==="PartSelect")return;
     else turn(dx,dy);
   };
   canvas.onpointerup=e=>{
     if(drag?.id!==e.pointerId)return;
-    const {button,history,moved}=drag;
+    const {button,mode,history,moved}=drag;
     drag=null;
     const p=coords(e);
-    if(!moved){if(button===0)controls.pin(p);return}
+    if(!moved||mode==="PartSelect"){if(button===0)controls.pin(p);return}
     const first=history.find(v=>e.timeStamp-v.t<100);
-    if(button===1||e.shiftKey||!first||first.t>=e.timeStamp){controls.finish();return}
+    if(mode!=="Rotate"||e.shiftKey||!first||first.t>=e.timeStamp){controls.finish();return}
     let vx=(p.x-first.x)/(e.timeStamp-first.t);
     let vy=(p.y-first.y)/(e.timeStamp-first.t);
     function coast(){
@@ -60,5 +62,16 @@ export function turntable(canvas, controls) {
     controls.zoom(coords(e),Math.pow(1.2,-e.deltaY/(e.deltaMode?3:100)));
     wheel=setTimeout(controls.finish,120);
   };
+  window.addEventListener('keydown',e=>{
+    if(!controls.ready()||e.ctrlKey||e.altKey||e.metaKey||e.target.matches('input,select,textarea'))return;
+    const arrows={ArrowLeft:[-50,0],ArrowRight:[50,0],ArrowUp:[0,50],ArrowDown:[0,-50]};
+    const delta=arrows[e.key];
+    if(!delta&&!['+','=','-','_'].includes(e.key))return;
+    e.preventDefault();stop();
+    if(!delta)controls.zoom({x:540,y:360},['+','='].includes(e.key)?1.2:1/1.2);
+    else if(e.shiftKey)controls.pan(...delta);
+    else turn(delta[0],-delta[1]);
+    controls.finish();
+  },{signal});
   return stop;
 }

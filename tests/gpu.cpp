@@ -81,5 +81,22 @@ int main(int argc,char**){
             emit(four.Intersect(ray));
             emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
         }
+        tree.SplitLeafs(3);
+        MBVH<8> eight;
+        eight.settings.enableThreading=false;
+        eight.leafPrimLimit=3;
+        eight.ConvertFrom(tree,true);
+        BVH8_CWBVH cw;
+        cw.ConvertFrom(eight,true);
+        emit(cw.usedBlocks);
+        for(uint32_t i=0;i<cw.usedBlocks;i++)emit(cw.bvh8Data[i]);
+        emit(cw.usedTriBlocks);
+        for(uint32_t i=0;i<cw.usedTriBlocks;i++)emit(cw.bvh8Tris[i]);
+        for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+            bvhvec3 p=tree.aabbMin+(tree.aabbMax-tree.aabbMin)*bvhvec3((x+.5f)/64,(y+.5f)/64,y&1?1.25f:-0.25f);
+            Ray ray(p,bvhvec3(x&1?0.125f:-0.125f,x&2?0.0625f:-0.0625f,y&1?-1:1),x%3?BVH_FAR:1.f);
+            emit(cw.Intersect(ray));
+            emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
+        }
     }
 }

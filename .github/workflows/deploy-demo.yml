@@ -19,6 +19,27 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: tinybvh-rust
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: larsbrubaker/agg-gui
+          ref: f45f9731d255206deb5a39b179f214237f363ee9
+          path: agg-gui
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: larsbrubaker/agg-rust
+          ref: 1786c44cde8cba3fedc31fb528ba41cc3a21366e
+          path: agg-rust
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: larsbrubaker/tess2-rust
+          ref: 0101e734f84a357cc7257eb8770e70d855617484
+          path: tess2-rust
+          persist-credentials: false
       - run: rustup target add wasm32-unknown-unknown
       - name: Install wasm-bindgen
         run: |
@@ -26,11 +47,11 @@ jobs:
           dist=wasm-bindgen-$version-x86_64-unknown-linux-musl
           curl -fsSL --retry 3 https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$dist.tar.gz | tar xz
           echo "$PWD/$dist" >> "$GITHUB_PATH"
-      - run: bash demo/build.sh
+      - run: bash tinybvh-rust/demo/build.sh
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: demo/site
+          path: tinybvh-rust/demo/site
 
   deploy:
     needs: build

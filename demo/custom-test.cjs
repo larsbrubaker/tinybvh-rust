@@ -41,11 +41,11 @@ const cp=require('node:child_process');
    assert.ok(expected.equals(Buffer.from(original,'base64')),id+' differs from C++');
    console.log(id,'all',expected.length/4,'pixels match');
    if(id==='collide'){
-     await p.click('[data-key="32"]');await ready();
+     await p.click('#step');await ready();
      assert.equal(await p.locator('#tick').textContent(),'2');
      assert.ok(original!==await read());
    }
-   await p.click('[data-key="87"]');await ready();
+   await p.keyboard.press("ArrowRight");await ready();
    assert.ok(original!==await read());
    await p.click('#reset');await ready();
    assert.ok(original===await read());
