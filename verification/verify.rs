@@ -165,4 +165,13 @@ fn amd_node_address(block:u32,interior:bool)
         requires block<0x10000000,block&3==0,
                  id==((block<<1)|(if interior {5u32} else {0u32}));
 }
+
+fn pair_descriptors_disjoint(i:u32,j:u32)
+    requires i < j < 8,
+{
+    let a=partition::pair_offset(i);
+    let b=partition::pair_offset(j);
+    assert(b+29<=a);
+    assert(792<=b && a+29<=1024);
+}
 }

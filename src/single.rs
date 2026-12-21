@@ -104,6 +104,9 @@ pub use cwbvh::CwBvh;
 #[path = "amd4.rs"]
 mod amd4;
 pub use amd4::Amd4Bvh;
+#[path = "amd8.rs"]
+mod amd8;
+pub use amd8::Amd8Bvh;
 
 #[path = "cache.rs"]
 mod cache;

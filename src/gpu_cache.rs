@@ -2,7 +2,7 @@
 // Only the compressed wide format has a separate triangle stream.
 use super::{
     cache::{invalid, put32, require, take, PackedInfo, HEADER},
-    Amd4Bvh, Bvh, CwBvh, Gpu4Bvh, Node,
+    Amd4Bvh, Amd8Bvh, Bvh, CwBvh, Gpu4Bvh, Node,
 };
 use std::io::{Result, Write};
 
@@ -10,6 +10,7 @@ type Block = [u32; 4];
 const FOUR: u32 = 6;
 const CW: u32 = 7;
 const AMD: u32 = 10;
+const GFX12: u32 = 11;
 
 #[derive(Debug)]
 pub(super) struct Metadata {
@@ -85,6 +86,8 @@ impl Metadata {
             info.triangles
                 <= if layout == CW {
                     tris.len() / 3
+                } else if layout == GFX12 {
+                    blocks.len() / 8 * 16
                 } else {
                     blocks.len() / 3
                 },
@@ -256,4 +259,115 @@ impl CwBvh {
             stride,
         })
     }
+}
+
+impl Amd8Bvh {
+    /// Write a TinyBVH CWBVH8_AMD_HW cache with relative GFX12 addresses.
+    pub fn save(&self, out: impl Write) -> Result<()> {
+        self.cache.write(out, GFX12, &self.blocks, &[])
+    }
+    /// Check the graph, record boundaries and triangle references before
+    /// exposing the buffer. Use trusted caches for GPU submissions.
+    pub fn load(bytes: &[u8]) -> Result<Self> {
+        let (cache, blocks, _) = Metadata::read(bytes, GFX12)?;
+        require(blocks.len().is_multiple_of(8) && blocks.len() <= 1 << 28)?;
+        let mut used = vec![false; blocks.len() / 8];
+        let mut ids = vec![false; cache.info.triangles];
+        let mut stack = vec![(0usize, u32::MAX)];
+        while let Some((i, parent)) = stack.pop() {
+            claim(&mut used, i, 1)?;
+            let words = blocks[8 * i..8 * i + 8].as_flattened();
+            let mut inner = (words[0] / 16) as usize;
+            let mut leaf = (words[1] / 16) as usize;
+            require((words[0] | words[1]) & 15 == 0 && words[2] == parent && words[7] == 127)?;
+            let children = 1 + (words[6] >> 28) as usize;
+            require(children <= 8)?;
+            let mut pair = 0;
+            let mut started = false;
+            for c in words[8..8 + 3 * children].as_chunks::<3>().0 {
+                let tag = c[2] >> 24;
+                if tag == 0x15 {
+                    require(!started && inner > 0)?;
+                    stack.push((inner, crate::partition::amd_address((i * 8) as u32, true)));
+                    inner += 1;
+                } else {
+                    started = true;
+                    require(tag & !16 == ((pair & 3) | ((pair & 4) << 1)))?;
+                    pair += 1;
+                    if tag & 16 != 0 {
+                        claim(&mut used, leaf, 1)?;
+                        check_record(
+                            blocks[8 * leaf..8 * leaf + 8].as_flattened(),
+                            pair,
+                            &mut ids,
+                        )?;
+                        leaf += 1;
+                        pair = 0;
+                    }
+                }
+            }
+            require(pair == 0)?;
+        }
+        require(used.into_iter().all(|v| v) && ids.into_iter().all(|v| v))?;
+        Ok(Self { cache, blocks })
+    }
+}
+
+// Check compressed vertex widths, the midpoint and both ends of the ID
+// stream. Primitive IDs share their high bits with the first triangle.
+fn check_record(words: &[u32], pairs: u32, ids: &mut [bool]) -> Result<()> {
+    let read = |pos: u32, n: u32| {
+        let index = (pos / 32) as usize;
+        let v = words[index] as u64 | ((words.get(index + 1).copied().unwrap_or(0) as u64) << 32);
+        ((v >> (pos % 32)) as u32) & ((1u32 << n) - 1)
+    };
+    require(read(20, 8) == 0 && read(28, 4) + 1 == pairs)?;
+    let zeros = read(15, 5);
+    let mut width = 0;
+    for d in 0..3 {
+        let w = read(5 * d, 5) + 1;
+        require(w + zeros <= 32)?;
+        width += w;
+    }
+    let mid = read(42, 10);
+    let start = 52 + 3 * (32 - zeros) - width;
+    require(mid > start && (mid - start).is_multiple_of(width))?;
+    let count = (mid - start) / width;
+    require(count <= 15)?;
+    let base = read(32, 5);
+    let diff = read(37, 5);
+    require(mid + base + diff * (2 * pairs - 1) <= crate::partition::pair_offset(pairs - 1))?;
+    let first = read(mid, base);
+    let high = first & !((1 << diff) - 1);
+    // The pinned conference cache writes one uncompressed pair per
+    // record, with both opacity bits clear and three vertices per triangle.
+    let legacy = pairs == 1
+        && width == 96
+        && base == 31
+        && diff == 31
+        && matches!(count, 3 | 6)
+        && read(1011, 1) == 0;
+    for i in 0..pairs {
+        let desc = crate::partition::pair_offset(i);
+        require(read(desc, 1) == 1 && (legacy || read(desc + 16, 1) == 1))?;
+        let second = if legacy {
+            u32::from(count == 6)
+        } else {
+            read(desc + 2, 1)
+        };
+        for t in 0..=second {
+            let at = desc + if t == 0 { 17 } else { 3 };
+            for d in 0..3 {
+                require(read(at + 4 * d, 4) < count)?
+            }
+            let slot = i * 2 + t;
+            let prim = if slot == 0 {
+                first
+            } else {
+                high | read(mid + base + (slot - 1) * diff, diff)
+            };
+            *ids.get_mut(prim as usize).ok_or_else(invalid)? = true;
+        }
+    }
+    Ok(())
 }

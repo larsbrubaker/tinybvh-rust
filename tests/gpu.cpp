@@ -39,6 +39,16 @@ void batch(bool includeAmd){
         for(uint32_t i=0;i<amd.usedBlocks;i++)emit(amd.bvh4Data[i]);
     }
 }
+#ifndef CWBVH_COMPRESSED_TRIS
+void gfx12Build(const bvhvec4* vertices,uint32_t count,bool hq){
+    CWBVH8_AMD_HW gfx;
+    gfx.settings.enableThreading=false;
+    if(hq)gfx.BuildHQ(vertices,count);
+    else gfx.Build(vertices,count);
+    emit(gfx.usedBlocks);
+    for(uint32_t i=0;i<gfx.usedBlocks;i++)emit(gfx.bvh8Data[i]);
+}
+#endif
 int main(int argc,char**){
     batch(argc==1);
     if(argc>1)return 0;
@@ -49,6 +59,10 @@ int main(int argc,char**){
     std::vector<bvhvec4> vertices(3*count);
     if(std::fread(vertices.data(),16,3*count,file)!=3*count)return 2;
     std::fclose(file);
+#ifndef CWBVH_COMPRESSED_TRIS
+    gfx12Build(vertices.data(),count,false);
+    gfx12Build(vertices.data(),count,true);
+#endif
     for(uint32_t i=0;i<3*count;i++)vertices[i].w=float(i%17);
     std::vector<uint32_t> indices(3*count);
     for(uint32_t i=0;i<3*count;i++)indices[i]=3*count-1-i;
@@ -106,6 +120,15 @@ int main(int argc,char**){
             emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
         }
 #ifndef CWBVH_COMPRESSED_TRIS
+        tree.SplitLeafs(2);
+        MBVH<8> gfx;
+        gfx.settings.enableThreading=false;
+        gfx.leafPrimLimit=2;
+        gfx.ConvertFrom(tree);
+        CWBVH8_AMD_HW gfx12;
+        gfx12.ConvertFrom(gfx);
+        emit(gfx12.usedBlocks);
+        for(uint32_t i=0;i<gfx12.usedBlocks;i++)emit(gfx12.bvh8Data[i]);
         tree.SplitLeafs(1);
         MBVH<4> hardware;
         hardware.settings.enableThreading=false;

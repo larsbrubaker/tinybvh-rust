@@ -82,6 +82,41 @@ fn compare(precomputed: bool) {
         input = &input[4..];
     }
     let mut raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
+    if !precomputed {
+        use tinybvh_rust::{Amd8Bvh, Triangle};
+        let mesh: Vec<Triangle> = raw[4..]
+            .as_chunks::<48>()
+            .0
+            .iter()
+            .map(|tri| {
+                std::array::from_fn(|v| {
+                    std::array::from_fn(|d| {
+                        let pos = v * 16 + d * 4;
+                        f32::from_le_bytes(tri[pos..pos + 4].try_into().unwrap())
+                    })
+                })
+            })
+            .collect();
+        for hq in [false, true] {
+            let gfx = if hq {
+                Amd8Bvh::build_hq(&mesh, 4)
+            } else {
+                Amd8Bvh::build(&mesh, 4)
+            };
+            assert_eq!(
+                gfx.blocks().len(),
+                u32::from_ne_bytes(input[..4].try_into().unwrap()) as usize
+            );
+            input = &input[4..];
+            for (i, word) in gfx.blocks().iter().flatten().enumerate() {
+                assert_eq!(word.to_ne_bytes(), input[..4], "GFX12 HQ={hq} word {i}");
+                input = &input[4..];
+            }
+            let mut bytes = Vec::new();
+            gfx.save(&mut bytes).unwrap();
+            assert_eq!(Amd8Bvh::load(&bytes).unwrap().blocks(), gfx.blocks());
+        }
+    }
     let vertices = &mut raw[4..];
     for (i, v) in vertices.as_chunks_mut::<16>().0.iter_mut().enumerate() {
         v[12..].copy_from_slice(&((i % 17) as f32).to_ne_bytes());
@@ -232,6 +267,21 @@ fn compare(precomputed: bool) {
         }
         check(&mut input, &out, "CWBVH rays");
         if !precomputed {
+            let gfx = tinybvh_rust::Amd8Bvh::from_bvh(&mut tree, 4);
+            check(
+                &mut input,
+                &(gfx.blocks().len() as u32).to_ne_bytes(),
+                "GFX12 count",
+            );
+            serialized.clear();
+            gfx.save(&mut serialized).unwrap();
+            let loaded = tinybvh_rust::Amd8Bvh::load(&serialized).unwrap();
+            assert_eq!(gfx.blocks(), loaded.blocks());
+            check(
+                &mut input,
+                &serialized[840..],
+                "GFX12 boxes and triangle pairs",
+            );
             let amd = tinybvh_rust::Amd4Bvh::from_bvh(&mut tree, 4);
             serialized.clear();
             amd.save(&mut serialized).unwrap();

@@ -1,6 +1,9 @@
 // Exercise the real Save/Load methods in both directions. Never dereference
 // addresses from the dumped object. Load restores its own context.
 #define TINYBVH_IMPLEMENTATION
+#ifndef CACHE_AVX2
+#define TINYBVH_NO_SIMD
+#endif
 #include "tiny_bvh.h"
 #include <cstdio>
 #include <string>
@@ -78,7 +81,10 @@ int run(const std::string &mode, const char *path, bool read) {
             if (!tree.usedNodes || tree.isIndexed() != indexed || tree.triCount != 19)
                 return 4;
         }
-        if constexpr (std::is_same_v<Tree, BVH4_AMD_HW>) {
+        if constexpr (std::is_same_v<Tree, CWBVH8_AMD_HW>) {
+            if (!tree.usedBlocks || !tree.bvh8Data)
+                return 11;
+        } else if constexpr (std::is_same_v<Tree, BVH4_AMD_HW>) {
             if (!tree.usedBlocks || !tree.bvh4Data)
                 return 10;
         } else
@@ -101,6 +107,8 @@ int main(int argc, char **argv) {
         return run<BVH4_GPU, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
     if (mode == "cw")
         return run<BVH8_CWBVH, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
+    if (mode == "amd8")
+        return run<CWBVH8_AMD_HW, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
     if (mode == "amd")
         return run<BVH4_AMD_HW, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
     if (mode.find("cpu4") == 0)

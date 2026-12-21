@@ -8,7 +8,7 @@ fn compare(a: &[u8], b: &[u8], w: usize, mode: &str) {
     let cpu = mode.starts_with("cpu");
     let size = match (w, cpu) {
         _ if mode == "cw" => 848,
-        _ if matches!(mode, "gpu4" | "amd") => 832,
+        _ if matches!(mode, "gpu4" | "amd" | "amd8") => 832,
         (4, true) => 832,
         (_, true) => 1000,
         (4, false) => 400,
@@ -33,7 +33,7 @@ fn compare(a: &[u8], b: &[u8], w: usize, mode: &str) {
     ];
     if mode == "cw" {
         ranges.extend([208..216, 832..833, 836..844]);
-    } else if matches!(mode, "gpu4" | "amd") {
+    } else if matches!(mode, "gpu4" | "amd" | "amd8") {
         ranges.extend([200..208, 824..825]);
     } else if cpu {
         ranges.extend([size - 16..size - 15, size - 12..size - 4]);
@@ -246,7 +246,7 @@ fn cpp_cache_both_directions() {
     );
     cases!(tinybvh_rust::double, f64, u64, exe);
     cases!(tinybvh_rust, f32, u32, exe);
-    gpu_caches(&exe, false);
+    gpu_caches(&exe, false, false);
     fs::remove_file(exe).unwrap();
 }
 
@@ -364,17 +364,20 @@ fn packed_invalid_addresses_and_layouts() {
     assert!(CpuBvh::<8>::load(&eight).is_err());
 }
 
-fn gpu_caches(exe: &str, transformed: bool) {
-    use tinybvh_rust::{Amd4Bvh, Bvh, CwBvh, Gpu4Bvh, Ray};
-    let path = format!("target/cache-{}-{transformed}.gpu", std::process::id());
+fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
+    use tinybvh_rust::{Amd4Bvh, Amd8Bvh, Bvh, CwBvh, Gpu4Bvh, Ray};
+    let path = format!(
+        "target/cache-{}-{transformed}-{avx2}.gpu",
+        std::process::id()
+    );
     let mesh: Vec<_> = (0..19)
         .map(|i| {
             let x = 2. * i as f32;
             [[x, 0., -0.], [x + 1., 0., 0.], [x, 1., 0.]]
         })
         .collect();
-    for mode in ["gpu4", "amd", "cw"] {
-        if transformed && mode != "cw" {
+    for mode in ["gpu4", "amd", "amd8", "cw"] {
+        if (transformed || avx2) && mode != "cw" {
             continue;
         }
         let oracle = |op: &str| {
@@ -401,6 +404,16 @@ fn gpu_caches(exe: &str, transformed: bool) {
                 bad[840 + 48..840 + 52].copy_from_slice(&u32::MAX.to_ne_bytes());
                 assert!(Gpu4Bvh::load(&bad).is_err());
             }
+            "amd8" => {
+                let gpu = Amd8Bvh::build(&mesh, 1);
+                gpu.save(&mut rust).unwrap();
+                assert_eq!(gpu.blocks(), Amd8Bvh::load(&bytes).unwrap().blocks());
+                for at in [840, 844, 848, 867, 883, bytes.len() - 1] {
+                    let mut bad = bytes.clone();
+                    bad[at] ^= 0xff;
+                    assert!(Amd8Bvh::load(&bad).is_err(), "corrupt byte {at}");
+                }
+            }
             "amd" => {
                 let gpu = Amd4Bvh::build(&mesh, 1);
                 gpu.save(&mut rust).unwrap();
@@ -412,7 +425,9 @@ fn gpu_caches(exe: &str, transformed: bool) {
                 assert!(Amd4Bvh::load(&bad).is_err());
             }
             _ => {
-                let gpu = if transformed {
+                let gpu = if avx2 {
+                    CwBvh::from_bvh_avx2_order(&mut tree, 1, transformed)
+                } else if transformed {
                     CwBvh::from_bvh_precomputed(&mut tree, 1)
                 } else {
                     CwBvh::from_bvh(&mut tree, 1)
@@ -460,7 +475,7 @@ fn compressed_cache_both_directions() {
             .unwrap()
             .success()
     );
-    gpu_caches(&exe, true);
+    gpu_caches(&exe, true, false);
     fs::remove_file(exe).unwrap();
 }
 
@@ -468,7 +483,7 @@ fn compressed_cache_both_directions() {
 // object layout but the same 19200 cache version and the same block formats.
 #[test]
 fn upstream_cache_files() {
-    use tinybvh_rust::{Amd4Bvh, Bvh, CpuBvh, CwBvh, Ray, FAR};
+    use tinybvh_rust::{Amd4Bvh, Amd8Bvh, Bvh, CpuBvh, CwBvh, Ray, FAR};
     for name in [
         "conference",
         "conference_bvh",
@@ -481,6 +496,7 @@ fn upstream_cache_files() {
         "cryteksponza_bvh4cpu",
         "conference_bvh8cwbvh",
         "conference_bvh4amdhw",
+        "conference_cwbvh8amdhw",
     ] {
         let bytes = fs::read(format!("cpp-reference/testdata/{name}.bvh")).unwrap();
         let mut saved = Vec::new();
@@ -517,6 +533,12 @@ fn upstream_cache_files() {
                 check!(CwBvh,);
                 (824, 848)
             }
+            11 => {
+                let tree = Amd8Bvh::load(&bytes).unwrap();
+                tree.save(&mut saved).unwrap();
+                assert_eq!(tree.blocks(), Amd8Bvh::load(&saved).unwrap().blocks());
+                (808, 832)
+            }
             10 => {
                 let tree = Amd4Bvh::load(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
                 assert!(!tree.has_aligned_nodes());
@@ -531,4 +553,57 @@ fn upstream_cache_files() {
             "{name} changed payload"
         );
     }
+}
+
+// Symmetric children leave a zero-cost center lane. The pinned x86
+// permutation prefers -0 over +0, while the scalar scan keeps the first tie.
+#[test]
+fn signed_zero_slot_order() {
+    use tinybvh_rust::{Bvh, CwBvh};
+    let mesh: Vec<_> = (0..19)
+        .map(|i| {
+            let x = 2. * i as f32;
+            [[x, 0., -0.], [x + 1., 0., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    let mut tree = Bvh::build(&mesh);
+    let scalar = CwBvh::from_bvh(&mut tree, 1);
+    assert_eq!(scalar.node_blocks()[11][2..], [0x222120, 0x2423]);
+    let avx = CwBvh::from_bvh_avx2_order(&mut tree, 1, false);
+    assert_eq!(avx.node_blocks()[11][2..], [0x2120, 0x242322]);
+    assert_eq!(
+        avx.node_blocks()[12],
+        [0xffff2000, 0xff406080, 0xffff0000, 0xff000000]
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_cache_both_directions() {
+    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") {
+        return;
+    }
+    fs::create_dir_all("target").unwrap();
+    let exe = format!("target/cache-avx2-{}", std::process::id());
+    for transformed in [false, true] {
+        assert!(
+            Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+                .args([
+                    "-O2",
+                    "-std=c++17",
+                    "-pthread",
+                    "-ffp-contract=off",
+                    "-mavx2",
+                    "-mfma",
+                    "-DCACHE_AVX2"
+                ])
+                .args(transformed.then_some("-DCWBVH_COMPRESSED_TRIS"))
+                .args(["-Icpp-reference", "tests/cache.cpp", "-o", &exe])
+                .status()
+                .unwrap()
+                .success()
+        );
+        gpu_caches(&exe, transformed, true);
+    }
+    fs::remove_file(exe).unwrap();
 }

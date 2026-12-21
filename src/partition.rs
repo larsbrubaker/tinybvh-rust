@@ -252,3 +252,12 @@ pub(crate) fn cache_span(start: usize, count: usize, limit: usize) -> bool {
 pub(crate) fn unique_ranks(a: u32, b: u32, c: u32, d: u32) -> bool {
     a != b && a != c && a != d && b != c && b != d && c != d
 }
+
+// Each GFX12 pair descriptor occupies 29 bits, last pair first.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires i < 8,
+    ensures r + 29*(i+1) == 1024, 792 <= r, r + 29 <= 1024,
+))]
+pub(crate) fn pair_offset(i: u32) -> u32 {
+    1024 - 29 * (i + 1)
+}

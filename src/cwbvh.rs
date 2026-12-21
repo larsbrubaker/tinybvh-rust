@@ -51,6 +51,49 @@ fn slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
     }
     out
 }
+// tiny_bvh_x86_float.h compares sortable integer keys. It drops three
+// low bits to store the slot and resolves equal keys by lowest child lane.
+// Negating the opposite octant preserves -0, significant for centered boxes.
+fn avx_slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u32; 8] {
+    let sum = |v: &WideNode<8>| -> Vec3 { std::array::from_fn(|i| v.min[i] + v.max[i]) };
+    let origin = sum(n);
+    let mut keys = [[u32::MAX; 8]; 8];
+    for (i, &id) in n.child.iter().enumerate() {
+        if id == 0 {
+            continue;
+        }
+        let [x, y, z] = sub(sum(&nodes[id as usize]), origin);
+        let [a, b, c, d] = [x + y + z, x + y - z, x - y + z, x - y - z];
+        for (slot, cost) in [a, b, c, d, -d, -c, -b, -a].into_iter().enumerate() {
+            let bits = cost.to_bits();
+            let ordered = if cost.is_sign_negative() {
+                !bits
+            } else {
+                bits ^ 0x80000000
+            };
+            keys[i][slot] = (ordered & !7) | slot as u32;
+        }
+    }
+    let mut out = [0; 8];
+    for _ in 0..n.child_count {
+        let mut best = u32::MAX;
+        let mut lane = 0;
+        for (i, row) in keys.iter().enumerate() {
+            let k = *row.iter().min().unwrap();
+            if k < best {
+                best = k;
+                lane = i
+            }
+        }
+        let s = (best & 7) as usize;
+        out[s] = n.child[lane];
+        keys[lane].fill(u32::MAX);
+        for row in &mut keys {
+            row[s] = u32::MAX
+        }
+    }
+    out
+}
 type Block = [u32; 4];
 fn pack([x, y, z]: Vec3, w: u32) -> Block {
     [x.to_bits(), y.to_bits(), z.to_bits(), w]
@@ -136,18 +179,23 @@ impl CwBvh {
     }
     /// Split oversized leaves in the binary input before collapsing to BVH8.
     pub fn from_bvh(tree: &mut Bvh<'_>, threads: usize) -> Self {
-        Self::convert(tree, threads, false)
+        Self::convert(tree, threads, false, false)
     }
     /// Match CWBVH_COMPRESSED_TRIS. Each primitive stores three rows of a
     /// world-to-triangle transform and a fourth block for the original ID.
     pub fn from_bvh_precomputed(tree: &mut Bvh<'_>, threads: usize) -> Self {
-        Self::convert(tree, threads, true)
+        Self::convert(tree, threads, true, false)
     }
     /// Number of 16-byte blocks per primitive in the triangle stream.
     pub fn triangle_stride(&self) -> usize {
         self.stride
     }
-    fn convert(tree: &mut Bvh<'_>, threads: usize, transformed: bool) -> Self {
+    /// Match the AVX2 C++ slot ordering on any host. The final flag selects
+    /// the precomputed four-block triangle format.
+    pub fn from_bvh_avx2_order(tree: &mut Bvh<'_>, threads: usize, precomputed: bool) -> Self {
+        Self::convert(tree, threads, precomputed, true)
+    }
+    fn convert(tree: &mut Bvh<'_>, threads: usize, transformed: bool, avx2: bool) -> Self {
         let stride = if transformed { 4 } else { 3 };
         tree.split_leaves(3);
         let wide = Mbvh::<8>::with_threads(tree, 3, threads);
@@ -163,7 +211,12 @@ impl CwBvh {
             let mut meta = [0u8; 8];
             let mut mask = 0u8;
             let mut count = 0u8;
-            for (s, j) in slots(n, src).into_iter().enumerate() {
+            let permutation = if avx2 {
+                avx_slots(n, src)
+            } else {
+                slots(n, src)
+            };
+            for (s, j) in permutation.into_iter().enumerate() {
                 if j == 0 {
                     continue;
                 }
