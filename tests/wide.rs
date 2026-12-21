@@ -33,6 +33,47 @@ macro_rules! check {
                     } else {
                         b::CpuBvh::<M>::build(&mesh, 4)
                     };
+                    if n <= 37 {
+                        let stride = if size_of::<$f>() == 4 { 32 } else { 56 };
+                        let mut bytes = Vec::new();
+                        for v in mesh.as_flattened() {
+                            for x in v {
+                                bytes.extend(x.to_ne_bytes());
+                            }
+                            bytes.resize(bytes.len() + stride - size_of::<b::Vec3>(), 0x91);
+                        }
+                        let v = b::VertexSlice::new(&bytes, n * 3, stride).unwrap();
+                        for (k, alt) in [
+                            b::CpuBvh::<M>::build_strided(v, None, 4),
+                            b::CpuBvh::<M>::build_strided(v, Some(&faces), 4),
+                            b::CpuBvh::<M>::build_hq_strided(v, None, 4),
+                            b::CpuBvh::<M>::build_hq_strided(v, Some(&faces), 4),
+                            b::CpuBvh::<M>::build_hq_indexed(mesh.as_flattened(), &faces, 4),
+                            b::CpuBvh::<M>::build_hq(&mesh, 4),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let (count, rest) = input.split_at(4);
+                            assert_eq!(
+                                u32::from_ne_bytes(count.try_into().unwrap()) as usize,
+                                alt.lines().len(),
+                                "M={M} n={n} variant={k}"
+                            );
+                            *input = rest;
+                            for (i, line) in alt.lines().iter().enumerate() {
+                                let (block, rest) = input.split_at(64);
+                                assert_eq!(block, line.0, "M={M} n={n} variant={k} block={i}");
+                                *input = rest;
+                            }
+                        }
+                    }
+                    let mut cache = Vec::new();
+                    cpu.save(&mut cache).unwrap();
+                    let restored = b::CpuBvh::<M>::load(&cache).unwrap();
+                    assert_eq!(restored.node_count(), cpu.node_count());
+                    assert_eq!(restored.sah_cost().to_bits(), cpu.sah_cost().to_bits());
+                    assert_eq!(restored.lines(), cpu.lines());
                     cpu.set_arm_kernel(arm);
                     if n == 32768 {
                         assert_eq!(cpu.lines(), b::CpuBvh::<M>::build(&mesh, 1).lines());

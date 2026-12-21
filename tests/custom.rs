@@ -10,6 +10,7 @@ fn custom_example_frames() {
     let bytes = std::fs::read("cpp-reference/testdata/cryteksponza.bin").unwrap();
     let bunny = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
     for case in [
+        "pt",
         "raybundle",
         "viewer",
         "collide",
@@ -32,6 +33,7 @@ fn custom_example_frames() {
                     "-ffp-contract=off",
                     "-Icpp-reference"
                 ])
+                .args((case == "pt").then_some("-DPATH_TRACER"))
                 .args(bundle.then_some("-DBUNDLE"))
                 .args(viewer.then_some("-DVIEWER"))
                 .args(collide.then_some("-DCOLLIDE"))
@@ -54,7 +56,14 @@ fn custom_example_frames() {
             String::from_utf8_lossy(&run.stderr)
         );
         let cpp = std::fs::read(&frame).unwrap();
-        let (rust, _) = if bundle {
+        let (rust, _) = if case == "pt" {
+            let reverse = match run.stdout.split(|&x| x == b'\n').next().unwrap() {
+                b"reversed=0" => false,
+                b"reversed=1" => true,
+                _ => panic!("missing RNG order probe"),
+            };
+            (spheres::pt::reference_frames(reverse), 0)
+        } else if bundle {
             spheres::Bundle::load(&bytes).draw()
         } else if viewer {
             let fused = match run.stdout.split(|&c| c == b'\n').next().unwrap() {
@@ -73,7 +82,9 @@ fn custom_example_frames() {
         } else {
             spheres::render(&bytes, wide, if instancing { &bunny } else { &[] })
         };
-        let (width, height) = if bundle {
+        let (width, height) = if case == "pt" {
+            (800, 1200)
+        } else if bundle {
             (800, 800)
         } else if viewer {
             (1600, 900)
@@ -92,7 +103,7 @@ fn custom_example_frames() {
             assert_eq!(
                 u32::from_ne_bytes(*a),
                 u32::from_ne_bytes(*b),
-                "bundle={bundle} viewer={viewer} collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
+                "case={case} bundle={bundle} viewer={viewer} collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
                 i % width,
                 i / width
             );

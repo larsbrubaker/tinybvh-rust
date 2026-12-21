@@ -139,7 +139,8 @@ impl Geometry<'_> {
             return [0.; 3];
         }
         std::array::from_fn(|k| {
-            let index = faces.map_or_else(|| id as usize * 3 + k, |f| f[id as usize][k] as usize);
+            let index =
+                faces.map_or_else(|| id as usize * 3 + k, |f| f.get(id as usize)[k] as usize);
             let start = index * v.stride + 12;
             v.bytes
                 .get(start..start + 4)

@@ -1,6 +1,6 @@
 // BVH4_CPU / BVH8_CPU cache-line representation, including interleaved Tri4 leaves.
 use super::{
-    geometry::Geometry,
+    geometry::{Faces, Geometry},
     ray::{cross, dot, sub},
     tree::{max, min},
     triangle::Opacity,
@@ -31,6 +31,7 @@ fn read<const N: usize>(lines: &[CacheLine], pos: usize) -> [u8; N] {
 #[derive(Debug)]
 pub struct CpuBvh<'a, const M: usize> {
     data: Vec<CacheLine>,
+    info: super::cache::PackedInfo,
     opacity: Option<Opacity<'a>>,
     cost: Float,
     nodes: usize,
@@ -44,6 +45,17 @@ impl<const M: usize> CpuBvh<'static, M> {
     pub fn build_indexed(vertices: &[Vec3], faces: &[[Index; 3]], threads: usize) -> Self {
         Self::construct(Geometry::Indexed(vertices, faces), threads)
     }
+    /// Pack a triangle tree from interleaved records. No vertex data is retained.
+    pub fn build_strided(
+        vertices: super::VertexSlice<'_>,
+        faces: Option<&[[Index; 3]]>,
+        threads: usize,
+    ) -> Self {
+        Self::construct(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            threads,
+        )
+    }
     fn construct(g: Geometry<'_>, threads: usize) -> Self {
         let mut tree = Bvh::build_geometry(
             g,
@@ -56,8 +68,24 @@ impl<const M: usize> CpuBvh<'static, M> {
         Self::pack(&mut tree, threads, None)
     }
     pub fn build_hq(mesh: &[Triangle], threads: usize) -> Self {
-        let mut tree = Bvh::build_hq_with_options(
-            mesh,
+        Self::construct_hq(Geometry::Soup(mesh), threads)
+    }
+    pub fn build_hq_indexed(vertices: &[Vec3], faces: &[[Index; 3]], threads: usize) -> Self {
+        Self::construct_hq(Geometry::Indexed(vertices, faces), threads)
+    }
+    pub fn build_hq_strided(
+        vertices: super::VertexSlice<'_>,
+        faces: Option<&[[Index; 3]]>,
+        threads: usize,
+    ) -> Self {
+        Self::construct_hq(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            threads,
+        )
+    }
+    fn construct_hq(geometry: Geometry<'_>, threads: usize) -> Self {
+        let mut tree = Bvh::spatial_build::<8, 8>(
+            geometry,
             crate::HqOptions {
                 leaf_prims: 4,
                 threads,
@@ -126,6 +154,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         }
         Self {
             data,
+            info: super::cache::PackedInfo::from_tree(tree),
             opacity,
             cost: wide.sah_cost(0),
             nodes: wide.nodes().len(),
@@ -411,5 +440,122 @@ impl CpuBvh<'_, 4> {
             *mut_flag = self.trace::<true>(&mut copy, &mut stack) != 0;
         }
         64
+    }
+}
+
+impl<const M: usize> CpuBvh<'_, M> {
+    /// Save the self-contained BVH4_CPU or BVH8_CPU traversal blocks.
+    pub fn save(&self, out: impl std::io::Write) -> std::io::Result<()> {
+        self.info.write(out, M, self.root, &self.data)
+    }
+}
+impl<const M: usize> CpuBvh<'static, M> {
+    /// Load native traversal blocks without rebuilding the intermediate trees.
+    pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
+        let (info, root, data) = super::cache::PackedInfo::read(bytes, M)?;
+        let (nodes, cost) = Self::inspect(&data, root, info.triangles).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid packed TinyBVH blocks",
+            )
+        })?;
+        Ok(Self {
+            info,
+            root,
+            data,
+            nodes,
+            cost,
+            arm: false,
+            opacity: None,
+        })
+    }
+
+    // Check the reachable block graph before traversal. Reconstruct the
+    // wide tree's breadth-first SAH sum in the original accumulation order.
+    fn inspect(data: &[CacheLine], root: super::Node, triangles: usize) -> Option<(usize, Float)> {
+        use std::collections::VecDeque;
+        let end = data
+            .len()
+            .checked_sub(if M == 8 { LEAF_LINES } else { 0 })?;
+        if M == 8 && data[end..].iter().any(|line| line.0 != [0; 64]) {
+            return None;
+        }
+        let mut used = vec![false; end];
+        let mut seen = vec![false; triangles];
+        let mut queue = VecDeque::from([(0u32, root.surface_area())]);
+        let mut cost = 0f64;
+        let mut nodes = 0;
+        while let Some((addr, area)) = queue.pop_front() {
+            let i = (addr & MASK) as usize;
+            let leaf = addr & LEAF != 0;
+            let count = if leaf { LEAF_LINES } else { Self::NODE_LINES };
+            if !crate::partition::cache_span(i, count, end) {
+                return None;
+            }
+            let span = &mut used[i..i + count];
+            if span.iter().any(|&x| x) {
+                return None;
+            }
+            span.fill(true);
+            let lines = &data[i..i + count];
+            nodes += 1;
+            if leaf {
+                let mut ids = [0; 4];
+                for (k, id) in ids.iter_mut().enumerate() {
+                    *id = Index::from_ne_bytes(read(lines, (36 + k) * S));
+                    *seen.get_mut(usize::try_from(*id).ok()?)? = true;
+                }
+                // The packer repeats the last triangle to fill four lanes.
+                let mut n = 4;
+                while n > 1 && ids[n - 2] == ids[n - 1] {
+                    n -= 1;
+                }
+                cost += area as f64 * n as f64;
+                continue;
+            }
+            if M == 4 {
+                let ranks: [u32; 4] = std::array::from_fn(|k| {
+                    u32::from_ne_bytes(read(lines, Self::CHILD + 16 + 4 * k))
+                });
+                for octant in 0..8 {
+                    let [a, b, c, d] = ranks.map(|p| (p >> (2 * octant)) & 3);
+                    if !crate::partition::unique_ranks(a, b, c, d) {
+                        return None;
+                    }
+                }
+            }
+            cost += area as f64;
+            let mut children = 0;
+            for lane in 0..M {
+                let child = u32::from_ne_bytes(read(lines, Self::CHILD + 4 * lane));
+                if (M == 4 && child == EMPTY)
+                    || (M == 8 && child == crate::partition::cpu_leaf(end as u32))
+                {
+                    continue;
+                }
+                if child & !(LEAF | MASK) != 0 {
+                    return None;
+                }
+                let bounds = |side| {
+                    std::array::from_fn(|k| {
+                        Float::from_ne_bytes(read(lines, ((2 * k + side) * M + lane) * S))
+                    })
+                };
+                let node = super::Node {
+                    min: bounds(0usize),
+                    max: bounds(1usize),
+                    ..Default::default()
+                };
+                queue.push_back((child, node.surface_area()));
+                children += 1;
+            }
+            if children == 0 {
+                return None;
+            }
+        }
+        if !used.into_iter().all(|x| x) || !seen.into_iter().all(|x| x) {
+            return None;
+        }
+        Some((nodes, (cost / root.surface_area() as f64) as Float))
     }
 }

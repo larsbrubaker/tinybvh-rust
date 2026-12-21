@@ -13,9 +13,33 @@ pub trait CustomGeometry: Sync + std::fmt::Debug {
     }
 }
 
+// Embedded cache faces need not be aligned for native index loads.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Faces<'a> {
+    Native(&'a [[Index; 3]]),
+    Bytes(&'a [u8]),
+}
+impl Faces<'_> {
+    pub(super) fn len(self) -> usize {
+        match self {
+            Self::Native(f) => f.len(),
+            Self::Bytes(b) => b.len() / size_of::<[Index; 3]>(),
+        }
+    }
+    pub(super) fn get(self, i: usize) -> [Index; 3] {
+        match self {
+            Self::Native(f) => f[i],
+            Self::Bytes(b) => std::array::from_fn(|k| {
+                let start = (3 * i + k) * size_of::<Index>();
+                Index::from_ne_bytes(b[start..start + size_of::<Index>()].try_into().unwrap())
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Geometry<'a> {
-    Strided(VertexSlice<'a>, Option<&'a [[Index; 3]]>),
+    Strided(VertexSlice<'a>, Option<Faces<'a>>),
     Soup(&'a [Triangle]),
     Indexed(&'a [Vec3], &'a [[Index; 3]]),
     Instances(&'a [super::Instance<'a>]),
@@ -26,7 +50,7 @@ impl Geometry<'_> {
     pub(super) fn count(self) -> usize {
         match self {
             Self::Instances(i) => i.len(),
-            Self::Strided(v, faces) => faces.map_or(v.count / 3, <[[Index; 3]]>::len),
+            Self::Strided(v, faces) => faces.map_or(v.count / 3, Faces::len),
             Self::Soup(t) => t.len(),
             Self::Indexed(_, faces) => faces.len(),
             Self::Custom(g) => g.primitive_count(),
@@ -35,9 +59,9 @@ impl Geometry<'_> {
     #[inline]
     pub(super) fn triangle(self, i: Index) -> Triangle {
         match self {
-            Self::Strided(v, Some(faces)) => {
-                faces[i as usize].map(|k| v.vertex(usize::try_from(k).unwrap()))
-            }
+            Self::Strided(v, Some(faces)) => faces
+                .get(i as usize)
+                .map(|k| v.vertex(usize::try_from(k).unwrap())),
             Self::Strided(v, None) => std::array::from_fn(|k| v.vertex(i as usize * 3 + k)),
             Self::Soup(t) => t[i as usize],
             Self::Indexed(v, faces) => faces[i as usize]
@@ -217,7 +241,7 @@ impl<'a> Bvh<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct VertexSlice<'a> {
     pub(super) bytes: &'a [u8],
-    count: usize,
+    pub(super) count: usize,
     pub(super) stride: usize,
 }
 impl<'a> VertexSlice<'a> {
@@ -235,7 +259,7 @@ impl<'a> VertexSlice<'a> {
             stride,
         })
     }
-    fn vertex(self, i: usize) -> Vec3 {
+    pub(super) fn vertex(self, i: usize) -> Vec3 {
         assert!(i < self.count, "vertex index outside slice");
         let start = i * self.stride;
         std::array::from_fn(|k| {
@@ -255,7 +279,10 @@ impl<'a> Bvh<'a> {
         faces: Option<&'a [[Index; 3]]>,
         options: crate::BuildOptions,
     ) -> Self {
-        Self::build_geometry(Geometry::Strided(vertices, faces), options)
+        Self::build_geometry(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            options,
+        )
     }
     pub fn refit_strided(&mut self, vertices: VertexSlice<'a>, faces: Option<&'a [[Index; 3]]>) {
         self.refit_strided_with_threads(vertices, faces, 0);
@@ -273,6 +300,9 @@ impl<'a> Bvh<'a> {
                 .flatten()
                 .all(|&i| (i as u64) < vertices.count as u64));
         }
-        self.update_bounds(Geometry::Strided(vertices, faces), threads);
+        self.update_bounds(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            threads,
+        );
     }
 }

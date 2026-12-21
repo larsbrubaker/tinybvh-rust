@@ -26,6 +26,7 @@
 <option value="renderer">Example 09 · ASCII sphere flake</option>
 <option value="raybundle">Example 10 · Ray bundles</option>
 <option value="minimal_amd">Example 11 · AMD BOX32</option>
+<option value="pt">Example 12 · Path tracer</option>
 </select>
 <select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option><option value="sweep">Build · Full sweep</option>
 <option value="hploc">Build · H-PLOC</option>
@@ -46,9 +47,9 @@
 <button id="unpin" hidden>Release pinned ray</button>
 </div>
 <div id="sphereControls" hidden>
-<div id="physics" hidden><hr><h2>Sphere collision</h2>
+<div id="physics" hidden><hr><h2 id="timeTitle">Sphere collision</h2>
 <button id="play">Play</button> <button id="step">Step</button>
-<div class="row">Tick<b id="tick">1</b></div></div>
+<div class="row"><span id="timeLabel">Tick</span><b id="tick">1</b></div></div>
 <hr><a href="https://github.com/jbikker/tinybvh/tree/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2/examples">TinyBVH examples ↗</a>
 <p id="exampleInfo"></p>
 </div></aside></section>

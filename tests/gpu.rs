@@ -133,6 +133,9 @@ fn compare(precomputed: bool) {
             check(&mut input, &gpu.vertex_bytes(), "ordered vertex layout");
         }
         let wide = Gpu4Bvh::from_bvh(&tree);
+        let mut serialized = Vec::new();
+        wide.save(&mut serialized).unwrap();
+        let wide = Gpu4Bvh::load(&serialized).unwrap();
         for four in [false, true] {
             if four {
                 check(
@@ -177,6 +180,9 @@ fn compare(precomputed: bool) {
         } else {
             tinybvh_rust::CwBvh::from_bvh(&mut tree, 4)
         };
+        serialized.clear();
+        cw.save(&mut serialized).unwrap();
+        let cw = tinybvh_rust::CwBvh::load(&serialized).unwrap();
         for (name, blocks) in [
             ("CWBVH nodes", cw.node_blocks()),
             ("CWBVH triangles", cw.triangle_blocks()),
@@ -227,6 +233,9 @@ fn compare(precomputed: bool) {
         check(&mut input, &out, "CWBVH rays");
         if !precomputed {
             let amd = tinybvh_rust::Amd4Bvh::from_bvh(&mut tree, 4);
+            serialized.clear();
+            amd.save(&mut serialized).unwrap();
+            let amd = tinybvh_rust::Amd4Bvh::load(&serialized).unwrap();
             check(
                 &mut input,
                 &(amd.blocks().len() as u32).to_ne_bytes(),

@@ -235,3 +235,20 @@ pub(crate) fn amd_address(block: u32, interior: bool) -> u32 {
 pub(crate) fn refit_children(_parent: usize, left: usize, _len: usize) -> (usize, usize) {
     (left, left + 1)
 }
+
+// Check untrusted cache spans before slicing. Subtract first to avoid
+// overflow for a maliciously large count or offset.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (start + count <= limit),
+))]
+pub(crate) fn cache_span(start: usize, count: usize, limit: usize) -> bool {
+    start <= limit && count <= limit - start
+}
+
+// Each octant of a BVH4_CPU node selects each child exactly once.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (a != b && a != c && a != d && b != c && b != d && c != d),
+))]
+pub(crate) fn unique_ranks(a: u32, b: u32, c: u32, d: u32) -> bool {
+    a != b && a != c && a != d && b != c && b != d && c != d
+}

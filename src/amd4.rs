@@ -10,10 +10,18 @@ const INVALID: u32 = u32::MAX;
 /// CPU queries. Align the start of the device buffer to 128 bytes on upload.
 #[derive(Debug)]
 pub struct Amd4Bvh {
-    blocks: Vec<Block>,
+    pub(super) cache: super::gpu_cache::Metadata,
+    pub(super) blocks: Vec<Block>,
+    pub(super) aligned: bool,
 }
 
 impl Amd4Bvh {
+    /// Current builders align BOX32 nodes to 128 bytes. Older caches may
+    /// use 64-byte offsets. Rebuild those before uploading to hardware
+    /// that requires 128-byte node alignment.
+    pub fn has_aligned_nodes(&self) -> bool {
+        self.aligned
+    }
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
     }
@@ -92,6 +100,10 @@ impl Amd4Bvh {
                 ]);
             }
         }
-        Self { blocks }
+        Self {
+            blocks,
+            aligned: true,
+            cache: super::gpu_cache::Metadata::new(tree, nodes.len()),
+        }
     }
 }

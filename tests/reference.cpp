@@ -77,7 +77,11 @@ void run(const std::string& mode) {
             for(auto v:vertices)records.push_back({v,{F(-17),F(32),F(400),F(1)}});
             typename Tree::Slice view(&records[0].point,3*n,sizeof(Record));
             if(mode=="strided_quick")tree.BuildQuick(view);
-            else if(mode=="strided_indexed"){
+            else if(mode=="strided_hq")tree.BuildHQ(view);
+            else if(mode=="strided_hq_indexed"){
+                for(I i=0;i<3*n;i++)indices.push_back(3*n-1-i);
+                tree.BuildHQ(view,indices.data(),n);
+            }else if(mode=="strided_indexed"){
                 for(I i=0;i<3*n;i++)indices.push_back(3*n-1-i);
                 tree.Build(view,indices.data(),n);
             }else tree.Build(view);

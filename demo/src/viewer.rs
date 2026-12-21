@@ -18,7 +18,7 @@ fn heat(t: f32) -> u32 {
     let b = channel([0.1067, 12.5925, -60.1097, 109.0745, -88.5066, 26.8183]);
     (r << 16) | (g << 8) | b
 }
-fn camera(aspect: f32) -> impl Fn(f32, f32) -> Ray + Sync {
+pub(super) fn camera(aspect: f32) -> impl Fn(f32, f32) -> Ray + Sync {
     let eye = [0., 30., 0.];
     let view = [-1., 0., 0.];
     let basis = |v| {

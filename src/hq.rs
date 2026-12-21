@@ -624,6 +624,17 @@ impl<'a> Bvh<'a> {
     ) -> Self {
         Self::spatial_build::<EVEN, ODD>(Geometry::Soup(mesh), options)
     }
+    /// Spatial splits over interleaved XYZ records with optional triangle indices.
+    pub fn build_hq_strided(
+        vertices: super::VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        options: crate::HqOptions,
+    ) -> Self {
+        Self::spatial_build::<8, 8>(
+            Geometry::Strided(vertices, faces.map(super::geometry::Faces::Native)),
+            options,
+        )
+    }
     pub fn build_hq_indexed(
         vertices: &'a [Vec3],
         faces: &'a [[Index; 3]],
@@ -639,7 +650,7 @@ impl<'a> Bvh<'a> {
             },
         )
     }
-    fn spatial_build<const EVEN: usize, const ODD: usize>(
+    pub(super) fn spatial_build<const EVEN: usize, const ODD: usize>(
         geometry: Geometry<'a>,
         options: crate::HqOptions,
     ) -> Self {

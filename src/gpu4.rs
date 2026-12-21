@@ -11,7 +11,8 @@ const LEAF: u32 = 1 << 31;
 /// Each block contains four words. Leaves follow their parent immediately.
 #[derive(Debug)]
 pub struct Gpu4Bvh {
-    blocks: Vec<[u32; 4]>,
+    pub(super) cache: super::gpu_cache::Metadata,
+    pub(super) blocks: Vec<[u32; 4]>,
 }
 
 impl Gpu4Bvh {
@@ -81,7 +82,10 @@ impl Gpu4Bvh {
             blocks[base + 1][3] = x1;
             blocks[base + 2] = [y0, y1, z0, z1];
         }
-        Self { blocks }
+        Self {
+            blocks,
+            cache: super::gpu_cache::Metadata::new(tree, nodes.len()),
+        }
     }
 
     /// CPU emulation of the quantized traversal including the upstream sorting network.

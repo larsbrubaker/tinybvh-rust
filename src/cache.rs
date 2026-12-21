@@ -1,0 +1,471 @@
+// TinyBVH 1.9.2 BVH::Save/Load, default 64-bit threaded ABI. The C++
+// object image is NOT a wire struct. Read fields individually, ignore
+// process addresses and never cast the (possibly unaligned) file buffer.
+use super::geometry::{Faces, Geometry};
+use super::{Bvh, Float, Index, Node, Triangle, Vec3, VertexSlice};
+use crate::partition::cache_span;
+use std::io::{Error, ErrorKind, Result, Write};
+
+const W: usize = size_of::<Index>();
+pub(super) const HEADER: u32 = 19200 + ((W as u32) << 16) + ((W as u32) << 20) + (1 << 24);
+const OBJECT: usize = if W == 4 { 400 } else { 464 };
+const VERTEX: usize = if W == 4 { 16 } else { 24 };
+// Byte offsets in impl::BVH<Float, Index>. tests/cache.cpp probes both ABIs.
+const ALLOC: usize = 120 + W;
+const USED: usize = ALLOC + W;
+const TRIS: usize = USED + W;
+const INDICES: usize = TRIS + W;
+const VERTS: usize = if W == 4 { 192 } else { 240 };
+const FACES: usize = VERTS + 8 + 2 * W;
+const INST: usize = FACES + 24;
+const NEXT: usize = INST + 32;
+const BAD: &str = "invalid or incompatible TinyBVH binary cache";
+
+pub(super) fn invalid() -> Error {
+    Error::new(ErrorKind::InvalidData, BAD)
+}
+pub(super) fn require(ok: bool) -> Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+fn word(data: &[u8], pos: usize) -> Index {
+    Index::from_ne_bytes(data[pos..pos + W].try_into().unwrap())
+}
+fn number(data: &[u8], pos: usize) -> Result<usize> {
+    usize::try_from(word(data, pos)).map_err(|_| invalid())
+}
+fn point(data: &[u8], pos: usize) -> Vec3 {
+    std::array::from_fn(|i| Float::from_bits(word(data, pos + i * W)))
+}
+pub(super) fn take<'a>(input: &mut &'a [u8], n: usize, size: usize) -> Result<&'a [u8]> {
+    let (head, tail) = input
+        .split_at_checked(n.checked_mul(size).ok_or_else(invalid)?)
+        .ok_or_else(invalid)?;
+    *input = tail;
+    Ok(head)
+}
+pub(super) fn u32_word(input: &mut &[u8]) -> Result<u32> {
+    Ok(u32::from_ne_bytes(take(input, 1, 4)?.try_into().unwrap()))
+}
+
+// The checked-in float caches have layout at 112 and a shorter base
+// class, including each nested base. Expand the fields we read into the
+// current offsets. Require the duplicate triangle count as a discriminator.
+fn object(bytes: &mut &[u8], layout: u32, n: usize, size: usize) -> Result<Vec<u8>> {
+    let prefix = bytes.get(..TRIS + W).ok_or_else(invalid)?;
+    let matches = |offset| {
+        prefix[120 - offset..124 - offset] == layout.to_ne_bytes()
+            && number(prefix, TRIS - offset).ok() == Some(n)
+    };
+    if matches(0) {
+        return Ok(take(bytes, 1, size)?.to_vec());
+    }
+    require(W == 4 && matches(8))?;
+    let packed = layout != 1;
+    let raw = take(bytes, 1, size - if packed { 24 } else { 8 })?;
+    let mut obj = vec![0; size];
+    obj[..112].copy_from_slice(&raw[..112]);
+    obj[120..raw.len() + 8].copy_from_slice(&raw[112..]);
+    if packed {
+        obj[size - 16..].copy_from_slice(&raw[raw.len() - 16..]);
+    }
+    Ok(obj)
+}
+
+impl<'a> Bvh<'a> {
+    /// Borrow embedded triangle data from a TinyBVH binary cache. The nodes
+    /// and primitive permutation are decoded into owned, editable vectors.
+    pub fn load(bytes: &'a [u8]) -> Result<Self> {
+        Self::decode(bytes, |g| g.ok_or_else(invalid))
+    }
+    /// Use caller-supplied triangles instead of the optional file geometry.
+    pub fn load_with_mesh(bytes: &[u8], mesh: &'a [Triangle]) -> Result<Self> {
+        Self::decode(bytes, |_| Ok(Geometry::Soup(mesh)))
+    }
+    /// Use caller-supplied indexed triangles. Their order must match the cache.
+    pub fn load_indexed(
+        bytes: &[u8],
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+    ) -> Result<Self> {
+        Self::decode(bytes, |_| Ok(Geometry::Indexed(vertices, faces)))
+    }
+    /// Load a cache over caller-supplied interleaved vertices.
+    pub fn load_strided(
+        bytes: &[u8],
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+    ) -> Result<Self> {
+        Self::decode(bytes, |_| {
+            Ok(Geometry::Strided(vertices, faces.map(Faces::Native)))
+        })
+    }
+    fn decode<'b>(
+        mut bytes: &'b [u8],
+        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
+    ) -> Result<Self> {
+        require(u32_word(&mut bytes)? == HEADER)?;
+        let n = number(take(&mut bytes, 1, W)?, 0)?;
+        let image = object(&mut bytes, 1, n, OBJECT)?;
+        let obj = &image[..];
+        let used = number(obj, USED)?;
+        let slots = number(obj, INDICES)?;
+        let indexed = obj[FACES..FACES + 8].iter().any(|&x| x != 0);
+        require(
+            n > 0
+                && number(obj, TRIS)? == n
+                && slots >= n
+                && used >= 2
+                && used % 2 == 0
+                && used <= number(obj, ALLOC)?
+                && obj[120..124] == 1u32.to_ne_bytes()
+                && obj[INST..INST + 16].iter().all(|&x| x == 0)
+                && obj[4] == 0
+                && obj[0] <= 1
+                && obj[3] <= 1,
+        )?;
+        let raw = take(&mut bytes, used, 8 * W)?;
+        let ids = take(&mut bytes, slots, W)?;
+        let vertices = u32_word(&mut bytes)? as usize;
+        let entries = u32_word(&mut bytes)? as usize;
+        let xyz = take(&mut bytes, vertices, VERTEX)?;
+        let faces = take(&mut bytes, entries, W)?;
+        require(
+            entries
+                == if indexed && vertices != 0 {
+                    n.checked_mul(3).ok_or_else(invalid)?
+                } else {
+                    0
+                },
+        )?;
+        let embedded = if vertices == 0 {
+            None
+        } else {
+            Some(Geometry::Strided(
+                VertexSlice::new(xyz, vertices, VERTEX).ok_or_else(invalid)?,
+                indexed.then_some(Faces::Bytes(faces)),
+            ))
+        };
+        let geometry = resolve(embedded)?;
+        let (vertex_count, face_list) = geometry.source()?;
+        require(geometry.count() == n && face_list.is_some() == indexed)?;
+        if let Some(f) = face_list {
+            for i in 0..f.len() {
+                for id in f.get(i) {
+                    require(usize::try_from(id).is_ok_and(|k| k < vertex_count))?;
+                }
+            }
+        } else {
+            require(vertex_count % 3 == 0)?;
+        }
+        let nodes: Vec<_> = raw
+            .as_chunks::<{ 8 * W }>()
+            .0
+            .iter()
+            .map(|b| Node {
+                min: point(b, 0),
+                left_first: word(b, 3 * W),
+                max: point(b, 4 * W),
+                tri_count: word(b, 7 * W),
+            })
+            .collect();
+        let indices: Vec<_> = ids.as_chunks::<W>().0.iter().map(|b| word(b, 0)).collect();
+        let ordered = obj[3] != 0;
+        let spatial = obj[0] == 0;
+        validate(&nodes, &indices, n, ordered, spatial)?;
+        Ok(Self {
+            geometry,
+            nodes,
+            indices,
+            ordered,
+            spatial,
+            watertight: false,
+            opacity: None,
+        })
+    }
+}
+
+// A loaded tree must be safe for traversal and subsequent maintenance.
+// Reject shared children, cycles, overlapping leaves and out-of-range IDs.
+fn validate(nodes: &[Node], ids: &[Index], n: usize, ordered: bool, spatial: bool) -> Result<()> {
+    let mut seen = vec![false; nodes.len()];
+    seen[1] = true;
+    let mut covered = vec![false; ids.len()];
+    let mut present = vec![false; n];
+    let mut pending = vec![0usize];
+    while let Some(i) = pending.pop() {
+        require(!seen[i])?;
+        seen[i] = true;
+        let node = nodes[i];
+        let start = usize::try_from(node.left_first).map_err(|_| invalid())?;
+        if node.is_leaf() {
+            let len = usize::try_from(node.tri_count).map_err(|_| invalid())?;
+            require(cache_span(start, len, ids.len()))?;
+            for k in start..start + len {
+                let id = usize::try_from(ids[k]).map_err(|_| invalid())?;
+                require(!covered[k] && id < n && (spatial || !present[id]))?;
+                present[id] = true;
+                covered[k] = true;
+            }
+        } else {
+            require(start >= 2 && cache_span(start, 2, nodes.len()) && (!ordered || i < start))?;
+            pending.extend([start + 1, start]);
+        }
+    }
+    require(
+        seen.into_iter().all(|x| x)
+            && present.into_iter().all(|x| x)
+            && (spatial || n == ids.len()),
+    )
+}
+
+impl<'a> Geometry<'a> {
+    fn source(self) -> Result<(usize, Option<Faces<'a>>)> {
+        match self {
+            Self::Soup(t) => Ok((t.len() * 3, None)),
+            Self::Indexed(v, f) => Ok((v.len(), Some(Faces::Native(f)))),
+            Self::Strided(v, f) => Ok((v.count, f)),
+            _ => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "expected a triangle BLAS",
+            )),
+        }
+    }
+}
+
+fn put(data: &mut [u8], pos: usize, value: usize) -> Result<()> {
+    let x = Index::try_from(value).map_err(|_| invalid())?;
+    data[pos..pos + W].copy_from_slice(&x.to_ne_bytes());
+    Ok(())
+}
+pub(super) fn put32(data: &mut [u8], pos: usize, x: u32) {
+    data[pos..pos + 4].copy_from_slice(&x.to_ne_bytes());
+}
+fn put_point(data: &mut [u8], pos: usize, p: Vec3) {
+    for (i, x) in p.into_iter().enumerate() {
+        data[pos + i * W..pos + (i + 1) * W].copy_from_slice(&x.to_ne_bytes());
+    }
+}
+impl Bvh<'_> {
+    /// Write a binary BVH cache readable by TinyBVH 1.9.2's 64-bit threaded
+    /// build. Pointer fields and padding are cleared. Only the indexed flag
+    /// uses a nonzero pointer marker, which C++ Load replaces before use.
+    pub fn save(&self, mut out: impl Write, include_geometry: bool) -> Result<()> {
+        let (vertices, faces) = self.geometry.source()?;
+        let n = self.geometry.count();
+        let count = if include_geometry {
+            u32::try_from(vertices).map_err(|_| invalid())?
+        } else {
+            0
+        };
+        let entries = if include_geometry && faces.is_some() {
+            u32::try_from(n)
+                .ok()
+                .and_then(|n| n.checked_mul(3))
+                .ok_or_else(invalid)?
+        } else {
+            0
+        };
+        let mut obj = [0u8; OBJECT];
+        obj[0] = u8::from(!self.spatial);
+        obj[1] = 1;
+        obj[3] = u8::from(self.ordered);
+        obj[5] = u8::from(faces.is_some());
+        settings(&mut obj);
+        put32(&mut obj, 120, 1);
+        let capacity = n
+            .checked_mul(if self.spatial { 3 } else { 2 })
+            .ok_or_else(invalid)?;
+        put(&mut obj, ALLOC, capacity.max(self.nodes.len()))?;
+        put(&mut obj, USED, self.nodes.len())?;
+        put(&mut obj, TRIS, n)?;
+        put(&mut obj, INDICES, self.indices.len())?;
+        put32(&mut obj, INDICES + W + 4, 8);
+        put_point(&mut obj, INDICES + W + 16, self.nodes[0].min);
+        put_point(&mut obj, INDICES + 4 * W + 16, self.nodes[0].max);
+        put(&mut obj, VERTS + 8, vertices)?;
+        let stride = match self.geometry {
+            Geometry::Strided(v, _) => v.stride,
+            _ => VERTEX,
+        };
+        put(&mut obj, VERTS + 8 + W, stride)?;
+        obj[FACES] = u8::from(faces.is_some());
+        put(&mut obj, NEXT, self.nodes.len())?;
+        if self.spatial {
+            put(&mut obj, NEXT + W, self.indices.len())?;
+        }
+        out.write_all(&HEADER.to_ne_bytes())?;
+        out.write_all(&obj[TRIS..TRIS + W])?;
+        out.write_all(&obj)?;
+        for (i, node) in self.nodes.iter().enumerate() {
+            let mut b = [0; 8 * W];
+            if i != 1 {
+                put_point(&mut b, 0, node.min);
+                b[3 * W..4 * W].copy_from_slice(&node.left_first.to_ne_bytes());
+                put_point(&mut b, 4 * W, node.max);
+                b[7 * W..].copy_from_slice(&node.tri_count.to_ne_bytes());
+            }
+            out.write_all(&b)?;
+        }
+        for id in &self.indices {
+            out.write_all(&id.to_ne_bytes())?;
+        }
+        out.write_all(&count.to_ne_bytes())?;
+        out.write_all(&entries.to_ne_bytes())?;
+        if include_geometry {
+            for i in 0..vertices {
+                let mut b = [0; VERTEX];
+                match self.geometry {
+                    Geometry::Soup(t) => put_point(&mut b, 0, t[i / 3][i % 3]),
+                    Geometry::Indexed(v, _) => put_point(&mut b, 0, v[i]),
+                    Geometry::Strided(v, _) => {
+                        let start = i * v.stride;
+                        let len = v.stride.min(VERTEX).min(v.bytes.len() - start);
+                        b[..len].copy_from_slice(&v.bytes[start..start + len]);
+                    }
+                    _ => unreachable!(),
+                }
+                out.write_all(&b)?;
+            }
+            if let Some(f) = faces {
+                for i in 0..n {
+                    for index in f.get(i) {
+                        out.write_all(&index.to_ne_bytes())?;
+                    }
+                }
+            }
+        }
+        out.flush()
+    }
+}
+
+fn settings(obj: &mut [u8]) {
+    // Default scalar BVHBuildSettings. Runtime allocator, scheduler and
+    // opacity map pointers are restored by C++ Load, never serialized.
+    let s = 12 + W;
+    put32(obj, s + 4, 0.001f32.to_bits());
+    obj[s + 8] = 1;
+    obj[s + 9] = 1;
+    put32(obj, s + 12, 0.3f32.to_bits());
+    put32(obj, s + 20, 256);
+    put32(obj, s + 24, 0.1f32.to_bits());
+    put32(obj, s + 36, 25);
+    obj[s + 43] = 1;
+    put32(obj, s + 44, 1f32.to_bits());
+    put32(obj, s + 48, 1f32.to_bits());
+}
+
+// Packed CPU caches embed a discarded MBVH object, followed by a block
+// count. C++ Load drops the intermediate tree and uses the cache lines alone.
+const CPU_SIZE: usize = if W == 4 { 832 } else { 1000 };
+#[derive(Debug)]
+pub(super) struct PackedInfo {
+    pub triangles: usize,
+    references: usize,
+    indexed: bool,
+    spatial: bool,
+    ordered: bool,
+}
+impl PackedInfo {
+    pub fn from_tree(tree: &Bvh<'_>) -> Self {
+        Self {
+            triangles: tree.geometry.count(),
+            references: tree.indices.len(),
+            indexed: tree.is_indexed(),
+            spatial: tree.spatial,
+            ordered: tree.ordered,
+        }
+    }
+    fn layout(lanes: usize) -> Result<u32> {
+        match lanes {
+            4 => Ok(5),
+            8 => Ok(8),
+            _ => Err(invalid()),
+        }
+    }
+    pub fn write(
+        &self,
+        mut out: impl Write,
+        lanes: usize,
+        root: Node,
+        lines: &[super::CacheLine],
+    ) -> Result<()> {
+        let layout = Self::layout(lanes)?;
+        let mut obj = [0; CPU_SIZE];
+        self.write_base(&mut obj, layout, root)?;
+        obj[CPU_SIZE - 16] = 1;
+        let count = u32::try_from(lines.len()).map_err(|_| invalid())?;
+        put32(&mut obj, CPU_SIZE - 12, count);
+        put32(&mut obj, CPU_SIZE - 8, count);
+        out.write_all(&(HEADER + ((layout - 1) << 24)).to_ne_bytes())?;
+        out.write_all(&obj[TRIS..TRIS + W])?;
+        out.write_all(&obj)?;
+        for line in lines {
+            out.write_all(&line.0)?;
+        }
+        out.flush()
+    }
+    pub fn read(mut bytes: &[u8], lanes: usize) -> Result<(Self, Node, Vec<super::CacheLine>)> {
+        let layout = Self::layout(lanes)?;
+        let (info, root, obj) = Self::read_base(&mut bytes, layout, CPU_SIZE)?;
+        let count =
+            u32::from_ne_bytes(obj[CPU_SIZE - 8..CPU_SIZE - 4].try_into().unwrap()) as usize;
+        require(count <= 0x1fffffff && info.triangles <= count * 4)?;
+        let lines = take(&mut bytes, count, 64)?
+            .as_chunks::<64>()
+            .0
+            .iter()
+            .copied()
+            .map(super::CacheLine)
+            .collect();
+        Ok((info, root, lines))
+    }
+    pub fn write_base(&self, obj: &mut [u8], layout: u32, root: Node) -> Result<()> {
+        settings(obj);
+        obj[0] = u8::from(!self.spatial);
+        obj[1] = 1;
+        obj[3] = u8::from(self.ordered);
+        obj[5] = u8::from(self.indexed);
+        obj[8 + W] = 1;
+        put32(obj, 120, layout);
+        put(obj, TRIS, self.triangles)?;
+        put(obj, INDICES, self.references)?;
+        obj[INDICES + W] = u8::from(layout == 5 || layout == 8);
+        put32(obj, INDICES + W + 4, 8);
+        put_point(obj, INDICES + W + 16, root.min);
+        put_point(obj, INDICES + 4 * W + 16, root.max);
+        Ok(())
+    }
+    pub fn read_base(bytes: &mut &[u8], layout: u32, size: usize) -> Result<(Self, Node, Vec<u8>)> {
+        require(u32_word(bytes)? == HEADER + ((layout - 1) << 24))?;
+        let triangles = number(take(bytes, 1, W)?, 0)?;
+        let image = object(bytes, layout, triangles, size)?;
+        let obj = &image[..];
+        let references = number(obj, INDICES)?;
+        require(
+            obj[120..124] == layout.to_ne_bytes()
+                && triangles > 0
+                && triangles == number(obj, TRIS)?
+                && references >= triangles,
+        )?;
+        let root = Node {
+            min: point(obj, INDICES + W + 16),
+            max: point(obj, INDICES + 4 * W + 16),
+            ..Node::default()
+        };
+        Ok((
+            Self {
+                triangles,
+                references,
+                indexed: obj[5] != 0,
+                spatial: obj[0] == 0,
+                ordered: obj[3] != 0,
+            },
+            root,
+            image,
+        ))
+    }
+}

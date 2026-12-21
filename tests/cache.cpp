@@ -1,0 +1,115 @@
+// Exercise the real Save/Load methods in both directions. Never dereference
+// addresses from the dumped object. Load restores its own context.
+#define TINYBVH_IMPLEMENTATION
+#include "tiny_bvh.h"
+#include <cstdio>
+#include <string>
+#include <type_traits>
+#include <vector>
+using namespace tinybvh;
+template <class Tree, class V, class I, class R>
+int run(const std::string &mode, const char *path, bool read) {
+    BVHContext ctx;
+    ctx.malloc = [](size_t bytes, void *) { return memset(malloc64(bytes), 0, bytes); };
+    Tree tree(ctx);
+    tree.settings.useSIMDifavailable = false;
+    tree.settings.enableThreading = false;
+    std::vector<V> v;
+    std::vector<I> idx;
+    for (int i = 0; i < 19; i++) {
+        using P = typename Tree::Vec3;
+        for (auto p : {P(i * 2, 0, -0.0), P(i * 2 + 1, 0, 0), P(i * 2, 1, 0)})
+            v.emplace_back(p);
+        idx.insert(idx.end(), {I(3 * i + 1), I(3 * i + 2), I(3 * i)});
+    }
+    constexpr bool packed = !std::is_same_v<Tree, BVH> && !std::is_same_v<Tree, BVH_Double>;
+    if constexpr (!packed)
+        if (mode == "bunny") {
+            FILE *in = std::fopen("cpp-reference/testdata/bunny.bin", "rb");
+            uint32_t n = 0;
+            if (!in || std::fread(&n, 4, 1, in) != 1 || n != 69630)
+                return 6;
+            v.clear();
+            for (uint32_t i = 0; i < 3 * n; i++) {
+                float p[4];
+                if (std::fread(p, 4, 4, in) != 4)
+                    return 7;
+                v.emplace_back(typename Tree::Vec3(p[0], p[1], p[2]));
+            }
+            std::fclose(in);
+            if (read)
+                tree = Tree::Load(path);
+            else {
+                tree.BuildHQ(v.data(), n);
+                if (!tree.Save(path, true))
+                    return 8;
+            }
+            if (tree.triCount != n || tree.idxCount != 69766)
+                return 9;
+            return 0;
+        }
+    const bool indexed = mode.find("indexed") != std::string::npos;
+    const bool embedded = mode.find("external") == std::string::npos;
+    auto faces = indexed ? idx.data() : nullptr;
+    if (!read) {
+        if (mode.find("hq") != std::string::npos) {
+            if (indexed)
+                tree.BuildHQ(v.data(), faces, 19);
+            else
+                tree.BuildHQ(v.data(), 19);
+        } else if (indexed)
+            tree.Build(v.data(), faces, 19);
+        else
+            tree.Build(v.data(), 19);
+        if constexpr (packed) {
+            if (!tree.Save(path))
+                return 2;
+        } else if (!tree.Save(path, embedded))
+            return 2;
+    } else {
+        if constexpr (packed) {
+            if (!tree.Load(path, 19) || tree.triCount != 19)
+                return 4;
+        } else {
+            if (embedded)
+                tree = Tree::Load(path);
+            else if (!tree.Load(path, v.data(), faces, 19))
+                return 3;
+            if (!tree.usedNodes || tree.isIndexed() != indexed || tree.triCount != 19)
+                return 4;
+        }
+        if constexpr (std::is_same_v<Tree, BVH4_AMD_HW>) {
+            if (!tree.usedBlocks || !tree.bvh4Data)
+                return 10;
+        } else
+            for (int i = 0; i < 19; i++) {
+                using Vec = typename Tree::Vec3;
+                R r(Vec(i * 2 + 0.25, 0.25, 2), Vec(0, 0, -1));
+                tree.Intersect(r);
+                if (r.hit.t != 2 || r.hit.prim != I(i))
+                    return 5;
+            }
+    }
+    return 0;
+}
+int main(int argc, char **argv) {
+    if (argc != 5)
+        return 1;
+    bool read = std::string(argv[4]) == "load";
+    std::string mode(argv[2]);
+    if (mode == "gpu4")
+        return run<BVH4_GPU, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
+    if (mode == "cw")
+        return run<BVH8_CWBVH, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
+    if (mode == "amd")
+        return run<BVH4_AMD_HW, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
+    if (mode.find("cpu4") == 0)
+        return argv[1][0] == '4' ? run<BVH4_CPU, bvhvec4, uint32_t, Ray>(mode, argv[3], read)
+                                 : run<BVH4_Double, bvhdbl3, uint64_t, RayEx>(mode, argv[3], read);
+    if (mode.find("cpu8") == 0)
+        return argv[1][0] == '4'
+                   ? run<BVH8_CPU, bvhvec4, uint32_t, Ray>(mode, argv[3], read)
+                   : run<impl::BVH8_CPU<double, uint64_t>, bvhdbl3, uint64_t, RayEx>(mode, argv[3], read);
+    return argv[1][0] == '4' ? run<BVH, bvhvec4, uint32_t, Ray>(argv[2], argv[3], read)
+                             : run<BVH_Double, bvhdbl3, uint64_t, RayEx>(argv[2], argv[3], read);
+}

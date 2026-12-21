@@ -109,6 +109,8 @@ pub fn run(exe: &str, watertight: bool) {
         "hploc",
         "strided",
         "strided_indexed",
+        "strided_hq",
+        "strided_hq_indexed",
         "strided_quick",
         "strided_refit",
         "opacity",
@@ -306,23 +308,27 @@ pub fn run(exe: &str, watertight: bool) {
                         } else {
                             None
                         };
-                        let mut tree = Bvh::build_strided(
-                            v,
-                            faces,
-                            BuildOptions {
-                                method,
-                                threads,
-                                keep_splitting: false,
-                            },
-                        );
-                        if name.ends_with("refit") {
-                            tree.refit_strided_with_threads(
-                                VertexSlice::new(&moved_bytes, vertices.len(), stride).unwrap(),
-                                None,
-                                threads,
+                        if name.starts_with("strided_hq") {
+                            Bvh::build_hq_strided(v, faces, tinybvh_rust::HqOptions { threads, ..Default::default() })
+                        } else {
+                            let mut tree = Bvh::build_strided(
+                                v,
+                                faces,
+                                BuildOptions {
+                                    method,
+                                    threads,
+                                    keep_splitting: false,
+                                },
                             );
+                            if name.ends_with("refit") {
+                                tree.refit_strided_with_threads(
+                                    VertexSlice::new(&moved_bytes, vertices.len(), stride).unwrap(),
+                                    None,
+                                    threads,
+                                );
+                            }
+                            tree
                         }
-                        tree
                     }
                     "instances" | "instances_mixed" => {
                         Bvh::build_instances_with_threads(&instances, threads)

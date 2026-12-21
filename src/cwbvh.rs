@@ -122,9 +122,10 @@ fn transformed_hit(ray: &Ray, tri: &[Block]) -> Option<Hit> {
 /// store edges or a precomputed transform in leaf traversal order.
 #[derive(Debug)]
 pub struct CwBvh {
-    nodes: Vec<Block>,
-    triangles: Vec<Block>,
-    stride: usize,
+    pub(super) cache: super::gpu_cache::Metadata,
+    pub(super) nodes: Vec<Block>,
+    pub(super) triangles: Vec<Block>,
+    pub(super) stride: usize,
 }
 impl CwBvh {
     pub fn node_blocks(&self) -> &[Block] {
@@ -224,6 +225,7 @@ impl CwBvh {
             .into_flattened()
         };
         Self {
+            cache: super::gpu_cache::Metadata::new(tree, src.len()),
             nodes,
             triangles,
             stride,

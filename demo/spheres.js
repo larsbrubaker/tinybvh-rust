@@ -9,21 +9,25 @@ export function selectExample(id,worker,status,nav,restored){
   const {signal}=controller;
   const grid=id==='instancing'||id==='instancing_double';
   const collision=id==='collide',viewer=id==='viewer',bundle=id==='raybundle';
-  $('physics').hidden=!collision;
+  const pt=id==='pt';
+  $('physics').hidden=!collision&&!pt;
+  $('timeTitle').textContent=pt?'Path tracing':'Sphere collision';
+  $('timeLabel').textContent=pt?'Samples per pixel':'Tick';
+  $('step').textContent=pt?'Add sample':'Step';
   const ascii=id==='renderer';
   $('ascii').hidden=!ascii;
   $('ascii').textContent='';
   $('reset').hidden=ascii;
-  const active=ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
+  const active=pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
   for(const name of ['explorer','modes','builder','overlay'])$(name).hidden=active;
   $('sphereControls').hidden=ascii||!active;
   $('view').width=viewer?1600:active?800:1080;
   $('view').height=bundle?800:viewer?900:active?600:720;
   $('hint').textContent='Arrows rotate · Shift + arrows pan · + / − zoom · F fit · O projection · T turntable · Home reset';
-  $('label').textContent=grid||collision?'Instances':active&&!viewer&&!bundle?'Spheres':'Triangles';
+  $('label').textContent=grid||collision?'Instances':active&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
   if(!active)return false;
   $('key').hidden=true;
-  $('exampleInfo').textContent=collision?'Step through the sphere collision or play the simulation.':
+  $('exampleInfo').textContent=pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
     grid?'Eight instanced bunnies in the Sponza courtyard.':
     viewer?'The heatmap shows the traversal cost of each ray. White pixels are misses.':
     bundle?'Surface normals rendered with packets of 64 rays.':
@@ -51,6 +55,7 @@ export function selectExample(id,worker,status,nav,restored){
   let pose,offsetX=0,offsetY=0,zoom=1;
   const current=()=>Float32Array.of(...nav.pose().slice(0,5),offsetX,offsetY,zoom);
   function change(){
+    if(pt)tick=1;
     pose=current();
     request();
   }
@@ -84,7 +89,7 @@ export function selectExample(id,worker,status,nav,restored){
   let tracing=true,dirty=false,playing=false,tick=collision&&Number.isInteger(state?.tick)?Math.min(100000,Math.max(1,state.tick)):1;
   function play(active){
     playing=active;
-    $('play').textContent=playing?'Pause':'Play';
+    $('play').textContent=playing?'Pause':pt?'Refine':'Play';
     if(playing&&!tracing)step();
   }
   play(false);
@@ -95,7 +100,7 @@ export function selectExample(id,worker,status,nav,restored){
     worker.postMessage({pose,tick});
     status('Tracing…');
   }
-  function step(){tick++;request()}
+  function step(){if(pt&&tracing)return;tick++;request()}
   $('step').onclick=step;
   $('reset').addEventListener('click',()=>{
     stop();nav.reset();pose=undefined;zoom=1;offsetX=offsetY=0;
@@ -103,15 +108,22 @@ export function selectExample(id,worker,status,nav,restored){
   },{signal});
   worker.onmessage=({data:d})=>{
     if(signal.aborted)return;
+    if(d.progress){status(d.progress);return}
     if(d.error){status(d.error);return}
     $('view').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),$('view').width),0,0);
-    $('faces').textContent=(collision?2:grid?9:262267).toLocaleString();
+    $('faces').textContent=(pt?1697195:collision?2:grid?9:262267).toLocaleString();
     $('nodes').textContent=d.nodes.toLocaleString();
     status('');tracing=false;
     if(dirty){dirty=false;request();return}
     $('tick').textContent=tick;
     if(playing)requestAnimationFrame(()=>{if(!signal.aborted&&playing&&!tracing)step()});
   };
+  if(pt){
+    status('Loading path tracer…');
+    worker.postMessage({pose,tick,pathScene:url,reverse:new URLSearchParams(location.search).get('rng')==='reverse'});
+    $('model').blur();
+    return true;
+  }
   status('Loading Crytek Sponza…');
   async function read(path){
     const response=await fetch(path,{signal});

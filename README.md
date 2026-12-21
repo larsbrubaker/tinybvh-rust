@@ -41,47 +41,47 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. The second table isolates single-thread performance.
 
 <!-- timings -->
-<!-- benchmark sources c7be8922173d8545 -->
+<!-- benchmark sources b9f78a03acca41d4 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-20 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 3.13 | 3.65 | 1.17× | 7.20 | 8.08 | 1.12× |
-| Closest hit | 2.91 | 2.62 | 0.90× | 2.84 | 2.93 | 1.03× |
-| Occlusion | 2.47 | 2.54 | 1.03× | 2.84 | 2.76 | 0.97× |
-| Convert to MBVH4 | 2.52 | 1.51 | 0.60× | 1.68 | 1.23 | 0.73× |
-| Convert to MBVH8 | 1.21 | 1.92 | 1.59× | 1.95 | 1.59 | 0.82× |
-| Optimize | 6.78 | 9.02 | 1.33× | 7.92 | 11.54 | 1.46× |
-| Spatial HQ build | 10.85 | 15.97 | 1.47× | 11.39 | 15.89 | 1.40× |
-| Refit | 0.53 | 0.70 | 1.32× | 0.62 | 0.80 | 1.29× |
-| BVH4 CPU build | 9.64 | 11.59 | 1.20× | 11.65 | 13.17 | 1.13× |
-| BVH4 CPU closest hit | 1.12 | 1.98 | 1.77× | 1.13 | 1.82 | 1.61× |
-| BVH4 CPU occlusion | 0.81 | 1.57 | 1.94× | 0.99 | 1.67 | 1.69× |
-| BVH8 CPU build | 10.33 | 12.35 | 1.20× | 11.09 | 15.11 | 1.36× |
-| BVH8 CPU closest hit | 1.69 | 1.88 | 1.11× | 1.68 | 2.45 | 1.46× |
-| BVH8 CPU occlusion | 1.65 | 1.68 | 1.02× | 1.49 | 1.99 | 1.34× |
+| Build | 2.67 | 2.77 | 1.04× | 4.97 | 5.60 | 1.13× |
+| Closest hit | 1.95 | 2.01 | 1.03× | 2.28 | 2.20 | 0.96× |
+| Occlusion | 1.64 | 1.75 | 1.07× | 1.91 | 1.82 | 0.95× |
+| Convert to MBVH4 | 2.78 | 1.19 | 0.43× | 1.41 | 1.03 | 0.73× |
+| Convert to MBVH8 | 1.15 | 1.33 | 1.16× | 1.43 | 1.23 | 0.86× |
+| Optimize | 4.57 | 6.69 | 1.46× | 5.70 | 7.98 | 1.40× |
+| Spatial HQ build | 7.99 | 11.24 | 1.41× | 9.09 | 11.50 | 1.27× |
+| Refit | 0.41 | 0.53 | 1.29× | 0.45 | 0.58 | 1.29× |
+| BVH4 CPU build | 7.37 | 8.31 | 1.13× | 7.95 | 9.59 | 1.21× |
+| BVH4 CPU closest hit | 0.73 | 1.25 | 1.71× | 0.83 | 1.28 | 1.54× |
+| BVH4 CPU occlusion | 0.56 | 1.03 | 1.84× | 0.70 | 1.06 | 1.51× |
+| BVH8 CPU build | 7.64 | 8.39 | 1.10× | 8.50 | 10.68 | 1.26× |
+| BVH8 CPU closest hit | 1.14 | 1.23 | 1.08× | 1.30 | 1.74 | 1.34× |
+| BVH8 CPU occlusion | 1.08 | 1.10 | 1.02× | 1.11 | 1.41 | 1.27× |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 7.86 | 10.63 | 1.35× | 21.46 | 20.69 | 0.96× |
-| Closest hit | 12.09 | 12.87 | 1.06× | 13.52 | 13.32 | 0.99× |
-| Occlusion | 10.64 | 11.62 | 1.09× | 12.02 | 12.23 | 1.02× |
-| Convert to MBVH4 | 1.54 | 1.25 | 0.81× | 1.38 | 1.27 | 0.92× |
-| Convert to MBVH8 | 1.49 | 1.38 | 0.93× | 1.67 | 1.59 | 0.95× |
-| Optimize | 15.99 | 14.72 | 0.92× | 18.25 | 17.92 | 0.98× |
-| Spatial HQ build | 33.63 | 48.51 | 1.44× | 37.70 | 49.63 | 1.32× |
-| Refit | 0.52 | 0.98 | 1.88× | 0.57 | 1.47 | 2.58× |
-| BVH4 CPU build | 22.01 | 25.35 | 1.15× | 24.99 | 28.98 | 1.16× |
-| BVH4 CPU closest hit | 3.42 | 7.31 | 2.14× | 3.90 | 7.54 | 1.93× |
-| BVH4 CPU occlusion | 2.43 | 6.03 | 2.48× | 3.01 | 6.27 | 2.08× |
-| BVH8 CPU build | 22.48 | 24.14 | 1.07× | 25.01 | 27.69 | 1.11× |
-| BVH8 CPU closest hit | 5.97 | 6.87 | 1.15× | 7.12 | 9.91 | 1.39× |
-| BVH8 CPU occlusion | 5.88 | 6.58 | 1.12× | 5.82 | 8.15 | 1.40× |
+| Build | 6.66 | 8.90 | 1.34× | 17.92 | 17.34 | 0.97× |
+| Closest hit | 10.46 | 11.39 | 1.09× | 11.79 | 11.75 | 1.00× |
+| Occlusion | 8.69 | 10.09 | 1.16× | 10.17 | 10.20 | 1.00× |
+| Convert to MBVH4 | 1.33 | 1.05 | 0.79× | 1.18 | 1.02 | 0.86× |
+| Convert to MBVH8 | 1.36 | 1.17 | 0.86× | 1.41 | 1.22 | 0.87× |
+| Optimize | 13.59 | 12.41 | 0.91× | 14.51 | 13.47 | 0.93× |
+| Spatial HQ build | 28.02 | 42.16 | 1.50× | 31.47 | 42.97 | 1.37× |
+| Refit | 0.41 | 0.83 | 2.02× | 0.46 | 0.94 | 2.04× |
+| BVH4 CPU build | 19.82 | 22.08 | 1.11× | 21.56 | 23.85 | 1.11× |
+| BVH4 CPU closest hit | 3.17 | 6.78 | 2.14× | 3.57 | 6.77 | 1.90× |
+| BVH4 CPU occlusion | 2.25 | 5.52 | 2.45× | 2.72 | 5.78 | 2.12× |
+| BVH8 CPU build | 20.10 | 21.60 | 1.07× | 22.01 | 23.57 | 1.07× |
+| BVH8 CPU closest hit | 5.52 | 6.37 | 1.15× | 6.35 | 8.92 | 1.40× |
+| BVH8 CPU occlusion | 5.33 | 5.87 | 1.10× | 5.29 | 7.44 | 1.41× |
 
 </details>
 
@@ -132,6 +132,7 @@ The browser remembers the preset, builder, display settings and camera. Local ST
 | 09 | ASCII sphere flake | Terminal rendering at 16 samples per character |
 | 10 | Sponza normals | BVH4 traversal in bundles of 64 rays |
 | 11 | AMD BOX32 | Portable WebGPU traversal of the four-way hardware layout |
+| 12 | Sponza path tracer | Accumulate samples and watch indirect lighting converge |
 
 <details>
 <summary>Example details and reference comparisons</summary>
@@ -154,6 +155,8 @@ Example 10 reproduces the upstream ray-bundle viewer. It builds a spatial BVH4 o
 
 Example 11 builds the upstream AMD BOX32 buffer from 8,192 triangles with spatial splits. The WebGPU shader decodes it in software and traces the same 1,024 rays as Example 07. The tests check the packed buffer against C++ and the hit records against the C++ host traversal. Native AMD hardware instructions still require device validation.
 
+Example 12 loads nine meshes on demand (78 MiB of geometry, 1,697,195 triangles). Select **Add sample** for one pass or **Refine** to keep sampling. Each pass estimates direct light and traces two diffuse bounces. Moving the camera starts a new accumulation. Refreshing restores the view and starts paused at one sample. Native and browser tests compare both initial 800 × 600 frames with the upstream [path tracer](https://github.com/jbikker/tinybvh/blob/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2/examples/tiny_bvh_pt.cpp).
+
 </details>
 
 <details>
@@ -163,7 +166,7 @@ The browser app uses the [rust-apps](https://github.com/larsbrubaker/rust-apps) 
 
 Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public domain or CC0 models. Local binary STL files stay in your browser. To build, install the wasm32-unknown-unknown Rust target and wasm-bindgen-cli 0.2.130, run `bash demo/build.sh`, then serve `demo/site` with a local HTTP server.
 
-To check the demo with Playwright installed, serve demo/site on localhost port 8743 and run `node demo/navigation-test.cjs`, `node demo/redraw.cjs` and `node demo/custom-test.cjs` from the repository. Set CHROMIUM to override the browser executable.
+To check the demo with Playwright installed, serve demo/site on localhost port 8743 and run `node demo/navigation-test.cjs`, `node demo/redraw.cjs`, `node demo/custom-test.cjs`, `node demo/pt-test.cjs` and `node demo/batch-test.cjs` from the repository. Set CHROMIUM to override the browser executable.
 
 </details>
 
@@ -173,7 +176,8 @@ To check the demo with Playwright installed, serve demo/site on localhost port 8
 | --- | --- |
 | Fast construction | `Bvh::build_quick` |
 | General triangle queries | `Bvh::build` |
-| Spatial splits | `Bvh::build_hq` |
+| Spatial splits | `Bvh::build_hq`, `Bvh::build_hq_strided` |
+| Cache a triangle tree | `Bvh::save`, `Bvh::load`, `Bvh::load_with_mesh` |
 | Instances | `Instance::new`, `Bvh::build_instances` |
 | Packed CPU traversal | `CpuBvh::<4>`, `CpuBvh::<8>` |
 | GPU memory layouts | `GpuBvh`, `Gpu4Bvh`, `CwBvh`, `Amd4Bvh` |
@@ -241,6 +245,26 @@ For the upstream `CWBVH_COMPRESSED_TRIS` option, use `CwBvh::from_bvh_precompute
 
 </details>
 
+<details>
+<summary>Exchange triangle caches with C++</summary>
+
+```rust
+use tinybvh_rust::Bvh;
+
+let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+let mut bytes = Vec::new();
+Bvh::build_quick(&mesh).save(&mut bytes, true).unwrap();
+let tree = Bvh::load(&bytes).unwrap();
+```
+
+The tree borrows embedded geometry from the byte slice. To omit geometry, pass `false` and supply the original mesh to `load_with_mesh`, `load_indexed` or `load_strided`. Preserve triangle order and bounds. Reapply runtime options such as opacity maps after loading.
+
+Both precisions support BVH2 and packed CPU4/8. Single precision also supports GPU4, CWBVH with either triangle encoding and AMD BOX32. Packed trees use `save(writer)` and `load(bytes)`. Rebuild older AMD caches before device upload if `has_aligned_nodes()` returns false.
+
+These are native TinyBVH 1.9.2 caches for the default threaded 64-bit build. C++ writes process addresses and padding into its object header. Rust uses stable placeholders. Tests compare deterministic fields and payload bytes in both directions. Whole files can differ. Rebuild when changing ABI or build flags. Instance trees and callback geometry are outside this format.
+
+</details>
+
 ## Validation
 
 ```sh
@@ -253,7 +277,7 @@ bash verification/check.sh --install-toolchain
 
 The integration test compiles the pinned TinyBVH 1.9.2 headers with a C++17 compiler (set CXX to select one). Identical input bytes drive both implementations. Tests compare each initialized node field, the primitive permutation, reciprocal directions, traversal costs, occlusion and hit fields bit for bit. They exclude the reserved slot, padding and pointers. Passing this corpus establishes agreement on those cases only.
 
-The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For ordered trees it checks that both child indices lie in the suffix visited before their parent during refit. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. For CWBVH leaves it proves that the start slot and triangle count round-trip and that leaf bits stay out of the eight interior-child slots. It also checks that AMD node IDs preserve offsets and type bits. Floating-point geometry and traversal remain outside that proof.
+The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For ordered trees it checks that both child indices lie in the suffix visited before their parent during refit. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. For CWBVH leaves it proves that the start slot and triangle count round-trip and that leaf bits stay out of the eight interior-child slots. It also checks that AMD node IDs preserve offsets and type bits. Cache proofs cover byte ranges and four-child permutations. Floating-point geometry, traversal and complete cache decoding remain outside that proof.
 
 ## License
 

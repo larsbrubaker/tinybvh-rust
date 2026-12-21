@@ -1,5 +1,5 @@
 import {runBatch} from './batch.js';
-import init, {Viewer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
+import init, {Viewer,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
 const ready = init();
 let scene;
 onmessage = async ({data}) => {
@@ -9,7 +9,20 @@ onmessage = async ({data}) => {
       const stats=new Uint32Array(1);
       const text=ascii_frame(stats);
       postMessage({text,nodes:stats[0]});
-    }else if(data.spheres || data.tick){
+    }else if(data.pathScene || data.spheres || data.tick){
+      if(data.pathScene){
+        scene=new PathTracer(data.reverse);
+        const parts=['cryteksponza','dragon','lucy','bunny','legocar','armadillo','xyzrgb_dragon','suzanne','head'];
+        for(const [i,name] of parts.entries()){
+          postMessage({progress:`Loading mesh ${i+1} of ${parts.length} · ${name}…`});
+          const response=await fetch(new URL(name+'.bin',data.pathScene));
+          if(!response.ok)throw Error('Could not load '+name);
+          scene.append(new Uint8Array(await response.arrayBuffer()));
+        }
+        postMessage({progress:'Building 1,697,195 triangles…'});
+        scene.build();
+        postMessage({progress:'Tracing the first sample…'});
+      }
       if(data.spheres)scene=new SphereView(data.spheres,data.wide,data.bunny,data.collision,data.wideFabs,data.viewer,data.bundle);
       example_pose(data.pose||new Float32Array());
       const pixels=scene.render(data.tick);

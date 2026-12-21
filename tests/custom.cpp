@@ -7,7 +7,9 @@
 #define TINYBVH_NO_SIMD
 struct fenster {int keys[256]={};};
 void fenster_update_title(fenster*,const char*){}
-#if defined(BUNDLE)
+#if defined(PATH_TRACER)
+#include "examples/tiny_bvh_pt.cpp"
+#elif defined(BUNDLE)
 #include "examples/tiny_bvh_raybundle.cpp"
 #elif defined(VIEWER)
 #ifdef WEB_FMA
@@ -42,7 +44,16 @@ int main(int, char**argv){
     // the legacy double function. Report the expression type before rendering.
     std::printf("fabs-width=%zu\n",sizeof(fabs(0.0f)));
 #endif
-#if defined(BUNDLE)
+#if defined(PATH_TRACER)
+    Init();
+    eye=bvhvec3(0,30,0);
+    view=bvhvec3(-1,0,0);
+    // C++ leaves constructor argument evaluation order to the compiler.
+    unsigned a=47,b=47;
+    bvhvec3 probe(RandomFloat(a),0,RandomFloat(a));
+    printf("reversed=%d\n",probe.x!=RandomFloat(b));
+    threadCount=threadCount?threadCount:1;
+#elif defined(BUNDLE)
     AddMesh("./testdata/cryteksponza.bin");
     bvh.BuildHQ(verts,triCount);
 #elif defined(VIEWER)
@@ -60,9 +71,15 @@ int main(int, char**argv){
     auto file=std::fopen(argv[1],"wb");
     if(!file)return 1;
     auto count=std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file);
+#ifdef PATH_TRACER
+    Tick(0,f,buffer);
+    if(std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file)!=SCRWIDTH*SCRHEIGHT)return 2;
+#endif
     std::fclose(file);
     delete[] buffer;
-#if defined(VIEWER) || defined(BUNDLE)
+#if defined(PATH_TRACER)
+    free64(tris); // Shutdown would write a camera into the submodule.
+#elif defined(VIEWER) || defined(BUNDLE)
     free64(verts);
 #else
     Shutdown();

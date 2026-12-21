@@ -126,6 +126,16 @@ fn exact_fragment_order(a:u64,b:u64,x:u64,y:u64)
         requires x<8,lo==((a & !7u64)|x);
 }
 
+fn complete_octant(a:u32,b:u32,c:u32,d:u32,k:u32)
+    requires a<4, b<4, c<4, d<4, k<4,
+{
+    if partition::unique_ranks(a,b,c,d) {
+        assert(k==a || k==b || k==c || k==d) by(bit_vector)
+            requires a<4,b<4,c<4,d<4,k<4,
+                     a!=b,a!=c,a!=d,b!=c,b!=d,c!=d;
+    }
+}
+
 fn packed_cpu_address(block:u32)
     requires block<=0x1fffffff,
 {
