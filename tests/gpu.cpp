@@ -41,7 +41,6 @@ void weighted(const std::vector<bvhvec4>& verts) {
         }
     }
 }
-#ifndef CWBVH_COMPRESSED_TRIS
 void weightedWide(const std::vector<bvhvec4>& verts) {
     std::vector<uint32_t> ids(verts.size());
     for(uint32_t i=0;i<ids.size();i++)ids[i]=uint32_t(ids.size()-1-i);
@@ -56,28 +55,33 @@ void weightedWide(const std::vector<bvhvec4>& verts) {
             if(mode==2) dst.BuildHQ(verts.data(),ids.data(),8192);
             emit(dst.usedBlocks);
         };
-        BVH4_GPU four;
-        build(four);
-        for(uint32_t i=0;i<four.usedBlocks;i++)emit(four.bvh4Data[i]);
-        for(int i=0;i<1024;i++){
-            Ray r(bvhvec3(.5f,.5f,-1.f),bvhvec3(.1f,float(i)/1024.f-.5f,2.f),i%3?BVH_FAR:.65f);
-            emit(four.Intersect(r));
-            emit(r.hit.t);emit(r.hit.u);emit(r.hit.v);emit(r.hit.prim);
-        }
+        auto trace=[](auto& layout){
+            for(int i=0;i<1024;i++){
+                Ray r(bvhvec3(.5f,.5f,-1.f),bvhvec3(.1f,float(i)/1024.f-.5f,2.f),i%3?BVH_FAR:.65f);
+                emit(layout.Intersect(r));
+                emit(r.hit.t);emit(r.hit.u);emit(r.hit.v);emit(r.hit.prim);
+            }
+        };
         BVH8_CWBVH cw;
         build(cw);
         for(uint32_t i=0;i<cw.usedBlocks;i++)emit(cw.bvh8Data[i]);
         emit(cw.usedTriBlocks);
         for(uint32_t i=0;i<cw.usedTriBlocks;i++)emit(cw.bvh8Tris[i]);
+        trace(cw);
+#ifndef CWBVH_COMPRESSED_TRIS
+        BVH4_GPU four;
+        build(four);
+        for(uint32_t i=0;i<four.usedBlocks;i++)emit(four.bvh4Data[i]);
+        trace(four);
         BVH4_AMD_HW amd;
         build(amd);
         for(uint32_t i=0;i<amd.usedBlocks;i++)emit(amd.bvh4Data[i]);
         CWBVH8_AMD_HW gfx;
         build(gfx);
         for(uint32_t i=0;i<gfx.usedBlocks;i++)emit(gfx.bvh8Data[i]);
+#endif
     }
 }
-#endif
 // Input convention shared with demo/src/minimal.rs. The reference uses
 // BVH_GPU::Intersect on the host, independent of WebGPU availability.
 void batch(bool includeAmd){
@@ -103,9 +107,7 @@ void batch(bool includeAmd){
     }
     if(includeAmd){
         weighted(vertices);
-#ifndef CWBVH_COMPRESSED_TRIS
         weightedWide(vertices);
-#endif
         BVH4_AMD_HW amd;
         amd.settings.enableThreading=false;
         amd.BuildHQ(vertices.data(),8192);

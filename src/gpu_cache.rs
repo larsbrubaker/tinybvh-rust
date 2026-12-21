@@ -404,6 +404,13 @@ macro_rules! packed_build {
                 )
             }
             fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
+                Self::configured_with(g, settings, $pack)
+            }
+            fn configured_with(
+                g: Geometry<'_>,
+                settings: BuildSettings,
+                pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Self,
+            ) -> Self {
                 let mut tree = Bvh::configured(
                     g,
                     BuildSettings {
@@ -426,7 +433,7 @@ macro_rules! packed_build {
                         ..Default::default()
                     },
                 );
-                let mut packed: Self = ($pack)(&tree, &wide, settings.threads);
+                let mut packed: Self = pack(&tree, &wide, settings.threads);
                 packed.cache.info.costs = settings.costs;
                 packed.cache.info.saved_settings = Some(Box::new(settings.into()));
                 packed
@@ -446,3 +453,42 @@ packed_build!(Amd8Bvh, 8, 2, 2, |tree, wide, _| Amd8Bvh::from_wide(
 packed_build!(CwBvh, 8, 3, 3, |tree, wide, threads| CwBvh::pack(
     tree, wide, false, false, threads
 ));
+
+/// C++ compile-time choices for the compressed wide GPU layout.
+/// These control the packed bytes independently of the builder and host CPU.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CwFormat {
+    /// Store four transform blocks per triangle instead of three edge blocks.
+    pub precomputed: bool,
+    /// Reproduce the AVX2 slot-selection rules on any architecture.
+    pub avx2_order: bool,
+}
+impl CwFormat {
+    pub fn build(self, mesh: &[Triangle], settings: BuildSettings) -> CwBvh {
+        self.configured(Geometry::Soup(mesh), settings)
+    }
+    pub fn build_indexed(
+        self,
+        vertices: &[Vec3],
+        faces: &[[u32; 3]],
+        settings: BuildSettings,
+    ) -> CwBvh {
+        self.configured(Geometry::Indexed(vertices, faces), settings)
+    }
+    pub fn build_strided(
+        self,
+        vertices: VertexSlice<'_>,
+        faces: Option<&[[u32; 3]]>,
+        settings: BuildSettings,
+    ) -> CwBvh {
+        self.configured(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            settings,
+        )
+    }
+    fn configured(self, g: Geometry<'_>, settings: BuildSettings) -> CwBvh {
+        CwBvh::configured_with(g, settings, |tree, wide, threads| {
+            CwBvh::pack(tree, wide, self.precomputed, self.avx2_order, threads)
+        })
+    }
+}

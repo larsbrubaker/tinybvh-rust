@@ -471,9 +471,6 @@ fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
     ] {
         let mode = case.trim_end_matches("_weighted");
         let weighted = mode != case;
-        if weighted && (transformed || avx2) {
-            continue;
-        }
         let settings = tinybvh_rust::BuildSettings {
             simd: None,
             threads: 1,
@@ -550,7 +547,11 @@ fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
             }
             _ => {
                 let gpu = if weighted {
-                    CwBvh::build_configured(&mesh, settings)
+                    tinybvh_rust::CwFormat {
+                        precomputed: transformed,
+                        avx2_order: avx2,
+                    }
+                    .build(&mesh, settings)
                 } else if avx2 {
                     CwBvh::from_bvh_avx2_order(&mut tree, 1, transformed)
                 } else if transformed {

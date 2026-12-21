@@ -165,6 +165,7 @@ mod cache;
 
 #[path = "gpu_cache.rs"]
 mod gpu_cache;
+pub use gpu_cache::CwFormat;
 
 #[path = "voxel.rs"]
 mod voxel;

@@ -399,9 +399,6 @@ fn weighted(mesh: &[tinybvh_rust::Triangle], input: &mut &[u8], precomputed: boo
         *input = remaining;
     }
 
-    if precomputed {
-        return;
-    }
     fn blocks(input: &mut &[u8], name: &str, data: &[[u32; 4]]) {
         assert_eq!(
             input.split_off(..4).unwrap(),
@@ -439,33 +436,53 @@ fn weighted(mesh: &[tinybvh_rust::Triangle], input: &mut &[u8], precomputed: boo
                 gpu
             }};
         }
-        use tinybvh_rust::{Amd4Bvh, Amd8Bvh, CwBvh};
-        let four = build!(Gpu4Bvh);
-        blocks(input, "GPU4", four.blocks());
-        for i in 0..1024 {
-            let mut ray = Ray::new(
-                [0.5, 0.5, -1.],
-                [0.1, i as f32 / 1024. - 0.5, 2.],
-                if i % 3 == 0 { 0.65 } else { FAR },
-            );
-            let cost = four.intersect(&mut ray);
-            for value in [
-                cost as u32,
-                ray.hit.t.to_bits(),
-                ray.hit.u.to_bits(),
-                ray.hit.v.to_bits(),
-                ray.hit.prim,
-            ] {
-                assert_eq!(
-                    input.split_off(..4).unwrap(),
-                    value.to_ne_bytes(),
-                    "mode {mode} ray {i}"
+        use tinybvh_rust::{Amd4Bvh, Amd8Bvh, CwFormat};
+        let format = CwFormat {
+            precomputed,
+            avx2_order: false,
+        };
+        let cw = match mode {
+            0 => format.build(mesh, settings),
+            1 => format.build_indexed(v, &faces, settings),
+            _ => format.build_strided(
+                VertexSlice::new(&bytes, v.len(), 20).unwrap(),
+                Some(&faces),
+                settings,
+            ),
+        };
+        let trace = |input: &mut &[u8], name: &str, query: &dyn Fn(&mut Ray) -> i32| {
+            for i in 0..1024 {
+                let mut ray = Ray::new(
+                    [0.5, 0.5, -1.],
+                    [0.1, i as f32 / 1024. - 0.5, 2.],
+                    if i % 3 == 0 { 0.65 } else { FAR },
                 );
+                let cost = query(&mut ray);
+                for value in [
+                    cost as u32,
+                    ray.hit.t.to_bits(),
+                    ray.hit.u.to_bits(),
+                    ray.hit.v.to_bits(),
+                    ray.hit.prim,
+                ] {
+                    assert_eq!(
+                        input.split_off(..4).unwrap(),
+                        value.to_ne_bytes(),
+                        "{name} mode {mode} ray {i}"
+                    );
+                }
             }
-        }
-        let cw = build!(CwBvh);
+        };
+        assert_eq!(cw.costs(), costs);
         blocks(input, "CW nodes", cw.node_blocks());
         blocks(input, "CW triangles", cw.triangle_blocks());
+        trace(input, "CW", &|ray| cw.intersect(ray));
+        if precomputed {
+            continue;
+        }
+        let four = build!(Gpu4Bvh);
+        blocks(input, "GPU4", four.blocks());
+        trace(input, "GPU4", &|ray| four.intersect(ray));
         blocks(input, "AMD4", build!(Amd4Bvh).blocks());
         blocks(input, "GFX12", build!(Amd8Bvh).blocks());
     }
