@@ -2,6 +2,7 @@ mod minimal;
 use agg_gui::{Color, Framebuffer, GfxCtx};
 use glam::Vec3;
 mod camera;
+mod foliage;
 mod hierarchy;
 mod hud;
 use camera::Camera;

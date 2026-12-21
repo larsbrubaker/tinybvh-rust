@@ -19,6 +19,22 @@ jobs:
       - run: cargo test --all-features
       - run: cargo test --release --all-features
       - run: cargo package
+  foliage:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - working-directory: demo/scene
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo test --locked --release
   x86-packed:
     runs-on: ubuntu-latest
     steps:
@@ -77,3 +93,4 @@ jobs:
           EXTEND=1 node demo/generate-test.cjs
           node demo/lighting-test.cjs
           node demo/hair-test.cjs
+          node demo/foliage-test.cjs

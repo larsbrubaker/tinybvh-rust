@@ -1,3 +1,5 @@
+#[path="../demo/scene/src/opacity.rs"]
+mod scene_opacity;
 #[path="../src/partition.rs"]
 mod partition;
 #[path="../examples/gpu2/state.rs"]

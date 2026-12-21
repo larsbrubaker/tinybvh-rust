@@ -1,13 +1,37 @@
 import {runBatch} from './batch.js';
 import {hairRenderer} from './hair.js';
 import {dragonRenderer} from './dragon.js';
-import init, {HairView,Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
+import init, {FoliageView,HairView,Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
 const ready = init();
-let scene,dragonView,hairView;
+let scene,dragonView,hairView,foliageNodes;
 onmessage = async ({data}) => {
   try {
     await ready;
-    if(data.hair||hairView){
+    if(data.foliage||foliageNodes){
+      if(data.foliage){
+        const read=async name=>{
+          const response=await fetch(new URL(name,data.foliage));
+          if(!response.ok)throw Error('Could not load '+name);
+          return new Uint8Array(await response.arrayBuffer());
+        };
+        scene=new FoliageView();
+        const uv=await fetch('./sky-uv.bin.gz');
+        if(!uv.ok)throw Error('Could not load sky projection');
+        const stream=uv.body.pipeThrough(new DecompressionStream('gzip'));
+        scene.projection(new Uint32Array(await new Response(stream).arrayBuffer()));
+        const model=await read('mangotree/scene.gltf');
+        const doc=JSON.parse(new TextDecoder().decode(model));
+        scene.file('scene.gltf',model);
+        const [sky]=await Promise.all([read('sky_15.hdr'),...[...doc.buffers,...doc.images].map(async({uri})=>{
+          scene.file(uri,await read('mangotree/'+uri));
+        })]);
+        postMessage({progress:data.volume?'Voxelizing mango tree…':data.masked?'Building leaf opacity maps…':'Building mango tree…'});
+        foliageNodes=scene.build(sky,data.masked,data.volume);
+      }
+      example_pose(data.pose||new Float32Array());
+      const pixels=scene.draw();
+      postMessage({pixels,nodes:foliageNodes},[pixels.buffer]);
+    }else if(data.hair||hairView){
       if(data.hair){
         const response=await fetch(data.hair);
         if(!response.ok)throw Error('Hair scene unavailable');

@@ -178,11 +178,19 @@ The browser remembers the preset, builder, display settings and camera. Local ST
 | 14 | Sponza leaf X-ray | Count the leaves each camera ray tests |
 | 15 | [Dragon grid](https://larsbrubaker.github.io/tinybvh-rust/?model=gpu2) | Trace 3,375 instances of one mesh with progressive WebGPU lighting |
 | 16 · 16a | Hair strands | Follow curved and straight splines with roving capsules |
+| 17 · 17a · 17b | Mango tree | Compare [masked leaves](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage), [unmasked leaves](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage_raw) and [voxels](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage_voxel) |
 
 | [16 · Curly hair](https://larsbrubaker.github.io/tinybvh-rust/?model=hair_curly) | [16a · Straight hair](https://larsbrubaker.github.io/tinybvh-rust/?model=hair_straight) |
 | :---: | :---: |
 | [![Open the curly hair demo](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_HAIR_CURLY.png)](https://larsbrubaker.github.io/tinybvh-rust/?model=hair_curly) | [![Open the straight hair demo](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_HAIR_STRAIGHT.png)](https://larsbrubaker.github.io/tinybvh-rust/?model=hair_straight) |
 | 98 strands · 6,175 spline segments | 100 strands · 5,829 spline segments |
+
+| [17 · Leaf opacity maps](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage) | [17b · Voxel reconstruction](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage_voxel) |
+| :---: | :---: |
+| [![Trace the textured tree](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_FOLIAGE.png)](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage) | [![Trace the voxel tree](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_FOLIAGE_VOXEL.png)](https://larsbrubaker.github.io/tinybvh-rust/?model=foliage_voxel) |
+| 51,251 masked leaf triangles | 256³ voxels sampled along three axes |
+
+These renders and the voxel reconstruction are based on [Mango Tree](https://sketchfab.com/3d-models/mango-tree-4b186052228d43d8b3fbb63213677de8) by [stealth86](https://sketchfab.com/stealth86), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 <details>
 <summary>Example details and reference comparisons</summary>
@@ -254,6 +262,19 @@ cmp target/threaded/hair-curly.ppm target/serial/hair-curly.ppm
 cmp target/threaded/hair-straight.ppm target/serial/hair-straight.ppm
 ```
 
+### Foliage and opacity maps
+
+Example 17 traces three instanced glTF meshes against an HDR sky. Example 17a shows the upstream first launch, which returns early when there is no saved camera. Magenta flags hits on transparent texels. Saving the default camera enables opacity maps and the voxel view in the original program. The browser exposes all three views directly and downloads about 57 MiB on first use.
+
+The standalone scene crate keeps glTF and image decoding out of the BVH library. Run these commands from the repository root. The renderer writes a PNG in the current directory. Substitute `raw` or `voxel` for `masked` to render the other views.
+
+```sh
+cargo run --release --manifest-path demo/scene/Cargo.toml --bin foliage -- masked
+cargo test --release --manifest-path demo/scene/Cargo.toml
+```
+
+The browser build uses native Rust to compute the default camera’s sky texture coordinates. This keeps samples on the same side of texel boundaries as the build host’s trigonometric functions. Moving the camera computes fresh coordinates in WebAssembly. The worker traces all rays and shades the scene in both cases.
+
 </details>
 
 <details>
@@ -263,7 +284,7 @@ The browser app uses the [rust-apps](https://github.com/larsbrubaker/rust-apps) 
 
 Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public domain or CC0 models. Local binary STL files stay in your browser. To build, install the wasm32-unknown-unknown Rust target and wasm-bindgen-cli 0.2.130, run `bash demo/build.sh`, then serve `demo/site` with a local HTTP server.
 
-To check the demo with Playwright installed, serve demo/site on localhost port 8743 and run `node demo/navigation-test.cjs`, `node demo/redraw.cjs`, `node demo/custom-test.cjs`, `node demo/pt-test.cjs`, `node demo/batch-test.cjs`, `node demo/dragon-test.cjs` and `node demo/hair-test.cjs` from the repository. Set CHROMIUM to override the browser executable. For the batch and dragon tests, `SOFTWARE=1 REQUIRE_GPU=1` selects SwiftShader in Chromium and fails if the demo uses the CPU fallback. On macOS, `METAL=1` requests Metal and requires a hardware adapter.
+To check the demo with Playwright installed, serve demo/site on localhost port 8743 and run `node demo/navigation-test.cjs`, `node demo/redraw.cjs`, `node demo/custom-test.cjs`, `node demo/pt-test.cjs`, `node demo/batch-test.cjs`, `node demo/dragon-test.cjs`, `node demo/hair-test.cjs` and `node demo/foliage-test.cjs` from the repository. Set CHROMIUM to override the browser executable. For the batch and dragon tests, `SOFTWARE=1 REQUIRE_GPU=1` selects SwiftShader in Chromium and fails if the demo uses the CPU fallback. On macOS, `METAL=1` requests Metal and requires a hardware adapter.
 
 </details>
 

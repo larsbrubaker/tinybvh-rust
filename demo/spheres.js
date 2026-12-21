@@ -9,9 +9,11 @@ export function selectExample(id,worker,status,nav,restored){
   const {signal}=controller;
   const grid=id==='instancing'||id==='instancing_double';
   const collision=id==='collide',viewer=id==='viewer',bundle=id==='raybundle';
+  const foliage=id.startsWith('foliage');
+  $('mangoCredit').hidden=!foliage;
   const hair=id==='hair_curly'||id==='hair_straight';
   const dragons=id==='gpu2',pt=id==='pt'||dragons,voxel=id==='voxel',xray=id==='xray';
-  $('nodeLabel').textContent=dragons?'TLAS nodes':voxel?'Bricks':'BVH nodes';
+  $('nodeLabel').textContent=foliage?'BLAS nodes':dragons?'TLAS nodes':voxel?'Bricks':'BVH nodes';
   $('physics').hidden=!collision&&!pt;
   $('timeTitle').textContent=pt?'Path tracing':'Sphere collision';
   $('timeLabel').textContent=pt?'Samples per pixel':'Tick';
@@ -20,13 +22,13 @@ export function selectExample(id,worker,status,nav,restored){
   $('ascii').hidden=!ascii;
   $('ascii').textContent='';
   $('reset').hidden=ascii;
-  const active=hair||xray||voxel||pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
+  const active=foliage||hair||xray||voxel||pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
   for(const name of ['explorer','modes','builder','overlay'])$(name).hidden=active;
   $('sphereControls').hidden=ascii||!active;
   $('view').width=xray?400:viewer?1600:active?800:1080;
   $('view').height=xray?400:bundle?800:viewer?900:active?600:720;
   $('hint').textContent='Arrows rotate · Shift + arrows pan · + / − zoom · F fit · O projection · T turntable · Home reset';
-  $('label').textContent=hair?'Strands':voxel?'Voxels':dragons||grid||collision?'Instances':active&&!xray&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
+  $('label').textContent=foliage?'Triangles':hair?'Strands':voxel?'Voxels':dragons||grid||collision?'Instances':active&&!xray&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
   if(!active)return false;
   $('key').hidden=true;
   $('exampleInfo').textContent=hair?'Each strand follows a cubic B-spline. The ray tests short capsules along the curve, then the surface normal determines the color.':dragons?'One 871,306-triangle dragon repeated in a 15 × 15 × 15 grid. WebGPU traces three bounces with area lighting. Use Refine to accumulate samples.':xray?'Brighter blue means the camera ray tested more leaves. As in the benchmark, nodes without leaf slots stay axis-aligned. Try DOBB in the mesh explorer for rotated boxes.':voxel?'The ray skips empty regions, then visits 8 × 8 × 8 bricks to find the first colored voxel.':pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
@@ -55,7 +57,7 @@ export function selectExample(id,worker,status,nav,restored){
   }
   const state=restored?.offset.length===2?restored:null;
   let pose,offsetX=0,offsetY=0,zoom=1;
-  const panScale=hair?40/18:voxel?0.45/18:1;
+  const panScale=foliage?26/18:hair?40/18:voxel?0.45/18:1;
   const current=()=>Float32Array.of(...nav.pose().slice(0,5),offsetX,offsetY,zoom);
   function change(){
     if(pt)tick=1;
@@ -113,6 +115,7 @@ export function selectExample(id,worker,status,nav,restored){
     if(signal.aborted)return;
     if(d.progress){status(d.progress);return}
     if(d.error){status(d.error);return}
+    if(foliage)$('report').textContent='Rust · WebAssembly · 800 × 600';
     if(hair){
       if(view.width!==d.width){view.width=d.width;view.height=d.width*9/16;}
       $('report').textContent=d.report;
@@ -124,13 +127,23 @@ export function selectExample(id,worker,status,nav,restored){
       if(d.fallback)$('exampleInfo').textContent='CPU depth preview of 3,375 instances. Enable WebGPU for progressive lighting.';
     }
     $('view').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),$('view').width),0,0);
-    $('faces').textContent=(hair?d.strands:dragons?3375:voxel?d.voxels:pt?1697195:collision?2:grid?9:262267).toLocaleString();
+    $('faces').textContent=(foliage?130451:hair?d.strands:dragons?3375:voxel?d.voxels:pt?1697195:collision?2:grid?9:262267).toLocaleString();
     $('nodes').textContent=d.nodes.toLocaleString();
     status('');tracing=false;
     if(dirty){dirty=false;request();return}
     $('tick').textContent=tick;
     if(playing)requestAnimationFrame(()=>{if(!signal.aborted&&playing&&!tracing)step()});
   };
+  if(foliage){
+    $('exampleInfo').textContent=id==='foliage_raw'?
+      'The original first launch skips leaf masks. Magenta marks transparent texels hit by a ray.':
+      id==='foliage_voxel'?'Rays sweep the tree along three axes to color a 256 × 256 × 256 voxel grid.':
+      'Each leaf triangle has a 32 × 32 opacity map. Rays pass through gaps in the leaf texture before shading the next surface.';
+    status('Loading mango tree and HDR sky · 57 MiB…');
+    worker.postMessage({pose,foliage:url,masked:id!=='foliage_raw',volume:id==='foliage_voxel'});
+    $('model').blur();
+    return true;
+  }
   if(hair){
     status('Loading hair strands…');
     const file='strands_S_'+id.slice(5)+'.data';

@@ -1,0 +1,16 @@
+[package]
+name = "tinybvh-scene"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+tinybvh-rust = { path = "../.." }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+image = { version = "0.25", default-features = false, features = ["png", "hdr"] }
+
+[profile.test]
+opt-level = 1
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
