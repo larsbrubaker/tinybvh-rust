@@ -15,6 +15,7 @@
     reason = "Compile the same algorithms at the two upstream precision and index widths"
 )]
 mod block_offsets;
+mod decode_order;
 mod fit_count;
 mod move_order;
 mod octant_sort;

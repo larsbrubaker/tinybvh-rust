@@ -113,11 +113,10 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
         self.update(Geometry::Indexed(vertices, faces));
     }
 
+    /// As in Build, an unindexed slice contributes only complete triples.
     pub fn refit_strided(&mut self, vertices: VertexSlice<'a>, faces: Option<&'a [[Index; 3]]>) {
         if let Some(f) = faces {
             Self::validate_indices(vertices.count, f);
-        } else {
-            assert!(vertices.count.is_multiple_of(3));
         }
         self.update(Geometry::Strided(vertices, faces.map(Faces::Native)));
     }

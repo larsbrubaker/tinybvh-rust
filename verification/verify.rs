@@ -4,6 +4,9 @@
 mod scene_opacity;
 #[path="../src/block_offsets.rs"]
 mod block_offsets;
+#[path="../src/decode_order.rs"]
+mod decode_order;
+mod decode_ranges;
 #[path="../src/fit_count.rs"]
 mod fit_count;
 #[path="../src/move_order.rs"]

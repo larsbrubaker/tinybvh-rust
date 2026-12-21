@@ -78,6 +78,30 @@ impl<'a> BvhSlot<'a> {
             Contents::Empty { .. } => None,
         }
     }
+    /// Transfer the tree without copying its buffers, leaving a reusable
+    /// empty receiver as in `BVH::ReleaseOwnership`. Flags, costs, opacity
+    /// maps and the watertight option survive the transfer. Releasing an
+    /// already empty slot returns `None` without changing its settings.
+    ///
+    /// For a non-owning reference, borrow with [Self::tree] instead.
+    pub fn release_ownership(&mut self) -> Option<Bvh<'a>> {
+        let tree = self.tree()?;
+        let empty = Contents::Empty {
+            flags: [
+                tree.is_refittable(),
+                tree.is_rebuildable(),
+                tree.may_have_holes(),
+                tree.has_ordered_nodes(),
+                tree.is_over_aabbs(),
+                tree.is_over_indices(),
+            ],
+            costs: tree.costs(),
+            opacity: tree.opacity,
+            watertight: tree.watertight,
+        };
+        std::mem::replace(self, Self(empty)).into_tree()
+    }
+
     pub fn into_tree(self) -> Option<Bvh<'a>> {
         match self.0 {
             Contents::Loaded(tree) => Some(tree),
@@ -210,6 +234,10 @@ fn reload_validates_payload_and_preserves_live_options() {
     assert!(slot.reload(&external).is_err());
     assert!(slot.tree().is_none() && slot.has_opacity_micro_maps());
     slot.set_opacity_micro_maps(&[], 0);
+    slot.reload(&native).unwrap();
+    let transferred = slot.release_ownership().unwrap();
+    assert!(slot.tree().is_none());
+    assert!(transferred.watertight && !transferred.has_opacity_micro_maps());
     slot.reload(&native).unwrap();
     let result = slot.into_tree().unwrap();
     assert!(result.watertight && !result.has_opacity_micro_maps());

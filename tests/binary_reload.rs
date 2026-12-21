@@ -58,7 +58,9 @@ macro_rules! cases {
             original.set_opacity_micro_maps(&maps, 4);
             let mut dst = b::BvhSlot::from(original);
             let mut expected = result.stdout.as_slice();
-            for stage in 0..20 {
+            let mut held = b::BvhSlot::default();
+            let empty = b::BvhSlot::default();
+            for stage in 0..32 {
                 let ok = match stage {
                     0 => dst.reload_with_mesh(&soup, &mesh[..36]),
                     1 => dst.reload_indexed(&indexed, &vertices, &faces[..36]),
@@ -79,21 +81,48 @@ macro_rules! cases {
                     16 => dst.reload(&soup),
                     17 => dst.reload_with_mesh(&presplit,&padded),
                     18 => dst.reload(&saved_padded),
-                    19 => dst.reload_strided(&soup, extra, None),
+                    19 | 26 | 31 => dst.reload_strided(&soup, extra, None),
+                    20 => dst.reload(&indexed),
+                    21..=23 | 27 | 28 | 30 => Ok(()),
+                    24 => {
+                        let tree = dst.tree().unwrap();
+                        let nodes = tree.nodes().as_ptr();
+                        let indices = tree.primitive_indices().as_ptr();
+                        let moved = dst.release_ownership().unwrap();
+                        assert_eq!(nodes, moved.nodes().as_ptr());
+                        assert_eq!(indices, moved.primitive_indices().as_ptr());
+                        held = moved.into();
+                        Ok(())
+                    }
+                    25 => {
+                        assert!(dst.release_ownership().is_none());
+                        Ok(())
+                    }
+                    29 => {
+                        dst = held.release_ownership().unwrap().into();
+                        Ok(())
+                    }
                     _ => unreachable!(),
                 }
                 .is_ok();
                 assert_eq!(
                     ok,
-                    matches!(stage, 4 | 5 | 7 | 9..=12 | 14 | 16..=19),
+                    matches!(stage, 4 | 5 | 7 | 9..=12 | 14 | 16..=31),
                     "stage {stage}"
                 );
+                // A scoped borrow is the non-owning alias. Dropping it leaves
+                // the owner untouched and the detached receiver at defaults.
+                let dst = match stage {
+                    22 => &empty,
+                    28 | 29 => &held,
+                    _ => &dst,
+                };
                 assert_eq!(
                     dst.tree().is_none(),
-                    matches!(stage, 3 | 6 | 8 | 15),
+                    matches!(stage, 3 | 6 | 8 | 15 | 22 | 24 | 25 | 29),
                     "stage {stage}"
                 );
-                assert!(dst.has_opacity_micro_maps());
+                assert_eq!(dst.has_opacity_micro_maps(),stage != 22);
                 let mut row = vec![ok as u8, dst.has_opacity_micro_maps() as u8];
                 row.extend(
                     [

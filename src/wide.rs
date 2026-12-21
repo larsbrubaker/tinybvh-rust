@@ -2,6 +2,7 @@
 use super::{Bvh, Float, Index, Node, Vec3, FAR};
 #[path = "wide_decode.rs"]
 mod decode;
+pub use decode::WideDecode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WideNode<const M: usize> {
@@ -216,7 +217,11 @@ impl<const M: usize> Mbvh<M> {
     pub fn from_bvh_configured(tree: &Bvh<'_>, options: WideOptions<'_>) -> Self {
         if let Some(weights) = options.probabilities {
             assert!(tree.ordered, "compact before assigning probabilities");
-            assert_eq!(weights.len(), tree.nodes().len());
+            assert_eq!(
+                weights.len(),
+                tree.nodes().len(),
+                "probabilities must match the binary node count"
+            );
         }
         if options.quads {
             Self::convert::<true>(tree, options)
@@ -265,20 +270,30 @@ impl<const M: usize> Mbvh<M> {
     pub fn for_cpu_layout(tree: &mut Bvh<'_>, threads: usize) -> Self {
         Self::for_cpu_with_costs(tree, threads, Default::default())
     }
+
+    /// Standalone MBVH::ConvertForCPULayout. This always limits leaves to
+    /// four primitives while preserving the caller's costs and quad pricing.
+    /// Splitting first compacts unordered inputs and may append nodes. If
+    /// supplied, probabilities must match the resulting binary node order
+    /// and length. Call `tree.split_leaves(4)` before computing them.
+    pub fn for_cpu_layout_configured(tree: &mut Bvh<'_>, mut options: WideOptions<'_>) -> Self {
+        tree.split_leaves(4);
+        options.leaf_limit = 4;
+        Self::from_bvh_configured(tree, options)
+    }
+
     pub(super) fn for_cpu_with_costs(
         tree: &mut Bvh<'_>,
         threads: usize,
         costs: crate::SahCosts,
     ) -> Self {
-        tree.split_leaves(4);
-        Self::convert::<true>(
+        Self::for_cpu_layout_configured(
             tree,
             WideOptions {
-                leaf_limit: 4,
                 threads,
                 costs,
                 quads: true,
-                probabilities: None,
+                ..Default::default()
             },
         )
     }

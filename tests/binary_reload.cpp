@@ -50,27 +50,28 @@ template<class F, class I, class V> void check() {
     uint32_t maps[2*n] = {};
     for (I i=1;i<n;i+=2) maps[i]=~0u;
     dst.SetOpacityMicroMaps(maps,4);
-    auto record = [&](bool ok) {
-        emit(uint8_t(ok)); emit(uint8_t(dst.hasOpacityMicroMaps()));
-        emit(uint8_t(dst.isRefittable())); emit(uint8_t(dst.isRebuildable()));
-        emit(uint8_t(dst.mayHaveHoles())); emit(uint8_t(dst.hasOrderedNodes()));
-        emit(uint8_t(dst.isOverAABBs())); emit(uint8_t(dst.isOverIndices()));
-        emit(dst.c_trav); emit(dst.c_int);
-        emit(dst.usedNodes); emit(dst.idxCount);
-        if (!dst.usedNodes) return;
-        for (I i=0; i<dst.usedNodes; ++i) if (i!=1) {
-            auto& a = dst.bvhNode[i];
+    auto snapshot = [&](bool ok, B& tree) {
+        emit(uint8_t(ok)); emit(uint8_t(tree.hasOpacityMicroMaps()));
+        emit(uint8_t(tree.isRefittable())); emit(uint8_t(tree.isRebuildable()));
+        emit(uint8_t(tree.mayHaveHoles())); emit(uint8_t(tree.hasOrderedNodes()));
+        emit(uint8_t(tree.isOverAABBs())); emit(uint8_t(tree.isOverIndices()));
+        emit(tree.c_trav); emit(tree.c_int);
+        emit(tree.usedNodes); emit(tree.idxCount);
+        if (!tree.usedNodes) return;
+        for (I i=0; i<tree.usedNodes; ++i) if (i!=1) {
+            auto& a = tree.bvhNode[i];
             for (int k=0;k<3;k++) emit(a.aabbMin[k]);
             for (int k=0;k<3;k++) emit(a.aabbMax[k]);
             emit(a.leftFirst); emit(a.triCount);
         }
-        for (I i=0;i<dst.idxCount;i++) emit(dst.primIdx[i]);
+        for (I i=0;i<tree.idxCount;i++) emit(tree.primIdx[i]);
         for (I i=0;i<=n;i++) {
             impl::Ray<F,I> r(P(i*2+F(.125),F(.25),3),P(0,0,-1),F(7));
-            emit(uint8_t(dst.IsOccluded(r))); emit(dst.Intersect(r));
+            emit(uint8_t(tree.IsOccluded(r))); emit(tree.Intersect(r));
             emit(r.hit.t); emit(r.hit.u); emit(r.hit.v); emit(r.hit.prim); emit(r.hit.inst);
         }
     };
+    auto record = [&](bool ok) { snapshot(ok, dst); };
     auto swapped=v;
     for (I i=0; i<n; ++i) {
         std::swap(swapped[i*3+1],swapped[i*3+2]);
@@ -113,6 +114,27 @@ template<class F, class I, class V> void check() {
     record(dst.Load("padded",none));
     record(dst.Load("soup",extra));
     if (!dst.Save("trailing",true)) std::abort();
+    // Observe both sides of the handoff. The borrowed alias must be
+    // detached before destruction. The file-backed owner stays live.
+    record(dst.Load("indexed",none));           // 20
+    B alias;
+    alias.ReferenceFrom(dst);
+    snapshot(true,alias);                       // 21
+    alias.DropReference();
+    snapshot(true,alias);                       // 22
+    record(true);                               // 23
+    B held(static_cast<B&&>(dst));
+    record(true);                               // 24
+    dst.ReleaseOwnership();
+    record(true);                               // 25
+    record(dst.Load("soup",extra));             // 26
+    dst.FreeGeometry();                         // caller-supplied data survives
+    record(true);                               // 27
+    snapshot(true,held);                        // 28
+    dst=static_cast<B&&>(held);
+    snapshot(true,held);                        // 29
+    record(true);                               // 30
+    record(dst.Load("soup",extra));             // 31
 }
 
 int main(int, char** argv) {

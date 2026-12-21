@@ -2,19 +2,25 @@ use super::{Geometry, Index, Node, Triangle, VerboseBvh, VerboseNode};
 use crate::refit_order::{ready, verbose_parent};
 
 #[inline]
-fn leaf(node: &mut VerboseNode, geometry: Geometry<'_>, indices: &[Index]) {
+fn leaf_bounds(node: &VerboseNode, geometry: Geometry<'_>, indices: &[Index]) -> Node {
     let mut bounds = Node::empty();
     for &id in &indices[node.span()] {
         for p in geometry.triangle(id) {
             bounds.grow(p, p);
         }
     }
+    bounds
+}
+
+#[inline]
+fn leaf(node: &mut VerboseNode, geometry: Geometry<'_>, indices: &[Index]) {
+    let bounds = leaf_bounds(node, geometry, indices);
     node.min = bounds.min;
     node.max = bounds.max;
 }
 
 #[inline]
-fn merge(nodes: &mut [VerboseNode], i: usize, base: usize) {
+fn child_bounds(nodes: &[VerboseNode], i: usize, base: usize) -> Node {
     let left = &nodes[nodes[i].left as usize - base];
     let right = &nodes[nodes[i].right as usize - base];
     let mut bounds = Node {
@@ -23,6 +29,12 @@ fn merge(nodes: &mut [VerboseNode], i: usize, base: usize) {
         ..Node::default()
     };
     bounds.grow(right.min, right.max);
+    bounds
+}
+
+#[inline]
+fn merge(nodes: &mut [VerboseNode], i: usize, base: usize) {
+    let bounds = child_bounds(nodes, i, base);
     nodes[i].min = bounds.min;
     nodes[i].max = bounds.max;
 }
@@ -79,6 +91,21 @@ fn ascend(
 }
 
 impl<'a> VerboseBvh<'a> {
+    /// Reproduce TinyBVH 1.9.2's `CheckFit` walk. It computes temporary
+    /// bounds without comparing them to stored boxes or updating the tree.
+    /// Interior nodes use their children's stored bounds. The C++ leaf path
+    /// assumes non-indexed triangle triples. Use `skip_leaves` for other layouts.
+    pub fn check_fit(&self, root: Index, skip_leaves: bool) {
+        for i in self.preorder(root).into_iter().rev() {
+            let node = &self.nodes[i];
+            if !node.is_leaf() {
+                child_bounds(&self.nodes, i, 0);
+            } else if !skip_leaves {
+                leaf_bounds(node, self.geometry, &self.indices);
+            }
+        }
+    }
+
     fn check_leaf_refit(&self) {
         assert!(
             self.refittable && !self.spatial,

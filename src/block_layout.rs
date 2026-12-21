@@ -45,19 +45,56 @@ impl<const M: usize> Mbvh<M> {
         leaf_blocks: u32,
         workers: usize,
     ) -> Option<BlockLayout> {
+        let n = self.nodes.len();
+        let mut layout = BlockLayout {
+            blocks: vec![0; n],
+            base: vec![0; n],
+            order: vec![0; n],
+        };
+        let count = self.block_layout_parallel(
+            workers as u32,
+            node_blocks,
+            leaf_blocks,
+            &mut layout.blocks,
+            &mut layout.base,
+            &mut layout.order,
+        );
+        if count == 0 {
+            return None;
+        }
+        layout.order.truncate(count as usize);
+        Some(layout)
+    }
+
+    /// TinyBVH's explicit `BlockLayoutParallel` pass. The requested task
+    /// count sets the target frontier size even on a smaller host. Returns
+    /// zero without writing any scratch entries when the tree is too narrow.
+    /// Use [Self::block_layout_with_threads] for automatic serial fallback.
+    ///
+    /// On success, `blocks` and `base` are indexed by wide node ID. Leaves
+    /// receive zero blocks and keep their previous base. Only the returned
+    /// prefix of `order` is written. Provide room for all nodes in each slice.
+    pub fn block_layout_parallel(
+        &self,
+        tasks: u32,
+        node_blocks: u32,
+        leaf_blocks: u32,
+        blocks: &mut [u32],
+        base: &mut [u32],
+        order: &mut [Index],
+    ) -> Index {
+        let target = tasks.wrapping_mul(16) as usize;
         let mut roots = vec![0];
         let mut depth = 0;
-        let mut prefix = 0;
-        while roots.len() < 16 * workers && depth < 16 {
-            prefix += roots.len();
+        while roots.len() < target && depth < 16 {
             roots = roots.into_iter().flat_map(|i| self.interiors(i)).collect();
             if roots.is_empty() {
-                return None;
+                return 0;
             }
             depth += 1;
         }
         if roots.len() < 2 {
-            return None;
+            return 0;
         }
         // A node starts before all its children, but its size is only
         // known on return. The exit event closes the span at the cursor.
@@ -82,33 +119,37 @@ impl<const M: usize> Mbvh<M> {
             }
             count
         };
-        crate::parallel::batches(&mut jobs, workers, |batch| {
-            let mut stack = Vec::new();
-            for (root, entries) in batch {
-                let mut cursor = 0;
-                stack.push(Visit::Open(*root, 0));
-                while let Some(task) = stack.pop() {
-                    match task {
-                        Visit::Open(id, d) => {
-                            stack.push(Visit::Close(entries.len()));
-                            entries.push(Entry {
-                                id,
-                                base: cursor,
-                                blocks: 0,
-                            });
-                            cursor = advance(cursor, enter(&mut stack, id, d));
+        crate::parallel::batches(
+            &mut jobs,
+            crate::parallel::workers(tasks as usize),
+            |batch| {
+                let mut stack = Vec::new();
+                for (root, entries) in batch {
+                    let mut cursor = 0;
+                    stack.push(Visit::Open(*root, 0));
+                    while let Some(task) = stack.pop() {
+                        match task {
+                            Visit::Open(id, d) => {
+                                stack.push(Visit::Close(entries.len()));
+                                entries.push(Entry {
+                                    id,
+                                    base: cursor,
+                                    blocks: 0,
+                                });
+                                cursor = advance(cursor, enter(&mut stack, id, d));
+                            }
+                            Visit::Close(i) => {
+                                entries[i].blocks = subtract(cursor, entries[i].base)
+                            }
                         }
-                        Visit::Close(i) => entries[i].blocks = subtract(cursor, entries[i].base),
                     }
                 }
-            }
-        });
-        let n = self.nodes.len();
-        let mut layout = BlockLayout {
-            blocks: vec![0; n],
-            base: vec![0; n],
-            order: Vec::with_capacity(prefix + jobs.iter().map(|(_, v)| v.len()).sum::<usize>()),
-        };
+            },
+        );
+        // No writes before the fallback decision. Every leaf has zero
+        // blocks, but only interior nodes receive an offset and an order.
+        blocks[..self.nodes.len()].fill(0);
+        let mut count = 0;
         let mut subtrees = jobs.into_iter();
         let mut stack = vec![Visit::Open(0, 0)];
         let mut cursor = 0;
@@ -119,23 +160,25 @@ impl<const M: usize> Mbvh<M> {
                     debug_assert_eq!(root, id);
                     let next = advance(cursor, entries[0].blocks);
                     for e in entries {
-                        layout.order.push(e.id);
-                        layout.blocks[e.id as usize] = e.blocks;
-                        layout.base[e.id as usize] = relocate(cursor, e.base);
+                        order[count] = e.id;
+                        count += 1;
+                        blocks[e.id as usize] = e.blocks;
+                        base[e.id as usize] = relocate(cursor, e.base);
                     }
                     cursor = next;
                 }
                 Visit::Open(id, d) => {
-                    layout.order.push(id);
-                    layout.base[id as usize] = cursor;
+                    order[count] = id;
+                    count += 1;
+                    base[id as usize] = cursor;
                     stack.push(Visit::Close(id as usize));
                     cursor = advance(cursor, enter(&mut stack, id, d));
                 }
-                Visit::Close(i) => layout.blocks[i] = subtract(cursor, layout.base[i]),
+                Visit::Close(i) => blocks[i] = subtract(cursor, base[i]),
             }
         }
         debug_assert!(subtrees.next().is_none());
-        Some(layout)
+        Index::try_from(count).unwrap()
     }
 }
 

@@ -4,10 +4,26 @@ Use this list alongside the [parity plan](PORTING_PLAN.md) when reviewing the up
 
 ## What still needs review
 
-- **Ownership and state.** Rust borrows input geometry and owns nodes. Compare observable state changes for reference, release, rebuild and compaction. The [binary](tests/binary_reload.rs), [packed CPU](tests/cpu_reload.rs) and [packed GPU](tests/gpu_reload.rs) fixtures check the member Load overloads, including failed replacements. Check the remaining base flags and cache header fields.
-- **Packed layouts.** Audit each overload for retained source trees, subtree SAH, optimization, decoding and reordering. Confirm which upstream templates actually instantiate for each precision. Check SIMD configurations separately. The [wide decoder](src/wide_decode.rs) implements the four internal decoding passes with [threaded field comparisons](tests/wide_decode.rs). The C++ scratch-array interfaces are public in the header.
+- **Ownership and state.** Rust borrows input geometry and owns nodes. Compare observable state changes for reference, release, rebuild and compaction. The [binary](tests/binary_reload.rs), [packed CPU](tests/cpu_reload.rs) and [packed GPU](tests/gpu_reload.rs) fixtures check the member Load overloads, including failed replacements. The binary fixture also checks move construction and assignment, repeated [release](src/binary_reload.rs) and read-only alias observations. File-owned FreeGeometry, allocator-specific effects, wide ownership transitions and the remaining base flags and cache header fields still need review.
+- **Packed layouts.** Audit each overload for retained source trees, subtree SAH, optimization, decoding and reordering. Confirm which upstream templates actually instantiate for each precision. Check SIMD configurations separately. The [wide decoder](src/wide_decode.rs) implements the four internal decoding passes with [threaded field comparisons](tests/wide_decode.rs). [WideDecode](src/wide_decode.rs) exposes all four scratch-array methods. [Direct comparisons](tests/decode_scratch.rs) cover partial ranges and individual emissions at both widths and precisions. The direct [CPU conversion](tests/cpu_conversion.rs), [parallel block layout](tests/block_parallel.rs) and [strided refit](tests/mbvh_trailing.rs) fixtures cover configurable quad pricing, zero-return fallback and partial final triples.
 - **C interface.** [C fixtures](tests/c_double.c) run in a separate process. [Rust comparisons](tests/c_double.rs) check corresponding operations. Allocation callbacks, error reporting, thread pool lifecycle, raw buffer access, ABI validation and failure behavior need their own review. The crate exports a safe Rust API.
 - **Other configurations.** Check nonmember functions, compile-time switches, SIMD headers and hardware-specific kernels separately.
+
+## MBVH review
+
+The 25 declarations below exclude the nested node’s `isLeaf`. Each comparison covers the listed inputs. Additional targets and configurations can still expose differences.
+
+| C++ operations | Count | Rust coverage and limits |
+| --- | ---: | --- |
+| `Build`, `BuildHQ` | 8 | [DynamicMbvh](src/dynamic_wide.rs) accepts triangle soup, indexed, strided and indexed strided geometry. [Construction tests](tests/mbvh_build.cpp) invoke all eight overloads with both widths and precisions. |
+| `Optimize`, `Refit` | 2 | [Edit sequences](tests/support/mbvh_build.rs) check optimization before and after refitting wide bounds. [Trailing vertices](tests/mbvh_trailing.rs) checks unindexed slices. The pin ignores the refit node argument. |
+| `LeafCount`, `SAHCost` | 2 | [Wide layout tests](tests/support/wide.rs) compare root and subtree queries, including changed costs. |
+| `Load` | 1 | [Cache conversion](tests/support/cache_convert.rs) checks loading embedded binary geometry. [Flags](tests/mbvh_flags.rs) compares state after loading. |
+| `ConvertFrom` | 1 | [Weighted and quad conversion](tests/wide.cpp) and [parallel decoding](tests/wide_decode.rs) compare named fields. C++ allocation capacity and pointer ownership are separate concerns. |
+| `DecodeWalk`, `DecodeCount`, `DecodeWrite`, `DecodeEmit` | 4 | [Caller buffers](tests/decode_scratch.rs) and a [complete bunny decode](tests/decode_bunny.rs) exercise [WideDecode](src/wide_decode.rs) on valid distributions. |
+| `ConvertForCPULayout` | 1 | [Standalone conversion](tests/cpu_conversion.rs) checks the four-primitive cap with and without quad pricing and per-node probabilities. |
+| `BlockLayout`, `BlockLayoutParallel` | 2 | [Block placement](tests/wide.cpp) and [explicit task counts](tests/block_parallel.rs) check offsets, traversal order, untouched scratch and the zero return on narrow trees. |
+| Move assignment, `ReferenceFrom`, `ReleaseOwnership`, `DropReference` | 4 | **Open.** Rust moves and borrows provide storage lifetime guarantees. Compare observable receiver state, including nested binary storage, reset and rebuild after external conversion. |
 
 ## Counting rules
 
