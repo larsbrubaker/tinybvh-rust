@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 
 static FILE* output;
 #define EMIT(x) do { if (fwrite(&(x), sizeof(x), 1, output) != 1) abort(); } while (0)
@@ -82,6 +84,35 @@ static tbvh_result record_build(tbvh_bvh* tree, const tbvh_geometry* g, tbvh_qua
     return tbvh_build(tree, g, quality);
 }
 
+// Copy each successful upstream save before the next layout replaces it.
+// The driver runs in a fresh, private working directory.
+static tbvh_result record_save(const tbvh_bvh* tree, const char* name)
+{
+    // Keep the missing-directory test local. Never create a regular file
+    // at /dev/full on systems without the Linux full device.
+    struct stat device;
+    if (!strcmp(name, "/nonexistent-dir/test.bvh")) name++;
+    if (!strcmp(name, "/dev/full") &&
+        (stat(name, &device) || !S_ISCHR(device.st_mode))) name = "missing/full";
+    tbvh_result result = tbvh_save(tree, name);
+    if (result != TBVH_SUCCESS) return result;
+    FILE* src = fopen(name, "rb");
+    if (!src || fseek(src, 0, SEEK_END)) abort();
+    long size = ftell(src);
+    if (size <= 0 || size > UINT32_MAX) abort();
+    uint32_t len = (uint32_t)size;
+    EMIT(len);
+    rewind(src);
+    unsigned char buf[8192];
+    while (len) {
+        size_t n = len < sizeof(buf) ? len : sizeof(buf);
+        if (fread(buf, 1, n, src) != n || fwrite(buf, 1, n, output) != n) abort();
+        len -= (uint32_t)n;
+    }
+    if (fclose(src)) abort();
+    return result;
+}
+#define tbvh_save record_save
 static tbvh_result fixture_create(tbvh_layout, const tbvh_context*, tbvh_bvh**);
 #define tbvh_create fixture_create
 #define tbvh_build record_build
@@ -94,6 +125,7 @@ static tbvh_result record_spheres(tbvh_bvh*, tbvh_aabb_fn, uint32_t);
 #define main upstream_main
 #include "tests/test_tiny_bvh_c.c"
 #undef main
+#undef tbvh_save
 #undef tbvh_create
 #undef tbvh_build
 #undef tbvh_build_custom
@@ -160,6 +192,7 @@ int main(int argc, char** argv)
     }
     test_layouts();
     test_context();
+    test_save_load();
     if (argc == 3) test_threaded();
     tbvh_shutdown_thread_pool();
     return fclose(output) || failures;

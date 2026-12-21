@@ -156,6 +156,7 @@ pub fn compare(input: &mut &[u8], kernel: CpuKernel, source: &[tinybvh_rust::dou
     );
     serial.set_kernel(kernel);
     trace!(input, "serial context", 3000, serial);
+    caches(input, kernel, &mesh, settings);
     if !cfg!(debug_assertions) {
         threaded(input, kernel, settings);
     }
@@ -320,4 +321,55 @@ fn threaded(input: &mut &[u8], kernel: CpuKernel, settings: BuildSettings) {
             }
         }
     }
+}
+
+fn cache<'a>(input: &mut &'a [u8]) -> &'a [u8] {
+    let len = u32::from_ne_bytes(read(input)) as usize;
+    let (bytes, rest) = input.split_at(len);
+    *input = rest;
+    bytes
+}
+
+fn caches(input: &mut &[u8], kernel: CpuKernel, mesh: &[Triangle], settings: BuildSettings) {
+    use tinybvh_rust::CwBvh;
+    let bytes = cache(input);
+    assert!(Bvh::load_with_mesh(bytes, &mesh[..100]).is_err());
+    let binary = Bvh::load_with_mesh(bytes, mesh).unwrap();
+    trace!(input, "loaded BVH", 3000, binary);
+    macro_rules! cpu {
+        ($name:literal, $tree:expr) => {{
+            let mut tree = $tree;
+            tree.set_kernel(kernel);
+            trace!(input, $name, 3000, tree);
+        }};
+    }
+    cpu!("loaded CPU4", CpuBvh::<4>::load(cache(input)).unwrap());
+    cpu!("loaded CPU8", CpuBvh::<8>::load(cache(input)).unwrap());
+    let cw = CwBvh::load(cache(input)).unwrap();
+    trace!(input, "loaded CWBVH", 3000, cw);
+    let mut original = CpuBvh::<8>::build_configured(mesh, settings);
+    original.set_kernel(kernel);
+    assert!(CpuBvh::<8>::load(&[]).is_err());
+    trace!(input, "CPU8 after failed load", 3000, original);
+
+    // Each C handle converts from a fresh copy of the same binary cache.
+    let source = cache(input);
+    let from_file = || Bvh::load(source).unwrap();
+    trace!(input, "converted GPU", 3000, GpuBvh::from_bvh(&from_file()));
+    cpu!("converted CPU4", CpuBvh::<4>::from_bvh(&mut from_file(), 1));
+    cpu!("converted CPU8", CpuBvh::<8>::from_bvh(&mut from_file(), 1));
+    trace!(
+        input,
+        "converted GPU4",
+        3000,
+        Gpu4Bvh::from_bvh(&from_file())
+    );
+    let cw = if kernel == CpuKernel::Avx2 {
+        CwBvh::from_bvh_avx2_order(&mut from_file(), 1, false)
+    } else {
+        CwBvh::from_bvh(&mut from_file(), 1)
+    };
+    trace!(input, "converted CWBVH", 3000, cw);
+    let embedded = Bvh::load(cache(input)).unwrap();
+    trace!(input, "embedded geometry", 3000, embedded);
 }

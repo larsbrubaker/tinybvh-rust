@@ -8,7 +8,8 @@ use tinybvh_rust::CpuKernel;
 fn oracle(kernel: CpuKernel) -> Vec<u8> {
     let name = format!("target/c-double-{}", std::process::id());
     let object = format!("{name}.o");
-    let records = format!("{name}.bin");
+    let work = format!("{name}.dir");
+    let records = format!("{work}/rays.bin");
     assert!(
         Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
             .args([
@@ -43,8 +44,9 @@ fn oracle(kernel: CpuKernel) -> Vec<u8> {
             .unwrap()
             .success()
     );
-    let mut driver = Command::new(&name);
-    driver.arg(&records);
+    std::fs::create_dir(&work).unwrap();
+    let mut driver = Command::new(std::fs::canonicalize(&name).unwrap());
+    driver.current_dir(&work).arg("rays.bin");
     if !cfg!(debug_assertions) {
         driver.arg("threaded");
     }
@@ -53,6 +55,7 @@ fn oracle(kernel: CpuKernel) -> Vec<u8> {
     for file in [name, object, records] {
         std::fs::remove_file(file).unwrap();
     }
+    std::fs::remove_dir(work).unwrap();
     data
 }
 
