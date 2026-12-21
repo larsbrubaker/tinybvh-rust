@@ -39,6 +39,17 @@ impl Ray {
     pub fn new(origin: Vec3, direction: Vec3, t_max: Float) -> Self {
         Self::with_mask(origin, direction, t_max, 0xffff)
     }
+    /// Construct a ray as in TinyBVH with `NORMALIZE_RAY_DIR` enabled.
+    /// The distance limit is unchanged. Zero-length directions stay zero.
+    pub fn new_normalized(origin: Vec3, direction: Vec3, t_max: Float) -> Self {
+        Self::normalized_with_mask(origin, direction, t_max, 0xffff)
+    }
+    /// Normalize the direction and keep the low 16 visibility bits.
+    pub fn normalized_with_mask(origin: Vec3, direction: Vec3, t_max: Float, mask: u32) -> Self {
+        let mut ray = Self::with_mask(origin, direction, t_max, mask);
+        ray.normalize();
+        ray
+    }
     /// Upstream's four-argument constructor retains the low 16 bits.
     /// Assign `ray.mask` directly to select any of the 32 visibility bits.
     pub fn with_mask(origin: Vec3, direction: Vec3, t_max: Float, mask: u32) -> Self {

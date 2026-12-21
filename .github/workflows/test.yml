@@ -47,7 +47,9 @@ jobs:
         run: |
           for feature in sse4_2 avx2 fma; do grep -qw "$feature" /proc/cpuinfo || exit 1; done
           cargo test --release --test cache avx2_cache_both_directions
-          cargo test --release --test slot --test cwbvh_dynamic
+          cargo test --release --test slot --test cwbvh_dynamic --test normalize
+      - name: Compare traversal at all 31 packed instance widths
+        run: cargo test --release --test packed_hit traversal -- --include-ignored --test-threads=4
       - name: Check C regression rays with scalar, SSE4.2 and AVX2 kernels
         run: cargo test --release --test c_double
       - name: Compare Sponza scalar, SSE4.2 and AVX2 batches

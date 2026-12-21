@@ -80,6 +80,42 @@ int main(int argc, char **argv) {
         emit(tree.triCount);
         emit(tree.EPOCost());
     }
+    // Stage 3, using the most recent (object) rayset. Compare the exact
+    // work of RRSTraceTimeCPU, since the timer itself is nondeterministic.
+    for (int variant = 0; variant < 4; ++variant) {
+        BVH bvh;
+        bvh.settings.enableThreading = false;
+        bvh.settings.useFullSweep = variant == 0;
+        if (variant < 2)
+            bvh.Build(tris, triCount);
+        else {
+            bvh.hqbvhbins = variant == 2 ? 8 : 32;
+            bvh.BuildHQ(tris, triCount);
+        }
+        auto snapshot = [&] {
+            emit(bvh.SAHCost());
+            emit(RRSTraceCost(&bvh));
+            emit(bvh.EPOCost());
+            BVH8_CPU fastbvh;
+            fastbvh.bvh8.bvh.context = fastbvh.bvh8.context = bvh.context;
+            fastbvh.bvh8.bvh.ReferenceFrom(bvh);
+            fastbvh.bvh8.ownBVH = false;
+            fastbvh.ConvertFrom(fastbvh.bvh8);
+            for (int i = 0; i < RRS_SIZE; i++) {
+                Ray r = rayset[i];
+                emit(int(fastbvh.Intersect(r)));
+                emit(r.hit.t);
+                emit(r.hit.u);
+                emit(r.hit.v);
+                emit(r.hit.prim);
+            }
+        };
+        snapshot();
+        if (variant != 2) {
+            bvh.Optimize(50);
+            snapshot();
+        }
+    }
     tinybvh::free64(tris);
     delete[] rayset;
     return fclose(out);

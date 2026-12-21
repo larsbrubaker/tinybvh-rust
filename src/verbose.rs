@@ -37,6 +37,8 @@ pub struct VerboseBvh<'a> {
     indices: Vec<Index>,
     nodes: Vec<VerboseNode>,
     refittable: bool,
+    ordered: bool,
+    holes: bool,
     tri_count: Index,
     spatial: bool,
     watertight: bool,
@@ -44,6 +46,40 @@ pub struct VerboseBvh<'a> {
 }
 
 impl<'a> VerboseBvh<'a> {
+    /// TinyBVH layout tag for the verbose tree, even though it has no Save method.
+    pub fn cache_header(&self) -> u32 {
+        super::cache::HEADER + (1 << 24)
+    }
+    pub fn is_refittable(&self) -> bool {
+        self.refittable
+    }
+    /// The verbose tree owns its node pool.
+    pub fn is_rebuildable(&self) -> bool {
+        true
+    }
+    /// MergeLeafs sets this conservatively even if no leaf actually merged.
+    pub fn may_have_holes(&self) -> bool {
+        self.holes
+    }
+    /// The source's ordering flag is retained until conversion back to BVH2.
+    pub fn has_ordered_nodes(&self) -> bool {
+        self.ordered
+    }
+    pub fn is_over_aabbs(&self) -> bool {
+        matches!(self.geometry, Geometry::Instances(_) | Geometry::Custom(_))
+    }
+    pub fn is_over_indices(&self) -> bool {
+        matches!(
+            self.geometry,
+            Geometry::Indexed(..) | Geometry::Strided(_, Some(_))
+        )
+    }
+    pub fn has_opacity_micro_maps(&self) -> bool {
+        self.opacity.is_some()
+    }
+    pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
+        self.opacity = Opacity::new(data, resolution, self.geometry.count());
+    }
     pub fn nodes(&self) -> &[VerboseNode] {
         &self.nodes
     }
@@ -80,6 +116,8 @@ impl<'a> VerboseBvh<'a> {
             indices: tree.indices.clone(),
             nodes,
             refittable: tree.refittable,
+            ordered: tree.has_ordered_nodes(),
+            holes: tree.may_have_holes(),
             tri_count: tree.tri_count,
             spatial: tree.spatial,
             watertight: tree.watertight,
@@ -165,7 +203,11 @@ impl<'a> VerboseBvh<'a> {
         nodes
     }
     pub fn compact(&mut self) {
-        Self::compact_nodes(&mut self.nodes);
+        // Upstream returns before resetting the flag for a single root leaf.
+        if !self.nodes[0].is_leaf() {
+            Self::compact_nodes(&mut self.nodes);
+            self.holes = false;
+        }
     }
     fn compact_nodes(nodes: &mut Vec<VerboseNode>) {
         if nodes[0].is_leaf() {
@@ -328,6 +370,7 @@ impl<'a> VerboseBvh<'a> {
             self.nodes[i].first_tri = first;
         }
         self.indices = ids;
+        self.holes = true;
     }
 }
 

@@ -105,6 +105,19 @@ impl<'a> Bvh<'a> {
     ) -> Self {
         Self::construct(Geometry::Indexed(vertices, faces), true, threads)
     }
+    /// First word of a native binary cache, including the precision and layout.
+    pub fn cache_header(&self) -> u32 {
+        super::cache::HEADER
+    }
+    /// Binary trees always own their node and primitive index buffers.
+    pub fn is_rebuildable(&self) -> bool {
+        true
+    }
+    /// TinyBVH clears the holes flag when converting a merged verbose tree
+    /// back to binary. Even FitLeafs' detached storage leaves this flag clear.
+    pub fn may_have_holes(&self) -> bool {
+        false
+    }
     /// The upstream builder's refittable flag. Presplit full-sweep trees
     /// can report true even with duplicate references. Rust still guards refit.
     /// A top-level tree still requires a rebuild when its instances move.

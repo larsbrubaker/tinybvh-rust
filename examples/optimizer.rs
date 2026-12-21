@@ -7,6 +7,10 @@
 //! With --epo, report endpoint overlap in stage one and select by endpoint
 //! overlap in stage two, matching CALCULATE_EPO with default weight 0.71.
 //! Use --reverse-rng for C++ compilers evaluating arguments right to left.
+//! Pass --report for the CPU comparison in stage three, including any
+//! available stage one and two caches under the selected prefix.
+#[path = "optimizer/report.rs"]
+mod report;
 #[path = "optimizer/scene.rs"]
 mod scene;
 use std::{fs, time::Instant};
@@ -22,6 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut interior = true;
     let mut epo = false;
     let mut reverse = false;
+    let mut compare = false;
     let mut cfg = scene::settings(BuildSettings::default());
     let mut kernel = CpuKernel::native();
     while let Some(option) = options.next() {
@@ -32,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--rays" => count = value()?.parse()?,
             "--iterations" => iterations = value()?.parse()?,
             "--max-bins" => max = value()?.parse()?,
+            "--report" => compare = true,
             "--object" => interior = false,
             "--epo" => epo = true,
             "--reverse-rng" => reverse = true,
@@ -45,6 +51,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !(8..=127).contains(&max) {
         return Err("--max-bins must be 8 through 127".into());
     }
+    if compare && iterations > 0 {
+        return Err("--report and --iterations select different optimizer stages".into());
+    }
     let mesh = scene::read(&mesh)?;
     let rays = if iterations > 0 && epo {
         Vec::new()
@@ -55,7 +64,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rrs_cost = |tree: &Bvh<'_>| scene::trace(tree, &rays, fused).0;
     let best_file = format!("{prefix}-best.bin");
     let optimized_file = format!("{prefix}-optimized.bin");
-    if iterations == 0 {
+    if compare {
+        let report = report::Report {
+            rays: &rays,
+            kernel,
+            fused,
+            epo,
+            settings: cfg,
+        };
+        let print =
+            |name: &str, [sah, rrs, overlap]: [f32; 3], packed: &tinybvh_rust::CpuBvh<'_, 8>| {
+                let seconds = report.time(packed);
+                println!("{name},{sah:.6},{rrs:.6},{overlap:.6},{seconds:.6}");
+            };
+        println!("builder,sah,rrs,epo,cpu_seconds");
+        report.run(&mesh, print);
+        for (label, path) in [
+            ("sbvh best bins", best_file),
+            ("sbvh (ours)", optimized_file),
+        ] {
+            let bytes = match fs::read(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                result => result?,
+            };
+            let mut tree = Bvh::load_with_mesh(&bytes, &mesh)?;
+            report.row(label, &mut tree, epo, print);
+        }
+    } else if iterations == 0 {
         let baseline = scene::build(&mesh, cfg, 0);
         let mut best = rrs_cost(&baseline);
         if epo {

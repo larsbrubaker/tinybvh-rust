@@ -1,3 +1,5 @@
+#[path = "../examples/optimizer/report.rs"]
+mod report;
 #[path = "../examples/optimizer/scene.rs"]
 mod scene;
 use std::{fs, process::Command};
@@ -125,5 +127,40 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
             "presplit EPO sweep={use_full_sweep}"
         );
     }
+    let rays =
+        scene::representative(&mesh, settings, CpuKernel::Scalar, false, 256, reverse).unwrap();
+    let report = report::Report {
+        rays: &rays,
+        kernel: CpuKernel::Scalar,
+        fused,
+        epo: true,
+        settings,
+    };
+    let mut rows = 0;
+    report.run(&mesh, |name, metrics, packed| {
+        rows += 1;
+        assert_eq!(
+            metrics.map(f32::to_bits),
+            std::array::from_fn(|_| word()),
+            "{name}"
+        );
+        assert!(report.time(packed).is_finite());
+        for (i, mut r) in rays.iter().copied().enumerate() {
+            let cost = packed.intersect(&mut r);
+            let h = r.hit;
+            assert_eq!(
+                [
+                    cost as u32,
+                    h.t.to_bits(),
+                    h.u.to_bits(),
+                    h.v.to_bits(),
+                    h.prim
+                ],
+                std::array::from_fn(|_| word()),
+                "{name} ray {i}"
+            );
+        }
+    });
+    assert_eq!(rows, 7);
     assert_eq!(words.len(), 0);
 }

@@ -11,6 +11,8 @@ use crate::{BuildSettings, CpuKernel, SahCosts};
 mod dynamic;
 #[path = "cpu_leaf.rs"]
 mod leaf;
+#[path = "cpu_neon.rs"]
+mod neon;
 #[path = "cpu_sah.rs"]
 mod sah;
 pub use dynamic::DynamicCpuBvh;
@@ -26,8 +28,6 @@ const LEAF_LINES: usize = (40 * S).div_ceil(64);
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct CacheLine(pub [u8; 64]);
-
-const DYNAMIC_OCTANT: usize = 8;
 
 fn octant(inv: Vec3) -> usize {
     usize::from(inv[0] >= 0.) | (usize::from(inv[1] >= 0.) << 1) | (usize::from(inv[2] >= 0.) << 2)
@@ -167,6 +167,39 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
         self.opacity = Opacity::new(data, resolution, self.info.triangles);
     }
+    /// First word of the native packed CPU cache.
+    pub fn cache_header(&self) -> u32 {
+        let layout = super::cache::PackedInfo::layout(M).unwrap();
+        super::cache::HEADER + ((layout - 1) << 24)
+    }
+    /// Source builder flag. Refitting also needs the retained binary tree in
+    /// [DynamicCpuBvh], which is absent after loading packed blocks.
+    pub fn is_refittable(&self) -> bool {
+        !self.info.spatial
+    }
+    /// Mirrors upstream ownership metadata. External conversions report
+    /// false because C++ would edit the caller's intermediate tree in place.
+    /// Rust owns the packed blocks and retains no mutable link to that tree.
+    pub fn is_rebuildable(&self) -> bool {
+        self.info.rebuildable
+    }
+    /// MBVH collapse emits a contiguous list of active nodes.
+    pub fn may_have_holes(&self) -> bool {
+        false
+    }
+    pub fn has_ordered_nodes(&self) -> bool {
+        self.info.ordered
+    }
+    /// Packed CPU blocks only accept triangle geometry.
+    pub fn is_over_aabbs(&self) -> bool {
+        false
+    }
+    pub fn is_over_indices(&self) -> bool {
+        self.info.indexed
+    }
+    pub fn has_opacity_micro_maps(&self) -> bool {
+        self.opacity.is_some()
+    }
     pub fn lines(&self) -> &[CacheLine] {
         &self.data
     }
@@ -181,7 +214,9 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     }
     /// Apply destination costs during CPU collapse without rebuilding the binary tree.
     pub fn from_bvh_with_costs(tree: &mut Bvh<'a>, threads: usize, costs: SahCosts) -> Self {
-        Self::pack(tree, threads, tree.opacity, costs)
+        let mut packed = Self::pack(tree, threads, tree.opacity, costs);
+        packed.info.rebuildable = false;
+        packed
     }
     fn pack(
         tree: &mut Bvh<'_>,
@@ -270,33 +305,37 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     ) {
         let node = &nodes[id];
         if M == 4 {
-            let mut perm = [0u32; 4];
-            for oct in 0..8 {
-                let mut keys: [i32; 4] = std::array::from_fn(|i| {
-                    let j = node.child[i] as usize;
-                    let key = if j == 0 {
-                        1e30f32.to_bits() & !3
-                    } else {
-                        let c = &nodes[j];
-                        let p: Vec3 = std::array::from_fn(|k| {
-                            if oct & (1 << k) != 0 {
-                                c.min[k]
-                            } else {
-                                -c.max[k]
-                            }
-                        });
-                        ((p[0] + p[1] + p[2]) as f32).to_bits() & !7
+            // Gather each child once and sort all eight octants with the
+            // reference's five compare-exchanges, preserving the lane bits.
+            let mut keys = [[0i32; 8]; 4];
+            for (i, row) in keys.iter_mut().enumerate() {
+                let j = node.child[i] as usize;
+                if j == 0 {
+                    row.fill(((1e30f32.to_bits() & !3) | i as u32) as i32);
+                    continue;
+                }
+                let child = &nodes[j];
+                for (oct, key) in row.iter_mut().enumerate() {
+                    let p = |k: usize| {
+                        if oct & (1 << k) != 0 {
+                            child.min[k]
+                        } else {
+                            -child.max[k]
+                        }
                     };
-                    let key = (key | i as u32) as i32;
-                    key ^ ((key >> 31) & 0x7fffffff)
-                });
-                keys.sort_unstable_by(|a, b| b.cmp(a));
-                for (slot, k) in keys.into_iter().enumerate() {
-                    perm[slot] |= (((k ^ (k >> 31)) & 3) as u32) << (2 * oct);
+                    // TinyBVH uses 32-bit sort keys even on double-precision trees.
+                    let distance: Float = p(0) + p(1) + p(2);
+                    let bits = (distance as f32).to_bits();
+                    *key = crate::octant_sort::key(bits as i32, i as i32);
                 }
             }
-            for (i, x) in perm.into_iter().enumerate() {
-                write(out, Self::CHILD + 16 + i * 4, x.to_ne_bytes());
+            let keys = crate::octant_sort::sort(keys);
+            for (i, row) in keys.into_iter().enumerate() {
+                let mut perm = 0u32;
+                for (oct, k) in row.into_iter().enumerate() {
+                    perm |= (crate::octant_sort::lane(k) as u32) << (2 * oct);
+                }
+                write(out, Self::CHILD + 16 + i * 4, perm.to_ne_bytes());
             }
         }
         // Four-way f32 fills its last line. Every other node has a half-line
@@ -378,39 +417,27 @@ impl<const M: usize> CpuBvh<'_, M> {
     fn trace<const ANY: bool>(&self, ray: &mut Ray, stack: &mut Vec<(u32, Float)>) -> i32 {
         let inv = ray.reciprocal();
         match self.kernel {
-            CpuKernel::Scalar => {
-                self.kernel::<ANY, false, false, false, DYNAMIC_OCTANT>(ray, stack, inv)
-            }
+            CpuKernel::Scalar => self.kernel::<ANY, false, false>(ray, stack, inv),
             CpuKernel::Neon => {
                 // As in upstream IntersectOctant, specialize the ARM loop so
                 // each axis can use fixed offsets for its near and far faces.
                 match octant(inv) {
-                    0 => self.kernel::<ANY, true, false, true, 0>(ray, stack, inv),
-                    1 => self.kernel::<ANY, true, false, true, 1>(ray, stack, inv),
-                    2 => self.kernel::<ANY, true, false, true, 2>(ray, stack, inv),
-                    3 => self.kernel::<ANY, true, false, true, 3>(ray, stack, inv),
-                    4 => self.kernel::<ANY, true, false, true, 4>(ray, stack, inv),
-                    5 => self.kernel::<ANY, true, false, true, 5>(ray, stack, inv),
-                    6 => self.kernel::<ANY, true, false, true, 6>(ray, stack, inv),
-                    7 => self.kernel::<ANY, true, false, true, 7>(ray, stack, inv),
+                    0 => self.neon::<ANY, 0>(ray, stack, inv),
+                    1 => self.neon::<ANY, 1>(ray, stack, inv),
+                    2 => self.neon::<ANY, 2>(ray, stack, inv),
+                    3 => self.neon::<ANY, 3>(ray, stack, inv),
+                    4 => self.neon::<ANY, 4>(ray, stack, inv),
+                    5 => self.neon::<ANY, 5>(ray, stack, inv),
+                    6 => self.neon::<ANY, 6>(ray, stack, inv),
+                    7 => self.neon::<ANY, 7>(ray, stack, inv),
                     _ => unreachable!(),
                 }
             }
-            CpuKernel::Sse42 => {
-                self.kernel::<ANY, true, true, false, DYNAMIC_OCTANT>(ray, stack, inv)
-            }
-            CpuKernel::Avx2 => {
-                self.kernel::<ANY, true, true, true, DYNAMIC_OCTANT>(ray, stack, inv)
-            }
+            CpuKernel::Sse42 => self.kernel::<ANY, true, false>(ray, stack, inv),
+            CpuKernel::Avx2 => self.kernel::<ANY, true, true>(ray, stack, inv),
         }
     }
-    fn kernel<
-        const ANY: bool,
-        const SIMD: bool,
-        const X86: bool,
-        const FUSED: bool,
-        const OCT: usize,
-    >(
+    fn kernel<const ANY: bool, const X86: bool, const FUSED: bool>(
         &self,
         ray: &mut Ray,
         stack: &mut Vec<(u32, Float)>,
@@ -418,11 +445,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     ) -> i32 {
         let mut steps = 0;
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
-        let octant = if OCT == DYNAMIC_OCTANT {
-            octant(inv)
-        } else {
-            OCT
-        };
+        let octant = octant(inv);
         let shift = 2 * octant;
         stack.clear();
         stack.push((0, 0.));
@@ -433,7 +456,7 @@ impl<const M: usize> CpuBvh<'_, M> {
             let data = &self.data[(addr & MASK) as usize..];
             if addr & LEAF != 0 {
                 let data = &data[..LEAF_LINES];
-                if leaf::test::<M, ANY, SIMD, X86, FUSED>(data, ray, self.opacity) && ANY {
+                if leaf::test::<M, ANY, X86, X86, FUSED>(data, ray, self.opacity) && ANY {
                     return 1;
                 }
                 continue;
@@ -462,22 +485,15 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             };
             let ((x, a), (y, b), (z, c)) = (axis(0), axis(1), axis(2));
-            // NEON only uses these bounds for interval tests and pruning.
-            // Equal signed zeros compare identically. The x86 sort keys and
-            // scalar kernel retain their original operand selection.
             let near: [Float; M] = std::array::from_fn(|i| {
-                if SIMD && !X86 {
-                    x[i].max(y[i]).max(z[i].max(0.))
-                } else if X86 && M == 4 {
+                if X86 && M == 4 {
                     max(max(0., x[i]), max(y[i], z[i]))
                 } else {
                     max(max(x[i], y[i]), max(z[i], 0.))
                 }
             });
             let far: [Float; M] = std::array::from_fn(|i| {
-                if SIMD && !X86 {
-                    a[i].min(b[i]).min(c[i].min(ray.hit.t))
-                } else if X86 && M == 4 {
+                if X86 && M == 4 {
                     min(min(a[i], ray.hit.t), min(b[i], c[i]))
                 } else {
                     min(min(a[i], b[i]), min(c[i], ray.hit.t))
@@ -511,23 +527,11 @@ impl<const M: usize> CpuBvh<'_, M> {
                     continue;
                 }
             }
-            if ANY && SIMD && !X86 && M == 4 {
-                // NEON shadows visit in lane order. Compare all four slabs
-                // before pushing in reverse order to keep comparisons together.
-                let missed: [bool; 4] = std::array::from_fn(|i| near[i] > far[i]);
-                for lane in (0..4).rev() {
-                    let child = word(lane);
-                    if child & EMPTY == 0 && !missed[lane] {
-                        stack.push((child, near[lane]));
-                    }
-                }
-                continue;
-            }
             let base = stack.len();
             for rank in 0..M {
                 let lane = if M == 4 && !ANY {
                     ((word(4 + rank) >> shift) & 3) as usize
-                } else if SIMD && M == 4 && ANY {
+                } else if X86 && M == 4 && ANY {
                     3 - rank
                 } else {
                     rank
@@ -553,7 +557,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             }
         }
-        if ANY || SIMD {
+        if ANY || X86 {
             0
         } else {
             steps

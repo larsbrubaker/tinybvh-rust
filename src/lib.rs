@@ -16,6 +16,7 @@
 )]
 mod block_offsets;
 mod fit_count;
+mod octant_sort;
 mod parallel;
 mod partition;
 mod single;

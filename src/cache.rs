@@ -476,9 +476,10 @@ pub(super) struct PackedInfo {
     pub saved_settings: Option<Box<SavedSettings>>,
     pub triangles: usize,
     references: usize,
-    indexed: bool,
-    spatial: bool,
-    ordered: bool,
+    pub(super) indexed: bool,
+    pub(super) spatial: bool,
+    pub(super) ordered: bool,
+    pub(super) rebuildable: bool,
 }
 impl PackedInfo {
     pub fn from_tree(tree: &Bvh<'_>, costs: crate::SahCosts) -> Self {
@@ -490,9 +491,10 @@ impl PackedInfo {
             indexed: tree.is_indexed(),
             spatial: !tree.is_refittable(),
             ordered: tree.ordered,
+            rebuildable: true,
         }
     }
-    fn layout(lanes: usize) -> Result<u32> {
+    pub(super) fn layout(lanes: usize) -> Result<u32> {
         match lanes {
             4 => Ok(5),
             8 => Ok(8),
@@ -509,7 +511,7 @@ impl PackedInfo {
         let layout = Self::layout(lanes)?;
         let mut obj = [0; CPU_SIZE];
         self.write_base(&mut obj, layout, root)?;
-        obj[CPU_SIZE - 16] = 1;
+        obj[CPU_SIZE - 16] = u8::from(self.rebuildable);
         let count = u32::try_from(lines.len()).map_err(|_| invalid())?;
         put32(&mut obj, CPU_SIZE - 12, count);
         put32(&mut obj, CPU_SIZE - 8, count);
@@ -539,7 +541,7 @@ impl PackedInfo {
     pub fn write_base(&self, obj: &mut [u8], layout: u32, root: Node) -> Result<()> {
         settings(obj, self.costs);
         obj[0] = u8::from(!self.spatial);
-        obj[1] = 1;
+        obj[1] = u8::from(self.rebuildable);
         obj[3] = u8::from(self.ordered);
         obj[5] = u8::from(self.indexed);
         obj[8 + W] = 1;
@@ -581,6 +583,7 @@ impl PackedInfo {
                 indexed: obj[5] != 0,
                 spatial: obj[0] == 0,
                 ordered: obj[3] != 0,
+                rebuildable: obj[1] != 0,
             },
             root,
             image,

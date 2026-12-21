@@ -1,0 +1,113 @@
+// BVH4_CPU::EmitNode sorts four signed integer keys independently in each
+// octant. The lane bits have already been inserted into the keys.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+type Row = [i32; 8];
+
+// TinyBVH compares integer encodings even for signed zero or NaN words.
+// Setting the two lane bits precedes reversing the magnitude for negatives.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires 0 <= lane < 4,
+    ensures out == (((bits & !7i32) | lane) ^ ((((bits & !7i32) | lane) >> 31) & 0x7fffffffi32)),
+))]
+pub(crate) fn key(bits: i32, lane: i32) -> i32 {
+    let raw = (bits & !7) | lane;
+    raw ^ ((raw >> 31) & 0x7fff_ffff)
+}
+
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures out == ((key ^ (key >> 31)) & 3i32),
+))]
+pub(crate) fn lane(key: i32) -> i32 {
+    (key ^ (key >> 31)) & 3
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+spec fn exchange(x:i32, y:i32, high:i32, low:i32) -> bool {
+    high >= low && ((high == x && low == y) || (high == y && low == x))
+}
+
+pub(crate) open spec fn count(keys:[[i32;8];4], oct:int, value:i32) -> int {
+    (if keys[0][oct] == value {1int} else {0int}) +
+    (if keys[1][oct] == value {1int} else {0int}) +
+    (if keys[2][oct] == value {1int} else {0int}) +
+    (if keys[3][oct] == value {1int} else {0int})
+}
+}
+
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures forall |i:int| 0<=i<8 ==> exchange(x[i], y[i], #[trigger] out.0[i], out.1[i]),
+))]
+fn compare(x: Row, y: Row) -> (Row, Row) {
+    let mut high = [0; 8];
+    let mut low = [0; 8];
+    let mut oct = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant oct<=8,
+            forall |i:int| 0<=i<oct ==> exchange(x[i],y[i],#[trigger] high[i], low[i]),
+        decreases 8-oct,
+    ))]
+    while oct < 8 {
+        let (a, b) = (x[oct], y[oct]);
+        high[oct] = a.max(b);
+        low[oct] = a.min(b);
+        oct += 1;
+    }
+    (high, low)
+}
+
+// Every octant is ordered from high key to low key. Counting each value
+// proves the permutation property even for keys that occur more than once.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures
+       forall |i:int| 0<=i<8 ==> #[trigger] out[0][i]>=out[1][i]>=out[2][i]>=out[3][i],
+       forall |i:int, v:i32| 0<=i<8 ==> #[trigger] count(out,i,v)==count(keys,i,v),
+))]
+pub(crate) fn sort(keys: [Row; 4]) -> [Row; 4] {
+    let (a, c) = compare(keys[0], keys[2]);
+    let (b, d) = compare(keys[1], keys[3]);
+    let (a, b) = compare(a, b);
+    let (c, d) = compare(c, d);
+    let (b, c) = compare(b, c);
+    [a, b, c, d]
+}
+
+#[cfg(test)]
+#[test]
+fn octants_preserve_order_for_special_float_words() {
+    // Include NaN payloads and values that tie when the low bits are cleared.
+    let inputs = [
+        0,
+        0x8000_0000,
+        0x7fc0_0011,
+        0xffc0_0042,
+        0x7f80_0000,
+        0xff80_0000,
+        0x3f80_0000,
+        0x3f80_0007,
+    ];
+    for shift in 0..8 {
+        let keys = std::array::from_fn(|i| {
+            std::array::from_fn(|oct| {
+                let bits: u32 = inputs[(oct + i * shift) % 8];
+                let raw = ((bits & !7) | i as u32) as i32;
+                let original = raw ^ ((raw >> 31) & 0x7fff_ffff);
+                assert_eq!(key(bits as i32, i as i32), original);
+                assert_eq!(lane(original), i as i32);
+                original
+            })
+        });
+        let sorted = sort(keys);
+        for oct in 0..8 {
+            let mut expected = keys.map(|row| row[oct]);
+            expected.sort_unstable_by(|a, b| b.cmp(a));
+            assert_eq!(sorted.map(|row| row[oct]), expected);
+        }
+    }
+}

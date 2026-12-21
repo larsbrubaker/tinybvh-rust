@@ -38,7 +38,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     fn configured(g: Geometry<'a>, settings: BuildSettings) -> Self {
         let mut binary = CpuBvh::<M>::binary(g, settings);
         let threads = settings.threads;
-        let mut packed = CpuBvh::from_bvh_with_costs(&mut binary, threads, settings.costs);
+        let mut packed = CpuBvh::pack(&mut binary, threads, None, settings.costs);
         packed.info.saved_settings = Some(Box::new(settings.into()));
         Self {
             binary,
@@ -49,7 +49,8 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     /// Take ownership of an existing triangle tree and retain its costs.
     pub fn from_bvh(mut binary: Bvh<'a>, threads: usize) -> Self {
         let costs = binary.costs();
-        let packed = CpuBvh::from_bvh_with_costs(&mut binary, threads, costs);
+        let opacity = binary.opacity;
+        let packed = CpuBvh::pack(&mut binary, threads, opacity, costs);
         Self {
             binary,
             packed,

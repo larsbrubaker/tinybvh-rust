@@ -210,6 +210,11 @@ impl VerboseBvh<'_> {
         epsilon: Float,
         threads: usize,
     ) {
+        // Optimize runs Compact only after its early returns. An already
+        // compact pool skips relocation here but must still clear the flag.
+        if iterations != 0 && self.nodes.len() >= 6 && !self.nodes[0].is_leaf() {
+            self.holes = false;
+        }
         Self::optimize_nodes(
             &mut self.nodes,
             self.costs,

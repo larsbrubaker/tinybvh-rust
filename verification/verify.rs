@@ -6,6 +6,8 @@ mod scene_opacity;
 mod block_offsets;
 #[path="../src/fit_count.rs"]
 mod fit_count;
+#[path="../src/octant_sort.rs"]
+mod octant_sort;
 #[path="../src/partition.rs"]
 mod partition;
 #[path="../examples/gpu/sampling.rs"]
@@ -16,6 +18,60 @@ mod state;
 mod hair_indices;
 use vstd::prelude::*;
 verus! {
+// All f32 bit patterns are admissible, including both zero signs and
+// NaN payloads. This concerns the integer encoding after the distance sum.
+fn octant_lane_round_trip(bits:i32, i:i32)
+    requires 0<=i<4,
+{
+    let key=octant_sort::key(bits,i);
+    let lane=octant_sort::lane(key);
+    assert(lane == i) by(bit_vector)
+        requires 0<=i<4,
+            key == (((bits & !7i32) | i) ^ ((((bits & !7i32) | i) >> 31) & 0x7fffffffi32)),
+            lane == ((key ^ (key >> 31)) & 3i32);
+}
+
+// BVH4_CPU::EmitNode starts each rank word at zero and ORs in a
+// two-bit lane per octant. Show that an insertion into a vacant field
+// recovers its lane, preserves every other field and leaves all later
+// fields vacant when building the word in increasing octant order.
+proof fn insert_octant_lane(word:u32, oct:u32, lane:u32, other:u32)
+    requires oct < 8, lane < 4, other < 8, other != oct,
+        ((word >> (2 * oct)) & 3u32) == 0,
+    ensures
+        (((word | (lane << (2 * oct))) >> (2 * oct)) & 3u32) == lane,
+        (((word | (lane << (2 * oct))) >> (2 * other)) & 3u32)
+            == ((word >> (2 * other)) & 3u32),
+        (word >> 16) == ((word | (lane << (2 * oct))) >> 16),
+{
+    assert(((((word | (lane << (2 * oct))) >> (2 * oct)) & 3u32) == lane) &&
+        ((((word | (lane << (2 * oct))) >> (2 * other)) & 3u32)
+            == ((word >> (2 * other)) & 3u32)) &&
+        ((word >> 16) == ((word | (lane << (2 * oct))) >> 16))) by(bit_vector)
+        requires oct < 8, lane < 4, other < 8, other != oct,
+            ((word >> (2 * oct)) & 3u32) == 0;
+}
+
+// For a valid rank permutation, stack deferred hits from low to high
+// rank. The direct descent consumes the highest hit, exactly the element
+// that pushing all hits and then popping would return.
+proof fn direct_descent(mask:u8, rank:u8, other:u8)
+    requires mask < 16, rank < 4, other < 4,
+        (mask >> rank) == 1,
+    ensures
+        (mask & (1u8 << rank)) != 0,
+        (mask & !(1u8 << rank)) < (1u8 << rank),
+        ((mask & !(1u8 << rank)) & (1u8 << other)) != 0
+            <==> other < rank && (mask & (1u8 << other)) != 0,
+{
+    assert(((mask & (1u8 << rank)) != 0) &&
+        ((mask & !(1u8 << rank)) < (1u8 << rank)) &&
+        (((mask & !(1u8 << rank)) & (1u8 << other)) != 0
+            <==> other < rank && (mask & (1u8 << other)) != 0)) by(bit_vector)
+        requires mask < 16, rank < 4, other < 4,
+            (mask >> rank) == 1;
+}
+
 // One iteration strictly decreases the mask and removes only the lowest
 // occupied packet. Propagate the exact bit through every larger lane.
 fn packet_progress(bits:u8, lane:u8)
