@@ -198,9 +198,7 @@ impl Bvh<'_> {
         let mut cost = 0.0 as Float;
         // Descend immediately into the nearer child. Only deferred siblings
         // need storage. Unusually deep trees can spill without a depth limit.
-        let mut pending = [0usize; 64];
-        let mut overflow = Vec::new();
-        let mut len = 0;
+        let mut pending = crate::partition::DeferredNodes::new();
         let mut i = 0;
         loop {
             visit(i);
@@ -279,22 +277,14 @@ impl Bvh<'_> {
                 };
                 if near.1 != FAR {
                     if far.1 != FAR {
-                        if len < pending.len() {
-                            pending[len] = far.0;
-                            len += 1;
-                        } else {
-                            overflow.push(far.0)
-                        }
+                        pending.push(far.0);
                     }
                     i = near.0;
                     continue;
                 }
             }
-            if let Some(next) = overflow.pop() {
+            if let Some(next) = pending.pop() {
                 i = next
-            } else if len != 0 {
-                len -= 1;
-                i = pending[len]
             } else {
                 break;
             }
@@ -304,3 +294,44 @@ impl Bvh<'_> {
 }
 
 crate::parallel::batch_queries!(Bvh<'_>);
+
+#[cfg(test)]
+#[test]
+fn deferred_siblings_survive_the_inline_boundary_in_both_query_modes() {
+    for depth in [1, 63, 64, 65, 129] {
+        // A comb forces a tie at every inner node. Only the last deferred
+        // sibling contains the ray, so even any-hit must drain the stack.
+        let mut mesh = vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]; depth + 1];
+        mesh[1][0] = [1., 1., 0.];
+        let mut tree = Bvh::build(&mesh);
+        tree.indices = (0..=depth as Index).collect();
+        let leaf = Node {
+            min: [0.; 3],
+            max: [1., 1., 0.],
+            left_first: 0,
+            tri_count: 1,
+        };
+        tree.nodes = vec![leaf, Node::default()];
+        for level in 0..depth {
+            tree.nodes[level * 2] = Node {
+                left_first: tree.nodes.len() as Index,
+                tri_count: 0,
+                ..leaf
+            };
+            tree.nodes.push(leaf);
+            tree.nodes.push(Node {
+                left_first: level as Index + 1,
+                ..leaf
+            });
+        }
+        let mut ray = Ray::new([0.75, 0.75, 1.], [0., 0., -1.], FAR);
+        assert!(tree.is_occluded(&ray));
+        let mut order = Vec::new();
+        tree.trace::<false>(&mut ray, |i| order.push(i));
+        assert_eq!(ray.hit.prim, 1);
+        let expected = (0..=depth)
+            .map(|i| i * 2)
+            .chain((1..=depth).rev().map(|i| i * 2 + 1));
+        assert!(order.into_iter().eq(expected));
+    }
+}

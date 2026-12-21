@@ -49,6 +49,10 @@ mod triangle;
 mod wide;
 pub use wide::{BlockLayout, Mbvh, WideNode, WideOptions};
 
+#[path = "dynamic_wide.rs"]
+mod dynamic_wide;
+pub use dynamic_wide::DynamicMbvh;
+
 #[path = "verbose.rs"]
 mod verbose;
 pub use verbose::{VerboseBvh, VerboseNode};

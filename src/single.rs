@@ -72,6 +72,10 @@ pub use gpu::{GpuBvh, GpuNode};
 mod wide;
 pub use wide::{BlockLayout, Mbvh, WideNode, WideOptions};
 
+#[path = "dynamic_wide.rs"]
+mod dynamic_wide;
+pub use dynamic_wide::DynamicMbvh;
+
 #[path = "gpu4.rs"]
 mod gpu4;
 pub use gpu4::Gpu4Bvh;

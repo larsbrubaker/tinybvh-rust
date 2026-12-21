@@ -1,6 +1,30 @@
 use super::{compare, fs, Command};
 use tinybvh_rust::{Amd4Bvh, Amd8Bvh, CwFormat, Gpu4Bvh, GpuBvh};
 
+macro_rules! wide_bytes {
+    ($wide:ident,$ids:expr,$index:ty) => {{
+        let mut bytes = ($wide.nodes().len() as $index).to_ne_bytes().to_vec();
+        for n in $wide.nodes() {
+            for v in n.min {
+                bytes.extend(v.to_ne_bytes());
+            }
+            bytes.extend(n.first_tri.to_ne_bytes());
+            for v in n.max {
+                bytes.extend(v.to_ne_bytes());
+            }
+            bytes.extend(n.tri_count.to_ne_bytes());
+            for c in n.child {
+                bytes.extend(c.to_ne_bytes());
+            }
+            bytes.extend(n.child_count.to_ne_bytes());
+        }
+        for id in $ids {
+            bytes.extend(id.to_ne_bytes());
+        }
+        bytes
+    }};
+}
+
 pub fn check(exe: &str, fmt: CwFormat) {
     let path = format!("{exe}.source");
     let packed = format!("{path}.packed");
@@ -53,25 +77,10 @@ pub fn check(exe: &str, fmt: CwFormat) {
                                 assert!(result.is_err());
                             } else {
                                 let (wide, source) = result.unwrap();
-                                let mut bytes =
-                                    (wide.nodes().len() as $index).to_ne_bytes().to_vec();
-                                for n in wide.nodes() {
-                                    for v in n.min {
-                                        bytes.extend(v.to_ne_bytes());
-                                    }
-                                    bytes.extend(n.first_tri.to_ne_bytes());
-                                    for v in n.max {
-                                        bytes.extend(v.to_ne_bytes());
-                                    }
-                                    bytes.extend(n.tri_count.to_ne_bytes());
-                                    for c in n.child {
-                                        bytes.extend(c.to_ne_bytes());
-                                    }
-                                    bytes.extend(n.child_count.to_ne_bytes());
-                                }
-                                for id in source.primitive_indices() {
-                                    bytes.extend(id.to_ne_bytes());
-                                }
+                                let bytes = wide_bytes!(wide, source.primitive_indices(), $index);
+                                let active = b::DynamicMbvh::<$m>::load(&file).unwrap();
+                                assert_eq!(active.wide().nodes(), wide.nodes());
+                                assert_eq!(active.primitive_indices(), source.primitive_indices());
                                 let cpp = oracle($name, "convert");
                                 assert_eq!(cpp.len(), bytes.len());
                                 for (i, (a, b)) in cpp.iter().zip(bytes).enumerate() {
@@ -110,6 +119,9 @@ pub fn check(exe: &str, fmt: CwFormat) {
         run!(tinybvh_rust::double, 8, u64);
     }
     run!(tinybvh_rust, 4, u32);
+    if fmt == CwFormat::default() {
+        unordered_wide(exe);
+    }
     fs::remove_file(path).unwrap();
     fs::remove_file(packed).unwrap();
 }
@@ -134,4 +146,43 @@ fn binary_conversion_limits() {
         assert!(Mbvh::<8>::load(&file).is_err());
         assert!(CwFormat::default().load(&file).is_err());
     }
+}
+
+// C++ MBVH::Load compacts an unordered source before collapsing it.
+fn unordered_wide(exe: &str) {
+    use tinybvh_rust::{Bvh, Mbvh};
+    let mesh: Vec<_> = (0..8192u32)
+        .map(|i| {
+            let x = ((i * 59) % 101) as f32;
+            let y = ((i * 17) % 179) as f32;
+            let z = (i % 7) as f32;
+            [[x, y, z], [x + 1., y, z], [x, y + 1., z]]
+        })
+        .collect();
+    let binary = Bvh::build_bonsai(&mesh, 1, false);
+    assert!(!binary.has_ordered_nodes());
+    let mut bytes = Vec::new();
+    binary.save(&mut bytes, true).unwrap();
+    let path = format!("{exe}.bonsai");
+    fs::write(&path, &bytes).unwrap();
+    fn check<const M: usize>(exe: &str, path: &str, bytes: &[u8]) {
+        let cpp = Command::new(exe)
+            .args(["4", &format!("wide{M}"), path, "convert"])
+            .output()
+            .unwrap();
+        assert!(cpp.status.success());
+        let (wide, source) = Mbvh::<M>::load(bytes).unwrap();
+        assert!(source.has_ordered_nodes());
+        let rust = wide_bytes!(wide, source.primitive_indices(), u32);
+        assert_eq!(rust.len(), cpp.stdout.len());
+        if let Some(i) = rust.iter().zip(&cpp.stdout).position(|(a, b)| a != b) {
+            panic!(
+                "MBVH{M} Bonsai byte {i} C++ {} Rust {}",
+                cpp.stdout[i], rust[i]
+            );
+        }
+    }
+    check::<4>(exe, &path, &bytes);
+    check::<8>(exe, &path, &bytes);
+    fs::remove_file(path).unwrap();
 }

@@ -74,6 +74,25 @@ def records(node):
         yield node["name"], methods
 
 
+def example_inventory():
+    programs, helpers = [], []
+    for path in sorted((REF / "examples").glob("tiny_bvh_*.cpp")):
+        # Fenster supplies main for examples defining an Init callback.
+        target = programs if re.search(r"^(?:int main|void Init)\s*\(", path.read_text(), re.M) else helpers
+        target.append(path.stem[len("tiny_bvh_"):])
+    if not programs or helpers != ["gltf_lib"]:
+        raise SystemExit(f"Review example entry points and helper files {helpers}")
+    yield "### Upstream examples"
+    yield ""
+    yield (f"The pin contains {len(programs)} programs and one supporting translation unit "
+           "(`tiny_bvh_gltf_lib.cpp`). See the [coverage table](PORTING_PLAN.md#upstream-examples) "
+           "for tested inputs and remaining work.")
+    yield ""
+    pin = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REF, text=True).strip()
+    base = f"https://github.com/jbikker/tinybvh/blob/{pin}/examples"
+    yield ", ".join(f"[`{name}`]({base}/tiny_bvh_{name}.cpp)" for name in programs)
+
+
 def inventory():
     # The filter emits adjacent JSON documents for reopened namespaces.
     raw = subprocess.check_output([
@@ -114,6 +133,9 @@ def inventory():
         yield f"| {label} | " + ", ".join(f"`{name}`" for name in names) + f" | {notes} |"
     if any(remaining.values()):
         raise SystemExit(f"Review changed C declarations: {+remaining}, {-remaining}")
+
+    yield ""
+    yield from example_inventory()
 
 
 if __name__ == "__main__":

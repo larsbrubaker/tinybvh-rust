@@ -1,0 +1,63 @@
+// Run the pinned example in a scratch directory. Only the window is replaced.
+// TinyScene writes fairytale.jpeg.bin there, consumed by the Rust cache reader.
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#define FENSTER_H
+#define TINYBVH_NO_SIMD
+#define TINYSCENE_IMPLEMENTATION
+struct fenster { int keys[256] = {}; };
+void fenster_update_title(fenster*, const char*) {}
+#include "examples/tiny_bvh_gltf.cpp"
+
+FILE* out;
+template<class T> void emit(T v) {
+    if (fwrite(&v, sizeof(v), 1, out) != 1) abort();
+}
+void vec(bvhvec3 v) { emit(v.x); emit(v.y); emit(v.z); }
+
+int main() {
+    out = fopen("reference.bin", "wb");
+    if (!out) return 1;
+    Init();
+    fenster window;
+    UpdateCamera(0, window);
+    scene.UpdateSceneGraph(0);
+    if (scene.meshPool.size() != 1 || scene.instPool.size() != 1) return 2;
+    vec(eye); vec(view); vec(p1); vec(p2); vec(p3);
+    for (int i = 0; i < 16; ++i) emit(scene.instPool[0].transform[i]);
+    auto mesh = scene.meshPool[0];
+    emit(uint32_t(mesh->triangles.size()));
+    for (auto& t: mesh->triangles) {
+        vec(t.vertex0); vec(t.vertex1); vec(t.vertex2);
+        vec({t.Nx,t.Ny,t.Nz});
+    }
+    for (int y=0; y<SCRHEIGHT; y+=5) for (int x=0; x<SCRWIDTH; x+=5) {
+        float u=float(x)/SCRWIDTH, v=float(y)/SCRHEIGHT;
+        Ray ray(eye, tinybvh_normalize(p1 + u*(p2-p1) + v*(p3-p1) - eye));
+        vec(ray.D);
+        emit(int32_t(scene.tlas->Intersect(ray)));
+        emit(ray.hit.t);
+        if (ray.hit.t < 10000) {
+            emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim); emit(ray.hit.inst);
+            bvhvec3 albedo, n, smooth;
+            float alpha;
+            GetShadingData(ray, albedo, alpha, n, smooth);
+            vec(n); vec(smooth);
+        }
+        Ray primary(eye,ray.D);
+        vec(Trace(primary));
+    }
+    std::vector<uint32_t> pixels(SCRWIDTH * SCRHEIGHT);
+    Tick(1.f/60, window, pixels.data());
+    if (fwrite(pixels.data(), 4, pixels.size(), out) != pixels.size()) return 3;
+    // Save a second pose produced by upstream motion. Rust reconstructs
+    // the frustum from camera.bin without replaying any keyboard events.
+    window.keys['D'] = window.keys['W'] = window.keys[19] = window.keys[17] = 1;
+    Tick(1.f/16, window, pixels.data());
+    vec(eye); vec(view); vec(p1); vec(p2); vec(p3);
+    if (fwrite(pixels.data(), 4, pixels.size(), out) != pixels.size()) return 4;
+    Shutdown();
+    return fclose(out);
+}

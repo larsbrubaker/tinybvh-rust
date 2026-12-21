@@ -11,6 +11,8 @@ use crate::{BuildSettings, CpuKernel, SahCosts};
 mod dynamic;
 #[path = "cpu_leaf.rs"]
 mod leaf;
+#[path = "cpu_sah.rs"]
+mod sah;
 pub use dynamic::DynamicCpuBvh;
 
 const LEAF: u32 = 1 << 30;
@@ -47,6 +49,8 @@ pub struct CpuBvh<'a, const M: usize> {
     info: super::cache::PackedInfo,
     opacity: Option<Opacity<'a>>,
     cost: Float,
+    locations: std::sync::OnceLock<Box<[u32]>>,
+    spatial_counts: Box<[u8]>,
     nodes: usize,
     kernel: CpuKernel,
     pub(super) root: super::Node,
@@ -244,6 +248,12 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             info: super::cache::PackedInfo::from_tree(tree, costs),
             opacity,
             cost: wide.sah_cost(0),
+            locations: Default::default(),
+            spatial_counts: if tree.spatial {
+                Self::spatial_counts(&wide, &layout)
+            } else {
+                Box::default()
+            },
             nodes: wide.nodes().len(),
             kernel: CpuKernel::Scalar,
             root: tree.nodes()[0],
@@ -634,6 +644,8 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             data,
             nodes,
             cost,
+            locations: Default::default(),
+            spatial_counts: Box::default(),
             kernel: CpuKernel::Scalar,
             opacity: None,
         })
@@ -679,12 +691,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                     *id = Index::from_ne_bytes(read(lines, (36 + k) * S));
                     *seen.get_mut(usize::try_from(*id).ok()?)? = true;
                 }
-                // The packer repeats the last triangle to fill four lanes.
-                let mut n = 4;
-                while n > 1 && ids[n - 2] == ids[n - 1] {
-                    n -= 1;
-                }
-                cost += super::wide::weighted_area(costs, area, n as Index);
+                cost += super::wide::weighted_area(costs, area, sah::unpadded_count(ids));
                 continue;
             }
             if M == 4 {
@@ -710,17 +717,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 if child & !(LEAF | MASK) != 0 {
                     return None;
                 }
-                let bounds = |side| {
-                    std::array::from_fn(|k| {
-                        Float::from_ne_bytes(read(lines, ((2 * k + side) * M + lane) * S))
-                    })
-                };
-                let node = super::Node {
-                    min: bounds(0usize),
-                    max: bounds(1usize),
-                    ..Default::default()
-                };
-                queue.push_back((child, node.surface_area()));
+                queue.push_back((child, Self::child_area(lines, lane)));
                 children += 1;
             }
             if children == 0 {

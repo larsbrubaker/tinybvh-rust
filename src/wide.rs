@@ -162,8 +162,14 @@ impl<const M: usize> Mbvh<M> {
     /// binary tree alongside the wide nodes for leaf indices and vertices.
     pub fn load(bytes: &[u8]) -> std::io::Result<(Self, Bvh<'_>)> {
         super::cache::require(matches!(M, 4 | 8))?;
-        let tree = Bvh::load(bytes)?;
-        let wide = Self::with_threads(&tree, 0, tree.conversion_threads());
+        let mut tree = Bvh::load(bytes)?;
+        let threads = tree.conversion_threads();
+        // Unlike a borrowed conversion, static Load owns the binary source.
+        // MBVH::ConvertFrom compacts unordered sources before assigning spans.
+        if !tree.has_ordered_nodes() {
+            tree.compact_with_threads(threads);
+        }
+        let wide = Self::with_threads(&tree, 0, threads);
         Ok((wide, tree))
     }
     pub fn nodes(&self) -> &[WideNode<M>] {

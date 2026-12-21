@@ -667,3 +667,95 @@ fn every_partition_mask_preserves_multiplicity_and_visits_each_input_once() {
     assert_eq!(cut, 4);
     assert_eq!(ids, [1, 3, 3, 2, 5, 5]);
 }
+
+// Scalar traversal descends immediately into the near subtree. Keep the
+// first 64 far siblings inline and spill the rest in the same LIFO order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) struct DeferredNodes {
+    inline: [usize; 64],
+    used: usize,
+    spill: Vec<usize>,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl DeferredNodes {
+    pub(crate) proof fn occupancy(&self)
+        requires self.valid(),
+        ensures self.spill_len() == if self.pending().len() <= 64 {
+            0nat
+        } else {
+            (self.pending().len() - 64) as nat
+        },
+    {}
+
+    pub(crate) closed spec fn valid(&self) -> bool {
+        self.used <= 64 && (self.spill@.len() != 0 ==> self.used == 64)
+    }
+
+    pub(crate) closed spec fn spill_len(&self) -> nat {
+        self.spill@.len()
+    }
+
+    pub(crate) closed spec fn pending(&self) -> Seq<usize> {
+        self.inline@.take(self.used as int) + self.spill@
+    }
+}
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl DeferredNodes {
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_spec(s =>
+        ensures s.valid(), s.pending().len() == 0,
+    ))]
+    pub(crate) fn new() -> Self {
+        Self {
+            inline: [0; 64],
+            used: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires old(self).valid(),
+        ensures final(self).valid(), final(self).pending() == old(self).pending().push(id),
+    ))]
+    pub(crate) fn push(&mut self, id: usize) {
+        if self.used < self.inline.len() {
+            self.inline[self.used] = id;
+            self.used += 1;
+        } else {
+            self.spill.push(id);
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(self.pending() =~= old(self).pending().push(id));
+        }
+    }
+
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires old(self).valid(),
+        ensures final(self).valid(),
+            r.is_none() == (old(self).pending().len() == 0),
+            r.is_none() ==> final(self).pending().len() == 0,
+            r.is_some() ==> old(self).pending() == final(self).pending().push(r.unwrap()),
+    ))]
+    pub(crate) fn pop(&mut self) -> Option<usize> {
+        let id = if let Some(next) = self.spill.pop() {
+            next
+        } else if self.used != 0 {
+            self.used -= 1;
+            self.inline[self.used]
+        } else {
+            return None;
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(old(self).pending() =~= self.pending().push(id));
+        }
+        Some(id)
+    }
+}

@@ -395,4 +395,100 @@ fn visibility_masks(bits:u32,instance:u32,extra:u32) {
             expanded==(((bits | extra) & instance)!=0),
             added==((extra & instance)!=0);
 }
+
+// One plus the descendant count is the number of nodes still reachable in
+// each pending subtree. The root's budget therefore covers every later
+// stack entry. The caller must supply the descendant relation for its tree.
+spec fn deferred_work(stack:Seq<usize>, descendants:spec_fn(usize) -> nat) -> nat
+    decreases stack.len(),
+{
+    if stack.len() == 0 { 0 } else {
+        1 + descendants(stack.last()) + deferred_work(stack.drop_last(), descendants)
+    }
+}
+
+proof fn deferred_cost(stack: Seq<usize>, d: spec_fn(usize) -> nat, id:usize)
+    ensures deferred_work(stack.push(id),d) == deferred_work(stack,d) + 1 + d(id),
+{
+    assert(stack.push(id).drop_last() =~= stack);
+}
+
+proof fn deferred_bound(stack: Seq<usize>, d: spec_fn(usize) -> nat)
+    ensures stack.len() <= deferred_work(stack,d),
+    decreases stack.len(),
+{
+    if stack.len() > 0 {
+        deferred_bound(stack.drop_last(),d);
+    }
+}
+
+// The stack length cannot grow faster than the number of visits.
+// Each entry and the current node also contribute at least one unit of
+// unvisited work. Together these bound the stack by half the tree size.
+proof fn frontier_bound(s: &partition::DeferredNodes, current: usize,
+    d:spec_fn(usize) -> nat, visited:nat, nodes:nat)
+    requires s.valid(), s.pending().len() <= visited,
+        visited + deferred_work(s.pending(),d) + 1 + d(current) <= nodes,
+    ensures 2 * s.pending().len() < nodes,
+        nodes <= 129 ==> s.spill_len() == 0,
+{
+    deferred_bound(s.pending(),d);
+    s.occupancy();
+}
+
+fn root_frontier(root:usize, Ghost(d):Ghost<spec_fn(usize) -> nat>) {
+    let s = partition::DeferredNodes::new();
+    proof { frontier_bound(&s,root,d,0,1+d(root)); }
+}
+
+// The near child is visited immediately. Only a second hit pushes work.
+fn descend(s:&mut partition::DeferredNodes, current:usize, near:usize, far:Option<usize>,
+    Ghost(d):Ghost<spec_fn(usize) -> nat>, Ghost(visited):Ghost<nat>, Ghost(nodes):Ghost<nat>)
+    requires old(s).valid(), old(s).pending().len() <= visited,
+        visited + deferred_work(old(s).pending(),d) + 1 + d(current) <= nodes,
+        1 + d(near) + (if far.is_some() { 1 + d(far.unwrap()) } else { 0 }) <= d(current),
+    ensures final(s).valid(),
+        final(s).pending().len() <= visited + 1,
+        visited + 1 + deferred_work(final(s).pending(),d) + 1 + d(near) <= nodes,
+        2 * final(s).pending().len() < nodes,
+        deferred_work(final(s).pending(),d) + 1 + d(near) <
+            deferred_work(old(s).pending(),d) + 1 + d(current),
+        final(s).pending().len() <= old(s).pending().len() + 1,
+        final(s).pending().len() <= deferred_work(old(s).pending(),d) + d(current),
+        final(s).pending().len() <= 64 ==> final(s).spill_len() == 0,
+{
+    if let Some(id) = far {
+        s.push(id);
+        proof { deferred_cost(old(s).pending(),d,id); }
+    }
+    proof {
+        deferred_bound(s.pending(),d);
+        s.occupancy();
+        frontier_bound(s,near,d,visited+1,nodes);
+    }
+}
+
+// Both a leaf and a miss discard the current subtree. Popping a sibling
+// transfers exactly its weight from pending to current, preserving LIFO.
+fn resume(s:&mut partition::DeferredNodes, current:usize,
+    Ghost(d):Ghost<spec_fn(usize) -> nat>, Ghost(visited):Ghost<nat>, Ghost(nodes):Ghost<nat>) -> (r:Option<usize>)
+    requires old(s).valid(), old(s).pending().len() <= visited,
+        visited + deferred_work(old(s).pending(),d) + 1 + d(current) <= nodes,
+    ensures final(s).valid(),
+        r.is_none() ==> final(s).pending().len() == 0,
+        r.is_some() ==> visited + 1 + deferred_work(final(s).pending(),d) + 1 + d(r.unwrap()) <= nodes,
+        r.is_some() ==> 2 * final(s).pending().len() < nodes,
+        r.is_some() ==> deferred_work(final(s).pending(),d) + 1 + d(r.unwrap()) <
+            deferred_work(old(s).pending(),d) + 1 + d(current),
+        final(s).pending().len() <= old(s).pending().len(),
+{
+    let r = s.pop();
+    proof {
+        if let Some(id) = r {
+            deferred_cost(s.pending(),d,id);
+            frontier_bound(s,id,d,visited+1,nodes);
+        }
+    }
+    r
+}
 }

@@ -1,0 +1,131 @@
+// MBVH::Build, Optimize and Refit, tiny_bvh_base.h.
+use super::geometry::{Faces, Geometry};
+use super::{Bvh, Index, Mbvh, Triangle, Vec3, VertexSlice, WideOptions};
+use crate::BuildSettings;
+
+/// A wide hierarchy that keeps the binary source and its primitive order for
+/// subsequent edits. Use `settings.use_spatial_splits` for upstream BuildHQ.
+/// The width M must be 4 or 8.
+#[derive(Debug)]
+pub struct DynamicMbvh<'a, const M: usize> {
+    binary: Bvh<'a>,
+    wide: Mbvh<M>,
+    options: WideOptions<'static>,
+}
+
+impl<'a, const M: usize> DynamicMbvh<'a, M> {
+    pub fn build(mesh: &'a [Triangle], settings: BuildSettings) -> Self {
+        Self::from_bvh(
+            Bvh::build_configured(mesh, settings),
+            0,
+            false,
+            settings.threads,
+        )
+    }
+
+    pub fn build_indexed(
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        settings: BuildSettings,
+    ) -> Self {
+        let binary = Bvh::build_indexed_configured(vertices, faces, settings);
+        Self::from_bvh(binary, 0, false, settings.threads)
+    }
+
+    pub fn build_strided(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        settings: BuildSettings,
+    ) -> Self {
+        let binary = Bvh::build_strided_configured(vertices, faces, settings);
+        Self::from_bvh(binary, 0, false, settings.threads)
+    }
+
+    /// Take ownership of a triangle hierarchy and apply its SAH weights to
+    /// the collapse. Zero disables leaf merging. Set quads to price groups
+    /// of four triangles. These options also apply after optimization.
+    pub fn from_bvh(mut binary: Bvh<'a>, leaf_limit: Index, quads: bool, threads: usize) -> Self {
+        assert!(!binary.is_tlas() && !binary.has_custom_geometry());
+        if !binary.has_ordered_nodes() {
+            binary.compact_with_threads(threads);
+        }
+        let options = WideOptions {
+            costs: binary.costs(),
+            leaf_limit,
+            quads,
+            threads,
+            probabilities: None,
+        };
+        let wide = Mbvh::from_bvh_configured(&binary, options);
+        Self {
+            binary,
+            wide,
+            options,
+        }
+    }
+
+    /// Retain the embedded BVH2 geometry and permutation for later edits.
+    /// Static Load uses the destination's default costs for the wide layout.
+    pub fn load(bytes: &'a [u8]) -> std::io::Result<Self> {
+        let (wide, binary) = Mbvh::<M>::load(bytes)?;
+        let options = WideOptions {
+            threads: binary.conversion_threads(),
+            ..Default::default()
+        };
+        Ok(Self {
+            binary,
+            wide,
+            options,
+        })
+    }
+
+    pub fn wide(&self) -> &Mbvh<M> {
+        &self.wide
+    }
+
+    /// Leaf spans in the wide tree address this permutation.
+    pub fn primitive_indices(&self) -> &[Index] {
+        self.binary.primitive_indices()
+    }
+
+    /// Optimize the retained binary hierarchy and collapse it again.
+    /// As in TinyBVH, a preceding wide refit does not update binary bounds.
+    pub fn optimize(&mut self, iterations: u32, mu: u32) {
+        self.binary
+            .optimize_with_threads(iterations, mu, 0.1, self.options.threads);
+        self.wide = Mbvh::from_bvh_configured(&self.binary, self.options);
+    }
+
+    /// Refit wide nodes in place without changing topology or primitive order.
+    /// MBVH::Refit uses whole triangle bounds even for spatially split leaves.
+    pub fn refit(&mut self, mesh: &'a [Triangle]) {
+        self.update(Geometry::Soup(mesh));
+    }
+
+    pub fn refit_indexed(&mut self, vertices: &'a [Vec3], faces: &'a [[Index; 3]]) {
+        Self::validate_indices(vertices.len(), faces);
+        self.update(Geometry::Indexed(vertices, faces));
+    }
+
+    pub fn refit_strided(&mut self, vertices: VertexSlice<'a>, faces: Option<&'a [[Index; 3]]>) {
+        if let Some(f) = faces {
+            Self::validate_indices(vertices.count, f);
+        } else {
+            assert!(vertices.count.is_multiple_of(3));
+        }
+        self.update(Geometry::Strided(vertices, faces.map(Faces::Native)));
+    }
+
+    fn validate_indices(count: usize, faces: &[[Index; 3]]) {
+        assert!(faces
+            .iter()
+            .flatten()
+            .all(|&i| usize::try_from(i).is_ok_and(|id| id < count)));
+    }
+
+    fn update(&mut self, geometry: Geometry<'a>) {
+        assert_eq!(self.binary.geometry.count(), geometry.count());
+        self.binary.geometry = geometry;
+        self.wide.refit(&self.binary);
+    }
+}
