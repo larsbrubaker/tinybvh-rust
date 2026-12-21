@@ -143,42 +143,57 @@ impl<'a> VerboseBvh<'a> {
             }
             return;
         }
-        let size = self.nodes.len().div_ceil(workers);
-        let mut seen = vec![false; self.nodes.len()];
-        let process = |(part, (nodes, flags)): (usize, (&mut [VerboseNode], &mut [bool]))| {
-            let base = part * size;
-            let mut deferred = Vec::new();
-            for i in 0..nodes.len() {
-                if base + i == 1 || !nodes[i].is_leaf() {
-                    continue;
-                }
+        parallel(
+            &mut self.nodes,
+            workers,
+            |_, _, _| {},
+            |node| {
                 if !skip_leaves {
-                    leaf(&mut nodes[i], geometry, indices);
+                    leaf(node, geometry, indices);
                 }
-                if let Some(parent) = ascend(nodes, flags, base, nodes[i].parent) {
-                    deferred.push(parent);
-                }
+            },
+        );
+    }
+}
+
+// Workers finish their local topology edits before walking up from leaves.
+// Any edge crossing a chunk boundary waits until all workers have joined.
+pub(super) fn parallel(
+    pool: &mut [VerboseNode],
+    workers: usize,
+    prepare: impl Fn(usize, usize, &mut [VerboseNode]) + Sync,
+    update: impl Fn(&mut VerboseNode) + Sync,
+) {
+    let size = pool.len().div_ceil(workers);
+    let mut seen = vec![false; pool.len()];
+    let process = |(part, (nodes, flags)): (usize, (&mut [VerboseNode], &mut [bool]))| {
+        let base = part * size;
+        prepare(part, base, nodes);
+        let mut deferred = Vec::new();
+        for i in 0..nodes.len() {
+            if base + i == 1 || !nodes[i].is_leaf() {
+                continue;
             }
-            deferred
-        };
-        let reports = std::thread::scope(|scope| {
-            let mut parts = self
-                .nodes
-                .chunks_mut(size)
-                .zip(seen.chunks_mut(size))
-                .enumerate();
-            let first = parts.next().unwrap();
-            let tasks: Vec<_> = parts.map(|p| scope.spawn(move || process(p))).collect();
-            let mut reports = process(first);
-            for task in tasks {
-                reports.extend(task.join().unwrap());
+            update(&mut nodes[i]);
+            if let Some(parent) = ascend(nodes, flags, base, nodes[i].parent) {
+                deferred.push(parent);
             }
-            reports
-        });
-        for parent in reports {
-            let pending = ascend(&mut self.nodes, &mut seen, 0, parent);
-            debug_assert!(pending.is_none());
         }
+        deferred
+    };
+    let reports = std::thread::scope(|scope| {
+        let mut parts = pool.chunks_mut(size).zip(seen.chunks_mut(size)).enumerate();
+        let first = parts.next().unwrap();
+        let tasks: Vec<_> = parts.map(|p| scope.spawn(move || process(p))).collect();
+        let mut reports = process(first);
+        for task in tasks {
+            reports.extend(task.join().unwrap());
+        }
+        reports
+    });
+    for parent in reports {
+        let pending = ascend(pool, &mut seen, 0, parent);
+        debug_assert!(pending.is_none());
     }
 }
 

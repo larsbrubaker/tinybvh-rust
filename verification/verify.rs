@@ -6,6 +6,9 @@ mod scene_opacity;
 mod block_offsets;
 #[path="../src/fit_count.rs"]
 mod fit_count;
+#[path="../src/move_order.rs"]
+mod move_order;
+mod move_claims;
 #[path="../src/octant_sort.rs"]
 mod octant_sort;
 #[path="../src/partition.rs"]
@@ -290,15 +293,6 @@ fn wide_leaf_round_trip(count:u32,offset:u32)
     assert(r >> 31 == 1 && (r >> 16) & 32767 == count && r & 65535 == offset) by(bit_vector)
         requires count<32768,offset<=65535,
                  r==(0x80000000u32 | (count << 16) | offset);
-}
-
-fn claim_order(a:u32,b:u32,x:u32,y:u32){
-    let lo=partition::move_claim(a,x);
-    let hi=partition::move_claim(b,y);
-    assert((lo<hi)==(a<b || (a==b && x<y))) by(bit_vector)
-        requires lo==(((a as u64)<<32)|(x as u64)),hi==(((b as u64)<<32)|(y as u64));
-    assert(lo as u32 == x) by(bit_vector)
-        requires lo==(((a as u64)<<32)|(x as u64));
 }
 
 fn exact_fragment_order(a:u64,b:u64,x:u64,y:u64)

@@ -52,7 +52,7 @@ jobs:
         env:
           TINYBVH_OPTIMIZER_ASAN: "1"
           CXX: clang++
-        run: cargo test --release --test optimizer
+        run: cargo test --release --test optimizer --test parallel_optimize
       - name: Compare traversal at all 31 packed instance widths
         run: cargo test --release --test packed_hit traversal -- --include-ignored --test-threads=4
       - name: Check C regression rays with scalar, SSE4.2 and AVX2 kernels

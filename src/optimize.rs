@@ -129,16 +129,20 @@ fn touched(nodes: &[VerboseNode], i: Index, out: Index) -> Option<[Index; 6]> {
     Some([i, sibling, parent, grand, out, dest])
 }
 
-fn reinsert(nodes: &mut [VerboseNode], [i, sibling, parent, grand, out, dest]: [Index; 6]) {
-    nodes[grand as usize].replace(parent, sibling);
-    nodes[sibling as usize].parent = grand;
-    nodes[dest as usize].replace(out, parent);
-    let p = &mut nodes[parent as usize];
+fn reinsert(
+    nodes: &mut [VerboseNode],
+    base: usize,
+    [i, sibling, parent, grand, out, dest]: [Index; 6],
+) {
+    nodes[grand as usize - base].replace(parent, sibling);
+    nodes[sibling as usize - base].parent = grand;
+    nodes[dest as usize - base].replace(out, parent);
+    let p = &mut nodes[parent as usize - base];
     p.parent = dest;
     p.left = i;
     p.right = out;
-    nodes[i as usize].parent = parent;
-    nodes[out as usize].parent = parent;
+    nodes[i as usize - base].parent = parent;
+    nodes[out as usize - base].parent = parent;
 }
 
 // Follow moving ancestors of the destinations. Each cycle loses its
@@ -278,8 +282,10 @@ impl VerboseBvh<'_> {
         let mut state = vec![0u8; n];
         let mut jump = vec![NONE; n];
         let mut candidates = Vec::new();
+        let mut proposals = vec![Vec::new(); workers];
         let mut winners = Vec::new();
-        let mut dirty = vec![true; n];
+        let mut dirty = vec![workers == 1; n];
+        let mut local = vec![Vec::new(); workers];
         let mut order = Vec::with_capacity(n / 2);
         for iter in 0..iterations {
             let nodes = pool.as_slice();
@@ -287,7 +293,11 @@ impl VerboseBvh<'_> {
             let first = (iter % mu) as usize;
             // Match SliceStart for the convergence sum regardless of how
             // many native workers execute the fixed slices.
-            let find = |begin: usize, chunk: &mut [(Float, Index)], parts: &mut [f64]| {
+            let find = |begin: usize,
+                        chunk: &mut [(Float, Index)],
+                        parts: &mut [f64],
+                        list: &mut Vec<[Index; 6]>| {
+                list.clear();
                 for (k, total) in parts.iter_mut().enumerate() {
                     let base = boundary(begin + k);
                     let end = boundary(begin + k + 1);
@@ -309,26 +319,34 @@ impl VerboseBvh<'_> {
                     step - (base % step - first)
                 };
                 for j in (start..chunk.len()).step_by(step) {
-                    chunk[j] = search(nodes, (base + j) as Index, min_gain);
+                    let input = (base + j) as Index;
+                    let (gain, out) = search(nodes, input, min_gain);
+                    chunk[j] = (gain, out);
+                    if gain > 0. {
+                        if let Some(ids) = touched(nodes, input, out) {
+                            list.push(ids);
+                        }
+                    }
                 }
             };
             if workers == 1 {
-                find(0, &mut moves, &mut partial);
+                find(0, &mut moves, &mut partial, &mut proposals[0]);
             } else {
                 std::thread::scope(|scope| {
                     let mut rest = moves.as_mut_slice();
                     let mut start = 0;
                     let mut parts = partial.as_mut_slice();
-                    for k in 1..workers {
+                    let (last, others) = proposals.split_last_mut().unwrap();
+                    for (k, list) in (1..workers).zip(others) {
                         let next = k * slices / workers;
                         let (input, tail) = rest.split_at_mut(boundary(next) - boundary(start));
                         let (sums, more) = parts.split_at_mut(next - start);
-                        scope.spawn(move || find(start, input, sums));
+                        scope.spawn(move || find(start, input, sums, list));
                         rest = tail;
                         parts = more;
                         start = next;
                     }
-                    find(start, rest, parts);
+                    find(start, rest, parts, last);
                 });
             }
             let sum = partial.iter().fold(0., |total, &v| total + v);
@@ -338,82 +356,109 @@ impl VerboseBvh<'_> {
             state.fill(0);
             candidates.clear();
             winners.clear();
-            for i in (first..n).step_by(step) {
-                let (gain, out) = moves[i];
-                if gain <= 0. {
-                    continue;
+            for &ids in proposals.iter().flatten() {
+                let i = ids[0] as usize;
+                let gain = moves[i].0;
+                #[allow(
+                    clippy::unnecessary_cast,
+                    reason = "The reference uses single-precision claims at both widths"
+                )]
+                let claim = crate::partition::move_claim((gain as f32).to_bits(), i as u32);
+                for k in ids {
+                    claims[k as usize] = claims[k as usize].max(claim);
                 }
-                if let Some(ids) = touched(nodes, i as Index, out) {
-                    #[allow(
-                        clippy::unnecessary_cast,
-                        reason = "The reference uses single-precision claims at both widths"
-                    )]
-                    let claim = crate::partition::move_claim((gain as f32).to_bits(), i as u32);
-                    for k in ids {
-                        claims[k as usize] = claims[k as usize].max(claim);
-                    }
+            }
+            for &ids in proposals.iter().flatten() {
+                let i = ids[0] as usize;
+                if ids
+                    .iter()
+                    .all(|&j| crate::move_order::owns(claims[j as usize], i as u32))
+                {
+                    state[i] = 1;
+                    winners.push(i);
                     candidates.push(ids);
                 }
             }
-            for ids in &candidates {
-                let i = ids[0] as usize;
-                if ids.iter().all(|&j| claims[j as usize] as u32 == i as u32) {
-                    state[i] = 1;
-                    winners.push(i);
-                }
-            }
             remove_cycles(nodes, &moves, &winners, &mut state, &mut jump);
-            for &ids in &candidates {
-                if state[ids[0] as usize] != 0 {
-                    reinsert(pool, ids);
+            candidates.retain(|ids| state[ids[0] as usize] != 0);
+            // Winners own disjoint sets of nodes. Apply cross-boundary moves
+            // first, then fuse local moves with the full bottom-up refit.
+            // A single move may edit two fields on the same node.
+            if workers > 1 && (iter == 0 || candidates.len() > n / 128) {
+                let size = n.div_ceil(workers);
+                for group in &mut local {
+                    group.clear();
                 }
-            }
-            // Every modified child list belongs to either the recycled
-            // parent, its old parent, or its new parent. Mark both paths
-            // after all moves. First pass also covers previously loose boxes.
-            if iter != 0 {
-                for ids in &candidates {
-                    if state[ids[0] as usize] == 0 {
-                        continue;
+                for &ids in &candidates {
+                    let part = ids[0] as usize / size;
+                    let base = part * size;
+                    if ids
+                        .iter()
+                        .all(|&id| (id as usize).wrapping_sub(base) < size)
+                    {
+                        local[part].push(ids);
+                    } else {
+                        reinsert(pool, 0, ids);
                     }
-                    for mut j in [ids[2], ids[3]] {
-                        while j != NONE && !dirty[j as usize] {
-                            dirty[j as usize] = true;
-                            j = pool[j as usize].parent;
+                }
+                super::refit::parallel(
+                    pool,
+                    workers,
+                    |part, base, nodes| {
+                        for &ids in &local[part] {
+                            reinsert(nodes, base, ids);
+                        }
+                    },
+                    |_| {},
+                );
+            } else {
+                for &ids in &candidates {
+                    reinsert(pool, 0, ids);
+                }
+                // Every modified child list belongs to either the recycled
+                // parent, its old parent, or its new parent. Mark both paths
+                // after all moves. First pass also covers previously loose boxes.
+                if iter != 0 {
+                    for ids in &candidates {
+                        for mut j in [ids[2], ids[3]] {
+                            while j != NONE && !dirty[j as usize] {
+                                dirty[j as usize] = true;
+                                j = pool[j as usize].parent;
+                            }
                         }
                     }
                 }
-            }
-            pending.clear();
-            order.clear();
-            if dirty[0] {
-                pending.push(0);
-            }
-            while let Some(i) = pending.pop() {
-                let a = &pool[i];
-                if a.is_leaf() {
-                    continue;
+                pending.clear();
+                order.clear();
+                if dirty[0] {
+                    pending.push(0);
                 }
-                order.push(i);
-                for j in [a.left as usize, a.right as usize] {
-                    if dirty[j] && !pool[j].is_leaf() {
-                        pending.push(j);
+                while let Some(i) = pending.pop() {
+                    let a = &pool[i];
+                    if a.is_leaf() {
+                        continue;
+                    }
+                    order.push(i);
+                    for j in [a.left as usize, a.right as usize] {
+                        if dirty[j] && !pool[j].is_leaf() {
+                            pending.push(j);
+                        }
                     }
                 }
-            }
-            for &i in order.iter().rev() {
-                dirty[i] = false;
-                let a = &pool[i];
-                let l = &pool[a.left as usize];
-                let r = &pool[a.right as usize];
-                let mut b = Node {
-                    min: l.min,
-                    max: l.max,
-                    ..Node::default()
-                };
-                b.grow(r.min, r.max);
-                pool[i].min = b.min;
-                pool[i].max = b.max;
+                for &i in order.iter().rev() {
+                    dirty[i] = false;
+                    let a = &pool[i];
+                    let l = &pool[a.left as usize];
+                    let r = &pool[a.right as usize];
+                    let mut b = Node {
+                        min: l.min,
+                        max: l.max,
+                        ..Node::default()
+                    };
+                    b.grow(r.min, r.max);
+                    pool[i].min = b.min;
+                    pool[i].max = b.max;
+                }
             }
             let cost = if root > 0. {
                 (sum / root as f64) as Float
@@ -466,5 +511,71 @@ impl VerboseBvh<'_> {
         Self::optimize_nodes(&mut pool, costs, iterations, mu, epsilon, threads);
         Self::sort_leaf_indices(&mut pool, indices);
         Self::collapse(&pool)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A complete binary tree with a reserved slot at 1.
+    fn tree() -> Vec<VerboseNode> {
+        let mut nodes = vec![VerboseNode::default(); 64];
+        nodes[0].parent = NONE;
+        for i in 1..32 {
+            let parent = if i == 1 { 0 } else { i };
+            nodes[parent].left = 2 * i as Index;
+            nodes[parent].right = 2 * i as Index + 1;
+            nodes[2 * i].parent = parent as Index;
+            nodes[2 * i + 1].parent = parent as Index;
+        }
+        for node in &mut nodes[32..] {
+            node.tri_count = 1;
+        }
+        nodes
+    }
+
+    #[test]
+    fn local_reinsert_preserves_both_edits_to_a_shared_node() {
+        // Output is the uncle, the sibling's child, or the grandparent.
+        for out in [9, 34, 4] {
+            let mut nodes = tree();
+            let ids = touched(&nodes, 16, out).unwrap();
+            let dest = ids[5] as usize;
+            reinsert(&mut nodes[2..], 2, ids);
+            assert_eq!(nodes[4].left, 17);
+            assert_eq!(nodes[17].parent, 4);
+            assert_eq!(nodes[8].parent, dest as Index);
+            assert_eq!((nodes[8].left, nodes[8].right), (16, out));
+            assert_eq!(nodes[out as usize].parent, 8);
+            if out == 9 {
+                assert_eq!(nodes[dest].right, 8);
+            } else {
+                assert_eq!(nodes[dest].left, 8);
+            }
+        }
+    }
+
+    #[test]
+    fn disjoint_claims_can_still_form_a_cycle() {
+        let nodes = tree();
+        let a = touched(&nodes, 8, 48).unwrap();
+        let b = touched(&nodes, 12, 32).unwrap();
+        assert!(a.iter().all(|id| !b.contains(id)));
+        // Both inputs target a grandchild of the other. A tie drops the
+        // first cycle entry in ascending input order.
+        for (gain, loser, survivor) in [(1., 8, 12), (2., 12, 8)] {
+            let mut moves = [(0., 0); 64];
+            moves[8] = (gain, 48);
+            moves[12] = (1., 32);
+            let mut state = [0; 64];
+            state[8] = 1;
+            state[12] = 1;
+            let mut jump = [NONE; 64];
+            remove_cycles(&nodes, &moves, &[8, 12], &mut state, &mut jump);
+            assert_eq!(state[loser], 0);
+            assert_eq!(state[survivor], 3);
+            assert_eq!(jump[survivor], NONE);
+        }
     }
 }
