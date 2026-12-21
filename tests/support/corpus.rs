@@ -1,6 +1,6 @@
 use super::*;
 use tinybvh_rust::{BuildMethod, BuildOptions};
-pub fn run(exe: &str) {
+pub fn run(exe: &str, watertight: bool) {
     let mut seed = 0x19200u32;
     let mut number = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -10,6 +10,7 @@ pub fn run(exe: &str) {
     let mut scenes = vec![
         vec![base],
         vec![base; 7],
+        vec![base, base.map(|[x, y, _]| [x, y, -1.])],
         vec![[[-0., 0., 0.]; 3]],
         vec![base, base.map(|[x, y, _]| [x, y, 1.])],
     ];
@@ -62,6 +63,9 @@ pub fn run(exe: &str) {
         rays.push(Ray::new([x + 0.0001, 0.0001, 0.], [0., -0., 1.], FAR));
         rays.push(Ray::new([1., 0., 1.], [1e-310_f64 as Float, 1., -0.], FAR));
     }
+    // A parallel ray on the outer slab and one on the diagonal edge.
+    rays.push(Ray::new([1., 0., -0.5], [0., 0., -1.], FAR));
+    rays.push(Ray::new([0.5, 0.5, -0.5], [0., 0., -1.], FAR));
     for _ in 0..1024 {
         rays.push(Ray::new(
             std::array::from_fn(|_| number()),
@@ -93,6 +97,12 @@ pub fn run(exe: &str) {
         "neon",
         "neon_force",
         "hploc",
+        "strided",
+        "strided_indexed",
+        "strided_quick",
+        "strided_refit",
+        "opacity",
+        "indexed_opacity",
         "fit",
         "split",
         "merge",
@@ -110,6 +120,14 @@ pub fn run(exe: &str) {
     ] {
         if (mode.starts_with("neon") || mode.starts_with("bonsai"))
             && (WIDTH != 4 || !cfg!(target_arch = "aarch64"))
+        {
+            continue;
+        }
+        if watertight
+            && !matches!(
+                mode,
+                "quick" | "indexed" | "opacity" | "indexed_opacity" | "instances"
+            )
         {
             continue;
         }
@@ -143,11 +161,30 @@ pub fn run(exe: &str) {
                 .map(|tri| tri.map(|[x, y, z]| [x, y, z + 0.375]))
                 .collect();
 
-            let blas;
+            let stride = if WIDTH == 4 { 32 } else { 56 };
+            let packed = |mesh: &[Triangle]| {
+                let mut result = Vec::new();
+                if mode.starts_with("strided") {
+                    for p in mesh.as_flattened() {
+                        for &v in p {
+                            result.extend(v.to_ne_bytes());
+                        }
+                        result.resize(result.len() + stride - 3 * WIDTH, 0xa5);
+                    }
+                }
+                result
+            };
+            let bytes = packed(scene);
+            let moved_bytes = packed(&moved);
+            let words_map: Vec<_> = (0..2 * scene.len() as u32)
+                .map(|i| i.wrapping_mul(2654435761).wrapping_add(0x3918ca1))
+                .collect();
+            let mut blas;
             let mut instances = Vec::new();
             let mut rays = rays.clone();
             if mode == "instances" {
                 blas = Bvh::build_with_threads(scene, 1);
+                blas.set_watertight(watertight);
                 for j in 0..7 {
                     let x = j as Float;
                     let mut inst = Instance::new(
@@ -191,6 +228,35 @@ pub fn run(exe: &str) {
                             keep_splitting: false,
                         },
                     ),
+                    name if name.starts_with("strided") => {
+                        let v = VertexSlice::new(&bytes, vertices.len(), stride).unwrap();
+                        let method = if name.ends_with("quick") {
+                            BuildMethod::Midpoint
+                        } else {
+                            BuildMethod::Binned
+                        };
+                        let faces = if name.ends_with("indexed") {
+                            Some(faces.as_slice())
+                        } else {
+                            None
+                        };
+                        let mut tree = Bvh::build_strided(
+                            v,
+                            faces,
+                            BuildOptions {
+                                method,
+                                threads,
+                                keep_splitting: false,
+                            },
+                        );
+                        if name.ends_with("refit") {
+                            tree.refit_strided(
+                                VertexSlice::new(&moved_bytes, vertices.len(), stride).unwrap(),
+                                None,
+                            );
+                        }
+                        tree
+                    }
                     "instances" => Bvh::build_instances(&instances),
                     "quick" => Bvh::build_quick_with_threads(scene, threads),
                     "quick_force" | "sah_force" | "sweep" | "sweep_force" => {
@@ -209,7 +275,7 @@ pub fn run(exe: &str) {
                             },
                         )
                     }
-                    "indexed" | "indexed_refit" => {
+                    "indexed" | "indexed_refit" | "indexed_opacity" => {
                         Bvh::build_indexed_with_threads(vertices, &faces, threads)
                     }
                     _ => Bvh::build_with_threads(scene, threads),
@@ -230,6 +296,10 @@ pub fn run(exe: &str) {
                 if mode == "indexed_refit" {
                     tree.refit_indexed(moved.as_flattened(), &faces)
                 }
+                tree.set_watertight(watertight);
+                if mode.ends_with("opacity") {
+                    tree.set_opacity_micro_maps(&words_map, 6);
+                }
                 tree
             };
             let tree = build(1);
@@ -243,7 +313,7 @@ pub fn run(exe: &str) {
                 let expected = Index::from_ne_bytes(*words.next().unwrap());
                 assert_eq!(
                     got, expected,
-                    "mode={mode}, scene {s}, {field} {i}: Rust {got:08x}, C++ {expected:08x}"
+                    "watertight={watertight}, mode={mode}, scene {s}, {field} {i}: Rust {got:08x}, C++ {expected:08x}"
                 );
             };
             for (j, inst) in instances.iter().enumerate() {

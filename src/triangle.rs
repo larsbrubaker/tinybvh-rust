@@ -1,0 +1,92 @@
+use super::{ray::sub, Bvh, Float, Hit, Index, Ray, Triangle, Vec3};
+
+impl Ray {
+    // Woop et al. Preserve the reference's cyclic C,A,B vertex ordering.
+    pub(super) fn watertight(&self, [c, a, b]: Triangle, prim: Index, inv: Vec3) -> Option<Hit> {
+        let d = self.direction;
+        let mut z = if d[0].abs() > d[1].abs() { 0 } else { 1 };
+        if d[2].abs() > d[z].abs() {
+            z = 2;
+        }
+        let mut x = (1 << z) & 3;
+        let mut y = (1 << x) & 3;
+        if d[z] < 0. {
+            std::mem::swap(&mut x, &mut y);
+        }
+        let sz = inv[z];
+        let (sx, sy) = (d[x] * sz, d[y] * sz);
+        let project = |p| {
+            let v = sub(p, self.origin);
+            [v[x] - sx * v[z], v[y] - sy * v[z], sz * v[z]]
+        };
+        let [ax, ay, az] = project(a);
+        let [bx, by, bz] = project(b);
+        let [cx, cy, cz] = project(c);
+        let u = cx * by - cy * bx;
+        let v = ax * cy - ay * cx;
+        let w = bx * ay - by * ax;
+        if !((u >= 0. && v >= 0. && w >= 0.) || (u <= 0. && v <= 0. && w <= 0.)) {
+            return None;
+        }
+        let det = u + v + w;
+        if det == 0. {
+            return None;
+        }
+        let reciprocal = 1. / det;
+        let t = (u * az + v * bz + w * cz) * reciprocal;
+        (t >= 0. && t < self.hit.t).then_some(Hit {
+            t,
+            u: u * reciprocal,
+            v: v * reciprocal,
+            prim,
+            inst: 0,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Opacity<'a> {
+    data: &'a [u32],
+    n: u32,
+    stride: usize,
+}
+impl Opacity<'_> {
+    pub(super) fn opaque(&self, h: Hit) -> bool {
+        let n = self.n as Float;
+        let row = ((h.u + h.v) * n) as i64;
+        let diag = ((1. - h.u) * n) as i64;
+        let index = row * row + (h.v * n) as i64 + diag - (self.n as i64 - 1 - row);
+        // At a shared edge the formula can index beyond the last word.
+        // Respect supplied padding, treating missing storage as transparent.
+        let (offset, bit) = crate::partition::map_bit(index as u32);
+        let base = h.prim as usize * self.stride;
+        self.data[base..]
+            .get(offset as usize)
+            .is_some_and(|v| v & (1 << bit) != 0)
+    }
+}
+impl<'a> Bvh<'a> {
+    /// Select the upstream WATERTIGHT_TRITEST triangle routine on this tree.
+    pub fn set_watertight(&mut self, enabled: bool) {
+        self.watertight = enabled;
+    }
+    /// One bit per microtriangle in original primitive order. Each primitive
+    /// starts on a fresh word. Resolution zero disables the maps.
+    pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
+        if resolution == 0 {
+            self.opacity = None;
+            return;
+        }
+        let bits = resolution
+            .checked_mul(resolution)
+            .expect("map resolution overflow");
+        assert!(bits <= i32::MAX as u32);
+        let stride = bits.div_ceil(32) as usize;
+        assert!(data.len() / stride >= self.indices.len());
+        self.opacity = Some(Opacity {
+            data,
+            n: resolution,
+            stride,
+        });
+    }
+}

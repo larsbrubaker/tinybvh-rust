@@ -7,32 +7,35 @@ use std::{
 
 #[test]
 fn scalar_reference() {
-    let exe = format!("target/reference-{}", std::process::id());
-    std::fs::create_dir_all("target").unwrap();
-    assert!(
-        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
-            .args([
-                "-std=c++17",
-                "-O2",
-                "-pthread",
-                "-ffp-contract=off",
-                "-Icpp-reference",
-                "tests/reference.cpp",
-                "-o",
-                &exe
-            ])
-            .status()
-            .unwrap()
-            .success(),
-        "initialize cpp-reference with git submodule update --init"
-    );
-    single::run(&exe);
-    double::run(&exe);
-    std::fs::remove_file(exe).unwrap();
+    for watertight in [false, true] {
+        let exe = format!("target/reference-{}-{watertight}", std::process::id());
+        std::fs::create_dir_all("target").unwrap();
+        assert!(
+            Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+                .args(watertight.then_some("-DWATERTIGHT_TRITEST"))
+                .args([
+                    "-std=c++17",
+                    "-O2",
+                    "-pthread",
+                    "-ffp-contract=off",
+                    "-Icpp-reference",
+                    "tests/reference.cpp",
+                    "-o",
+                    &exe
+                ])
+                .status()
+                .unwrap()
+                .success(),
+            "initialize cpp-reference with git submodule update --init"
+        );
+        single::run(&exe, watertight);
+        double::run(&exe, watertight);
+        std::fs::remove_file(exe).unwrap();
+    }
 }
 
 mod single {
-    use tinybvh_rust::{Bvh, Instance, Ray, Triangle, FAR};
+    use tinybvh_rust::{Bvh, Instance, Ray, Triangle, VertexSlice, FAR};
     fn arm<'a>(scene: &'a [Triangle], workers: usize, mode: &str) -> Bvh<'a> {
         use tinybvh_rust::{BonsaiOptions, BonsaiTopTree};
         let force = mode.ends_with("force");
@@ -58,7 +61,7 @@ mod single {
     include!("support/corpus.rs");
 }
 mod double {
-    use tinybvh_rust::double::{Bvh, Instance, Ray, Triangle, FAR};
+    use tinybvh_rust::double::{Bvh, Instance, Ray, Triangle, VertexSlice, FAR};
     fn arm<'a>(_: &'a [Triangle], _: usize, _: &str) -> Bvh<'a> {
         unreachable!("ARM single-precision only")
     }

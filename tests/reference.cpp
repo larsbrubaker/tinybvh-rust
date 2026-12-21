@@ -55,7 +55,21 @@ void run(const std::string& mode) {
         Tree blas;
         Tree* list[]={&blas};
         impl::BLASInstance<F,I> inst[7];
-        if(mode=="instances"){
+        struct Record{Vertex point; F pad[4];};
+        std::vector<Record> records;
+        if(mode.find("strided")==0){
+            for(auto v:vertices)records.push_back({v,{F(-17),F(32),F(400),F(1)}});
+            typename Tree::Slice view(&records[0].point,3*n,sizeof(Record));
+            if(mode=="strided_quick")tree.BuildQuick(view);
+            else if(mode=="strided_indexed"){
+                for(I i=0;i<3*n;i++)indices.push_back(3*n-1-i);
+                tree.Build(view,indices.data(),n);
+            }else tree.Build(view);
+            if(mode=="strided_refit"){
+                for(auto& r:records)r.point.z+=F(0.375);
+                tree.Refit();
+            }
+        }else if(mode=="instances"){
             blas.settings.enableThreading=false;
             blas.settings.useSIMDifavailable=false;
             blas.Build(vertices.data(),n);
@@ -73,7 +87,7 @@ void run(const std::string& mode) {
             }
             tree.Build(inst,n,list,1);
             for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
-        } else if (mode=="indexed" || mode=="indexed_refit") {
+        } else if (mode=="indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
             tree.Build(vertices.data(),indices.data(),n);
@@ -87,6 +101,13 @@ void run(const std::string& mode) {
         if(mode=="split") tree.SplitLeafs(2);
         if(mode=="merge") tree.MergeLeafs(8);
         if(mode=="compact") {tree.FitLeafs(3);tree.Compact();}
+        // N=6 leaves all boundary indices in the second allocated word.
+        std::vector<uint32_t> opacity;
+        if(mode=="opacity"||mode=="indexed_opacity"){
+            opacity.resize(2*n);
+            for(unsigned i=0;i<2*n;i++)opacity[i]=i*2654435761u+0x3918ca1u;
+            tree.SetOpacityMicroMaps(opacity.data(),6);
+        }
         std::vector<I> walk(tree.usedNodes);
         auto count=tree.CollectNodes(0,walk.data(),tree.usedNodes);
         emit(count);

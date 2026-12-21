@@ -150,3 +150,41 @@ fn bonsai_reassembles_cells_in_serial_order() {
         .iter()
         .all(|&i| serial.nodes()[i as usize].tri_count <= 4));
 }
+
+#[test]
+fn opacity_filters_nearer_hits_and_handles_last_edge() {
+    let mesh = [FACE, FACE.map(|[x, y, _]| [x, y, -1.])];
+    let mut tree = Bvh::build(&mesh);
+    let map = [0, 0, u32::MAX, u32::MAX];
+    for watertight in [false, true] {
+        tree.set_watertight(watertight);
+        tree.set_opacity_micro_maps(&map, 8);
+        let mut ray = Ray::new([0.25, 0.25, 1.], [0., 0., -1.], FAR);
+        tree.intersect(&mut ray);
+        assert_eq!((ray.hit.t, ray.hit.prim), (2., 1));
+        assert!(!tree.is_occluded(&ray));
+        let edge = Ray::new([0.5, 0.5, -0.5], [0., 0., -1.], FAR);
+        assert!(!tree.is_occluded(&edge));
+        tree.set_opacity_micro_maps(&[], 0);
+        assert!(tree.is_occluded(&edge));
+    }
+}
+
+#[test]
+fn checked_strides_allow_unaligned_xyz_without_tail_padding() {
+    use tinybvh_rust::{BuildOptions, VertexSlice};
+    let mut bytes = vec![7];
+    for p in FACE {
+        for x in p {
+            bytes.extend(x.to_ne_bytes());
+        }
+        bytes.push(5);
+    }
+    let records = &bytes[1..bytes.len() - 1];
+    let view = VertexSlice::new(records, 3, 13).unwrap();
+    assert!(VertexSlice::new(records, 3, 14).is_none());
+    assert!(VertexSlice::new(records, 3, 11).is_none());
+    assert!(VertexSlice::new(records, usize::MAX, 13).is_none());
+    let tree = Bvh::build_strided(view, None, BuildOptions::default());
+    assert!(tree.is_occluded(&Ray::new([0.125, 0.25, 1.], [0., 0., -1.], FAR)));
+}

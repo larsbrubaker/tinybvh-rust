@@ -89,6 +89,8 @@ impl<'a> Bvh<'a> {
             .run(&mut nodes, 0, &mut indices, workers, 0);
         }
         Self {
+            watertight: false,
+            opacity: None,
             ordered: bonsai.is_none(),
             geometry: Geometry::Soup(mesh),
             nodes,

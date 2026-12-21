@@ -1,5 +1,5 @@
 use super::tree::{max, min};
-use super::{Bvh, Hit, Index, Node, Ray, Triangle, Vec3};
+use super::{Bvh, Float, Hit, Index, Node, Ray, Triangle, Vec3};
 
 /// Safe counterpart of the bounds, closest-hit and shadow callbacks.
 /// Bounds and intersection routines must refer to the same primitive order.
@@ -15,6 +15,7 @@ pub trait CustomGeometry: Sync + std::fmt::Debug {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Geometry<'a> {
+    Strided(VertexSlice<'a>, Option<&'a [[Index; 3]]>),
     Soup(&'a [Triangle]),
     Indexed(&'a [Vec3], &'a [[Index; 3]]),
     Instances(&'a [super::Instance<'a>]),
@@ -25,6 +26,7 @@ impl Geometry<'_> {
     pub(super) fn count(self) -> usize {
         match self {
             Self::Instances(i) => i.len(),
+            Self::Strided(v, faces) => faces.map_or(v.count / 3, <[[Index; 3]]>::len),
             Self::Soup(t) => t.len(),
             Self::Indexed(_, faces) => faces.len(),
             Self::Custom(g) => g.primitive_count(),
@@ -33,6 +35,10 @@ impl Geometry<'_> {
     #[inline]
     pub(super) fn triangle(self, i: Index) -> Triangle {
         match self {
+            Self::Strided(v, Some(faces)) => {
+                faces[i as usize].map(|k| v.vertex(usize::try_from(k).unwrap()))
+            }
+            Self::Strided(v, None) => std::array::from_fn(|k| v.vertex(i as usize * 3 + k)),
             Self::Soup(t) => t[i as usize],
             Self::Indexed(v, faces) => faces[i as usize]
                 .map(|k| v[usize::try_from(k).expect("vertex index exceeds address space")]),
@@ -76,7 +82,10 @@ impl<'a> Bvh<'a> {
         Self::construct(Geometry::Indexed(vertices, faces), true, threads)
     }
     pub fn is_indexed(&self) -> bool {
-        matches!(self.geometry, Geometry::Indexed(..))
+        matches!(
+            self.geometry,
+            Geometry::Indexed(..) | Geometry::Strided(_, Some(_))
+        )
     }
     pub fn build_custom(primitives: &'a dyn CustomGeometry) -> Self {
         Self::construct(Geometry::Custom(primitives), true, 0)
@@ -129,5 +138,61 @@ impl<'a> Bvh<'a> {
             self.nodes[i].max = bounds.max;
         }
         self.geometry = geometry;
+    }
+}
+
+/// Borrowed native-endian XYZ records. Byte stride includes any trailing
+/// attributes or padding. Slice the byte buffer at the first X coordinate.
+#[derive(Clone, Copy, Debug)]
+pub struct VertexSlice<'a> {
+    bytes: &'a [u8],
+    count: usize,
+    stride: usize,
+}
+impl<'a> VertexSlice<'a> {
+    /// Reject overlapping coordinates, truncation and offset overflow.
+    pub fn new(bytes: &'a [u8], count: usize, stride: usize) -> Option<Self> {
+        let xyz = size_of::<Vec3>();
+        if stride < xyz
+            || (count != 0 && (count - 1).checked_mul(stride)?.checked_add(xyz)? > bytes.len())
+        {
+            return None;
+        }
+        Some(Self {
+            bytes,
+            count,
+            stride,
+        })
+    }
+    fn vertex(self, i: usize) -> Vec3 {
+        assert!(i < self.count, "vertex index outside slice");
+        let start = i * self.stride;
+        std::array::from_fn(|k| {
+            let offset = start + k * size_of::<Float>();
+            Float::from_ne_bytes(
+                self.bytes[offset..offset + size_of::<Float>()]
+                    .try_into()
+                    .unwrap(),
+            )
+        })
+    }
+}
+impl<'a> Bvh<'a> {
+    /// Construct over interleaved vertex attributes without copying the mesh.
+    pub fn build_strided(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        options: crate::BuildOptions,
+    ) -> Self {
+        Self::build_geometry(Geometry::Strided(vertices, faces), options)
+    }
+    pub fn refit_strided(&mut self, vertices: VertexSlice<'a>, faces: Option<&'a [[Index; 3]]>) {
+        if let Some(faces) = faces {
+            assert!(faces
+                .iter()
+                .flatten()
+                .all(|&i| (i as u64) < vertices.count as u64));
+        }
+        self.update_bounds(Geometry::Strided(vertices, faces));
     }
 }

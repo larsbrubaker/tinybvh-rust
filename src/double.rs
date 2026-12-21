@@ -22,7 +22,7 @@ pub use tree::{Bvh, Node};
 
 #[path = "geometry.rs"]
 mod geometry;
-pub use geometry::CustomGeometry;
+pub use geometry::{CustomGeometry, VertexSlice};
 
 #[path = "sphere.rs"]
 mod sphere;
@@ -41,3 +41,6 @@ mod epo;
 
 #[path = "hploc.rs"]
 mod hploc;
+
+#[path = "triangle.rs"]
+mod triangle;

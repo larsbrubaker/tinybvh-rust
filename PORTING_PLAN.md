@@ -5,7 +5,7 @@ Target [TinyBVH 1.9.2](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f
 | Area | Evidence or remaining work |
 | --- | --- |
 | Float and double BVH2 | BuildQuick, scalar Build, full sweep, forced splits, sphere collisions, SAH cost, counts, depth, standalone slabs, normalization, closest hit and occlusion compared by tests/parity.rs. Other settings pending. |
-| Geometry | Indexed builds and custom geometry callbacks tested at both widths. Strided input, opacity maps, watertight mode and SIMD bundles pending. Scalar 64-ray TLAS bundles compared for hits, occlusion and cost. |
+| Geometry | Indexed builds and custom geometry callbacks tested at both widths. Strided and indexed inputs, watertight triangle tests and opacity maps compared at both widths. SIMD bundles pending. Scalar 64-ray TLAS bundles compared for hits, occlusion and cost. |
 | Construction | H-PLOC tested at both widths. ARM binned and Bonsai tested for single-precision triangle soup, including forced splits, a custom grid, disabled pruning and all four top-tree choices. HQ spatial splits, AABBs, presplits, upstream pool scheduling and SIMD paths pending. Safe scoped parallel construction and batch queries tested against serial results. |
 | Maintenance | Indexed and unindexed refit compared field by field. SplitLeafs, FitLeafs, MergeLeafs, Compact, CollectNodes, subtree SAH and endpoint overlap compared against scalar C++. Parallel reduction uses 256 fixed slices on large trees. Optimization, verbose layout, conversion, ownership equivalents, serialization and cache compatibility pending. |
 | Instancing | BVH2 instances, transforms, 16-bit masks, closest-hit and shadow queries compared at both widths. Single-precision packed output tested with an 8-bit instance index. Other packing configurations and mixed layouts pending. |
@@ -13,7 +13,7 @@ Target [TinyBVH 1.9.2](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f
 | Other layouts | MBVH4/8, BVH_GPU, BVH4_GPU, BVH4/8_CPU, BVH8_CWBVH, AMD HW layouts, DOBB and voxel paths pending. |
 | Distribution | C API, kernels, tools, upstream regression tests and benchmarks pending. Keep language bindings separate from the safe core. |
 
-Before declaring completion, reconcile each overload, configuration and layout against the headers and C API. Pair every deterministic result with a byte comparison, including serialized data. Track independent invariants separately. Split progress, worker budgeting, child rebasing, 8/24 ID packing and leaf-span bounds, Bonsai pair addressing and nonzero Morton neighbor differences have conditional proofs. Permutation preservation, all callers’ preconditions, traversal progress and bounded storage remain open. A green sample corpus alone cannot close an area.
+Before declaring completion, reconcile each overload, configuration and layout against the headers and C API. Pair every deterministic result with a byte comparison, including serialized data. Track independent invariants separately. Split progress, worker budgeting, child rebasing, 8/24 ID packing and leaf-span bounds, Bonsai pair addressing nonzero Morton neighbor differences and opacity bit addressing have conditional proofs. Permutation preservation, all callers’ preconditions, traversal progress and bounded storage remain open. A green sample corpus alone cannot close an area.
 
 For upstream updates, diff the headers, examples and tests, run both pins on identical inputs and document every changed expectation before advancing the gitlink.
 

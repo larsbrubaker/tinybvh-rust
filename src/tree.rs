@@ -55,6 +55,8 @@ pub struct Bvh<'a> {
     pub(super) nodes: Vec<Node>,
     pub(super) indices: Vec<Index>,
     pub(super) ordered: bool,
+    pub(super) watertight: bool,
+    pub(super) opacity: Option<super::triangle::Opacity<'a>>,
 }
 
 impl<'a> Bvh<'a> {
@@ -160,6 +162,8 @@ impl<'a> Bvh<'a> {
         }
         Self {
             geometry,
+            watertight: false,
+            opacity: None,
             ordered: true,
             nodes,
             indices,

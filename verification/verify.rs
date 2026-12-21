@@ -78,4 +78,11 @@ fn hploc_separates_neighbors(a:u64,b:u64,i:u64)
     }
     assert(delta!=0);
 }
+
+fn map_lookup_fits(bit:u32,words:u32)
+    requires bit<32*words,
+{
+    let (word,shift)=partition::map_bit(bit);
+    assert(word<words && shift<32);
+}
 }

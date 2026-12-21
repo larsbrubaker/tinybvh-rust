@@ -165,7 +165,21 @@ impl Bvh<'_> {
         self.trace::<false>(ray, visit).0
     }
 
-    fn trace<const ANY: bool>(&self, ray: &mut Ray, mut visit: impl FnMut(usize)) -> (i32, bool) {
+    fn trace<const ANY: bool>(&self, ray: &mut Ray, visit: impl FnMut(usize)) -> (i32, bool) {
+        // Select the common triangle path once per query, outside the node loop.
+        if let Geometry::Soup(mesh) = self.geometry {
+            if !self.watertight && self.opacity.is_none() {
+                return self.walk::<ANY, true>(ray, visit, mesh);
+            }
+        }
+        self.walk::<ANY, false>(ray, visit, &[])
+    }
+    fn walk<const ANY: bool, const PLAIN: bool>(
+        &self,
+        ray: &mut Ray,
+        mut visit: impl FnMut(usize),
+        mesh: &[Triangle],
+    ) -> (i32, bool) {
         let inv = ray.reciprocal();
         let offset = std::array::from_fn(|i| ray.origin[i] * inv[i]);
         let mut cost = 0.0 as Float;
@@ -182,35 +196,48 @@ impl Bvh<'_> {
             let first = node.left_first as usize;
             if node.is_leaf() {
                 for &p in &self.indices[first..first + node.tri_count as usize] {
-                    if let Geometry::Instances(instances) = self.geometry {
-                        let instance = &instances[p as usize];
-                        if ray.mask & instance.mask == 0 {
-                            continue;
-                        }
-                        let mut local = instance.local_ray(ray);
-                        if ANY {
-                            if instance.blas.is_occluded(&local) {
-                                return (cost as i32, true);
+                    let accepted = if PLAIN {
+                        cost += 1.;
+                        ray.triangle(mesh[p as usize], p)
+                    } else {
+                        if let Geometry::Instances(instances) = self.geometry {
+                            let instance = &instances[p as usize];
+                            if ray.mask & instance.mask == 0 {
+                                continue;
                             }
-                        } else {
-                            cost += instance.blas.intersect(&mut local) as Float;
-                            if local.hit.t < ray.hit.t {
-                                local.hit.inst = p;
-                                ray.hit = local.hit;
-                            }
-                        }
-                        continue;
-                    }
-                    cost += 1.;
-                    let accepted = match self.geometry {
-                        Geometry::Custom(g) if ANY => {
-                            if g.is_occluded(ray, p) {
-                                return (cost as i32, true);
+                            let mut local = instance.local_ray(ray);
+                            if ANY {
+                                if instance.blas.is_occluded(&local) {
+                                    return (cost as i32, true);
+                                }
+                            } else {
+                                cost += instance.blas.intersect(&mut local) as Float;
+                                if local.hit.t < ray.hit.t {
+                                    local.hit.inst = p;
+                                    ray.hit = local.hit;
+                                }
                             }
                             continue;
                         }
-                        Geometry::Custom(g) => g.intersect(ray, p),
-                        geometry => ray.triangle(geometry.triangle(p), p),
+                        cost += 1.;
+                        match self.geometry {
+                            Geometry::Custom(g) if ANY => {
+                                if g.is_occluded(ray, p) {
+                                    return (cost as i32, true);
+                                }
+                                continue;
+                            }
+                            Geometry::Custom(g) => g.intersect(ray, p),
+                            geometry => {
+                                let tri = geometry.triangle(p);
+                                let hit = if self.watertight {
+                                    ray.watertight(tri, p, inv)
+                                } else {
+                                    ray.triangle(tri, p)
+                                };
+                                hit.filter(|&h| self.opacity.is_none_or(|map| map.opaque(h)))
+                            }
+                        }
                     };
                     if let Some(hit) = accepted {
                         if ANY {

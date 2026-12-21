@@ -101,3 +101,11 @@ pub(crate) fn morton_delta(a: u64, b: u64, i: u64) -> u64 {
         d
     }
 }
+
+// Split a bit address into a 32-bit word and its within-word bit.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures 32*r.0+r.1==bit, r.1<32,
+))]
+pub(crate) fn map_bit(bit: u32) -> (u32, u32) {
+    (bit / 32, bit % 32)
+}
