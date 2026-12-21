@@ -36,7 +36,7 @@ const cp=require('node:child_process');
      expected=cp.execFileSync(exe,[],{cwd:'cpp-reference',input:Buffer.alloc(0),maxBuffer:2000000});
    }else{
      cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='raybundle'?['-DBUNDLE']:[]),...(id==='viewer'?['-DVIEWER','-DWEB_FMA']:[]),...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
-     const info=cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
+     const info=cp.execFileSync(exe,[exe+'.raw',...(id==='collide'?['1024']:[])],{cwd:'cpp-reference'});
      if(id==='collide'){
        const url=new URL(p.url());
        url.searchParams.set('fabs',info.toString().includes('fabs-width=8')?'64':'32');
@@ -49,12 +49,29 @@ const cp=require('node:child_process');
    for(let i=0;i<expected.length;i+=4){[expected[i],expected[i+2]]=[expected[i+2],expected[i]];expected[i+3]=255}
    await p.selectOption('#model',id);await ready();
    const original=await read();
-   assert.ok(expected.equals(Buffer.from(original,'base64')),id+' differs from C++');
-   console.log(id,'all',expected.length/4,'pixels match');
+   const size=id==='collide'?800*600*4:expected.length;
+   assert.ok(expected.subarray(0,size).equals(Buffer.from(original,'base64')),id+' differs from C++');
+   console.log(id,'all',size/4,'pixels match');
    if(id==='collide'){
-     await p.click('#step');await ready();
-     assert.equal(await p.locator('#tick').textContent(),'2');
-     assert.ok(original!==await read());
+     assert.equal(expected.length,4*size);
+     let previous=1;
+     for(const [frame,tick] of [2,28,1024].entries()){
+       // Queue the same Step actions a user can issue while tracing.
+       await p.evaluate(n=>{
+         const button=document.querySelector('#step');
+         for(let i=0;i<n;i++)button.click();
+       },tick-previous);
+       await p.waitForFunction(t=>Number(document.querySelector('#tick').textContent)===t,tick);
+       const image=await read();
+       assert.ok(expected.subarray((frame+1)*size,(frame+2)*size).equals(Buffer.from(image,'base64')),'collision tick '+tick);
+       console.log('collision tick',tick,'matches C++');
+       if(tick===28){
+         await p.reload();await ready();
+         assert.equal(await p.locator('#tick').textContent(),'28');
+         assert.ok(image===await read(),'restored collision frame changed');
+       }
+       previous=tick;
+     }
    }
    await p.keyboard.press("ArrowRight");await ready();
    const rotated=await read();

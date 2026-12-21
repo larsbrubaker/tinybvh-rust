@@ -48,6 +48,7 @@ fn custom_example_frames() {
         let run = Command::new(&program)
             .current_dir("cpp-reference")
             .arg(&frame)
+            .args(collide.then_some("1024"))
             .output()
             .unwrap();
         assert!(
@@ -78,12 +79,20 @@ fn custom_example_frames() {
                 b"fabs-width=8" => true,
                 _ => panic!("unexpected fabs result type"),
             };
-            spheres::collision(&bytes, wide_fabs)
+            let heights: Vec<u32> = String::from_utf8_lossy(&run.stdout)
+                .lines()
+                .filter_map(|line| line.strip_prefix("height="))
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(heights.len(), 1024);
+            (spheres::collision(&bytes, wide_fabs, &heights), 0)
         } else {
             spheres::render(&bytes, wide, if instancing { &bunny } else { &[] })
         };
         let (width, height) = if case == "pt" {
             (800, 1200)
+        } else if collide {
+            (800, 600 * 4)
         } else if bundle {
             (800, 800)
         } else if viewer {

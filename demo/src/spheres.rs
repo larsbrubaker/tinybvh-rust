@@ -362,7 +362,7 @@ mod web {
     enum Precision {
         Single(narrow::Scene),
         Double(wide::Scene),
-        Collision(super::collide::Room, bool),
+        Collision(super::collide::Room, super::collide::Ball, bool),
         Viewer(super::collide::Room),
         Bundle(super::viewer::Bundle),
     }
@@ -394,7 +394,11 @@ mod web {
                 } else if viewer {
                     Precision::Viewer(super::collide::Room::load(bytes))
                 } else if collision {
-                    Precision::Collision(super::collide::Room::load(bytes), wide_fabs)
+                    Precision::Collision(
+                        super::collide::Room::load(bytes),
+                        Default::default(),
+                        wide_fabs,
+                    )
                 } else if double {
                     Precision::Double(wide::Scene::load(bytes, bunny))
                 } else {
@@ -407,10 +411,10 @@ mod web {
             self.1
         }
         pub fn render(&mut self, tick: usize) -> Vec<u8> {
-            let (mut pixels, count) = match &self.0 {
+            let (mut pixels, count) = match &mut self.0 {
                 Precision::Bundle(s) => s.draw(),
                 Precision::Viewer(s) => super::viewer::draw(s.borrow_dependent(), true),
-                Precision::Collision(s, wide) => s.frame(tick, *wide),
+                Precision::Collision(s, ball, wide) => s.frame(ball, tick, *wide),
                 Precision::Single(s) => s.frame(),
                 Precision::Double(s) => s.frame(),
             };

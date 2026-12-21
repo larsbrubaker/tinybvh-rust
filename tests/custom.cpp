@@ -1,4 +1,6 @@
 #include <vector>
+#include <cstdlib>
+#include <cstring>
 #include <atomic>
 // Drive the untouched example's own Init, Tick and Shutdown without opening
 // a window. No key input during the first frame.
@@ -38,7 +40,7 @@ struct CONSOLE_SCREEN_BUFFER_INFO { struct { int X,Y; } dwSize; };
 #else
 #include "examples/tiny_bvh_custom.cpp"
 #endif
-int main(int, char**argv){
+int main(int argc, char**argv){
 #ifdef COLLIDE
     // <cmath> may expose a float overload of unqualified fabs, or only
     // the legacy double function. Report the expression type before rendering.
@@ -74,6 +76,25 @@ int main(int, char**argv){
 #ifdef PATH_TRACER
     Tick(0,f,buffer);
     if(std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file)!=SCRWIDTH*SCRHEIGHT)return 2;
+#endif
+#ifdef COLLIDE
+    // Advance the untouched example including its TLAS rebuild every time.
+    // Only start the rendering threads for the requested checkpoints.
+    if(argc>2){
+        const auto workers=threadCount;
+        const int last=std::atoi(argv[2]);
+        for(int tick=1;tick<=last;tick++){
+            if(tick>1){
+                const bool render=tick==2||tick==28||tick==1024;
+                threadCount=render?workers:0;
+                Tick(0,f,buffer);
+                if(render&&std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file)!=SCRWIDTH*SCRHEIGHT)return 3;
+            }
+            uint32_t height;
+            std::memcpy(&height,&inst[1].transform[7],sizeof(height));
+            std::printf("height=%u\n",height);
+        }
+    }
 #endif
     std::fclose(file);
     delete[] buffer;
