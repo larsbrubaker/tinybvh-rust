@@ -10,19 +10,34 @@ impl Node {
 impl Bvh<'_> {
     /// Number of active nodes, excluding the reserved second slot.
     pub fn node_count(&self) -> Index {
-        (self.nodes.len() - 1) as Index
+        let mut count = 0;
+        self.preorder(0, |_, _, _| count += 1);
+        count
     }
     pub fn primitive_count(&self) -> Index {
         self.indices.len() as Index
     }
     pub fn leaf_count(&self) -> Index {
-        self.nodes.iter().filter(|n| n.is_leaf()).count() as Index
+        let mut count = 0;
+        self.preorder(0, |_, n, _| count += n.is_leaf() as Index);
+        count
     }
-    fn preorder(&self, mut f: impl FnMut(&Node, u32)) {
-        let mut stack = vec![(0usize, 0u32)];
+    pub fn collect_nodes(&self, root: Index) -> Vec<Index> {
+        let mut ids = Vec::new();
+        self.preorder(root, |i, _, _| ids.push(i as Index));
+        ids
+    }
+    pub fn subtree_primitive_count(&self, root: Index) -> Index {
+        let mut count = 0;
+        self.preorder(root, |_, n, _| count += n.tri_count);
+        count
+    }
+    fn preorder(&self, root: Index, mut f: impl FnMut(usize, &Node, u32)) {
+        assert_ne!(root, 1, "reserved slot");
+        let mut stack = vec![(usize::try_from(root).unwrap(), 0u32)];
         while let Some((i, d)) = stack.pop() {
             let n = &self.nodes[i];
-            f(n, d);
+            f(i, n, d);
             if !n.is_leaf() {
                 let j = n.left_first as usize;
                 stack.extend([(j + 1, d + 1), (j, d + 1)]);
@@ -32,22 +47,33 @@ impl Bvh<'_> {
     /// Maximum depth with a root depth of zero.
     pub fn depth(&self) -> u32 {
         let mut deepest = 0;
-        self.preorder(|_, d| deepest = deepest.max(d));
+        self.preorder(0, |_, _, d| deepest = deepest.max(d));
         deepest
     }
     /// Default traversal and intersection weights, accumulated in double
     /// precision in the same pre-order as BVH::SAHCost.
     pub fn sah_cost(&self) -> Float {
-        let root = &self.nodes[0];
+        self.subtree_sah_cost(0)
+    }
+    /// TinyBVH only normalizes at the root of a nontrivial hierarchy.
+    pub fn subtree_sah_cost(&self, index: Index) -> Float {
+        assert_ne!(index, 1, "reserved slot");
+        let root = &self.nodes[usize::try_from(index).unwrap()];
         let area = root.surface_area();
         if root.is_leaf() {
             return area * root.tri_count as Float;
         }
-        if area <= 0. {
+        if index == 0 && area <= 0. {
             return 0.;
         }
         let mut sum = 0.;
-        self.preorder(|n, _| sum += n.tri_count.max(1) as f64 * n.surface_area() as f64);
-        (sum / area as f64) as Float
+        self.preorder(index, |_, n, _| {
+            sum += n.tri_count.max(1) as f64 * n.surface_area() as f64
+        });
+        if index == 0 {
+            (sum / area as f64) as Float
+        } else {
+            sum as Float
+        }
     }
 }

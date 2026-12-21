@@ -46,6 +46,8 @@ Use `build_with_options` to select a `BuildMethod` and enable `keep_splitting`. 
 
 Use `Instance::new` with a bottom-level tree and a row-major transform. Build a top-level tree with `Bvh::build_instances`. A ray visits instances that share a mask bit with it. Read `hit.inst` and `hit.prim` separately, or use `hit.packed_prim(8)` for the single-precision example’s packed format. Use invertible transforms for tracing.
 
+Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `compact` to reorder a branching tree and remove unreachable storage. Compare `sah_cost` and `epo_cost` on the same mesh. The endpoint overlap calculation clips triangles against node bounds and is much more expensive than SAH.
+
 The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. Floating-point geometry and traversal remain outside that proof.
 
 See the [porting plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) for scope and missing features. MIT licensed. Upstream notices are retained in LICENSE.
@@ -62,6 +64,8 @@ Choose **Example 01** to trace the upstream minimal example's ray through 8,192 
 Examples 02 and 03 use the original Sponza test data from the pinned TinyBVH revision. Each triangle produces one sphere. Both the camera rays and the directional shadow rays use custom geometry callbacks. Use WASD, R/F and the arrow keys or the camera buttons. The native tests compare the first 800 × 600 frame from each precision directly with the corresponding upstream example. The demo uses discrete 50 ms steps for keyboard input.
 
 Examples 04 and 05 place eight copies of the sphere bunny in Sponza. Single precision uses a point light with shadows. Double precision keeps the upstream float camera and uses directional lighting. Example 06 rebuilds the top-level tree as a falling sphere collides with the mesh. Use **Step** for one physics tick, **Play** to advance between renders, or **Reset** to return to the first tick. Native example tests render independent scanlines on available CPUs.
+
+The collision example uses single-precision shading by default. Add `?fabs=64` to match C++ standard libraries that promote the unqualified fabs call to double. The test harness probes that expression before comparing frames.
 
 To check the demo with Playwright installed, serve demo/site on localhost port 8743 and run `node demo/redraw.cjs` and `node demo/custom-test.cjs` from the repository. Set CHROMIUM to override the browser executable.
 

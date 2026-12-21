@@ -32,3 +32,9 @@ mod sweep;
 #[path = "instance.rs"]
 mod instance;
 pub use instance::Instance;
+
+#[path = "maintenance.rs"]
+mod maintenance;
+
+#[path = "epo.rs"]
+mod epo;

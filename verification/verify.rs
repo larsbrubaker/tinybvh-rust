@@ -50,4 +50,13 @@ fn instance_round_trip(i:u32,p:u32)
         requires i<=255, p<=0x00ffffff,
                  word == ((i << 24) | (p & (0xffffffffu32 >> 8)));
 }
+
+fn leaf_span_bounded(first:u64,total:u64,left:u64,capacity:u64)
+    requires first+total<=capacity,0<left<total,
+{
+    let (start,len)=partition::right_span(first,total,left);
+    assert(first<start && start+len<=capacity);
+    assert(left+len==total);
+    assert(start==first+left);
+}
 }

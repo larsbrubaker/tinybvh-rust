@@ -1,0 +1,144 @@
+use super::{Bvh, Float, Index, Node};
+
+impl Bvh<'_> {
+    fn split_at(&mut self, i: usize, count: Index) {
+        let leaf = self.nodes[i];
+        let child = self.nodes.len();
+        debug_assert!(count > 0 && count < leaf.tri_count);
+        self.nodes[i].left_first = Index::try_from(child).expect("node index overflow");
+        self.nodes[i].tri_count = 0;
+        // Children deliberately inherit both bounds until the next refit.
+        let (start, remaining) = crate::partition::right_span(
+            leaf.left_first as u64,
+            leaf.tri_count as u64,
+            count as u64,
+        );
+        self.nodes.extend([
+            Node {
+                tri_count: count,
+                ..leaf
+            },
+            Node {
+                left_first: start as Index,
+                tri_count: remaining as Index,
+                ..leaf
+            },
+        ]);
+    }
+    /// Divide oversized leaves into balanced groups of at most limit primitives.
+    pub fn split_leaves(&mut self, limit: Index) {
+        assert_ne!(limit, 0);
+        let original = self.nodes.len();
+        let mut reachable = vec![false; original];
+        reachable[0] = true;
+        let mut i = 0;
+        while i < self.nodes.len() {
+            if i >= original || reachable[i] {
+                let n = self.nodes[i];
+                if !n.is_leaf() {
+                    let child = n.left_first as usize;
+                    if child < original {
+                        reachable[child..child + 2].fill(true);
+                    }
+                } else if n.tri_count > limit {
+                    let groups = n.tri_count.div_ceil(limit);
+                    self.split_at(i, groups / 2 * limit);
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn subtree_counts(&self) -> Vec<Index> {
+        let mut counts = vec![0; self.nodes.len()];
+        for (i, n) in self.nodes.iter().enumerate().rev() {
+            if i == 1 {
+                continue;
+            }
+            let first = n.left_first as usize;
+            counts[i] = if n.is_leaf() {
+                n.tri_count
+            } else {
+                counts[first] + counts[first + 1]
+            };
+        }
+        counts
+    }
+
+    /// Collapse subtrees that fit the limit, then split off full groups from
+    /// large leaves. As in FitLeafs, collapsed descendants remain in storage.
+    pub fn fit_leaves(&mut self, limit: Index) {
+        assert_ne!(limit, 0);
+        let counts = self.subtree_counts();
+        for (i, &count) in counts.iter().enumerate().rev() {
+            if i == 1 || self.nodes[i].is_leaf() || count > limit {
+                continue;
+            }
+            let first = self.nodes[i].left_first as usize;
+            self.nodes[i].left_first = self.nodes[first]
+                .left_first
+                .min(self.nodes[first + 1].left_first);
+            self.nodes[i].tri_count = count;
+        }
+        for mut i in 0..counts.len() {
+            while self.nodes[i].tri_count > limit {
+                self.split_at(i, limit);
+                i = self.nodes.len() - 1;
+            }
+        }
+    }
+
+    /// Merge subtrees when the unsplit SAH cost is no greater, up to limit.
+    pub fn merge_leaves(&mut self, limit: Index) {
+        let counts = self.subtree_counts();
+        let mut work = vec![0];
+        while let Some(i) = work.pop() {
+            let node = self.nodes[i];
+            if node.is_leaf() {
+                continue;
+            }
+            let child = node.left_first as usize;
+            let weighted = |j: usize| self.nodes[j].surface_area() * counts[j] as Float;
+            let keep = node.surface_area() + (weighted(child) + weighted(child + 1));
+            if counts[i] <= limit && weighted(i) <= keep {
+                let mut first = child;
+                while !self.nodes[first].is_leaf() {
+                    first = self.nodes[first].left_first as usize;
+                }
+                self.nodes[i].left_first = self.nodes[first].left_first;
+                self.nodes[i].tri_count = counts[i];
+            } else {
+                work.extend([child + 1, child]);
+            }
+        }
+        self.reorder();
+    }
+    /// Rewrite reachable sibling pairs and leaf primitive spans in depth-first order.
+    /// TinyBVH leaves storage unchanged when the root alone is a leaf.
+    pub fn compact(&mut self) {
+        if !self.nodes[0].is_leaf() {
+            self.reorder();
+        }
+    }
+    fn reorder(&mut self) {
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        nodes.extend_from_slice(&self.nodes[..2]);
+        let mut ids = Vec::with_capacity(self.indices.len());
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            let n = nodes[i];
+            let first = n.left_first as usize;
+            if n.is_leaf() {
+                nodes[i].left_first = ids.len() as Index;
+                ids.extend_from_slice(&self.indices[first..first + n.tri_count as usize]);
+            } else {
+                let dest = nodes.len();
+                nodes[i].left_first = dest as Index;
+                nodes.extend_from_slice(&self.nodes[first..first + 2]);
+                stack.extend([dest + 1, dest]);
+            }
+        }
+        self.nodes = nodes;
+        self.indices = ids;
+    }
+}

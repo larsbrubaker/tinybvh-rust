@@ -70,6 +70,22 @@ void run(const std::string& mode) {
             for(auto& v:vertices)v.z+=F(0.375);
             tree.Refit();
         }
+        if(mode=="fit") tree.FitLeafs(2);
+        if(mode=="split") tree.SplitLeafs(2);
+        if(mode=="merge") tree.MergeLeafs(8);
+        if(mode=="compact") {tree.FitLeafs(3);tree.Compact();}
+        std::vector<I> walk(tree.usedNodes);
+        auto count=tree.CollectNodes(0,walk.data(),tree.usedNodes);
+        emit(count);
+        for(I j=0;j<count;j++)emit(walk[j]);
+        for(I j=0;j<std::min(count,I(4));j++){
+            emit(tree.PrimCount(walk[j]));
+            emit(tree.SAHCost(walk[j]));
+        }
+        if((mode=="sah" || mode=="indexed") && n<=70000 && (n<=513||n>10000)){
+            emit(tree.EPOCost());
+            if(count>1)emit(tree.EPOCost(walk[1]));
+        }
         emit(I(tree.isIndexed()));
         emit(I(tree.usedNodes));
         emit(I(tree.NodeCount())); emit(I(tree.LeafCount()));
@@ -80,11 +96,13 @@ void run(const std::string& mode) {
             xyz(node.aabbMax); emit(node.triCount);
         }
         for(unsigned i=0;i<n;i++) emit(tree.primIdx[i]);
+        R bundle[TINYBVH_BUNDLE_RAYS];
         for(unsigned i=0;i<queries;i++) {
             auto o=input<F,V>(), d=input<F,V>();
             R ray(o,d,read_value<F>());
             if(mode=="instances") ray.mask=i%8;
             else if(i<64) emit(I(tree.IntersectSphere(o,F(i%7)*F(0.125))));
+            if (i<TINYBVH_BUNDLE_RAYS) bundle[i]=ray;
             xyz(ray.rD);
             emit(tinybvh_intersect_aabb(ray,tree.aabbMin,tree.aabbMax));
             auto unit=ray;
@@ -93,6 +111,16 @@ void run(const std::string& mode) {
             emit(I(tree.IsOccluded(ray)));
             emit(I(tree.Intersect(ray)));
             emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim); emit(ray.hit.inst);
+        }
+        if(mode=="instances" && queries>=TINYBVH_BUNDLE_RAYS) {
+            bool shadow[TINYBVH_BUNDLE_RAYS];
+            emit(I(tree.IsOccludedBundle(bundle,shadow)));
+            for(bool x:shadow)emit(I(x));
+            emit(I(tree.IntersectBundle(bundle)));
+            for(const auto& ray:bundle){
+                emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v);
+                emit(ray.hit.prim); emit(ray.hit.inst);
+            }
         }
     }
 }

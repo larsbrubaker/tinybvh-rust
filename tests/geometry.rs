@@ -92,3 +92,35 @@ fn submillimeter_at_large_world_coordinates() {
     assert_eq!(tree.depth(), 0);
     assert!(tree.occluded_batch(&[], 4).is_empty());
 }
+
+#[test]
+fn edits_preserve_reachable_primitive_partition() {
+    let faces: Vec<_> = (0..53)
+        .flat_map(|i| [FACE.map(|[x, y, _]| [x, y, i as f32]); 7])
+        .collect();
+    let mut tree = Bvh::build(&faces);
+    let original = tree.primitive_indices().to_vec();
+    for limit in [3, 12, 2, 1, 8] {
+        tree.fit_leaves(limit);
+        tree.split_leaves(limit);
+        let walk = tree.collect_nodes(0);
+        assert_eq!(walk.len(), tree.node_count() as usize);
+        let mut offset = 0;
+        for i in walk {
+            let n = tree.nodes()[i as usize];
+            if n.is_leaf() {
+                assert!(n.tri_count <= limit);
+                assert_eq!(n.left_first, offset);
+                offset += n.tri_count;
+            }
+        }
+        assert_eq!(offset as usize, faces.len());
+        tree.compact();
+        assert_eq!(tree.nodes().len(), tree.node_count() as usize + 1);
+        assert_eq!(tree.primitive_indices(), original);
+        assert_eq!(
+            tree.subtree_epo_cost(0, 1).to_bits(),
+            tree.subtree_epo_cost(0, 4).to_bits()
+        );
+    }
+}

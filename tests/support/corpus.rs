@@ -83,6 +83,10 @@ pub fn run(exe: &str) {
         }
     }
     for mode in [
+        "fit",
+        "split",
+        "merge",
+        "compact",
         "instances",
         "quick",
         "sah",
@@ -184,6 +188,16 @@ pub fn run(exe: &str) {
                     }
                     _ => Bvh::build_with_threads(scene, threads),
                 };
+                match mode {
+                    "fit" => tree.fit_leaves(2),
+                    "split" => tree.split_leaves(2),
+                    "merge" => tree.merge_leaves(8),
+                    "compact" => {
+                        tree.fit_leaves(3);
+                        tree.compact();
+                    }
+                    _ => {}
+                }
                 if mode == "refit" {
                     tree.refit(&moved)
                 }
@@ -209,6 +223,31 @@ pub fn run(exe: &str) {
             for (j, inst) in instances.iter().enumerate() {
                 for x in inst.inverse() {
                     check(x.to_bits(), "inverse", j);
+                }
+            }
+            let walk = tree.collect_nodes(0);
+            check(walk.len() as Index, "walk length", 0);
+            for (j, &i) in walk.iter().enumerate() {
+                check(i, "walk", j);
+            }
+            for &i in walk.iter().take(4) {
+                check(tree.subtree_primitive_count(i), "subtree size", i as usize);
+                check(
+                    tree.subtree_sah_cost(i).to_bits(),
+                    "subtree SAH",
+                    i as usize,
+                );
+            }
+            if matches!(mode, "sah" | "indexed")
+                && (scene.len() <= 513 || (10001..=70000).contains(&scene.len()))
+            {
+                check(tree.epo_cost().to_bits(), "EPO", 0);
+                if walk.len() > 1 {
+                    check(
+                        tree.subtree_epo_cost(walk[1], 1).to_bits(),
+                        "EPO subtree",
+                        1,
+                    );
                 }
             }
             check(tree.is_indexed() as Index, "is indexed", 0);
@@ -265,6 +304,30 @@ pub fn run(exe: &str) {
                 check(ray.hit.v.to_bits(), "v", i);
                 check(ray.hit.prim, "prim", i);
                 check(ray.hit.inst, "instance", i);
+            }
+            if mode == "instances" {
+                let mut bundle: [Ray; 64] = rays[..64].try_into().unwrap();
+                let mut occluded = [false; 64];
+                check(
+                    tree.is_occluded_bundle(&bundle, &mut occluded) as Index,
+                    "bundle shadow cost",
+                    0,
+                );
+                for (i, x) in occluded.into_iter().enumerate() {
+                    check(x as Index, "bundle shadow", i);
+                }
+                check(
+                    tree.intersect_bundle(&mut bundle) as Index,
+                    "bundle cost",
+                    0,
+                );
+                for (i, r) in bundle.iter().enumerate() {
+                    check(r.hit.t.to_bits(), "bundle t", i);
+                    check(r.hit.u.to_bits(), "bundle u", i);
+                    check(r.hit.v.to_bits(), "bundle v", i);
+                    check(r.hit.prim, "bundle primitive", i);
+                    check(r.hit.inst, "bundle instance", i);
+                }
             }
         }
         assert!(words.next().is_none() && remainder.is_empty());

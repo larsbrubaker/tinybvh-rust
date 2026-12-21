@@ -143,3 +143,19 @@ fn invert(m: &[Float; 16]) -> [Float; 16] {
         inv.map(|v| v * (1. / det))
     }
 }
+
+impl Bvh<'_> {
+    /// Scalar TinyBVH TLAS bundle fallback. Sum traversal costs in ray order.
+    pub fn intersect_bundle(&self, rays: &mut [Ray; 64]) -> i32 {
+        assert!(matches!(self.geometry, Geometry::Instances(_)));
+        rays.iter_mut().map(|ray| self.intersect(ray)).sum()
+    }
+    /// Shadow bundle cost is one per ray, regardless of the traversal path.
+    pub fn is_occluded_bundle(&self, rays: &[Ray; 64], occluded: &mut [bool; 64]) -> i32 {
+        assert!(matches!(self.geometry, Geometry::Instances(_)));
+        for (r, out) in rays.iter().zip(occluded) {
+            *out = self.is_occluded(r);
+        }
+        rays.len() as i32
+    }
+}

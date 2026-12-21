@@ -38,3 +38,9 @@ impl Hit {
         crate::partition::pack(self.inst, self.prim, 32 - instance_bits)
     }
 }
+
+#[path = "maintenance.rs"]
+mod maintenance;
+
+#[path = "epo.rs"]
+mod epo;
