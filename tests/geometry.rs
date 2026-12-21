@@ -1,0 +1,64 @@
+use tinybvh_rust::{Bvh, Ray, Triangle, FAR};
+
+const FACE: Triangle = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+
+#[test]
+fn closest_face_preserves_original_number_and_excludes_endpoint() {
+    let faces = [FACE, FACE.map(|[x, y, _]| [x, y, 4.])];
+    let tree = Bvh::build_quick(&faces);
+    let mut ray = Ray::new([0.125, 0.25, 8.], [0., 0., -2.], FAR);
+    assert!(tree.is_occluded(&ray));
+    tree.intersect(&mut ray);
+    let hit = ray.hit;
+    assert_eq!((hit.t, hit.u, hit.v, hit.prim), (2., 0.125, 0.25, 1));
+    assert!(!tree.is_occluded(&ray));
+    tree.intersect(&mut ray);
+    assert_eq!(ray.hit, hit);
+}
+
+#[test]
+fn equal_centroids_keep_the_failed_partition_order() {
+    let faces = [FACE; 4];
+    let tree = Bvh::build_quick(&faces);
+    assert_eq!(tree.primitive_indices(), [1, 2, 3, 0]);
+    let mut ray = Ray::new([0., 0., 1.], [0., 0., -1.], FAR);
+    assert_eq!(tree.intersect(&mut ray), 5);
+    assert_eq!(ray.hit.prim, 1);
+}
+
+#[test]
+fn every_face_is_reachable_once_and_contained() {
+    let faces: Vec<_> = (0..257)
+        .map(|i| FACE.map(|[x, y, _]| [x, y, ((i * 37) % 257) as f32]))
+        .collect();
+    let tree = Bvh::build_quick(&faces);
+    let mut work = vec![0];
+    let mut visited = vec![false; tree.nodes().len()];
+    visited[1] = true;
+    let mut seen = vec![false; faces.len()];
+    while let Some(i) = work.pop() {
+        assert!(!std::mem::replace(&mut visited[i], true));
+        let node = tree.nodes()[i];
+        let contains = |p: [f32; 3]| (0..3).all(|k| node.min[k] <= p[k] && p[k] <= node.max[k]);
+        let start = node.left_first as usize;
+        if node.is_leaf() {
+            for &id in &tree.primitive_indices()[start..start + node.tri_count as usize] {
+                assert!(!std::mem::replace(&mut seen[id as usize], true));
+                assert!(faces[id as usize].into_iter().all(contains));
+            }
+        } else {
+            for j in [start, start + 1] {
+                let child = tree.nodes()[j];
+                assert!(contains(child.min) && contains(child.max));
+                work.push(j);
+            }
+        }
+    }
+    assert!(seen.into_iter().all(|x| x) && visited.into_iter().all(|x| x));
+}
+
+#[test]
+#[should_panic]
+fn empty_mesh_is_rejected() {
+    Bvh::build_quick(&[]);
+}

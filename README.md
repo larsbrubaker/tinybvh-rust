@@ -1,0 +1,51 @@
+# tinybvh-rust
+
+[Live demo](https://larsbrubaker.github.io/tinybvh-rust/) · [Crate](https://crates.io/crates/tinybvh-rust) · [Documentation](https://docs.rs/tinybvh-rust) · [Rust apps](https://github.com/larsbrubaker/rust-apps)
+
+[![Explore the ray-traced spiral shell and its bounding volumes](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_HERO.png)](https://larsbrubaker.github.io/tinybvh-rust/)
+
+An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
+
+**0.1.0 is a partial port.** It implements the single-precision binary midpoint builder (`BuildQuick` with default settings), closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+
+```sh
+cargo add tinybvh-rust
+```
+
+```rust
+use tinybvh_rust::{Bvh, Ray, FAR};
+
+let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+let tree = Bvh::build_quick(&mesh);
+let mut ray = Ray::new([0.25, 0.25, 2.], [0., 0., -1.], FAR);
+let limit = ray.hit.t;
+tree.intersect(&mut ray);
+if ray.hit.t < limit {
+    assert_eq!(ray.hit.prim, 0);
+    assert_eq!(ray.hit.t, 2.0);
+}
+```
+
+Supply a nonempty mesh and finite coordinates within TinyBVH's numeric range. The tree borrows the triangles. Directions retain their length, so t is a ray parameter. Hits include t = 0 and exclude the upper bound. The return value of intersect is traversal cost.
+
+## Reproduce the checks
+
+```sh
+git clone --recurse-submodules --shallow-submodules https://github.com/larsbrubaker/tinybvh-rust
+cd tinybvh-rust
+cargo test
+cargo test --release
+bash verification/check.sh --install-toolchain
+```
+
+The integration test compiles the pinned TinyBVH 1.9.2 headers with a C++17 compiler (set CXX to select one). Identical input bytes drive both implementations. Tests compare each initialized node field, the primitive permutation, reciprocal directions, traversal costs, occlusion and hit fields bit for bit. They exclude the reserved slot, padding and pointers. Passing this corpus establishes agreement on those cases only.
+
+The proof script checks a pinned Verus download against SHA-256. It verifies the production split-count function and the resulting size decrease under ordered index bounds. Floating-point geometry and traversal remain outside that proof.
+
+See the [porting plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) for scope and missing features. MIT licensed. Upstream notices are retained in LICENSE.
+
+## Ray explorer
+
+The [demo](https://larsbrubaker.github.io/tinybvh-rust/) runs the Rust traversal in a WebAssembly worker. AGG GUI draws the hierarchy over the ray-traced framebuffer. Drag to orbit, scroll to zoom and click to pin a ray. Gold boxes represent the selected hierarchy level. Mint boxes show nodes actually entered. Depth measures the deepest level visited, starting at zero. Cost counts node visits plus triangle tests. The color ramps saturate at 24 and 85 respectively.
+
+Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public domain or CC0 models. Local binary STL files stay in your browser. To build, install the wasm32-unknown-unknown Rust target and wasm-bindgen-cli 0.2.130, run `bash demo/build.sh`, then serve `demo/site` with a local HTTP server.

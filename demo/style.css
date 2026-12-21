@@ -1,0 +1,26 @@
+*{box-sizing:border-box}
+body{margin:0;background:#090f19;color:#eef4fc;font:15px system-ui,sans-serif;color-scheme:dark}
+main{width:min(1240px,95%);margin:auto}
+header,footer,.bar,.row,strong,nav,label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding:24px 0}strong{font-size:24px;letter-spacing:-1px;gap:6px}svg{margin-right:5px}strong span,svg,a:hover{color:#55dfcd}
+a{text-decoration:none;color:#bfcede}nav{gap:22px}
+section{display:grid;grid-template-columns:1fr 276px;gap:16px}
+article,aside{background:#121e2e;border:1px solid #26374a;border-radius:15px;overflow:hidden}
+article{display:flex;flex-direction:column;justify-content:space-between}
+.bar{padding:13px 18px;font-size:18px}
+button,select,.file{border:1px solid #34485e;background:#1a293c;color:inherit;padding:8px 13px;border-radius:7px;font:inherit;cursor:pointer}
+button:hover,.file:hover{border-color:#56dfce}
+#modes{display:flex;gap:3px;font-size:14px;background:#0b1420;padding:3px;border-radius:9px}
+#modes button{background:transparent;border:0;color:#aec1d4}
+#modes button[aria-pressed=true]{background:#235152;color:#72f2df}
+#stage{position:relative;cursor:crosshair;touch-action:none;background:#0c1420}
+canvas{display:block;width:100%}#overlay{position:absolute;inset:0}
+#status,#key{position:absolute;left:14px;bottom:14px;background:#0a1423ed;padding:8px 12px;border-radius:6px;pointer-events:none;font-size:13px}
+#key{right:14px;left:auto}#key:before{content:"";display:block;height:6px;background:linear-gradient(90deg,#0c1320,#3147a4,#0bccb6,#ffd85e,#ff4b42);margin-bottom:5px}
+aside{padding:20px}h2{font-size:13px;text-transform:uppercase;color:#69d8ce;letter-spacing:1.6px;margin:0 0 14px}
+select,.file{width:100%;margin-bottom:10px}.file{position:relative;justify-content:center;background:transparent}.file input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.file:focus-within{outline:2px solid}
+.row{color:#a7bad0;line-height:2.1}.row b{color:#edf5ff;font:15px ui-monospace,monospace}
+hr{border:none;border-top:1px solid #2a3b50;margin:18px 0}
+label{justify-content:start}input{accent-color:#52d6c3;margin:0}input[type=range]{width:100%}input[type=checkbox]{width:16px;height:16px}
+.hint,footer{font-size:14px;color:#9eb2c9}footer{padding:17px 0}
+@media(max-width:930px){section{display:block}aside{margin-top:12px}.bar,footer,header{flex-wrap:wrap;font-size:14px}.bar{padding:10px}nav{gap:10px}strong{font-size:20px}}

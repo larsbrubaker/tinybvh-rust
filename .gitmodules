@@ -1,0 +1,4 @@
+[submodule "cpp-reference"]
+	path = cpp-reference
+	url = https://github.com/jbikker/tinybvh.git
+	shallow = true

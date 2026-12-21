@@ -1,0 +1,161 @@
+use super::{max, min, Bvh, Node, Triangle, Vec3, FAR};
+
+/// Distance parameter, barycentric coordinates and original triangle index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub t: f32,
+    pub u: f32,
+    pub v: f32,
+    pub prim: u32,
+}
+
+/// Ray with an exclusive upper bound in hit.t.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ray {
+    pub origin: Vec3,
+    pub direction: Vec3,
+    pub hit: Hit,
+}
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: Vec3, b: Vec3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross([x, y, z]: Vec3, [a, b, c]: Vec3) -> Vec3 {
+    [y * c - z * b, z * a - x * c, x * b - y * a]
+}
+
+impl Ray {
+    /// Keeps direction unnormalized, as in TinyBVH 1.9.
+    pub fn new(origin: Vec3, direction: Vec3, t_max: f32) -> Self {
+        Self {
+            origin,
+            direction,
+            hit: Hit {
+                t: t_max,
+                u: 0.,
+                v: 0.,
+                prim: 0,
+            },
+        }
+    }
+    /// Signed reciprocal capped at 2^100, including for zero components.
+    pub fn reciprocal(&self) -> Vec3 {
+        let limit = f32::from_bits(227 << 23);
+        self.direction.map(|x| {
+            let r = 1. / x;
+            if r.abs() <= limit {
+                r
+            } else {
+                limit.copysign(x)
+            }
+        })
+    }
+    fn triangle(&self, [a, b, c]: Triangle, prim: u32) -> Option<Hit> {
+        let e1 = sub(b, a);
+        let e2 = sub(c, a);
+        let h = cross(self.direction, e2);
+        let det = dot(e1, h);
+        if det == 0. {
+            return None;
+        }
+        let f = 1. / det;
+        let s = sub(self.origin, a);
+        let u = f * dot(s, h);
+        let q = cross(s, e1);
+        let v = f * dot(self.direction, q);
+        if !(u >= 0. && v >= 0. && u + v <= 1.) {
+            return None;
+        }
+        let t = f * dot(e2, q);
+        (t >= 0. && t < self.hit.t).then_some(Hit { t, u, v, prim })
+    }
+}
+
+fn distance(node: Node, inv: Vec3, offset: Vec3, limit: f32) -> f32 {
+    let mut near = [0.; 3];
+    let mut far = [0.; 3];
+    for k in 0..3 {
+        let (a, b) = if inv[k] >= 0. {
+            (node.min[k], node.max[k])
+        } else {
+            (node.max[k], node.min[k])
+        };
+        // The reference uses fmaf on targets advertising FP_FAST_FMAF.
+        let slab = |x: f32| {
+            if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+                x.mul_add(inv[k], -offset[k])
+            } else {
+                x * inv[k] - offset[k]
+            }
+        };
+        near[k] = slab(a);
+        far[k] = slab(b);
+    }
+    let start = max(max(near[0], near[1]), max(near[2], 0.));
+    let end = min(min(far[0], far[1]), min(far[2], limit));
+    if end >= start {
+        start
+    } else {
+        FAR
+    }
+}
+
+impl Bvh<'_> {
+    /// Shortens the ray to the closest hit and returns TinyBVH's traversal cost.
+    /// A miss preserves the previous hit.
+    pub fn intersect(&self, ray: &mut Ray) -> i32 {
+        self.trace::<false>(ray, |_| {}).0
+    }
+    /// Stops at the first hit in [0, hit.t).
+    pub fn is_occluded(&self, ray: &Ray) -> bool {
+        self.trace::<true>(&mut { *ray }, |_| {}).1
+    }
+
+    /// Instrument closest-hit traversal with the index of every node entered.
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_with_visit(&self, ray: &mut Ray, visit: impl FnMut(usize)) -> i32 {
+        self.trace::<false>(ray, visit).0
+    }
+
+    fn trace<const ANY: bool>(&self, ray: &mut Ray, mut visit: impl FnMut(usize)) -> (i32, bool) {
+        let inv = ray.reciprocal();
+        let offset = std::array::from_fn(|i| ray.origin[i] * inv[i]);
+        let mut cost = 0f32;
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            visit(i);
+            cost += 1.;
+            let node = self.nodes[i];
+            let first = node.left_first as usize;
+            if node.is_leaf() {
+                for &p in &self.indices[first..first + node.tri_count as usize] {
+                    cost += 1.;
+                    if let Some(hit) = ray.triangle(self.triangles[p as usize], p) {
+                        if ANY {
+                            return (cost as i32, true);
+                        }
+                        ray.hit = hit;
+                    }
+                }
+            } else {
+                let entry = |k| distance(self.nodes[k], inv, offset, ray.hit.t);
+                let (a, b) = (entry(first), entry(first + 1));
+                let (near, far) = if a > b {
+                    ((first + 1, b), (first, a))
+                } else {
+                    ((first, a), (first + 1, b))
+                };
+                if near.1 != FAR {
+                    if far.1 != FAR {
+                        stack.push(far.0)
+                    }
+                    stack.push(near.0);
+                }
+            }
+        }
+        (cost as i32, false)
+    }
+}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TinyBVH Rust · Ray explorer</title><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<header><strong><svg viewBox="0 0 32 32" width="32" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 2 30 9v14l-14 7-14-7V9zM2 9l14 7 14-7M16 16v14M9 13v13M9 13l14-7"/></svg>TinyBVH <span>Rust</span></strong>
+<nav><a href="https://github.com/larsbrubaker/rust-apps">Rust apps</a><a href="https://github.com/larsbrubaker/tinybvh-rust">GitHub ↗</a></nav></header>
+<section><article>
+<div class="bar"><b>Ray explorer</b><div id="modes"><button aria-pressed="true">Shaded</button><button>Depth</button><button>Cost</button></div></div>
+<div id="stage"><canvas id="view" width="1080" height="720"></canvas><canvas id="overlay" width="1080" height="720"></canvas>
+<div id="status" role="status">Loading mesh…</div>
+<div id="key" hidden></div></div>
+<div class="bar hint"><span>Drag to orbit · Scroll to zoom · Click to pin a ray</span><button id="reset">Reset view</button></div>
+</article>
+<aside>
+<h2>Mesh</h2>
+<select id="model" aria-label="Mesh">
+<option value="41909">Spiral shell</option><option value="80105">Roman lion</option><option value="40261">Economic spiral</option><option value="1716279">Sullivan · Stern</option><option value="45809">Moon scan</option>
+</select>
+<label class="file">Open binary STL<input type="file" id="file" accept=".stl"></label>
+<div class="row">Triangles<b id="faces">–</b></div><div class="row">BVH nodes<b id="nodes">–</b></div>
+<hr><h2>Bounding volumes</h2>
+<label><input type="checkbox" id="boxes" checked> Show hierarchy</label>
+<div class="row"><label for="level">Level</label><b id="value">2</b></div>
+<input type="range" id="level" min="0" max="8" value="2">
+<hr><h2>Ray inspector</h2>
+<label><input type="checkbox" id="probe" checked> Highlight visited boxes</label>
+<div class="row">Face<b id="face">–</b></div><div class="row">Max depth<b id="depth">–</b></div><div class="row">Nodes visited<b id="visited">–</b></div><div class="row">Triangle tests<b id="tests">–</b></div>
+<button id="unpin" hidden>Release pinned ray</button>
+</aside></section>
+<footer><span>Rust + <a href="https://larsbrubaker.github.io/agg-gui/">AGG GUI</a> · WebAssembly</span><span id="credit"><a href="https://larsbrubaker.github.io/Thingi10K/">Thingi10K</a> / <a id="source"></a></span></footer>
+</main><script type="module" src="app.js"></script></body></html>
