@@ -1,13 +1,13 @@
 // Transport only. The Rust worker builds both buffers and an independent
 // host result. Compare raw hit words before formatting anything for display.
-async function dispatch(adapter,batch,rays){
+async function dispatch(adapter,batch,rays,amd){
   const device=await adapter.requestDevice();
   try{
     const response=await fetch('./batch.wgsl');
     if(!response.ok)throw Error('Shader download failed');
     const module=device.createShaderModule({code:await response.text()});
     const pipeline=await device.createComputePipelineAsync({
-      layout:'auto',compute:{module,entryPoint:'batch_nearest'}
+      layout:'auto',compute:{module,entryPoint:amd?'batch_box32':'batch_nearest'}
     });
     const upload=bytes=>{
       const buffer=device.createBuffer({size:bytes.byteLength,
@@ -15,16 +15,18 @@ async function dispatch(adapter,batch,rays){
       device.queue.writeBuffer(buffer,0,bytes);
       return buffer;
     };
-    const buffers=[batch.nodes(),batch.vertices(),rays].map(upload);
+    const buffers=amd?[[3,amd],[2,rays]]:[[0,batch.nodes()],[1,batch.vertices()],[2,rays]];
+    const entries=buffers.map(([binding,data])=>({binding,resource:{buffer:upload(data)}}));
+    const output=entries.at(-1).resource.buffer;
     const result=device.createBuffer({size:rays.byteLength,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
     const encoder=device.createCommandEncoder();
     const pass=encoder.beginComputePass();
     pass.setPipeline(pipeline);
     pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
-      entries:buffers.map((buffer,binding)=>({binding,resource:{buffer}}))}));
+      entries}));
     pass.dispatchWorkgroups(16);
     pass.end();
-    encoder.copyBufferToBuffer(buffers[2],0,result,0,rays.byteLength);
+    encoder.copyBufferToBuffer(output,0,result,0,rays.byteLength);
     device.queue.submit([encoder.finish()]);
     await result.mapAsync(GPUMapMode.READ);
     const data=new Uint32Array(result.getMappedRange().slice(0));
@@ -33,14 +35,14 @@ async function dispatch(adapter,batch,rays){
   }finally{device.destroy()}
 }
 
-export async function runBatch(batch){
+export async function runBatch(batch,amd){
   try{
     const reference=batch.reference();
     let data=reference, label='CPU fallback', details='WebGPU unavailable';
     try{
       const adapter=await navigator.gpu?.requestAdapter();
       if(adapter){
-        data=await dispatch(adapter,batch,batch.input());
+        data=await dispatch(adapter,batch,batch.input(),amd);
         label=adapter.info?.isFallbackAdapter?'WebGPU software':'WebGPU';
         if(data.some((v,j)=>j%16===12&&v===0xbf800000))throw Error('Shader stack exceeded');
       }
@@ -62,6 +64,7 @@ export async function runBatch(batch){
       csv+=[i,hit,hit?data[j+3]:'',...values.subarray(j,j+3),match].join(',')+'\n';
     }
     if(data!==reference)details=sameFace+' matching hit IDs · '+exact+' bit-identical records out of 1,024';
+    if(amd)details+=' · AMD BOX32 layout · '+amd.byteLength.toLocaleString()+' bytes · portable traversal';
     return {sample:label+' · '+hits+' hits in 1,024 rays',details,csv};
   }finally{batch.free()}
 }

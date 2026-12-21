@@ -315,6 +315,10 @@ pub struct Batch {
 }
 #[wasm_bindgen]
 impl Viewer {
+    pub fn amd_nodes(&self) -> Vec<u32> {
+        let hardware = tinybvh_rust::Amd4Bvh::build_hq(self.0.borrow_owner(), 1);
+        hardware.blocks().as_flattened().to_vec()
+    }
     pub fn batch(&self) -> Batch {
         let mut random = minimal::stream();
         // Continue the exact input stream after the 12 draws per triangle.

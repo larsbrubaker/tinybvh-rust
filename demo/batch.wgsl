@@ -53,6 +53,21 @@ fn slab(lo:vec3f,hi:vec3f,inv:vec3f,offset:vec3f,limit:f32)->f32{
     return select(-1.0,t,t<=end);
 }
 
+fn triangle(origin:vec3f,d:vec3f,a:vec3f,e1:vec3f,e2:vec3f,prim:u32,hit:Hit)->Hit{
+    let h=cross3(d,e2);
+    let det=dot3(e1,h);
+    if det==0.{return hit;}
+    let f=reciprocal(det);
+    let s=origin-a;
+    let u=f*dot3(s,h);
+    let q=cross3(s,e1);
+    let v=f*dot3(d,q);
+    if u<0.||v<0.||u+v>1.{return hit;}
+    let t=f*dot3(e2,q);
+    if t>0.&&t<hit.t{return Hit(t,u,v,prim);}
+    return hit;
+}
+
 @compute @workgroup_size(64)
 fn batch_nearest(@builtin(global_invocation_id) id:vec3u){
     if id.x>=arrayLength(&rays){return;}
@@ -73,17 +88,7 @@ fn batch_nearest(@builtin(global_invocation_id) id:vec3u){
                 let a=vertices[j];
                 let e1=vertices[j+1u].xyz;
                 let e2=vertices[j+2u].xyz;
-                let h=cross3(d,e2);
-                let det=dot3(e1,h);
-                if det==0.{continue;}
-                let f=reciprocal(det);
-                let s=origin-a.xyz;
-                let u=f*dot3(s,h);
-                let q=cross3(s,e1);
-                let v=f*dot3(d,q);
-                if u<0.||v<0.||u+v>1.{continue;}
-                let t=f*dot3(e2,q);
-                if t>0.&&t<hit.t{hit=Hit(t,u,v,a.data);}
+                hit=triangle(origin,d,a.xyz,e1,e2,a.data,hit);
             }
         }else{
             let node=nodes[index];
@@ -102,6 +107,45 @@ fn batch_nearest(@builtin(global_invocation_id) id:vec3u){
         if sp==0u{break;}
         sp--;
         index=stack[sp];
+    }
+    rays[id.x].hit=hit;
+}
+
+// Portable traversal of BVH4_AMD_HW. Decode BOX32 IDs and bounds from
+// the original layout, without relying on AMD-specific instructions.
+@group(0) @binding(3) var<storage, read> boxes:array<u32>;
+fn xyz(word:u32)->vec3f{
+    return bitcast<vec3f>(vec3u(boxes[word],boxes[word+1u],boxes[word+2u]));
+}
+@compute @workgroup_size(64)
+fn batch_box32(@builtin(global_invocation_id) id:vec3u){
+    if id.x>=arrayLength(&rays){return;}
+    let ray=rays[id.x];
+    let origin=ray.origin.xyz;
+    let inv=ray.inv.xyz;
+    let offset=origin*(-inv);
+    var hit=Hit(ray.hit.t,0.,0.,0u);
+    var stack:array<u32,64>;
+    stack[0]=5u;
+    var sp=1u;
+    while sp>0u{
+        sp--;
+        let ptr=stack[sp];
+        let base=(ptr & ~7u)*2u;
+        if (ptr & 7u)==0u{
+            let a=xyz(base);
+            hit=triangle(origin,ray.direction.xyz,a,xyz(base+3u)-a,xyz(base+6u)-a,boxes[base+12u],hit);
+        }else{
+            for(var i=0u;i<4u;i++){
+                let child=boxes[base+i];
+                if child==0xffffffffu{continue;}
+                let bounds=base+4u+i*6u;
+                if slab(xyz(bounds),xyz(bounds+3u),inv,offset,hit.t)<0.{continue;}
+                if sp>=64u{rays[id.x].hit=Hit(-1.,0.,0.,0u);return;}
+                stack[sp]=child;
+                sp++;
+            }
+        }
     }
     rays[id.x].hit=hit;
 }

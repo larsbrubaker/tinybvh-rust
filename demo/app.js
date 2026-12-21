@@ -55,7 +55,7 @@ async function load(file){
   view.getContext('2d').clearRect(0,0,1080,720);
   $('nodes').textContent=$('faces').textContent='–';
   const id=$('model').value;
-  const gpu=id==='minimal_gpu',minimal=id==='minimal'||gpu;
+  const amd=id==='minimal_amd',gpu=amd||id==='minimal_gpu',minimal=id==='minimal'||gpu;
   $('export').hidden=true;
   $('export').onclick=null;
   $('sample').hidden=true;
@@ -124,7 +124,7 @@ async function load(file){
     }else if(d.id===serial)drawProbe(d.probe);
   };
   try{
-    if(minimal){if(gpu)status('Tracing 1,024 rays…');w.postMessage({minimal:true,gpu});return}
+    if(minimal){if(gpu)status('Tracing 1,024 rays…');w.postMessage({minimal:true,gpu,amd});return}
     const source=file||await fetch(id+'.stl');
     if(file?.size>50000084)throw Error('STL exceeds one million triangles.');
     if(!file&&!source.ok)throw Error('Mesh unavailable. Choose another model.');

@@ -10,7 +10,7 @@ template<typename T> void emit(const T& v){
 }
 // Input convention shared with demo/src/minimal.rs. The reference uses
 // BVH_GPU::Intersect on the host, independent of WebGPU availability.
-void batch(){
+void batch(bool includeAmd){
     uint64_t state=1;
     auto random=[&](){state=state*16807%2147483647;return float(state)/2147483647.f;};
     std::vector<bvhvec4> vertices(8192*3);
@@ -31,9 +31,16 @@ void batch(){
         gpu.Intersect(r);
         emit(r.hit.t);emit(r.hit.u);emit(r.hit.v);emit(r.hit.prim);
     }
+    if(includeAmd){
+        BVH4_AMD_HW amd;
+        amd.settings.enableThreading=false;
+        amd.BuildHQ(vertices.data(),8192);
+        emit(amd.usedBlocks);
+        for(uint32_t i=0;i<amd.usedBlocks;i++)emit(amd.bvh4Data[i]);
+    }
 }
 int main(int argc,char**){
-    batch();
+    batch(argc==1);
     if(argc>1)return 0;
     static_assert(sizeof(BVH_GPU::BVHNode)==64);
     auto file=std::fopen("cpp-reference/testdata/bunny.bin","rb");
@@ -98,5 +105,16 @@ int main(int argc,char**){
             emit(cw.Intersect(ray));
             emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
         }
+#ifndef CWBVH_COMPRESSED_TRIS
+        tree.SplitLeafs(1);
+        MBVH<4> hardware;
+        hardware.settings.enableThreading=false;
+        hardware.leafPrimLimit=0;
+        hardware.ConvertFrom(tree);
+        BVH4_AMD_HW amd;
+        amd.ConvertFrom(hardware);
+        emit(amd.usedBlocks);
+        for(uint32_t i=0;i<amd.usedBlocks;i++)emit(amd.bvh4Data[i]);
+#endif
     }
 }

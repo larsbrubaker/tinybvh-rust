@@ -56,6 +56,14 @@ const assert=require('node:assert/strict');
     await click(23,116);
     await wait(original,true);
     console.log('All four modes, projection, cube snap and Home passed');
+    // A drag that starts on the scene still belongs to it over the cube.
+    const area=await hud.boundingBox();
+    await page.locator('#overlay').evaluate(c=>c.addEventListener('pointerup',()=>c.dataset.released='yes',{once:true}));
+    await page.mouse.move(area.x-60,area.y+90);
+    await page.mouse.down();
+    await page.mouse.move(area.x+90,area.y+95);
+    await page.mouse.up();
+    assert.equal(await page.locator('#overlay').getAttribute('data-released'),'yes','HUD swallowed a captured release');
     await page.selectOption('#model','custom_double');
     await ready();
     const scene=await read();

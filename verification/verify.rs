@@ -133,4 +133,26 @@ fn packed_cpu_address(block:u32)
     assert(addr >> 29 == 2 && addr & 0x1fffffff == block) by(bit_vector)
         requires block<=0x1fffffff,addr==(block|0x40000000u32);
 }
+
+fn cw_leaf_round_trip(start:u8,size:u8)
+    requires 1<=size<=3, start+size<=24,
+{
+    let r=partition::cw_leaf(start,size);
+    assert(r & 31 == start && r >> 5 == (1u8 << size)-1) by(bit_vector)
+        requires 1<=size<=3,start<=23,
+            r==(((if size==1 {1u8} else if size==2 {3u8} else {7u8}) << 5) | start);
+    assert((((r >> 5) as u32) << (r & 31)) < 0x1000000u32) by(bit_vector)
+        requires 1<=size<=3,start<=23,start+size<=24,
+            r & 31 == start, r >> 5 == (1u8 << size)-1;
+}
+
+fn amd_node_address(block:u32,interior:bool)
+    requires block<0x10000000,block&3==0,
+{
+    let id=partition::amd_address(block,interior);
+    assert((id & 7)==(if interior {5u32} else {0u32}) &&
+           (id & !7u32)>>1 == block && id!=0xffffffffu32) by(bit_vector)
+        requires block<0x10000000,block&3==0,
+                 id==((block<<1)|(if interior {5u32} else {0u32}));
+}
 }

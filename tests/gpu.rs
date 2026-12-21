@@ -6,10 +6,16 @@ use tinybvh_rust::{
 };
 #[test]
 fn gpu_layout_and_host_traversal() {
+    compare(false);
+    compare(true);
+}
+
+fn compare(precomputed: bool) {
     assert_eq!(size_of::<GpuNode>(), 64);
     let exe = format!("target/gpu-{}", std::process::id());
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args(precomputed.then_some("-DCWBVH_COMPRESSED_TRIS"))
             .args([
                 "-std=c++17",
                 "-O2",
@@ -59,6 +65,21 @@ fn gpu_layout_and_host_traversal() {
             assert_eq!(&input[..4], word.to_ne_bytes(), "batch ray {i}");
             input = &input[4..];
         }
+    }
+    let hardware = tinybvh_rust::Amd4Bvh::build_hq(&batch_mesh, 1);
+    let packed = hardware.blocks();
+    assert_eq!(
+        u32::from_ne_bytes(input[..4].try_into().unwrap()) as usize,
+        packed.len()
+    );
+    input = &input[4..];
+    for (i, &word) in packed.iter().flatten().enumerate() {
+        assert_eq!(
+            word.to_ne_bytes(),
+            input[..4],
+            "AMD minimal example word {i}"
+        );
+        input = &input[4..];
     }
     let mut raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
     let vertices = &mut raw[4..];
@@ -151,7 +172,11 @@ fn gpu_layout_and_host_traversal() {
             }
             check(&mut input, &out, "rays");
         }
-        let cw = tinybvh_rust::CwBvh::from_bvh(&mut tree, 4);
+        let cw = if precomputed {
+            tinybvh_rust::CwBvh::from_bvh_precomputed(&mut tree, 4)
+        } else {
+            tinybvh_rust::CwBvh::from_bvh(&mut tree, 4)
+        };
         for (name, blocks) in [
             ("CWBVH nodes", cw.node_blocks()),
             ("CWBVH triangles", cw.triangle_blocks()),
@@ -200,6 +225,21 @@ fn gpu_layout_and_host_traversal() {
             );
         }
         check(&mut input, &out, "CWBVH rays");
+        if !precomputed {
+            let amd = tinybvh_rust::Amd4Bvh::from_bvh(&mut tree, 4);
+            check(
+                &mut input,
+                &(amd.blocks().len() as u32).to_ne_bytes(),
+                "AMD block count",
+            );
+            let bytes: Vec<_> = amd
+                .blocks()
+                .iter()
+                .flatten()
+                .flat_map(|w| w.to_ne_bytes())
+                .collect();
+            check(&mut input, &bytes, "AMD BOX32 and triangles");
+        }
     }
     assert!(input.is_empty());
 }
@@ -214,4 +254,20 @@ fn single_leaf_is_traceable() {
         (ray.hit.t, ray.hit.u, ray.hit.v, ray.hit.prim),
         (2., 0.25, 0.25, 0)
     );
+}
+
+#[test]
+fn transformed_triangle_rejects_parallel_and_zero_distance_hits() {
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    let cw = tinybvh_rust::CwBvh::from_bvh_precomputed(&mut Bvh::build(&mesh), 1);
+    assert_eq!(cw.triangle_stride(), 4);
+    assert_eq!(cw.triangle_blocks().len(), 4);
+    let mut ray = Ray::new([0.25, 0.25, 1.], [0., 0., -1.], FAR);
+    cw.intersect(&mut ray);
+    assert_eq!((ray.hit.t, ray.hit.u, ray.hit.v), (1., 0.25, 0.25));
+    assert!(!cw.is_occluded(&Ray::new([0.25, 0.25, 0.], [0., 0., -1.], FAR)));
+    assert!(!cw.is_occluded(&Ray::new([0.25, 0.25, 0.], [1., 0., 0.], FAR)));
+    let flat = [[[1., 2., 3.]; 3]];
+    let degenerate = tinybvh_rust::CwBvh::from_bvh_precomputed(&mut Bvh::build(&flat), 1);
+    assert_eq!(degenerate.triangle_blocks(), &[[0; 4]; 4]);
 }

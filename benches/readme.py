@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import statistics
 import subprocess
 import sys
 
@@ -74,7 +75,17 @@ def main():
         return
     if len(sys.argv) != 1:
         raise SystemExit("Usage: python3 benches/readme.py [--check]")
-    times, packed = measure(False), measure(True)
+    # Repeat the complete comparison so a brief burst of other CPU work
+    # during either language's run does not dominate the published results.
+    def repeated(packed):
+        runs = [measure(packed) for _ in range(3)]
+        if any(run.keys() != runs[0].keys() for run in runs):
+            raise SystemExit("Available CPU count changed during the comparison.")
+        return {key: [tuple(map(statistics.median, zip(*pairs)))
+                      for pairs in zip(*(run[key] for run in runs))]
+                for key in runs[0]}
+
+    times, packed = repeated(False), repeated(True)
     count = max(n for n, _ in times)
     if count <= 1 or times.keys() != packed.keys():
         raise SystemExit("Both serial and parallel measurements are required.")
@@ -89,6 +100,7 @@ def main():
     body = f"""
 {marker}
 **{cpu} · {platform.system()} {platform.machine()} · {count} workers**
+
 {date} · Rust {rust} · {cpp}
 
 {table(times, count)}

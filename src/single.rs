@@ -100,3 +100,7 @@ pub use cpu::{CacheLine, CpuBvh};
 #[path = "cwbvh.rs"]
 mod cwbvh;
 pub use cwbvh::CwBvh;
+
+#[path = "amd4.rs"]
+mod amd4;
+pub use amd4::Amd4Bvh;

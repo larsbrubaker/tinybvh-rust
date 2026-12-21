@@ -1,8 +1,8 @@
 // Ylitie et al. compressed wide GPU layout, TinyBVH BVH8_CWBVH.
 use super::{
-    ray::sub,
+    ray::{cross, dot, sub},
     tree::{max, min},
-    Bvh, Mbvh, Ray, Vec3, WideNode, FAR,
+    Bvh, Hit, Mbvh, Ray, Vec3, WideNode, FAR,
 };
 
 fn exponent(extent: f32) -> u8 {
@@ -63,12 +63,68 @@ fn xyz(a: Block) -> Vec3 {
     ]
 }
 
+// Baldwin and Weber's coordinate transform. The strict comparisons choose
+// the last dominant axis on ties. Preserve the signed zeros in the rows.
+fn precompute([a, b, c]: [Vec3; 3], id: u32) -> [Block; 4] {
+    let e = sub(b, a);
+    let f = sub(c, a);
+    let n = cross(e, f);
+    let [x, y, z] = n.map(f32::abs);
+    let k = if x > y && x > z {
+        0
+    } else if y > z {
+        1
+    } else if z > 0. {
+        2
+    } else {
+        return [[0; 4], [0; 4], [0; 4], [0, 0, 0, id]];
+    };
+    let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+    let inv = 1. / n[k];
+    let mut u = [0.; 3];
+    let mut v = [0.; 3];
+    let mut plane = n.map(|component| component * inv);
+    u[i] = f[j] * inv;
+    u[j] = -f[i] * inv;
+    v[i] = -e[j] * inv;
+    v[j] = e[i] * inv;
+    plane[k] = 1.;
+    [
+        pack(u, (cross(f, a)[k] * inv).to_bits()),
+        pack(v, (-cross(e, a)[k] * inv).to_bits()),
+        pack(plane, (-dot(a, n) * inv).to_bits()),
+        [0, 0, 0, id],
+    ]
+}
+
+fn transformed_hit(ray: &Ray, tri: &[Block]) -> Option<Hit> {
+    let eval = |i: usize, p: Vec3| dot(xyz(tri[i]), p) + f32::from_bits(tri[i][3]);
+    let d = dot(xyz(tri[2]), ray.direction);
+    if d == 0. {
+        return None;
+    }
+    let t = -eval(2, ray.origin) / d;
+    if !(t > 0. && t < ray.hit.t) {
+        return None;
+    }
+    let p = std::array::from_fn(|k| ray.origin[k] + t * ray.direction[k]);
+    let (u, v) = (eval(0, p), eval(1, p));
+    (u >= 0. && v >= 0. && u + v <= 1.).then_some(Hit {
+        t,
+        u,
+        v,
+        prim: tri[3][3],
+        ..ray.hit
+    })
+}
+
 /// Eight-way GPU format. Nodes occupy five 16-byte blocks each. Triangles
-/// use separate edge and vertex blocks in leaf traversal order.
+/// store edges or a precomputed transform in leaf traversal order.
 #[derive(Debug)]
 pub struct CwBvh {
     nodes: Vec<Block>,
     triangles: Vec<Block>,
+    stride: usize,
 }
 impl CwBvh {
     pub fn node_blocks(&self) -> &[Block] {
@@ -79,6 +135,19 @@ impl CwBvh {
     }
     /// Split oversized leaves in the binary input before collapsing to BVH8.
     pub fn from_bvh(tree: &mut Bvh<'_>, threads: usize) -> Self {
+        Self::convert(tree, threads, false)
+    }
+    /// Match CWBVH_COMPRESSED_TRIS. Each primitive stores three rows of a
+    /// world-to-triangle transform and a fourth block for the original ID.
+    pub fn from_bvh_precomputed(tree: &mut Bvh<'_>, threads: usize) -> Self {
+        Self::convert(tree, threads, true)
+    }
+    /// Number of 16-byte blocks per primitive in the triangle stream.
+    pub fn triangle_stride(&self) -> usize {
+        self.stride
+    }
+    fn convert(tree: &mut Bvh<'_>, threads: usize, transformed: bool) -> Self {
+        let stride = if transformed { 4 } else { 3 };
         tree.split_leaves(3);
         let wide = Mbvh::<8>::with_threads(tree, 3, threads);
         let src = wide.nodes();
@@ -105,11 +174,11 @@ impl CwBvh {
                 if child.is_leaf() {
                     if count == 0 {
                         nodes[base + 1][1] =
-                            u32::try_from(3 * order.len()).expect("triangle offset overflow");
+                            u32::try_from(stride * order.len()).expect("triangle offset overflow");
                     }
                     let size = child.tri_count;
                     assert!((1..=3).contains(&size));
-                    meta[s] = (((1 << size) - 1) << 5) | count;
+                    meta[s] = crate::partition::cw_leaf(count, size as u8);
                     count += size as u8;
                     let first = child.first_tri as usize;
                     order
@@ -133,19 +202,32 @@ impl CwBvh {
                 nodes[block][lane + 1] = u32::from_le_bytes(bytes[4..].try_into().unwrap());
             }
         }
-        let triangles = crate::parallel::map_chunks(&order, threads, |ids, output| {
-            for (&id, out) in ids.iter().zip(output) {
-                let [a, b, c] = tree.geometry.triangle(id);
-                let [wa, wb, wc] = tree.geometry.attributes(id);
-                *out = [
-                    pack(sub(c, a), (wc - wa).to_bits()),
-                    pack(sub(b, a), (wb - wa).to_bits()),
-                    pack(a, id),
-                ];
-            }
-        })
-        .into_flattened();
-        Self { nodes, triangles }
+        let triangles = if transformed {
+            crate::parallel::map_chunks(&order, threads, |ids, output| {
+                for (&id, out) in ids.iter().zip(output) {
+                    *out = precompute(tree.geometry.triangle(id), id);
+                }
+            })
+            .into_flattened()
+        } else {
+            crate::parallel::map_chunks(&order, threads, |ids, output| {
+                for (&id, out) in ids.iter().zip(output) {
+                    let [a, b, c] = tree.geometry.triangle(id);
+                    let [wa, wb, wc] = tree.geometry.attributes(id);
+                    *out = [
+                        pack(sub(c, a), (wc - wa).to_bits()),
+                        pack(sub(b, a), (wb - wa).to_bits()),
+                        pack(a, id),
+                    ];
+                }
+            })
+            .into_flattened()
+        };
+        Self {
+            nodes,
+            triangles,
+            stride,
+        }
     }
 
     /// Host traversal of the packed records. The upstream kernel returns zero cost.
@@ -203,9 +285,14 @@ impl CwBvh {
             while hits != 0 {
                 let i = 31 - hits.leading_zeros();
                 hits ^= 1 << i;
-                let pos = n[1][1] as usize + 3 * i as usize;
-                let t = &self.triangles[pos..pos + 3];
-                if let Some(hit) = ray.triangle_edges(xyz(t[2]), xyz(t[1]), xyz(t[0]), t[2][3]) {
+                let pos = n[1][1] as usize + self.stride * i as usize;
+                let t = &self.triangles[pos..pos + self.stride];
+                let hit = if self.stride == 4 {
+                    transformed_hit(ray, t)
+                } else {
+                    ray.triangle_edges(xyz(t[2]), xyz(t[1]), xyz(t[0]), t[2][3])
+                };
+                if let Some(hit) = hit {
                     ray.hit = hit;
                     found = true;
                 }

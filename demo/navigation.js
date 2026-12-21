@@ -33,14 +33,16 @@ export const nav={
 };
 const stage=document.getElementById('stage');
 function route(e){
-  if(canvas.hidden||e.button>0)return;
+  if(canvas.hidden||e.button>0||!e.isPrimary)return;
+  // Pointer capture takes priority over the HUD hit test, including the
+  // final up event when the browser has already cleared the button mask.
+  if(!pressed&&e.type!=='pointerdown'&&(e.type!=='pointermove'||e.buttons))return;
   const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*180/r.width,y=(e.clientY-r.top)*180/r.height;
   const hit=hud.hit(x,y);
   if(!pressed&&!hit){
     if(hover){hud.pointer(1,x,y);paint();hover=null;stage.title=''}
     return;
   }
-  if(!pressed&&e.buttons&&e.type!=='pointerdown')return;
   e.stopPropagation();
   stage.title=hit;
   hover=hit;

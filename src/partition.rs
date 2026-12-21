@@ -194,3 +194,31 @@ pub(crate) fn split_budget(total: usize, chosen: usize) -> (usize, usize) {
     };
     (left, total - left)
 }
+
+// CWBVH packs the start slot below three unary count bits. Each node
+// reserves the upper eight mask bits for interior children.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires 1<=size<=3, start+size<=24,
+    ensures r==(((if size==1 {1u8} else if size==2 {3u8} else {7u8}) << 5) | start),
+))]
+#[inline]
+pub(crate) fn cw_leaf(start: u8, size: u8) -> u8 {
+    let mask = if size == 1 {
+        1u8
+    } else if size == 2 {
+        3u8
+    } else {
+        7u8
+    };
+    (mask << 5) | start
+}
+
+// AMD node IDs count 8-byte units and store the type in three alignment bits.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires block<0x10000000,block&3==0,
+    ensures r==((block<<1)|(if interior {5u32} else {0u32})),
+))]
+#[inline]
+pub(crate) fn amd_address(block: u32, interior: bool) -> u32 {
+    (block << 1) | if interior { 5 } else { 0 }
+}
