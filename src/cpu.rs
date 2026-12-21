@@ -640,6 +640,28 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             result.info.saved_settings = tree.conversion_settings();
             return Ok(result);
         }
+        Self::load_native(bytes)
+    }
+
+    /// Replace this tree from a native packed cache with the expected triangle
+    /// count, retaining the traversal kernel and any borrowed opacity maps.
+    /// Unlike [Self::load], this refuses BVH2 conversion. An incompatible
+    /// layout, invalid payload or insufficient map capacity leaves it unchanged.
+    pub fn reload(&mut self, bytes: &[u8], expected_triangles: Index) -> std::io::Result<()> {
+        super::cache::require(
+            bytes.get(4..4 + S) == Some(expected_triangles.to_ne_bytes().as_slice()),
+        )?;
+        let mut next = Self::load_native(bytes)?;
+        if let Some(map) = self.opacity {
+            super::cache::require(map.covers(next.info.triangles))?;
+        }
+        next.opacity = self.opacity;
+        next.kernel = self.kernel;
+        *self = next;
+        Ok(())
+    }
+
+    fn load_native(bytes: &[u8]) -> std::io::Result<Self> {
         let (info, root, data) = super::cache::PackedInfo::read(bytes, M)?;
         let (nodes, cost) =
             Self::inspect(&data, root, info.triangles, info.costs).ok_or_else(|| {
@@ -739,4 +761,22 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         }
         Some((nodes, (cost / root.surface_area() as f64) as Float))
     }
+}
+
+#[test]
+fn native_reload_keeps_cpu_kernel() {
+    let mesh: Vec<Triangle> = (0..17)
+        .map(|i| {
+            let x = i as Float;
+            [[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    let mut tree = CpuBvh::<4>::build(&mesh, 1);
+    let mut bytes = Vec::new();
+    tree.save(&mut bytes).unwrap();
+    tree.set_kernel(CpuKernel::Neon);
+    assert!(tree.reload(&bytes, 16).is_err());
+    assert_eq!(tree.kernel, CpuKernel::Neon);
+    tree.reload(&bytes, 17).unwrap();
+    assert_eq!(tree.kernel, CpuKernel::Neon);
 }

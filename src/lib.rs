@@ -19,6 +19,7 @@ mod fit_count;
 mod octant_sort;
 mod parallel;
 mod partition;
+mod refit_order;
 mod single;
 pub use single::*;
 /// Double-precision coordinates and 64-bit primitive and node indices.

@@ -10,6 +10,8 @@ mod fit_count;
 mod octant_sort;
 #[path="../src/partition.rs"]
 mod partition;
+#[path="../src/refit_order.rs"]
+mod refit_order;
 #[path="../examples/gpu/sampling.rs"]
 mod sampling;
 #[path="../examples/gpu2/state.rs"]
@@ -399,6 +401,25 @@ fn voxel_address(x:usize,y:usize,z:usize)
     assert(i%8==x);
     assert((i/8)%8==y);
     assert(i/64==z);
+}
+
+// Assume each child sends exactly one report. A report outside the
+// worker range resolves to the same parent in the joined pool.
+fn verbose_reports(base:usize, len:usize, parent:usize, total:usize)
+    requires parent < total, base+len <= total,
+{
+    let local = refit_order::verbose_parent(base,parent,len);
+    let joined = refit_order::verbose_parent(0,parent,total);
+    assert(joined.is_some() && joined.unwrap()==parent);
+    if local.is_some(){
+        assert(base+local.unwrap()==joined.unwrap());
+    }else{
+        assert(parent<base || parent>=base+len);
+    }
+    let mut seen=false;
+    let first=refit_order::ready(&mut seen);
+    let second=refit_order::ready(&mut seen);
+    assert(!first && second);
 }
 
 fn worker_refit_order(base:usize,parent:usize,left:usize,len:usize)

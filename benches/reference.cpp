@@ -154,10 +154,15 @@ void run(unsigned threads,bool native){
         animated.settings.enableThreading=false;
         auto moved=triangles;
         animated.BuildQuick(moved.data(),n);
+        tinybvh::impl::BVH_Verbose<F,I> verbose;
+        verbose.ConvertFrom(animated);
         for(auto& v:moved)v.z+=F(0.25);
         start=Clock::now();
         animated.Refit();
         double refit=ms(start);
+        start=Clock::now();
+        verbose.Refit();
+        double verboseRefit=ms(start);
         Tree fitted;
         fitted.settings.enableThreading=false;
         fitted.BuildQuick(triangles.data(),n);
@@ -168,7 +173,7 @@ void run(unsigned threads,bool native){
         start=Clock::now();
         fitted.Compact();
         double compact=ms(start);
-        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact);
+        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact,verboseRefit);
         if(repeat==5)for(unsigned i=0;i<m;i++){
             auto& h=out[i].hit;
             for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
@@ -185,6 +190,11 @@ void run(unsigned threads,bool native){
                 std::fwrite(&node.triCount,sizeof(I),1,stdout);
             }
             std::fwrite(bvh->primIdx,sizeof(I),bvh->idxCount,stdout);
+        }
+        if(repeat==5)for(I i=0;i<verbose.usedNodes;i++)if(i!=1){
+            const auto& node=verbose.bvhNode[i];
+            std::fwrite(&node.aabbMin,sizeof(F),3,stdout);
+            std::fwrite(&node.aabbMax,sizeof(F),3,stdout);
         }
     }
 #endif

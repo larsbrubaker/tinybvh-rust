@@ -67,6 +67,9 @@ impl<'a> Opacity<'a> {
             stride,
         })
     }
+    pub(super) fn covers(&self, triangles: usize) -> bool {
+        self.data.len() / self.stride >= triangles
+    }
     pub(super) fn opaque(&self, h: Hit) -> bool {
         let n = self.n as Float;
         let row = ((h.u + h.v) * n) as i64;

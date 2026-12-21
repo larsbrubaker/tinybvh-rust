@@ -403,11 +403,23 @@ fn check_record(words: &[u32], pairs: u32, ids: &mut [bool]) -> Result<()> {
 // original settings in their cache header. Leaf restrictions apply only
 // to the intermediate BVH2 and MBVH.
 macro_rules! packed_build {
-    ($layout:ident, $id:ident, $width:literal, $split:literal, $merge:literal, $pack:expr) => {
+    ($layout:ident, $id:ident, $width:literal, $split:literal, $merge:literal, $pack:expr $(, $runtime:ident)?) => {
         impl $layout {
             /// First word of this layout's native cache.
             pub fn cache_header(&self) -> u32 {
                 HEADER + (($id - 1) << 24)
+            }
+            /// Replace the upload buffers from a native cache with a matching
+            /// layout and triangle count. Keep the caller's opacity flag.
+            /// Failed reads leave the current buffers intact.
+            pub fn reload(&mut self, bytes: &[u8], expected_triangles: u32) -> Result<()> {
+                require(bytes.get(..4) == Some(self.cache_header().to_ne_bytes().as_slice())
+                    && bytes.get(4..8) == Some(expected_triangles.to_ne_bytes().as_slice()))?;
+                let mut next = Self::load(bytes)?;
+                next.cache.opacity = self.cache.opacity;
+                $(next.$runtime = self.$runtime;)?
+                *self = next;
+                Ok(())
             }
             /// Reports the source flag. Packed blocks alone cannot be refitted.
             pub fn is_refittable(&self) -> bool {
@@ -541,9 +553,15 @@ packed_build!(Amd4Bvh, AMD, 4, 1, 0, |tree, wide, _| Ok(
 packed_build!(Amd8Bvh, GFX12, 8, 2, 2, |tree, wide, _| Ok(
     Amd8Bvh::pack_wide(tree, wide)
 ));
-packed_build!(CwBvh, CW, 8, 3, 3, |tree, wide, threads| Ok(CwBvh::pack(
-    tree, wide, false, false, threads
-)));
+packed_build!(
+    CwBvh,
+    CW,
+    8,
+    3,
+    3,
+    |tree, wide, threads| Ok(CwBvh::pack(tree, wide, false, false, threads)),
+    kernel
+);
 
 /// C++ compile-time choices for the compressed wide GPU layout.
 /// These control the packed bytes independently of the builder and host CPU.
@@ -613,4 +631,25 @@ impl CwFormat {
             ))
         })
     }
+}
+
+#[test]
+fn native_reload_switches_encoding_and_keeps_cw_kernel() {
+    let mesh: Vec<Triangle> = (0..17)
+        .map(|i| {
+            let x = i as f32;
+            [[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    let mut source = Bvh::build_with_threads(&mesh, 1);
+    let mut tree = CwBvh::from_bvh(&mut source, 1);
+    tree.set_kernel(super::CwKernel::OpenClFused);
+    let mut bytes = Vec::new();
+    CwBvh::from_bvh_precomputed(&mut source, 1)
+        .save(&mut bytes)
+        .unwrap();
+    assert_eq!(tree.triangle_stride(), 3);
+    tree.reload(&bytes, 17).unwrap();
+    assert_eq!(tree.triangle_stride(), 4);
+    assert_eq!(tree.kernel, super::CwKernel::OpenClFused);
 }

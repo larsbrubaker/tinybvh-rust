@@ -2,6 +2,24 @@ use std::process::Command;
 macro_rules! cases {
     ($path:path,$f:ty,$i:ty,$input:ident)=>{{
         use $path as b;
+        for indexed in [true,false]{
+            let mesh:[b::Triangle;2]=[
+                [[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],
+                [[2.,0.,0.],[3.,0.,0.],[2.,1.,0.]]
+            ];
+            let tree=if indexed{
+                b::Bvh::build_indexed(mesh.as_flattened(),&[[0,1,2],[3,4,5]])
+            }else{b::Bvh::build_hq(&mesh)};
+            let mut w=b::VerboseBvh::from_bvh(&tree);
+            let attempt=|f:&mut dyn FnMut()|std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok();
+            let (expected,rest)=$input.split_at(2);
+            assert_eq!(expected,[0,1]);
+            assert_eq!(attempt(&mut || w.refit_subtree(0,false)),expected[0]!=0,"indexed={indexed}");
+            assert_eq!(attempt(&mut || w.refit(&mesh)),expected[0]!=0);
+            assert_eq!(w.is_over_indices(),indexed);
+            assert_eq!(attempt(&mut || w.refit_subtree(0,true)),expected[1]!=0);
+            $input=rest;
+        }
         {
             let mesh:Vec<b::Triangle>=(0..16384).map(|i|{
                 let x=(i%128) as $f;
@@ -31,6 +49,38 @@ macro_rules! cases {
                 panic!("{} parallel byte {i} cpp={} rust={}",stringify!($f),expected[i],out[i]);
             }
             $input=rest;
+            let mut moved=mesh.clone();
+            for (i,p) in moved.as_flattened_mut().iter_mut().enumerate(){
+                p[2]=if i%3==1 {-0.0} else {0.0};
+                p[0]-=(i%23) as $f/8.;
+            }
+            let reference=$input;
+            for workers in [1,2,3,7,0]{
+                $input=reference;
+                let mut w=b::VerboseBvh::from_bvh(&tree);
+                w.split_leaves(1);
+                w.optimize_with_threads(3,2,0.1,1);
+                assert!(w.nodes().iter().enumerate().skip(2).any(|(i,n)|n.parent as usize>i));
+                for stage in 0..3{
+                    match stage{
+                        0=>w.refit_with_threads(&moved,workers),
+                        1=>w.refit_subtree_with_threads(0,true,workers),
+                        _=>w.refit_with_threads(&mesh,workers),
+                    }
+                    let mut bytes=Vec::new();
+                    bytes.extend((w.nodes().len() as $i).to_ne_bytes());
+                    for node in w.nodes(){
+                        for x in node.min.into_iter().chain(node.max){bytes.extend(x.to_ne_bytes());}
+                        for x in [node.left,node.right,node.tri_count,node.first_tri,node.parent]{bytes.extend(x.to_ne_bytes());}
+                    }
+                    for x in w.primitive_indices(){bytes.extend(x.to_ne_bytes());}
+                    let (expected,rest)=$input.split_at(bytes.len());
+                    if let Some(i)=expected.iter().zip(&bytes).position(|(x,y)|x!=y){
+                        panic!("{} refit {workers} workers stage {stage} byte {i} cpp={} rust={}",stringify!($f),expected[i],bytes[i]);
+                    }
+                    $input=rest;
+                }
+            }
         }
         for n in [1,7,37,2048]{
             let mesh:Vec<b::Triangle>=(0..n).map(|i|std::array::from_fn(|k|{

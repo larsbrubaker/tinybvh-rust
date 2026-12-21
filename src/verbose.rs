@@ -250,37 +250,6 @@ impl<'a> VerboseBvh<'a> {
         // slots from a root-only SBVH or a presplit post-pass.
         indices[..ids.len()].copy_from_slice(&ids);
     }
-    pub fn refit(&mut self, mesh: &'a [Triangle]) {
-        assert!(!self.spatial);
-        assert_eq!(mesh.len(), self.indices.len());
-        self.geometry = Geometry::Soup(mesh);
-        self.refit_subtree(0, false);
-    }
-    pub fn refit_subtree(&mut self, root: Index, skip_leaves: bool) {
-        assert!(skip_leaves || !self.spatial);
-        for i in self.preorder(root).into_iter().rev() {
-            let n = &self.nodes[i];
-            let mut bounds = Node::empty();
-            if n.is_leaf() {
-                if skip_leaves {
-                    continue;
-                }
-                for &id in &self.indices[n.span()] {
-                    for p in self.geometry.triangle(id) {
-                        bounds.grow(p, p);
-                    }
-                }
-            } else {
-                let a = &self.nodes[n.left as usize];
-                let b = &self.nodes[n.right as usize];
-                bounds.min = a.min;
-                bounds.max = a.max;
-                bounds.grow(b.min, b.max);
-            }
-            self.nodes[i].min = bounds.min;
-            self.nodes[i].max = bounds.max;
-        }
-    }
     pub fn split_leaves(&mut self, limit: Index) {
         assert!(limit > 0);
         let mut tasks = Vec::new();
@@ -376,3 +345,6 @@ impl<'a> VerboseBvh<'a> {
 
 #[path = "optimize.rs"]
 mod optimize;
+
+#[path = "verbose_refit.rs"]
+mod refit;
