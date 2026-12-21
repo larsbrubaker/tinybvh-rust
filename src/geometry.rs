@@ -81,6 +81,18 @@ impl<'a> Bvh<'a> {
     ) -> Self {
         Self::construct(Geometry::Indexed(vertices, faces), true, threads)
     }
+    /// A top-level tree stores instances of other trees.
+    pub fn is_tlas(&self) -> bool {
+        matches!(self.geometry, Geometry::Instances(_))
+    }
+    /// A bottom-level tree stores triangle or custom geometry directly.
+    pub fn is_blas(&self) -> bool {
+        !self.is_tlas()
+    }
+    /// True when primitive queries use user-provided callbacks.
+    pub fn has_custom_geometry(&self) -> bool {
+        matches!(self.geometry, Geometry::Custom(_))
+    }
     pub fn is_indexed(&self) -> bool {
         matches!(
             self.geometry,
@@ -94,17 +106,30 @@ impl<'a> Bvh<'a> {
     /// Recompute bounds bottom-up without changing primitive order or topology.
     /// The replacement mesh must have the original number of triangles.
     pub fn refit(&mut self, triangles: &'a [Triangle]) {
-        self.update_bounds(Geometry::Soup(triangles));
+        self.refit_with_threads(triangles, 0);
+    }
+    /// Zero selects available CPUs. One keeps the single reverse sweep.
+    pub fn refit_with_threads(&mut self, triangles: &'a [Triangle], threads: usize) {
+        self.update_bounds(Geometry::Soup(triangles), threads);
     }
     /// Refit with new vertex positions or a replacement face list of equal length.
     pub fn refit_indexed(&mut self, vertices: &'a [Vec3], faces: &'a [[Index; 3]]) {
+        self.refit_indexed_with_threads(vertices, faces, 0);
+    }
+    /// Refit with an explicit worker limit. Zero selects available native CPUs.
+    pub fn refit_indexed_with_threads(
+        &mut self,
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        threads: usize,
+    ) {
         assert!(faces
             .iter()
             .flatten()
             .all(|&i| (i as u64) < vertices.len() as u64));
-        self.update_bounds(Geometry::Indexed(vertices, faces));
+        self.update_bounds(Geometry::Indexed(vertices, faces), threads);
     }
-    fn update_bounds(&mut self, geometry: Geometry<'a>) {
+    fn update_bounds(&mut self, geometry: Geometry<'a>, threads: usize) {
         assert!(
             !self.spatial,
             "rebuild spatial splits after changing geometry"
@@ -117,31 +142,73 @@ impl<'a> Bvh<'a> {
         if !self.ordered {
             self.compact();
         }
+        match geometry {
+            Geometry::Soup(triangles) => self.refit_nodes(threads, |id| triangles[id as usize]),
+            _ => self.refit_nodes(threads, |id| geometry.triangle(id)),
+        }
+        self.geometry = geometry;
+    }
+
+    fn refit_nodes(&mut self, threads: usize, triangle: impl Fn(Index) -> Triangle + Sync) {
+        let indices = &self.indices;
+        let refit_leaf = |node: &mut Node| {
+            let start = node.left_first as usize;
+            let mut bounds = Node::empty();
+            for &id in &indices[start..start + node.tri_count as usize] {
+                let [a, b, c] = triangle(id);
+                // Keep TinyBVH's operand order for signed zero ties.
+                for k in 0..3 {
+                    bounds.min[k] = min(min(a[k], bounds.min[k]), min(b[k], c[k]));
+                    bounds.max[k] = max(max(a[k], bounds.max[k]), max(b[k], c[k]));
+                }
+            }
+            node.min = bounds.min;
+            node.max = bounds.max;
+        };
+        // Leaves only read the immutable mesh and permutation. Join before
+        // reducing interiors so a child may live in any worker's chunk.
+        let workers = if indices.len() < 16384 {
+            1
+        } else {
+            crate::parallel::workers(threads).min(indices.len() / 8192)
+        };
+        if workers > 1 {
+            let chunk_size = self.nodes.len().div_ceil(workers);
+            let process = |nodes: &mut [Node]| {
+                for node in nodes {
+                    if node.is_leaf() {
+                        refit_leaf(node);
+                    }
+                }
+            };
+            std::thread::scope(|scope| {
+                let mut chunks = self.nodes.chunks_mut(chunk_size);
+                let first = chunks.next().unwrap();
+                for chunk in chunks {
+                    scope.spawn(move || process(chunk));
+                }
+                process(first);
+            });
+        }
         for i in (0..self.nodes.len()).rev() {
             if i == 1 {
                 continue;
             }
-            let node = self.nodes[i];
-            let start = node.left_first as usize;
-            let mut bounds = Node::empty();
-            if node.is_leaf() {
-                for &id in &self.indices[start..start + node.tri_count as usize] {
-                    let [a, b, c] = geometry.triangle(id);
-                    // Keep TinyBVH's operand order for signed zero ties.
-                    for k in 0..3 {
-                        bounds.min[k] = min(min(a[k], bounds.min[k]), min(b[k], c[k]));
-                        bounds.max[k] = max(max(a[k], bounds.max[k]), max(b[k], c[k]));
-                    }
+            if self.nodes[i].is_leaf() {
+                if workers == 1 {
+                    refit_leaf(&mut self.nodes[i]);
                 }
             } else {
-                bounds = self.nodes[start];
-                let right = self.nodes[start + 1];
+                let start = self.nodes[i].left_first as usize;
+                debug_assert!(i < start && start >= 2 && start + 1 < self.nodes.len());
+                let (left, right) = crate::partition::refit_children(i, start, self.nodes.len());
+                let mut bounds = self.nodes[left];
+                let right = self.nodes[right];
                 bounds.grow(right.min, right.max);
+                self.nodes[i].min = bounds.min;
+                self.nodes[i].max = bounds.max;
             }
-            self.nodes[i].min = bounds.min;
-            self.nodes[i].max = bounds.max;
         }
-        self.geometry = geometry;
     }
 }
 
@@ -191,12 +258,21 @@ impl<'a> Bvh<'a> {
         Self::build_geometry(Geometry::Strided(vertices, faces), options)
     }
     pub fn refit_strided(&mut self, vertices: VertexSlice<'a>, faces: Option<&'a [[Index; 3]]>) {
+        self.refit_strided_with_threads(vertices, faces, 0);
+    }
+    /// Refit with an explicit worker limit. Zero selects available native CPUs.
+    pub fn refit_strided_with_threads(
+        &mut self,
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        threads: usize,
+    ) {
         if let Some(faces) = faces {
             assert!(faces
                 .iter()
                 .flatten()
                 .all(|&i| (i as u64) < vertices.count as u64));
         }
-        self.update_bounds(Geometry::Strided(vertices, faces));
+        self.update_bounds(Geometry::Strided(vertices, faces), threads);
     }
 }

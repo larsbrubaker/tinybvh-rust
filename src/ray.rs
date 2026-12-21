@@ -9,7 +9,8 @@ pub struct Hit {
     pub u: Float,
     pub v: Float,
     pub prim: Index,
-    /// Instance index for a top-level hit.
+    /// Instance index for a top-level hit. Inside a custom primitive
+    /// callback this identifies the instance currently being tested.
     pub inst: Index,
 }
 
@@ -187,6 +188,7 @@ impl Bvh<'_> {
     ) -> (i32, bool) {
         let inv = ray.reciprocal();
         let offset = std::array::from_fn(|i| ray.origin[i] * inv[i]);
+        let instance_id = ray.hit.inst;
         let mut cost = 0.0 as Float;
         // Descend immediately into the nearer child. Only deferred siblings
         // need storage. Unusually deep trees can spill without a depth limit.
@@ -211,6 +213,9 @@ impl Bvh<'_> {
                                 continue;
                             }
                             let mut local = instance.local_ray(ray);
+                            // Upstream instIdx is an input to both callbacks,
+                            // even before a closest hit has been accepted.
+                            local.hit.inst = p;
                             if ANY {
                                 if instance.blas.is_occluded(&local) {
                                     return (cost as i32, true);
@@ -232,7 +237,13 @@ impl Bvh<'_> {
                                 }
                                 continue;
                             }
-                            Geometry::Custom(g) => g.intersect(ray, p),
+                            Geometry::Custom(g) => {
+                                // A previous callback can return a fresh Hit.
+                                // Keep its closer t while restoring the input ID.
+                                let mut probe = *ray;
+                                probe.hit.inst = instance_id;
+                                g.intersect(&probe, p)
+                            }
                             geometry => {
                                 let tri = geometry.triangle(p);
                                 let hit = if self.watertight {

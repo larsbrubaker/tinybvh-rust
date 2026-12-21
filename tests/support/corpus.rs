@@ -316,9 +316,10 @@ pub fn run(exe: &str, watertight: bool) {
                             },
                         );
                         if name.ends_with("refit") {
-                            tree.refit_strided(
+                            tree.refit_strided_with_threads(
                                 VertexSlice::new(&moved_bytes, vertices.len(), stride).unwrap(),
                                 None,
+                                threads,
                             );
                         }
                         tree
@@ -359,10 +360,10 @@ pub fn run(exe: &str, watertight: bool) {
                     _ => {}
                 }
                 if mode == "refit" || mode == "bonsai_refit" {
-                    tree.refit(&moved)
+                    tree.refit_with_threads(&moved, threads)
                 }
                 if mode == "indexed_refit" {
-                    tree.refit_indexed(moved.as_flattened(), &faces)
+                    tree.refit_indexed_with_threads(moved.as_flattened(), &faces, threads)
                 }
                 tree.set_watertight(watertight);
                 if mode.ends_with("opacity") {
@@ -385,6 +386,12 @@ pub fn run(exe: &str, watertight: bool) {
             let parallel = build(4);
             assert_eq!(tree.primitive_indices(), parallel.primitive_indices());
             assert_eq!(tree.nodes(), parallel.nodes());
+            if mode.ends_with("refit") {
+                for (a, b) in tree.nodes().iter().zip(parallel.nodes()) {
+                    assert_eq!(a.min.map(Float::to_bits), b.min.map(Float::to_bits));
+                    assert_eq!(a.max.map(Float::to_bits), b.max.map(Float::to_bits));
+                }
+            }
             let mut batch = rays.clone();
             let costs = parallel.intersect_batch(&mut batch, 4);
             let blocked = parallel.occluded_batch(&rays, 4);
@@ -401,6 +408,10 @@ pub fn run(exe: &str, watertight: bool) {
                 }
             }
             let walk = tree.collect_nodes(0);
+            let mut buffer = vec![Index::MAX; walk.len() + 1];
+            assert_eq!(tree.collect_nodes_into(0, &mut buffer), walk.len());
+            assert_eq!(&buffer[..walk.len()], walk.as_slice());
+            assert_eq!(buffer[walk.len()], Index::MAX);
             check(walk.len() as Index, "walk length", 0);
             for (j, &i) in walk.iter().enumerate() {
                 check(i, "walk", j);
@@ -426,6 +437,9 @@ pub fn run(exe: &str, watertight: bool) {
                 }
             }
             check(tree.is_indexed() as Index, "is indexed", 0);
+            check(tree.is_tlas() as Index, "is TLAS", 0);
+            check(tree.is_blas() as Index, "is BLAS", 0);
+            check(tree.has_custom_geometry() as Index, "has custom geometry", 0);
             check(tree.nodes().len() as Index, "used nodes", 0);
             check(tree.node_count(), "node count", 0);
             check(tree.leaf_count(), "leaves", 0);

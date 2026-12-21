@@ -144,6 +144,9 @@ void run(const std::string& mode) {
             if(count>1)emit(tree.EPOCost(walk[1]));
         }
         emit(I(tree.isIndexed()));
+        emit(I(tree.isTLAS()));
+        emit(I(tree.isBLAS()));
+        emit(I(tree.hasCustomGeom()));
         emit(I(tree.usedNodes));
         emit(I(tree.NodeCount())); emit(I(tree.LeafCount()));
         emit(I(tree.PrimCount())); emit(I(tree.Depth())); emit(tree.SAHCost());

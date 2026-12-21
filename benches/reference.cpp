@@ -114,7 +114,15 @@ void run(unsigned threads,bool native){
         start=Clock::now();
         spatial.BuildHQ(triangles.data(),n);
         double hq=ms(start);
-        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq);
+        Tree animated;
+        animated.settings.enableThreading=false;
+        auto moved=triangles;
+        animated.BuildQuick(moved.data(),n);
+        for(auto& v:moved)v.z+=F(0.25);
+        start=Clock::now();
+        animated.Refit();
+        double refit=ms(start);
+        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit);
         if(repeat==5)for(unsigned i=0;i<m;i++){
             auto& h=out[i].hit;
             for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
@@ -122,7 +130,7 @@ void run(unsigned threads,bool native){
             std::fwrite(&shadow[i],1,1,stdout);
             std::fwrite(&costs[i],4,1,stdout);
         }
-        if(repeat==5)for(auto* bvh:{&quick,&spatial}){
+        if(repeat==5)for(auto* bvh:{&quick,&spatial,&animated}){
             for(I i=0;i<bvh->usedNodes;i++)if(i!=1){
                 const auto& node=bvh->bvhNode[i];
                 std::fwrite(&node.aabbMin,sizeof(F),3,stdout);

@@ -34,6 +34,17 @@ impl Bvh<'_> {
         self.preorder(root, |i, _, _| ids.push(i as Index));
         ids
     }
+    /// Write reachable node IDs in preorder into a caller-provided buffer.
+    /// Returns the number written. Like CollectNodes, panics if the buffer
+    /// is too small for the subtree.
+    pub fn collect_nodes_into(&self, root: Index, output: &mut [Index]) -> usize {
+        let mut count = 0;
+        self.preorder(root, |i, _, _| {
+            output[count] = i as Index;
+            count += 1;
+        });
+        count
+    }
     pub fn subtree_primitive_count(&self, root: Index) -> Index {
         let mut count = 0;
         self.preorder(root, |_, n, _| count += n.tri_count);

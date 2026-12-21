@@ -222,3 +222,16 @@ pub(crate) fn cw_leaf(start: u8, size: u8) -> u8 {
 pub(crate) fn amd_address(block: u32, interior: bool) -> u32 {
     (block << 1) | if interior { 5 } else { 0 }
 }
+
+// In an ordered binary tree both children occur in the suffix already
+// visited by the reverse refit sweep. Index 1 is reserved.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires _parent < left, 2 <= left, left + 1 < _len,
+    ensures _parent < r.0, r.0 + 1 == r.1, r.1 < _len,
+            r.0 != 1, r.1 != 1,
+            _len - r.1 < _len - _parent, _len - r.0 < _len - _parent,
+))]
+#[inline]
+pub(crate) fn refit_children(_parent: usize, left: usize, _len: usize) -> (usize, usize) {
+    (left, left + 1)
+}
