@@ -141,3 +141,10 @@ pub(crate) fn wide_split(
 pub(crate) fn wide_leaf(count: u32, offset: u32) -> u32 {
     0x80000000 | (count << 16) | offset
 }
+
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures r==(((gain_bits as u64)<<32)|(id as u64)),
+))]
+pub(crate) fn move_claim(gain_bits: u32, id: u32) -> u64 {
+    ((gain_bits as u64) << 32) | id as u64
+}

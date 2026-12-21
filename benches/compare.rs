@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
-fn median(mut samples: Vec<[f64; 5]>) -> [f64; 5] {
+fn median(mut samples: Vec<[f64; 6]>) -> [f64; 6] {
     assert_eq!(samples.len(), 6);
     samples.remove(0);
     std::array::from_fn(|i| {
@@ -13,7 +13,7 @@ fn median(mut samples: Vec<[f64; 5]>) -> [f64; 5] {
         samples[2][i]
     })
 }
-fn cpp(input: &[u8], width: usize, threads: usize, native: bool) -> ([f64; 5], Vec<u8>) {
+fn cpp(input: &[u8], width: usize, threads: usize, native: bool) -> ([f64; 6], Vec<u8>) {
     let mut child = Command::new("target/bench-cpp")
         .arg(width.to_string())
         .arg(threads.to_string())
@@ -94,18 +94,33 @@ macro_rules! bench {
             let wide8=$module::Mbvh::<8>::with_threads(&tree,0,$threads);
             let eight=start.elapsed();
             std::hint::black_box((&wide4,&wide8));
-            times.push([build,hit,any,four,eight].map(|d|d.as_secs_f64()*1000.));
+            let mut quick=Bvh::build_quick_with_threads(&triangles,1);
+            let start=Instant::now();
+            quick.optimize_with_threads(4,8,0.1,$threads);
+            let optimize=start.elapsed();
+            times.push([build,hit,any,four,eight,optimize].map(|d|d.as_secs_f64()*1000.));
             if rep==5{for (i,r) in out.iter().enumerate(){
                 for x in [r.hit.t,r.hit.u,r.hit.v]{bytes.extend(x.to_ne_bytes())}
                 bytes.extend(r.hit.prim.to_ne_bytes());bytes.push(shadow[i] as u8);
                 bytes.extend(costs[i].to_ne_bytes());
-            }}
+            }
+            for (i,n) in quick.nodes().iter().enumerate(){
+                if i==1{continue;}
+                for v in n.min {bytes.extend(v.to_ne_bytes());}
+                bytes.extend(n.left_first.to_ne_bytes());
+                for v in n.max {bytes.extend(v.to_ne_bytes());}
+                bytes.extend(n.tri_count.to_ne_bytes());
+            }
+            for id in quick.primitive_indices(){bytes.extend(id.to_ne_bytes());}
+            }
         }
         let result=median(times);
         let stride=4*width+5;
         assert_eq!(bytes.len(),expected.len());
-        let differences=bytes.chunks(stride).zip(expected.chunks(stride)).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
-        let ratio:[f64;5]=std::array::from_fn(|i|result[i]/baseline[i]);
+        let (actual_tree,expected_tree)=(&bytes[rays.len()*stride..],&expected[rays.len()*stride..]);
+        if let Some(i)=actual_tree.iter().zip(expected_tree).position(|(a,b)|a!=b){panic!("optimized tree differs at byte {i}");}
+        let differences=bytes.chunks(stride).zip(expected.chunks(stride)).take(rays.len()).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
+        let ratio:[f64;6]=std::array::from_fn(|i|result[i]/baseline[i]);
         println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | {differences} hit differences",stringify!($float),$threads,baseline,result,ratio);
         if !$native || cfg!(target_arch="aarch64") {assert!(bytes==expected,"reference outputs or costs differ")}
     }}
@@ -131,7 +146,7 @@ fn main() {
     let native = std::env::var_os("NATIVE_CPP").is_some();
     let count = std::thread::available_parallelism().map_or(1, usize::from);
     let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
-    println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8] after warmup.");
+    println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize] after warmup.");
     use tinybvh_rust::{self as single, double};
     for n in [1, count] {
         bench!(f32, single, n, native, raw);

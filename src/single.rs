@@ -85,3 +85,7 @@ impl Bvh<'_> {
         }
     }
 }
+
+#[path = "verbose.rs"]
+mod verbose;
+pub use verbose::{VerboseBvh, VerboseNode};

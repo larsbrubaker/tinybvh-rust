@@ -103,4 +103,13 @@ fn wide_leaf_round_trip(count:u32,offset:u32)
         requires count<32768,offset<=65535,
                  r==(0x80000000u32 | (count << 16) | offset);
 }
+
+fn claim_order(a:u32,b:u32,x:u32,y:u32){
+    let lo=partition::move_claim(a,x);
+    let hi=partition::move_claim(b,y);
+    assert((lo<hi)==(a<b || (a==b && x<y))) by(bit_vector)
+        requires lo==(((a as u64)<<32)|(x as u64)),hi==(((b as u64)<<32)|(y as u64));
+    assert(lo as u32 == x) by(bit_vector)
+        requires lo==(((a as u64)<<32)|(x as u64));
+}
 }

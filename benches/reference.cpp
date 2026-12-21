@@ -66,13 +66,30 @@ void run(unsigned threads,bool native){
         start=Clock::now();
         wide8.ConvertFrom(tree);
         double eight=ms(start);
-        std::fprintf(stderr,"TIMING %f %f %f %f %f\n",build,closest,any,four,eight);
+        Tree quick;
+        quick.settings.enableThreading=false;
+        quick.BuildQuick(triangles.data(),n);
+        quick.settings.enableThreading=threads>1;
+        start=Clock::now();
+        quick.Optimize(4,8,F(0.1));
+        double optimize=ms(start);
+        std::fprintf(stderr,"TIMING %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize);
         if(repeat==5)for(unsigned i=0;i<m;i++){
             auto& h=out[i].hit;
             for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
             std::fwrite(&h.prim,sizeof(h.prim),1,stdout);
             std::fwrite(&shadow[i],1,1,stdout);
             std::fwrite(&costs[i],4,1,stdout);
+        }
+        if(repeat==5){
+            for(I i=0;i<quick.usedNodes;i++)if(i!=1){
+                const auto& node=quick.bvhNode[i];
+                std::fwrite(&node.aabbMin,sizeof(F),3,stdout);
+                std::fwrite(&node.leftFirst,sizeof(I),1,stdout);
+                std::fwrite(&node.aabbMax,sizeof(F),3,stdout);
+                std::fwrite(&node.triCount,sizeof(I),1,stdout);
+            }
+            std::fwrite(quick.primIdx,sizeof(I),n,stdout);
         }
     }
 }
