@@ -283,4 +283,14 @@ fn exact_fit_pairs(count:u64,limit:u64)
         assert(limit*pairs<count<=limit*pairs+limit);
     }
 }
+
+fn spatial_axis_pruning(mask:u8,smallest:u8,skip:bool)
+    requires mask<8,smallest<3,
+{
+    let chosen=partition::spatial_axes(mask,smallest,skip);
+    assert(chosen<8 && (mask!=0 ==> chosen!=0) && (chosen & mask)==chosen &&
+        (chosen==mask || (skip && (mask ^ chosen)==(1u8<<smallest)))) by(bit_vector)
+        requires mask<8, smallest<3,
+            chosen==if skip && (mask & !(1u8<<smallest))!=0 {mask & !(1u8<<smallest)} else {mask};
+}
 }

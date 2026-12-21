@@ -137,6 +137,7 @@ impl<'a> VerboseBvh<'a> {
             spatial: self.spatial,
             watertight: self.watertight,
             opacity: self.opacity,
+            saved_settings: None,
             leaf_limit: 0,
             ordered: true,
         }
@@ -175,7 +176,9 @@ impl<'a> VerboseBvh<'a> {
                 ids.extend_from_slice(&self.indices[span]);
             }
         }
-        self.indices = ids;
+        // SortIndices overwrites only the reachable prefix. Preserve unused
+        // slots from a root-only SBVH or a presplit post-pass.
+        self.indices[..ids.len()].copy_from_slice(&ids);
     }
     pub fn refit(&mut self, mesh: &'a [Triangle]) {
         assert!(!self.spatial);

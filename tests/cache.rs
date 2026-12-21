@@ -91,6 +91,9 @@ macro_rules! cases {
             "fit_external",
             "fit_indexed_external",
             "fit_compact",
+            "fit_optimize",
+            "configured",
+            "configured_indexed",
             "split",
         ] {
             let oracle = |op: &str| {
@@ -107,15 +110,47 @@ macro_rules! cases {
             let indexed = mode.contains("indexed");
             let embedded = !mode.contains("external");
             let bytes = fs::read(&path).unwrap();
-            let mut tree = match (mode.starts_with("hq"), indexed) {
-                (false, false) => Bvh::build(&mesh),
-                (false, true) => Bvh::build_indexed(mesh.as_flattened(), &faces),
-                (true, false) => Bvh::build_hq(&mesh),
-                (true, true) => Bvh::build_hq_indexed(mesh.as_flattened(), &faces, 1, false),
+            let mut tree = if mode.starts_with("configured") {
+                use tinybvh_rust::{BonsaiOptions, BonsaiTopTree, BuildSettings};
+                let settings = BuildSettings {
+                    simd: None,
+                    threads: 1,
+                    use_spatial_splits: true,
+                    binned_bvh: true,
+                    min_spatial_overlap: 0.025,
+                    spatial_skip_smallest_axis: false,
+                    presplit_post_pass: false,
+                    bonsai: BonsaiOptions {
+                        grid_prims: 96,
+                        prune_factor: 0.375,
+                        top_tree: BonsaiTopTree::Cheapest,
+                    },
+                    keep_splitting: true,
+                    hq_leaf_prims: 4,
+                    hq_bins: 13,
+                    hq_odd_even: true,
+                    post_optimize: indexed.then_some(3),
+                    ..Default::default()
+                };
+                if indexed {
+                    Bvh::build_indexed_configured(mesh.as_flattened(), &faces, settings)
+                } else {
+                    Bvh::build_configured(&mesh, settings)
+                }
+            } else {
+                match (mode.starts_with("hq"), indexed) {
+                    (false, false) => Bvh::build(&mesh),
+                    (false, true) => Bvh::build_indexed(mesh.as_flattened(), &faces),
+                    (true, false) => Bvh::build_hq(&mesh),
+                    (true, true) => Bvh::build_hq_indexed(mesh.as_flattened(), &faces, 1, false),
+                }
             };
             if mode.starts_with("fit") {
                 tree.fit_leaves(if mode == "fit_root" { 32 } else { 4 });
                 assert!(tree.nodes().len() > tree.node_count() as usize + 1);
+                if mode == "fit_optimize" {
+                    tree.optimize_with_threads(4, 8, 0.1, 1);
+                }
                 if mode == "fit_compact" {
                     tree.compact()
                 }
@@ -139,6 +174,15 @@ macro_rules! cases {
                 assert_eq!(loaded.nodes(), tree.nodes());
                 assert_eq!(loaded.primitive_indices(), tree.primitive_indices());
                 assert_eq!(loaded.is_indexed(), indexed);
+                if mode.starts_with("configured") {
+                    let mut saved = Vec::new();
+                    loaded.save(&mut saved, true).unwrap();
+                    let start = 4 + w + 12 + w;
+                    let hq = 4 + w + 120 + 5 * w + 4;
+                    for range in [start..start + 44, hq..hq + 12] {
+                        assert_eq!(saved[range.clone()], rust[range]);
+                    }
+                }
                 for i in 0..20 {
                     let mut a = Ray::new([(2 * i) as $f + 0.25, 0.25, 2.], [0., 0., -1.], 100.);
                     let mut b = a;

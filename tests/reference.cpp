@@ -55,6 +55,26 @@ void run(const std::string& mode) {
         if(mode=="presplit_sweep")tree.settings.useFullSweep=true;
         if(mode=="presplit_indexed")tree.settings.presplitFactor=0.7f;
         tree.settings.useHPLOC=mode=="hploc";
+        if(mode.find("settings_")==0){
+            auto& s=tree.settings;
+            s.useSpatialSplits=mode!="settings_post";
+            s.binnedBVH=true;
+            s.useSIMDifavailable=mode!="settings_post";
+            s.spatialSkipSmallestAxis=mode.find("axes")==std::string::npos;
+            if(mode.find("low")!=std::string::npos)s.minSpatialOverlap=0;
+            if(mode=="settings_high")s.minSpatialOverlap=1;
+            if(mode=="settings_min_bins")tree.hqbvhbins=2;
+            if(mode=="settings_max_bins")tree.hqbvhbins=128;
+            if(mode=="settings_alternating"||mode=="settings_low_axes_strided_indexed"){
+                tree.hqbvhbins=13;
+                tree.hqbvhoddeven=true;
+            }
+            s.useHPLOC=mode=="settings_hploc"||mode=="settings_sweep";
+            s.useFullSweep=mode=="settings_sweep";
+            s.usePresplitting=s.useHPLOC||mode=="settings_ignore_presplit";
+            s.postOptimize=mode.find("post")!=std::string::npos;
+            s.optimizeIterations=4;
+        }
         std::vector<I> indices;
         Tree blas;
         impl::BVH4_CPU<F,I> cpu4;
@@ -114,7 +134,7 @@ void run(const std::string& mode) {
             }
             tree.Build(inst,n,list,mixed?3:1);
             for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
-        } else if (mode=="indexed" || mode=="neon_indexed" || mode=="bonsai_indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
+        } else if (mode=="settings_low_axes_indexed" || mode=="indexed" || mode=="neon_indexed" || mode=="bonsai_indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
             tree.Build(vertices.data(),indices.data(),n);

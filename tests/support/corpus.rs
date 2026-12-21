@@ -93,6 +93,19 @@ pub fn run(exe: &str, watertight: bool) {
         "presplit_indexed",
         "hq",
         "hq_force",
+        "settings_axes",
+        "settings_low",
+        "settings_high",
+        "settings_min_bins",
+        "settings_max_bins",
+        "settings_alternating",
+        "settings_low_axes_indexed",
+        "settings_low_axes_strided_indexed",
+        "settings_ignore_presplit",
+        "settings_hploc",
+        "settings_sweep",
+        "settings_post",
+        "settings_post_axes",
         "hq32",
         "hq_odd",
         "hq_quad_force",
@@ -266,6 +279,37 @@ pub fn run(exe: &str, watertight: bool) {
                             Bvh::build_presplit(scene, options)
                         }
                     }
+                    name if name.starts_with("settings_") => {
+                        let hploc = matches!(name, "settings_hploc" | "settings_sweep");
+                        let settings = tinybvh_rust::BuildSettings {
+                            threads,
+                            simd: (name != "settings_post").then_some(tinybvh_rust::SimdBuilder::Neon),
+                            binned_bvh: true,
+                            hq_bins: match name {
+                                "settings_min_bins" => 2,
+                                "settings_max_bins" => 128,
+                                "settings_alternating" | "settings_low_axes_strided_indexed" => 13,
+                                _ => 8,
+                            },
+                            hq_odd_even: matches!(name,"settings_alternating"|"settings_low_axes_strided_indexed"),
+                            use_spatial_splits: name != "settings_post",
+                            min_spatial_overlap: if name.contains("low") {0.} else if name == "settings_high" {1.} else {0.001},
+                            spatial_skip_smallest_axis: !name.contains("axes"),
+                            use_hploc: hploc,
+                            use_full_sweep: name == "settings_sweep",
+                            presplit_factor: (hploc || name == "settings_ignore_presplit").then_some(0.3),
+                            post_optimize: name.contains("post").then_some(4),
+                            ..Default::default()
+                        };
+                        if name.contains("strided") {
+                            let view=VertexSlice::new(&bytes,vertices.len(),stride).unwrap();
+                            Bvh::build_strided_configured(view,Some(&faces),settings)
+                        } else if name.ends_with("indexed") {
+                            Bvh::build_indexed_configured(vertices,&faces,settings)
+                        } else {
+                            Bvh::build_configured(scene,settings)
+                        }
+                    }
                     "hq" | "hq_force" => {
                         Bvh::build_hq_with_threads(scene, threads, mode == "hq_force")
                     }
@@ -401,7 +445,7 @@ pub fn run(exe: &str, watertight: bool) {
             let parallel = build(4);
             assert_eq!(tree.primitive_indices(), parallel.primitive_indices());
             assert_eq!(tree.nodes(), parallel.nodes());
-            if mode.ends_with("refit") || mode.ends_with("compact") || mode=="fit" {
+            if mode.ends_with("refit") || mode.ends_with("compact") || mode=="fit" || mode.starts_with("settings_") {
                 for (a, b) in tree.nodes().iter().zip(parallel.nodes()) {
                     assert_eq!(a.min.map(Float::to_bits), b.min.map(Float::to_bits));
                     assert_eq!(a.max.map(Float::to_bits), b.max.map(Float::to_bits));

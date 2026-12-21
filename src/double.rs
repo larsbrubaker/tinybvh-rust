@@ -62,3 +62,7 @@ pub use cpu::{CacheLine, CpuBvh};
 
 #[path = "cache.rs"]
 mod cache;
+
+#[path = "settings.rs"]
+mod settings;
+const SIMD_BUILD: Option<settings::SimdBuild> = None;

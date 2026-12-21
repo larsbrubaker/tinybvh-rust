@@ -83,25 +83,27 @@ impl Fragment {
         })
     }
 }
-struct Grid<const BINS: usize> {
+struct Grid {
+    count: usize,
     axis: usize,
     base: Float,
     step: Float,
 }
-impl<const BINS: usize> Grid<BINS> {
-    fn new(n: Node, k: usize) -> Self {
+impl Grid {
+    fn new(n: Node, k: usize, count: usize) -> Self {
         Self {
+            count,
             axis: k,
             base: n.min[k],
-            step: (n.max[k] - n.min[k]) / (BINS as f32 * 0.9999f32) as Float,
+            step: (n.max[k] - n.min[k]) / (count as f32 * 0.9999f32) as Float,
         }
     }
     fn bin(&self, p: Vec3) -> usize {
-        (((p[self.axis] - self.base) * (1. / self.step)) as usize).min(BINS - 1)
+        (((p[self.axis] - self.base) * (1. / self.step)) as usize).min(self.count - 1)
     }
     // Clip once per plane in increasing order. Only the right polygon
     // survives to the next bin. The first cut discards the portion below it.
-    fn insert(&self, f: Fragment, g: Geometry<'_>, bins: &mut [Bin; BINS]) {
+    fn insert(&self, f: Fragment, g: Geometry<'_>, bins: &mut [Bin]) {
         let k = self.axis;
         let (start, end) = (self.bin(f.bounds.min), self.bin(f.bounds.max));
         bins[start].enter += 1;
@@ -164,6 +166,7 @@ struct Plan {
 }
 fn sweep<const BINS: usize>(
     bins: &[Bin; BINS],
+    count: usize,
     axis: usize,
     inv: Float,
     mut accept: impl FnMut(Plan),
@@ -171,14 +174,14 @@ fn sweep<const BINS: usize>(
     let mut right = [(Node::empty(), 0); BINS];
     let mut r = Node::empty();
     let mut nr = 0;
-    for i in (1..BINS).rev() {
+    for i in (1..count).rev() {
         r = union(r, bins[i].bounds);
         nr += bins[i].exit;
         right[i] = (r, nr);
     }
     let mut l = Node::empty();
     let mut nl = 0;
-    for pos in 0..BINS - 1 {
+    for pos in 0..count - 1 {
         l = union(l, bins[pos].bounds);
         nl += bins[pos].enter;
         let (r, nr) = right[pos + 1];
@@ -236,6 +239,8 @@ struct Builder<'a> {
     g: Geometry<'a>,
     small: Vec3,
     root_area: Float,
+    min_overlap: Float,
+    skip_smallest: bool,
     force: bool,
     leaf_prims: usize,
 }
@@ -245,18 +250,19 @@ impl Builder<'_> {
         n: Node,
         f: &[Fragment],
         budget: usize,
+        count: usize,
         workers: usize,
     ) -> Option<Plan> {
         let extent: Vec3 = std::array::from_fn(|k| n.max[k] - n.min[k]);
         let inv = 1. / area(n);
         let mut best = None;
         let mut score = f.len() as Float;
-        let scale = extent.map(|x| BINS as Float / x);
+        let scale = extent.map(|x| count as Float / x);
         let bins = bin_slices::<3, BINS>(f, workers, |f, bins| {
             for item in f {
                 let b = item.bounds;
                 for k in 0..3 {
-                    let j = object_bin::<BINS>(b, k, n.min[k], scale[k]);
+                    let j = object_bin(count, b, k, n.min[k], scale[k]);
                     let bin = &mut bins[k][j];
                     bin.enter += 1;
                     bin.exit += 1;
@@ -268,7 +274,7 @@ impl Builder<'_> {
             if extent[k] <= self.small[k] {
                 continue;
             }
-            sweep(&bins[k], k, inv, |p| {
+            sweep(&bins[k], count, k, inv, |p| {
                 if p.score >= score {
                     return;
                 }
@@ -285,31 +291,31 @@ impl Builder<'_> {
                 min: p.right.min,
                 ..Default::default()
             };
-            if area(overlap) / self.root_area <= 1e-3f32 as Float {
+            let consider_spatial =
+                area(overlap) / self.root_area > self.min_overlap || score >= f.len() as Float;
+            if !consider_spatial {
                 return best;
             }
         }
-        let mut axes = [false; 3];
+        let mut axes = 0u8;
         for k in 0..3 {
-            axes[k] = extent[k] > self.small[k];
+            axes |= u8::from(extent[k] > self.small[k]) << k;
         }
         let k = if extent[0] < extent[1] { 0 } else { 1 };
         let smallest = if extent[k] < extent[2] { k } else { 2 };
-        if (0..3).any(|k| k != smallest && axes[k]) {
-            axes[smallest] = false;
-        }
+        axes = crate::partition::spatial_axes(axes, smallest as u8, self.skip_smallest);
         score *= 0.985f32 as Float;
-        for (k, enabled) in axes.into_iter().enumerate() {
-            if !enabled {
+        for k in 0..3 {
+            if axes & (1 << k) == 0 {
                 continue;
             }
-            let grid = Grid::<BINS>::new(n, k);
+            let grid = Grid::new(n, k, count);
             let [bins] = bin_slices::<1, BINS>(f, workers, |f, bins| {
                 for &item in f {
                     grid.insert(item, self.g, &mut bins[0]);
                 }
             });
-            sweep(&bins, k, inv, |mut p| {
+            sweep(&bins, count, k, inv, |mut p| {
                 if p.score < score && p.nl + p.nr < budget && p.nl > 0 && p.nr > 0 {
                     p.spatial = true;
                     p.left.max[k] = p.right.min[k];
@@ -372,8 +378,8 @@ impl Builder<'_> {
         Some((l, r, a, b))
     }
 }
-fn object_bin<const BINS: usize>(b: Node, k: usize, base: Float, scale: Float) -> usize {
-    ((((b.min[k] + b.max[k]) * 0.5 - base) * scale) as usize).min(BINS - 1)
+fn object_bin(count: usize, b: Node, k: usize, base: Float, scale: Float) -> usize {
+    ((((b.min[k] + b.max[k]) * 0.5 - base) * scale) as usize).min(count - 1)
 }
 
 fn bounds(f: &[Fragment]) -> Node {
@@ -416,6 +422,7 @@ impl Builder<'_> {
         n: Node,
         f: &[Fragment],
         out: &mut [Fragment],
+        count: usize,
         workers: usize,
     ) -> Option<(Node, Node, usize, usize)> {
         let mut a = 0;
@@ -426,14 +433,14 @@ impl Builder<'_> {
             }
             None
         } else {
-            self.choose::<BINS>(n, f, b, workers)
+            self.choose::<BINS>(n, f, b, count, workers)
         };
         if let Some(mut p) = plan {
             let k = p.axis;
             if !p.spatial {
-                let scale = BINS as Float / (n.max[k] - n.min[k]);
+                let scale = count as Float / (n.max[k] - n.min[k]);
                 for &item in f {
-                    if object_bin::<BINS>(item.bounds, k, n.min[k], scale) <= p.pos {
+                    if object_bin(count, item.bounds, k, n.min[k], scale) <= p.pos {
                         out[a] = item;
                         a += 1;
                     } else {
@@ -445,7 +452,7 @@ impl Builder<'_> {
                     return Some((p.left, p.right, a, b));
                 }
             } else {
-                let grid = Grid::<BINS>::new(n, k);
+                let grid = Grid::new(n, k, count);
                 let inv = 1. / area(n);
                 for &item in f {
                     let pair = if grid.bin(item.bounds.max) <= p.pos {
@@ -526,13 +533,21 @@ impl Builder<'_> {
         work: Work<'_>,
         workers: usize,
     ) {
-        let Work { src, dst, start } = work;
+        let Work {
+            src,
+            dst,
+            start,
+            bins,
+        } = work;
         let n = nodes[i];
         let count = n.tri_count as usize;
         let from = n.left_first as usize - start;
         let active = &src[from..from + count];
         let plan = if count > self.leaf_prims.max(1) {
-            self.partition::<EVEN>(n, active, dst, workers)
+            // Use exact-size arrays for compile-time builds and the active
+            // prefix of the larger buffer for runtime-selected counts.
+            let active_bins = if EVEN == 128 { bins[0] } else { EVEN };
+            self.partition::<EVEN>(n, active, dst, active_bins, workers)
         } else {
             None
         };
@@ -557,13 +572,13 @@ impl Builder<'_> {
         let left = Work {
             src: da,
             dst: sa,
-
+            bins: [bins[1], bins[0]],
             start,
         };
         let right = Work {
             src: db,
             dst: sb,
-
+            bins: [bins[1], bins[0]],
             start: start + mid,
         };
         if workers > 1 && count >= 5000 {
@@ -594,65 +609,24 @@ impl Builder<'_> {
 struct Work<'a> {
     src: &'a mut [Fragment],
     dst: &'a mut [Fragment],
-
+    bins: [usize; 2],
     start: usize,
 }
+#[path = "hq_api.rs"]
+mod api;
 impl<'a> Bvh<'a> {
-    /// Scalar binned spatial-split builder. The same original primitive
-    /// may occur in multiple leaves. Rebuild after geometry changes.
-    pub fn build_hq(mesh: &'a [Triangle]) -> Self {
-        Self::build_hq_with_threads(mesh, 0, false)
-    }
-    pub fn build_hq_with_threads(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
-        Self::build_hq_with_options(
-            mesh,
-            crate::HqOptions {
-                threads,
-                keep_splitting: force,
-                ..Default::default()
-            },
-        )
-    }
-    pub fn build_hq_with_options(mesh: &'a [Triangle], options: crate::HqOptions) -> Self {
-        Self::build_hq_binned::<8, 8>(mesh, options)
-    }
-    /// Number of bins per axis on even and odd levels, with the root at level zero.
-    /// Use `<32,32>` for a fixed count or `<8,9>` for upstream odd/even binning.
-    pub fn build_hq_binned<const EVEN: usize, const ODD: usize>(
-        mesh: &'a [Triangle],
-        options: crate::HqOptions,
-    ) -> Self {
-        Self::spatial_build::<EVEN, ODD>(Geometry::Soup(mesh), options)
-    }
-    /// Spatial splits over interleaved XYZ records with optional triangle indices.
-    pub fn build_hq_strided(
-        vertices: super::VertexSlice<'a>,
-        faces: Option<&'a [[Index; 3]]>,
-        options: crate::HqOptions,
-    ) -> Self {
-        Self::spatial_build::<8, 8>(
-            Geometry::Strided(vertices, faces.map(super::geometry::Faces::Native)),
-            options,
-        )
-    }
-    pub fn build_hq_indexed(
-        vertices: &'a [Vec3],
-        faces: &'a [[Index; 3]],
-        threads: usize,
-        force: bool,
-    ) -> Self {
-        Self::spatial_build::<8, 8>(
-            Geometry::Indexed(vertices, faces),
-            crate::HqOptions {
-                threads,
-                keep_splitting: force,
-                ..Default::default()
-            },
-        )
-    }
     pub(super) fn spatial_build<const EVEN: usize, const ODD: usize>(
         geometry: Geometry<'a>,
         options: crate::HqOptions,
+    ) -> Self {
+        Self::spatial_build_tuned::<EVEN, ODD>(geometry, options, 1e-3, true, [EVEN, ODD])
+    }
+    pub(super) fn spatial_build_tuned<const EVEN: usize, const ODD: usize>(
+        geometry: Geometry<'a>,
+        options: crate::HqOptions,
+        min_overlap: f32,
+        skip_smallest: bool,
+        bins: [usize; 2],
     ) -> Self {
         const {
             assert!(EVEN >= 2 && EVEN <= 128 && ODD >= 2 && ODD <= 128);
@@ -671,6 +645,8 @@ impl<'a> Bvh<'a> {
         let builder = Builder {
             g: geometry,
             root_area: area(root),
+            min_overlap: min_overlap as Float,
+            skip_smallest,
             small,
             force: options.keep_splitting,
             leaf_prims: options.leaf_prims as usize,
@@ -683,6 +659,7 @@ impl<'a> Bvh<'a> {
                 src: &mut src,
                 dst: &mut dst,
                 start: 0,
+                bins,
             },
             workers,
         );
@@ -694,6 +671,7 @@ impl<'a> Bvh<'a> {
             geometry,
             nodes,
             indices,
+            saved_settings: None,
             leaf_limit: if options.keep_splitting {
                 options.leaf_prims.max(1) as Index
             } else {

@@ -358,3 +358,49 @@ fn repeated_fitting_keeps_detached_chains_loadable() {
     check!(tinybvh_rust, f32);
     check!(tinybvh_rust::double, f64);
 }
+
+#[test]
+fn double_precision_runtime_spatial_bins() {
+    use tinybvh_rust::{double::Bvh, BuildSettings, HqOptions, SimdBuilder};
+    let mesh: Vec<_> = (0..73)
+        .map(|i| {
+            FACE.map(|[x, y, _]| {
+                [
+                    f64::from(x) + f64::from(i * 7 % 23),
+                    f64::from(y) + f64::from(i * 13 % 29),
+                    f64::from(i * 17 % 11),
+                ]
+            })
+        })
+        .collect();
+    let build = |hq_bins, hq_odd_even| {
+        Bvh::build_configured(
+            &mesh,
+            BuildSettings {
+                use_spatial_splits: true,
+                simd: Some(SimdBuilder::Neon),
+                threads: 1,
+                hq_bins,
+                hq_odd_even,
+                ..Default::default()
+            },
+        )
+    };
+    let options = HqOptions {
+        threads: 1,
+        ..Default::default()
+    };
+    for (bins, alternate, expected) in [
+        (2, false, Bvh::build_hq_binned::<2, 2>(&mesh, options)),
+        (13, true, Bvh::build_hq_binned::<13, 14>(&mesh, options)),
+        (127, true, Bvh::build_hq_binned::<127, 128>(&mesh, options)),
+        (128, false, Bvh::build_hq_binned::<128, 128>(&mesh, options)),
+    ] {
+        let tree = build(bins, alternate);
+        assert_eq!(tree.nodes(), expected.nodes());
+        assert_eq!(tree.primitive_indices(), expected.primitive_indices());
+    }
+    for (bins, alternate) in [(1, false), (129, false), (128, true)] {
+        assert!(std::panic::catch_unwind(|| build(bins, alternate)).is_err());
+    }
+}

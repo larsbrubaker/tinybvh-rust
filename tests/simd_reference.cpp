@@ -43,10 +43,18 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
         tree.settings.bonsaiPruneFactor = 0;
     }
     tree.settings.usePresplitting = mode >= 6 && mode < 10;
-    if (mode >= 10) {
+    if (mode >= 10 && mode < 14) {
         tree.settings.useSpatialSplits = true;
         tree.settings.bonsaiTopTree = mode - 10;
         if (mode == 13) tree.settings.bonsaiPruneFactor = 0;
+    }
+    if (mode >= 14) {
+        tree.settings.useSpatialSplits = mode >= 15;
+        tree.settings.binnedBVH = mode == 16;
+        tree.settings.spatialSkipSmallestAxis = false;
+        tree.settings.minSpatialOverlap = 0.f;
+        tree.settings.postOptimize = mode == 17;
+        tree.settings.optimizeIterations = 3;
     }
     tree.settings.presplitPostPass = mode % 2 == 1;
     if (mode == 8) tree.settings.presplitFactor = 1.75f;
@@ -56,8 +64,12 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
     if (strided) {
         for (auto v : scene.verts) records.push_back({v, bvhvec4(1000)});
         BVH::Slice slice(&records[0].point, uint32_t(records.size()), sizeof(Record));
-        if (ids) tree.BuildSIMD(slice, ids, scene.triCount);
+        if (mode >= 14) tree.Build(slice, ids, ids ? scene.triCount : 0);
+        else if (ids) tree.BuildSIMD(slice, ids, scene.triCount);
         else tree.BuildSIMD(slice);
+    } else if (mode >= 14) {
+        if (ids) tree.Build(scene.verts.data(), ids, scene.triCount);
+        else tree.Build(scene.verts.data(), scene.triCount);
     } else if (ids) tree.BuildSIMD(scene.verts.data(), ids, scene.triCount);
     else tree.BuildSIMD(scene.verts.data(), scene.triCount);
     emit(uint32_t(tree.usedNodes));
@@ -73,7 +85,7 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
 }
 
 static void builders(const Scene& scene) {
-    for (int mode=0; mode<14; ++mode)
+    for (int mode=0; mode<18; ++mode)
         for (bool force : {false,true})
             for (bool strided : {false,true}) builder(scene,force,strided,mode);
 }
@@ -199,6 +211,6 @@ int main() {
     bunny.verts.resize(bunny.triCount * 3);
     if (fread(bunny.verts.data(),16,bunny.verts.size(),file)!=bunny.verts.size()) std::abort();
     fclose(file);
-    for (int mode : {1,6,7,8,9,10,13}) builder(bunny,false,false,mode);
+    for (int mode : {1,6,7,8,9,10,13,14,15,16,17}) builder(bunny,false,false,mode);
 #endif
 }

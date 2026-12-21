@@ -55,6 +55,23 @@ int run(const std::string &mode, const char *path, bool read) {
     const bool embedded = mode.find("external") == std::string::npos;
     auto faces = indexed ? idx.data() : nullptr;
     if (!read) {
+        if(mode.find("configured")==0){
+            auto& s=tree.settings;
+            s.useSpatialSplits=true;
+            s.binnedBVH=true;
+            s.minSpatialOverlap=0.025f;
+            s.spatialSkipSmallestAxis=false;
+            s.presplitPostPass=false;
+            s.bonsaiGridPrims=96;
+            s.bonsaiPruneFactor=0.375f;
+            s.bonsaiTopTree=BONSAI_TOP_CHEAPEST;
+            s.keepSplitting=true;
+            s.postOptimize=indexed;
+            if(indexed)s.optimizeIterations=3;
+            tree.hqLeafPrims=4;
+            tree.hqbvhbins=13;
+            tree.hqbvhoddeven=true;
+        }
         if (mode.find("hq") != std::string::npos) {
             if (indexed)
                 tree.BuildHQ(v.data(), faces, 19);
@@ -68,6 +85,7 @@ int run(const std::string &mode, const char *path, bool read) {
             if (mode.find("fit") == 0) tree.FitLeafs(mode == "fit_root" ? 32 : 4);
             if (mode == "split") tree.SplitLeafs(3);
             if (mode == "fit_compact") tree.Compact();
+            if (mode == "fit_optimize") tree.Optimize(4);
         }
         if constexpr (packed) {
             if (!tree.Save(path))

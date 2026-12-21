@@ -1,6 +1,7 @@
 use super::Records;
 use tinybvh_rust::{
-    BonsaiOptions, BonsaiTopTree, Bvh, CpuKernel, SimdBuildOptions, SimdBuilder, Vec3, VertexSlice,
+    BonsaiOptions, BonsaiTopTree, BuildSettings, Bvh, CpuKernel, SimdBuildOptions, SimdBuilder,
+    Vec3, VertexSlice,
 };
 
 fn options(kernel: CpuKernel, mode: u8, force: bool, threads: usize) -> SimdBuildOptions {
@@ -37,6 +38,22 @@ fn options(kernel: CpuKernel, mode: u8, force: bool, threads: usize) -> SimdBuil
     }
 }
 
+fn configured(mode: u8, opts: SimdBuildOptions) -> BuildSettings {
+    let settings = BuildSettings {
+        use_spatial_splits: mode >= 15,
+        binned_bvh: mode == 16,
+        min_spatial_overlap: 0.,
+        spatial_skip_smallest_axis: false,
+        keep_splitting: opts.keep_splitting,
+        presplit_post_pass: mode % 2 == 1,
+        post_optimize: (mode == 17).then_some(3),
+        threads: opts.threads,
+        ..Default::default()
+    };
+    assert_eq!(settings.simd, Some(opts.builder));
+    settings
+}
+
 pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
     let strips: Vec<_> = (0..4097)
         .map(|i| {
@@ -49,7 +66,7 @@ pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
     for n in [1024, 1025, 4097] {
         let opts = options(kernel, 10, false, 1);
         let tree = Bvh::build_simd(&strips[..n], opts);
-        check(input, &tree, opts, false);
+        check(input, &tree, opts, 10, false);
         if n == 4097 {
             assert!(tree.primitive_indices().len() > n)
         }
@@ -68,10 +85,14 @@ pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
             })
         })
         .collect();
-    for mode in [1, 6, 7, 8, 9, 10, 13] {
+    for mode in [1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17] {
         let opts = options(kernel, mode, false, 4);
-        let tree = Bvh::build_simd(&triangles, opts);
-        check(input, &tree, opts, false);
+        let tree = if mode >= 14 {
+            Bvh::build_configured(&triangles, configured(mode, opts))
+        } else {
+            Bvh::build_simd(&triangles, opts)
+        };
+        check(input, &tree, opts, mode, false);
     }
 }
 
@@ -84,11 +105,21 @@ pub(super) fn compare(input: &mut Records<'_>, kernel: CpuKernel, verts: &[Vec3]
         }
         bytes.extend([0xff; 20]);
     }
-    for mode in 0..14 {
+    for mode in 0..18 {
         for force in [false, true] {
             for strided in [false, true] {
                 let opts = options(kernel, mode, force, if strided { 4 } else { 1 });
-                let tree = if strided {
+                let tree = if mode >= 14 {
+                    let s = configured(mode, opts);
+                    if strided {
+                        let view = VertexSlice::new(&bytes, verts.len(), 32).unwrap();
+                        Bvh::build_strided_configured(view, faces, s)
+                    } else if let Some(f) = faces {
+                        Bvh::build_indexed_configured(verts, f, s)
+                    } else {
+                        Bvh::build_configured(verts.as_chunks::<3>().0, s)
+                    }
+                } else if strided {
                     let view = VertexSlice::new(&bytes, verts.len(), 32).unwrap();
                     Bvh::build_simd_strided(view, faces, opts)
                 } else if let Some(f) = faces {
@@ -96,15 +127,20 @@ pub(super) fn compare(input: &mut Records<'_>, kernel: CpuKernel, verts: &[Vec3]
                 } else {
                     Bvh::build_simd(verts.as_chunks::<3>().0, opts)
                 };
-                check(input, &tree, opts, strided);
+                check(input, &tree, opts, mode, strided);
             }
         }
     }
 }
 
-fn check(input: &mut Records<'_>, tree: &Bvh<'_>, opts: SimdBuildOptions, strided: bool) {
+fn check(input: &mut Records<'_>, tree: &Bvh<'_>, opts: SimdBuildOptions, mode: u8, strided: bool) {
+    let opts = if mode >= 14 {
+        format!("mode {mode} {:?}", configured(mode, opts))
+    } else {
+        format!("mode {mode} {opts:?}")
+    };
     let count = input.count();
-    assert_eq!(tree.nodes().len(), count, "{opts:?} strided {strided}");
+    assert_eq!(tree.nodes().len(), count, "{opts} strided {strided}");
     for (i, n) in tree.nodes().iter().enumerate() {
         if i == 1 {
             continue;
@@ -114,15 +150,15 @@ fn check(input: &mut Records<'_>, tree: &Bvh<'_>, opts: SimdBuildOptions, stride
         assert_eq!(
             [a, b, c, n.left_first, x, y, z, n.tri_count],
             std::array::from_fn(|_| u32::from_ne_bytes(input.take())),
-            "node {i} {opts:?} strided {strided}"
+            "node {i} {opts} strided {strided}"
         );
     }
-    assert_eq!(tree.primitive_indices().len(), input.count(), "{opts:?}");
+    assert_eq!(tree.primitive_indices().len(), input.count(), "{opts}");
     for (i, &id) in tree.primitive_indices().iter().enumerate() {
         assert_eq!(
             id as usize,
             input.count(),
-            "primitive {i} {opts:?} strided {strided}"
+            "primitive {i} {opts} strided {strided}"
         );
     }
 }

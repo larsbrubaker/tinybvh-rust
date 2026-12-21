@@ -143,3 +143,10 @@ impl Bvh<'_> {
         cpu::packets::run::<true>(instance::Blas::Binary(self), &mut { *rays }, occluded)
     }
 }
+
+#[path = "settings.rs"]
+mod settings;
+const SIMD_BUILD: Option<settings::SimdBuild> = Some(configured_simd);
+fn configured_simd(g: geometry::Geometry<'_>, settings: SimdBuildOptions) -> Bvh<'_> {
+    Bvh::simd(g, settings)
+}

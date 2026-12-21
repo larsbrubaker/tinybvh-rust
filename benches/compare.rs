@@ -42,29 +42,8 @@ fn cpp<const N: usize>(
         .collect();
     (median(times), out.stdout)
 }
-fn native_builder() -> Option<tinybvh_rust::SimdBuilder> {
-    use tinybvh_rust::SimdBuilder;
-    #[cfg(target_arch = "x86_64")]
-    if is_x86_feature_detected!("avx") {
-        return Some(SimdBuilder::Avx);
-    }
-    cfg!(target_arch = "aarch64").then_some(SimdBuilder::Neon)
-}
+use tinybvh_rust::SimdBuilder;
 
-macro_rules! build {
-    (single,$mesh:expr,$workers:expr,$native:expr) => {
-        if let Some(builder) = native_builder().filter(|_| $native) {
-            let mut options = tinybvh_rust::SimdBuildOptions::new(builder);
-            options.threads = $workers;
-            Bvh::build_simd($mesh, options)
-        } else {
-            Bvh::build_with_threads($mesh, $workers)
-        }
-    };
-    (double,$mesh:expr,$workers:expr,$native:expr) => {
-        Bvh::build_with_threads($mesh, $workers)
-    };
-}
 fn packed_kernel(native: bool) -> tinybvh_rust::CpuKernel {
     use tinybvh_rust::CpuKernel;
     if !native {
@@ -151,7 +130,7 @@ macro_rules! bench {
                 oriented!($module);
                 macro_rules! bonsai_hq {
                     (4)=>{{
-                        let mut options=single::SimdBuildOptions::new(native_builder().unwrap());
+                        let mut options=single::SimdBuildOptions::new(SimdBuilder::native().unwrap());
                         options.threads=$threads;
                         options.spatial_splits=true;
                         profile!(Bvh::build_simd(&triangles, options),9);
@@ -181,7 +160,11 @@ macro_rules! bench {
         let mut bytes=Vec::new();
         for rep in 0..6{
             let start=Instant::now();
-            let tree=build!($module,&triangles,$threads,$native);
+            let tree=Bvh::build_configured(&triangles,tinybvh_rust::BuildSettings {
+                threads:$threads,
+                simd: if $native { SimdBuilder::native() } else { None },
+                ..Default::default()
+            });
             let build=start.elapsed();
             let mut out=rays.clone();
             let start=Instant::now();
@@ -279,7 +262,7 @@ fn main() {
     }
     use tinybvh_rust::{self as single, double};
     for n in [1, count] {
-        if packed && native && native_builder().is_some() {
+        if packed && native && SimdBuilder::native().is_some() {
             bench!(f32, single, n, native, raw, 4);
         } else {
             bench!(f32, single, n, native, raw, 3);

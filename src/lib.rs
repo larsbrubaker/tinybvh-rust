@@ -90,3 +90,60 @@ impl Default for PresplitOptions {
         }
     }
 }
+
+/// Selection and tuning for the upstream triangle `Build` overloads.
+/// `Default` follows the host's SIMD support. Use `simd: None` to request
+/// the scalar reference path on all machines. Double precision is scalar.
+#[derive(Clone, Copy, Debug)]
+pub struct BuildSettings {
+    /// Full sweep takes precedence over H-PLOC and spatial splitting.
+    pub use_full_sweep: bool,
+    pub use_hploc: bool,
+    pub use_spatial_splits: bool,
+    /// Prefer the binned builder over Bonsai. With spatial splits this
+    /// selects SBVH even when SIMD is enabled.
+    pub binned_bvh: bool,
+    pub simd: Option<SimdBuilder>,
+    pub bonsai: BonsaiOptions,
+    /// Extra fragment budget. None disables presplitting.
+    pub presplit_factor: Option<f32>,
+    pub presplit_post_pass: bool,
+    /// SBVH overlap threshold relative to the root's half surface area.
+    pub min_spatial_overlap: f32,
+    /// Skip the shortest eligible dimension when another axis is available.
+    pub spatial_skip_smallest_axis: bool,
+    /// Bins per axis for SBVH, from 2 through 128.
+    pub hq_bins: u32,
+    /// Add a bin at odd depths. The base count must then be at most 127.
+    pub hq_odd_even: bool,
+    /// Stop SBVH subdivision at this many primitives. Zero leaves it to SAH.
+    pub hq_leaf_prims: u32,
+    pub keep_splitting: bool,
+    /// Reinsertion iterations after construction. Upstream uses 25 when enabled.
+    pub post_optimize: Option<u32>,
+    /// Zero uses available native workers. One disables parallelism.
+    pub threads: usize,
+}
+
+impl Default for BuildSettings {
+    fn default() -> Self {
+        Self {
+            use_full_sweep: false,
+            use_hploc: false,
+            use_spatial_splits: false,
+            binned_bvh: false,
+            simd: SimdBuilder::native(),
+            bonsai: BonsaiOptions::default(),
+            presplit_factor: None,
+            presplit_post_pass: true,
+            min_spatial_overlap: 1e-3,
+            spatial_skip_smallest_axis: true,
+            hq_bins: 8,
+            hq_odd_even: false,
+            hq_leaf_prims: 0,
+            keep_splitting: false,
+            post_optimize: None,
+            threads: 0,
+        }
+    }
+}

@@ -407,3 +407,30 @@ pub(crate) fn fit_pairs(count: u64, limit: u64) -> u64 {
 pub(crate) fn unpack(word: u32, shift: u32) -> (u32, u32) {
     (word >> shift, word & (u32::MAX >> (32 - shift)))
 }
+
+// Pruning cannot remove the only usable spatial split axis.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires mask<8,smallest<3,
+    ensures r==if skip && (mask & !(1u8<<smallest))!=0 {mask & !(1u8<<smallest)} else {mask},
+))]
+pub(crate) fn spatial_axes(mask: u8, smallest: u8, skip: bool) -> u8 {
+    let rest = mask & !(1u8 << smallest);
+    if skip && rest != 0 {
+        rest
+    } else {
+        mask
+    }
+}
+
+// MAXHQBINS limits the active count at every depth, including odd depths.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires 2<=base<=128, alternate ==> base<128,
+    ensures r[0]==base, r[1]==base+if alternate {1int} else {0int},2<=r[0]<=r[1]<=128,
+))]
+pub(crate) fn hq_bins(base: u32, alternate: bool) -> [usize; 2] {
+    assert!(
+        base >= 2 && base <= if alternate { 127 } else { 128 },
+        "SBVH requires 2..=128 bins at every depth"
+    );
+    [base as usize, base as usize + if alternate { 1 } else { 0 }]
+}

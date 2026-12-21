@@ -128,7 +128,6 @@ impl<'a> Bvh<'a> {
         Self::presplit(Geometry::Indexed(vertices, faces), options)
     }
     fn presplit(geometry: Geometry<'a>, options: PresplitOptions) -> Self {
-        let (root, frags) = fragments(geometry, options.factor, options.threads);
         let settings = BuildOptions {
             method: if options.full_sweep {
                 BuildMethod::FullSweep
@@ -138,14 +137,29 @@ impl<'a> Bvh<'a> {
             threads: options.threads,
             keep_splitting: options.keep_splitting,
         };
+        Self::presplit_using(geometry, settings, options.factor, options.post_pass)
+    }
+    pub(in super::super) fn presplit_using(
+        geometry: Geometry<'a>,
+        settings: BuildOptions,
+        factor: f32,
+        post_pass: bool,
+    ) -> Self {
+        let (root, frags) = fragments(geometry, factor, settings.threads);
         let (mut nodes, mut indices) =
             build_fragments(root, frags.iter().map(|f| f.bounds).collect(), settings);
-        finish(&mut nodes, &mut indices, &frags, options.post_pass);
+        finish(
+            &mut nodes,
+            &mut indices,
+            &frags,
+            post_pass && settings.method != BuildMethod::Hploc,
+        );
         Self {
             geometry,
             nodes,
             indices,
-            leaf_limit: Index::from(options.keep_splitting),
+            saved_settings: None,
+            leaf_limit: Index::from(settings.keep_splitting),
             ordered: true,
             spatial: true,
             watertight: false,

@@ -14,6 +14,17 @@ pub enum SimdBuilder {
     Avx,
 }
 
+impl SimdBuilder {
+    /// Native builder used by the default BuildSettings for f32 triangles.
+    pub fn native() -> Option<Self> {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        if is_x86_feature_detected!("avx") {
+            return Some(Self::Avx);
+        }
+        cfg!(target_arch = "aarch64").then_some(Self::Neon)
+    }
+}
+
 /// Settings for the single-precision BuildSIMD entry points.
 #[derive(Clone, Copy, Debug)]
 pub struct SimdBuildOptions {
@@ -211,7 +222,7 @@ impl<'a> Bvh<'a> {
             },
         )
     }
-    fn simd(geometry: Geometry<'a>, options: SimdBuildOptions) -> Self {
+    pub(super) fn simd(geometry: Geometry<'a>, options: SimdBuildOptions) -> Self {
         if options.builder == SimdBuilder::Avx {
             return Self::prepare::<false, true>(geometry, options);
         }
@@ -314,6 +325,7 @@ impl<'a> Bvh<'a> {
         Self {
             watertight: false,
             opacity: None,
+            saved_settings: None,
             leaf_limit: u32::from(force),
             ordered: bonsai.is_none(),
             spatial: pieces.is_some(),

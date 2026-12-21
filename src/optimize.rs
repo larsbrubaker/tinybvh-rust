@@ -415,6 +415,10 @@ impl Bvh<'_> {
         let mut tree = VerboseBvh::from_bvh(self);
         tree.optimize_with_threads(iterations, mu, epsilon, threads);
         tree.sort_indices();
+        // CopyBasePropertiesFrom resets the leaf hint during conversion,
+        // but configuration belongs to the destination.
+        let settings = self.saved_settings.take();
         *self = tree.to_bvh();
+        self.saved_settings = settings;
     }
 }
