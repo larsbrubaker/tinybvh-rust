@@ -78,6 +78,12 @@ impl Viewer {
                 3 => BuildMethod::Hploc,
                 4 => return Bvh::build_neon(m, 0, false),
                 5 => return Bvh::build_bonsai(m, 0, false),
+                6 => return Bvh::build_hq(m),
+                7 => {
+                    let mut tree = Bvh::build_quick(m);
+                    tree.optimize(4, 8, 0.1);
+                    return tree;
+                }
                 _ => BuildMethod::Midpoint,
             };
             Bvh::build_with_options(

@@ -148,3 +148,22 @@ pub(crate) fn wide_leaf(count: u32, offset: u32) -> u32 {
 pub(crate) fn move_claim(gain_bits: u32, id: u32) -> u64 {
     ((gain_bits as u64) << 32) | id as u64
 }
+
+// The cut must not remove a primitive from either occupied end.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires a<=b,
+    ensures a<=r<=b, r-a<=b-r, b-r<=r-a+1,
+))]
+pub(crate) fn slack_cut(a: usize, b: usize) -> usize {
+    a + (b - a) / 2
+}
+
+// SplitSmallExact uses three low bits as the fragment slot for tied keys.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires slot<8,
+    ensures r==((ordered & !7u64) | slot),
+))]
+#[inline]
+pub(crate) fn fragment_key(ordered: u64, slot: u64) -> u64 {
+    (ordered & !7) | slot
+}

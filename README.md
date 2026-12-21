@@ -6,7 +6,7 @@
 
 An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
 
-**This is an unpublished, partial port.** It implements the single- and double-precision midpoint, eight-bin SAH, full-sweep SAH and H-PLOC builders, indexed and unindexed triangle meshes, refitting, sphere collision, masked instances, and closest-hit and occlusion queries including custom primitives. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+**This is an unpublished, partial port.** It implements the single- and double-precision midpoint, eight-bin SAH, full-sweep SAH, spatial-split HQ and H-PLOC builders, indexed and unindexed triangle meshes, refitting, sphere collision, masked instances, and closest-hit and occlusion queries including custom primitives. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
 
 ```sh
 cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust
@@ -50,6 +50,8 @@ Use `Instance::new` with a bottom-level tree and a row-major transform. Build a 
 
 The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM binned and default Bonsai algorithms in portable safe Rust. Both take a mesh, worker limit and forced-split flag. Use `build_bonsai_with_options` to configure the grid, pruning and top tree. The ARM tests compare against the actual NEON kernels.
 
+Use `Bvh::build_hq` for spatial splits. A clipped triangle can occur in several leaves under its original primitive ID. Rebuild after geometry changes because refitting would lose the clipped bounds. For both precisions, `Bvh::build_hq_binned::<32, 32>(mesh, options)` uses 32 bins throughout and `::<8, 9>` alternates by depth. The default is eight bins. Set `HqOptions { leaf_prims: 4, keep_splitting: true, threads: 0 }` to stop forced splits at four primitives. Large nodes share binning work across native CPUs and combine results in input order.
+
 Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `compact` to reorder a branching tree and remove unreachable storage. Compare `sah_cost` and `epo_cost` on the same mesh. The endpoint overlap calculation clips triangles against node bounds and is much more expensive than SAH.
 
 Use `Mbvh::<4>::from_bvh(&tree, 0)` or `Mbvh::<8>::from_bvh(&tree, 4)` to collapse a binary tree. The second argument limits leaf merging. Zero disables merging. After updating the original geometry, call `wide.refit(&tree)` with the same primitive order. Both precisions support `Mbvh::with_threads` for explicit CPU limits.
@@ -84,7 +86,7 @@ RUSTFLAGS="-C target-cpu=native" cargo bench --bench compare
 NATIVE_CPP=1 RUSTFLAGS="-C target-cpu=native" cargo bench --bench compare
 ```
 
-Both runs time the same upstream bunny triangle data and 65,536 orthographic rays. They report median milliseconds over five timed repetitions after warmup, including per-batch scheduling. The first run compares the scalar builder with identical fields and traversal costs required. The second enables upstream's platform builder. On AArch64 it compares Rust’s single-precision Bonsai implementation with the NEON original and requires identical hit fields and costs. Other architectures still report cross-layout differences. The last three timings measure conversion to MBVH4 and MBVH8, then four optimizer iterations on an independently built midpoint tree. The benchmark compares the optimized node fields and primitive order at both worker counts. Ratios are Rust elapsed time divided by C++ elapsed time.
+Both runs time the same upstream bunny triangle data and 65,536 orthographic rays. They report median milliseconds over five timed repetitions after warmup, including per-batch scheduling. The first run compares the scalar builder with identical fields and traversal costs required. The second enables upstream's platform builder. On AArch64 it compares Rust’s single-precision Bonsai implementation with the NEON original and requires identical hit fields and costs. Other architectures still report cross-layout differences. The remaining timings measure conversion to MBVH4 and MBVH8, four optimizer iterations on an independently built midpoint tree and scalar BuildHQ with eight bins. The benchmark compares optimized and HQ node fields and primitive order at both worker counts. Ratios are Rust elapsed time divided by C++ elapsed time.
 
 Example 07 runs the upstream `minimal_gpu` batch of 1,024 rays on WebGPU when available. The viewer still renders on the CPU. Download the CSV for individual results. The browser compares each distance, barycentric coordinate and triangle ID with Rust on the CPU. Run `node demo/batch-test.cjs` with Playwright available and the demo served on port 8743 to compare the CSV against C++ `BVH_GPU::Intersect`. Set `REQUIRE_GPU=1` to require an adapter. This checks the host reference. OpenCL device comparisons remain pending.
 

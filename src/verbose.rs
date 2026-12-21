@@ -35,6 +35,7 @@ pub struct VerboseBvh<'a> {
     geometry: Geometry<'a>,
     indices: Vec<Index>,
     nodes: Vec<VerboseNode>,
+    spatial: bool,
     watertight: bool,
     opacity: Option<Opacity<'a>>,
 }
@@ -70,6 +71,7 @@ impl<'a> VerboseBvh<'a> {
             geometry: tree.geometry,
             indices: tree.indices.clone(),
             nodes,
+            spatial: tree.spatial,
             watertight: tree.watertight,
             opacity: tree.opacity,
         }
@@ -132,6 +134,7 @@ impl<'a> VerboseBvh<'a> {
             geometry: self.geometry,
             indices: self.indices.clone(),
             nodes,
+            spatial: self.spatial,
             watertight: self.watertight,
             opacity: self.opacity,
             ordered: true,
@@ -174,11 +177,13 @@ impl<'a> VerboseBvh<'a> {
         self.indices = ids;
     }
     pub fn refit(&mut self, mesh: &'a [Triangle]) {
+        assert!(!self.spatial);
         assert_eq!(mesh.len(), self.indices.len());
         self.geometry = Geometry::Soup(mesh);
         self.refit_subtree(0, false);
     }
     pub fn refit_subtree(&mut self, root: Index, skip_leaves: bool) {
+        assert!(skip_leaves || !self.spatial);
         for i in self.preorder(root).into_iter().rev() {
             let n = &self.nodes[i];
             let mut bounds = Node::empty();

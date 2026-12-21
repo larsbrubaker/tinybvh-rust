@@ -15,7 +15,11 @@ impl Bvh<'_> {
         count
     }
     pub fn primitive_count(&self) -> Index {
-        self.indices.len() as Index
+        if self.nodes[0].is_leaf() {
+            self.nodes[0].tri_count
+        } else {
+            self.indices.len() as Index
+        }
     }
     pub fn leaf_count(&self) -> Index {
         let mut count = 0;

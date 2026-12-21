@@ -82,7 +82,7 @@ impl<'a> Bvh<'a> {
             .expect("map resolution overflow");
         assert!(bits <= i32::MAX as u32);
         let stride = bits.div_ceil(32) as usize;
-        assert!(data.len() / stride >= self.indices.len());
+        assert!(data.len() / stride >= self.geometry.count());
         self.opacity = Some(Opacity {
             data,
             n: resolution,

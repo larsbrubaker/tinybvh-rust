@@ -57,7 +57,15 @@ void run(const std::string& mode) {
         impl::BLASInstance<F,I> inst[7];
         struct Record{Vertex point; F pad[4];};
         std::vector<Record> records;
-        if(mode.find("strided")==0){
+        if(mode.find("hq")==0){
+            if(mode=="hq32")tree.hqbvhbins=32;
+            if(mode=="hq_odd")tree.hqbvhoddeven=true;
+            if(mode=="hq_quad_force")tree.hqLeafPrims=4;
+            if(mode=="hq_indexed"){
+                for(I i=0;i<3*n;i++)indices.push_back(3*n-1-i);
+                tree.BuildHQ(vertices.data(),indices.data(),n);
+            }else tree.BuildHQ(vertices.data(),n);
+        }else if(mode.find("strided")==0){
             for(auto v:vertices)records.push_back({v,{F(-17),F(32),F(400),F(1)}});
             typename Tree::Slice view(&records[0].point,3*n,sizeof(Record));
             if(mode=="strided_quick")tree.BuildQuick(view);
@@ -129,7 +137,7 @@ void run(const std::string& mode) {
             xyz(node.aabbMin); emit(node.leftFirst);
             xyz(node.aabbMax); emit(node.triCount);
         }
-        for(unsigned i=0;i<n;i++) emit(tree.primIdx[i]);
+        for(I i=0;i<tree.idxCount;i++) emit(tree.primIdx[i]);
         R bundle[TINYBVH_BUNDLE_RAYS];
         for(unsigned i=0;i<queries;i++) {
             auto o=input<F,V>(), d=input<F,V>();

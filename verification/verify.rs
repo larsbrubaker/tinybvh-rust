@@ -112,4 +112,17 @@ fn claim_order(a:u32,b:u32,x:u32,y:u32){
     assert(lo as u32 == x) by(bit_vector)
         requires lo==(((a as u64)<<32)|(x as u64));
 }
+
+fn exact_fragment_order(a:u64,b:u64,x:u64,y:u64)
+    requires x<8,y<8,
+{
+    let lo=partition::fragment_key(a,x);
+    let hi=partition::fragment_key(b,y);
+    assert(lo & 7 == x && lo >> 3 == a >> 3) by(bit_vector)
+        requires x<8,lo==((a & !7u64)|x);
+    assert((lo<hi)==(a>>3 < b>>3 || (a>>3 == b>>3 && x<y))) by(bit_vector)
+        requires x<8,y<8,lo==((a & !7u64)|x),hi==((b & !7u64)|y);
+    assert(a<=0xffffffff ==> lo<=0xffffffff) by(bit_vector)
+        requires x<8,lo==((a & !7u64)|x);
+}
 }

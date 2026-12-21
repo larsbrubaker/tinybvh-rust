@@ -36,13 +36,14 @@ const assert = require('node:assert/strict');
     const count=()=>page.locator('#nodes').textContent();
     const before=await count();
     const original=await page.evaluate(()=>framesDrawn.length-1);
-    for (const builder of ['sah','sweep','hploc','neon','bonsai','quick']) {
+    for (const builder of ['sah','sweep','hploc','neon','bonsai','hq','optimized','quick']) {
       const n=await page.evaluate(()=>framesDrawn.length);
       await page.selectOption('#builder',builder);
       await page.waitForFunction(n=>framesDrawn.length>n,n);
       await wait();
       console.log(builder,await count());
-      assert.equal(await count()===before,builder==='quick');
+      if(builder!=='optimized')assert.equal(await count()===before,builder==='quick');
+      else assert.equal(await count(),before,'reinsertion preserves node count');
       assert.ok(await page.evaluate(()=>framesDrawn.at(-1)!==framesDrawn.at(-2)));
       assert.ok(await page.locator('#unpin').isVisible(),'switch lost pinned ray');
       await page.waitForFunction(()=>document.querySelector('#visited').textContent!=='–');

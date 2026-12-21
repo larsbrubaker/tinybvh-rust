@@ -87,6 +87,12 @@ pub fn run(exe: &str, watertight: bool) {
         }
     }
     for mode in [
+        "hq",
+        "hq_force",
+        "hq32",
+        "hq_odd",
+        "hq_quad_force",
+        "hq_indexed",
         "bonsai_sweep",
         "bonsai_hploc",
         "bonsai_grid",
@@ -217,6 +223,32 @@ pub fn run(exe: &str, watertight: bool) {
             }
             let build = |threads| {
                 let mut tree = match mode {
+                    "hq" | "hq_force" => {
+                        Bvh::build_hq_with_threads(scene, threads, mode == "hq_force")
+                    }
+                    "hq_quad_force" => Bvh::build_hq_with_options(
+                        scene,
+                        tinybvh_rust::HqOptions {
+                            threads,
+                            keep_splitting: true,
+                            leaf_prims: 4,
+                        },
+                    ),
+                    "hq32" => Bvh::build_hq_binned::<32, 32>(
+                        scene,
+                        tinybvh_rust::HqOptions {
+                            threads,
+                            ..Default::default()
+                        },
+                    ),
+                    "hq_odd" => Bvh::build_hq_binned::<8, 9>(
+                        scene,
+                        tinybvh_rust::HqOptions {
+                            threads,
+                            ..Default::default()
+                        },
+                    ),
+                    "hq_indexed" => Bvh::build_hq_indexed(vertices, &faces, threads, false),
                     name if name.starts_with("neon") || name.starts_with("bonsai") => {
                         arm(scene, threads, mode)
                     }
@@ -303,6 +335,10 @@ pub fn run(exe: &str, watertight: bool) {
                 tree
             };
             let tree = build(1);
+            if scene.len() == 69630 && mode == "hq" {
+                // The bunny must exercise actual spatial duplication at both widths.
+                assert_eq!(tree.primitive_count(), 69766);
+            }
             let parallel = build(4);
             assert_eq!(tree.primitive_indices(), parallel.primitive_indices());
             assert_eq!(tree.nodes(), parallel.nodes());

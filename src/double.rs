@@ -52,3 +52,6 @@ pub use wide::{BlockLayout, Mbvh, WideNode};
 #[path = "verbose.rs"]
 mod verbose;
 pub use verbose::{VerboseBvh, VerboseNode};
+
+#[path = "hq.rs"]
+mod hq;

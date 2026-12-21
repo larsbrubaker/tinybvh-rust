@@ -92,6 +92,7 @@ impl<'a> Bvh<'a> {
             watertight: false,
             opacity: None,
             ordered: bonsai.is_none(),
+            spatial: false,
             geometry: Geometry::Soup(mesh),
             nodes,
             indices,

@@ -105,6 +105,10 @@ impl<'a> Bvh<'a> {
         self.update_bounds(Geometry::Indexed(vertices, faces));
     }
     fn update_bounds(&mut self, geometry: Geometry<'a>) {
+        assert!(
+            !self.spatial,
+            "rebuild spatial splits after changing geometry"
+        );
         assert_eq!(geometry.count(), self.indices.len());
         assert!(!matches!(
             self.geometry,

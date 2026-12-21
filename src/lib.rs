@@ -41,3 +41,14 @@ pub struct BuildOptions {
     /// Zero selects the host CPU count. One selects sequential construction.
     pub threads: usize,
 }
+
+/// Spatial split settings shared by both precisions.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HqOptions {
+    /// Stop splitting groups of at most this size, even with forced splits.
+    /// Zero leaves the decision to SAH.
+    pub leaf_prims: u32,
+    pub keep_splitting: bool,
+    /// Zero selects available native CPUs. One disables parallel builds.
+    pub threads: usize,
+}
