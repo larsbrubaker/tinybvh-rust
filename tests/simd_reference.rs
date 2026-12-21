@@ -1,5 +1,7 @@
 #[path = "support/kernels.rs"]
 mod kernels;
+#[path = "support/packets.rs"]
+mod packets;
 use tinybvh_rust::CpuKernel;
 // The original SIMD regression compares different layouts with tolerances.
 // Compare each Rust layout against the same C++ layout, bit for bit.
@@ -155,6 +157,9 @@ fn run(kernel: tinybvh_rust::CpuKernel) {
         compare!(input, kernel, single, f32, u32, 4, from_cpu4, scene, verts, indices, maps);
         compare!(input, kernel, single, f32, u32, 8, from_cpu8, scene, verts, indices, maps);
         compare!(input, kernel, double, f64, u64, 4, from_cpu4, scene, verts, indices, maps);
+        if kernel == CpuKernel::Avx2 {
+            packets::compare(&mut input, &verts, &indices, &maps);
+        }
     }
     assert!(input.0.is_empty());
 }

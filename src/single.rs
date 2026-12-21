@@ -121,3 +121,19 @@ pub use voxel::VoxelSet;
 #[path = "dobb/mod.rs"]
 mod dobb;
 pub use dobb::{DobbBvh, DobbLut, DobbNode};
+
+impl Bvh<'_> {
+    /// AVX2 bundle semantics for a top-level tree. All rays share ray zero's
+    /// visibility mask. Select CpuKernel::Avx2 on packed instance trees too
+    /// for the individual rays in mixed-direction packets.
+    pub fn intersect_bundle_avx2(&self, rays: &mut [Ray; 64]) -> i32 {
+        assert!(self.is_tlas());
+        cpu::packets::run::<false>(instance::Blas::Binary(self), rays, &mut [false; 64])
+    }
+
+    /// Shadow counterpart of [Self::intersect_bundle_avx2]. Returns work units.
+    pub fn is_occluded_bundle_avx2(&self, rays: &[Ray; 64], occluded: &mut [bool; 64]) -> i32 {
+        assert!(self.is_tlas());
+        cpu::packets::run::<true>(instance::Blas::Binary(self), &mut { *rays }, occluded)
+    }
+}

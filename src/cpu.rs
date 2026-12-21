@@ -513,15 +513,32 @@ impl<const M: usize> CpuBvh<'_, M> {
     }
 }
 
+#[path = "packets.rs"]
+pub(super) mod packets;
+
 impl CpuBvh<'_, 4> {
-    /// Scalar reference kernel, with one reusable traversal stack per bundle.
+    /// The single precision AVX2 path groups eight-ray packets by octant.
     pub fn intersect_bundle(&self, rays: &mut [Ray; 64]) -> i32 {
+        if S == 4 && self.kernel == CpuKernel::Avx2 {
+            return packets::run::<false>(
+                super::instance::Blas::Four(self),
+                rays,
+                &mut [false; 64],
+            );
+        }
         let mut stack = Vec::with_capacity(32);
         rays.iter_mut()
             .map(|ray| self.trace::<false>(ray, &mut stack))
             .sum()
     }
     pub fn is_occluded_bundle(&self, rays: &[Ray; 64], occluded: &mut [bool; 64]) -> i32 {
+        if S == 4 && self.kernel == CpuKernel::Avx2 {
+            return packets::run::<true>(
+                super::instance::Blas::Four(self),
+                &mut { *rays },
+                occluded,
+            );
+        }
         let mut stack = Vec::with_capacity(32);
         for (mut_flag, &ray) in occluded.iter_mut().zip(rays) {
             let mut copy = ray;

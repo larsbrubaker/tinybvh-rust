@@ -31,6 +31,42 @@ template<class RayT, class Tree> void trace(const Tree& tree, int count) {
     }
 }
 
+#ifdef BVH_USEAVX2
+// Eight-ray packets. Vary octants within and across packets, the working
+// ray limits, and the initial hit fields which must survive on misses.
+template<class Tree> void bundles(const Tree& tree, int count) {
+    uint32_t seed = 0x41564732u;
+    for (int batch = 0; batch < 128; ++batch) {
+        Ray rays[64];
+        bool shadow[64];
+        for (int i = 0; i < 64; ++i) {
+            bvhvec3 o, d;
+            int octant = batch % 4 == 0 ? i / 8 : batch % 4 == 1 ? i % 8 : (batch / 4) % 8;
+            for (int axis = 0; axis < 3; ++axis) {
+                o[axis] = tinybvh_rndfloat(seed) * 10;
+                d[axis] = (tinybvh_rndfloat(seed) + 0.01f) * ((octant & (1 << axis)) ? 1 : -1);
+            }
+            if (batch % 4 == 3) d.x = 0, d.y = -0.0f;
+            o.z += (batch % count) * INST_SPACING;
+            const float limit = (i % 3) ? BVH_FAR : tinybvh_rndfloat(seed) * 4;
+            rays[i] = Ray(o,d,limit);
+            rays[i].hit.prim = 1234567;
+            rays[i].hit.inst = 17;
+            rays[i].hit.u = 0.25f;
+            rays[i].hit.v = 0.75f;
+            for (float x : {o.x,o.y,o.z,d.x,d.y,d.z,limit}) emit(x);
+        }
+        emit(tree.IsOccludedBundle(rays, shadow));
+        emit(tree.IntersectBundle(rays));
+        for (int i = 0; i < 64; ++i) {
+            const auto& h = rays[i].hit;
+            emit(uint8_t(shadow[i]));
+            emit(h.t); emit(h.u); emit(h.v); emit(h.prim); emit(h.inst);
+        }
+    }
+}
+#endif
+
 template<class Acc> void compare(const Scene& scene, bool instances) {
     using Base = typename Acc::Base;
     using R = typename Base::Ray;
@@ -64,5 +100,21 @@ int main() {
         compare<BVH4_CPU>(s, i == 0);
         compare<BVH8_CPU>(s, i == 0);
         compare<BVH4_Double>(s, i == 0);
+#ifdef BVH_USEAVX2
+        BVH4_CPU four;
+        four.settings.enableThreading = false;
+        Build(four,s);
+        bundles(four,1);
+        BLASInstance group[INSTANCES];
+        for (int j = 0; j < INSTANCES; ++j) {
+            group[j] = BLASInstance(0);
+            SetTransform(group[j],j);
+            for (int k=0; k<16; ++k) emit(group[j].transform[k]);
+        }
+        BVHBase* blas = &four;
+        BVH top;
+        top.Build(group,INSTANCES,&blas,1);
+        bundles(top, INSTANCES);
+#endif
     }
 }

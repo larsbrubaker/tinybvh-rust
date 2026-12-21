@@ -325,3 +325,13 @@ pub(crate) fn dobb_cell(angle: usize, polar: usize, azimuth: usize) -> usize {
 pub(crate) fn octant_key(bits: u32, lane: u32) -> u32 {
     (bits & 0xfffffff8) | lane
 }
+
+// Each group contains eight contiguous rays in the original bundle.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires packet < 8, lane < 8,
+    ensures r < 64, r / 8 == packet, r % 8 == lane,
+))]
+#[inline]
+pub(crate) fn bundle_lane(packet: usize, lane: usize) -> usize {
+    packet * 8 + lane
+}
