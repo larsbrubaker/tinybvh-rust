@@ -97,13 +97,18 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
     force: bool,
     workers: usize,
     options: BonsaiOptions,
+    partitions: Option<Vec<Node>>,
 ) -> bool {
     let root = nodes[0];
-    let dim = grid(root, options.grid_prims);
-    if dim == [1; 3] {
-        return false;
-    }
-    let cells = scatter(root, dim, frags, ids);
+    let cells = if let Some(cells) = partitions {
+        cells
+    } else {
+        let dim = grid(root, options.grid_prims);
+        if dim == [1; 3] {
+            return false;
+        }
+        scatter(root, dim, frags, ids)
+    };
     let count = cells.len();
     if count < 2 {
         return false;

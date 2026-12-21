@@ -360,3 +360,20 @@ pub(crate) fn cell_span(start: usize, count: usize, len: usize) -> (u32, u32, us
     debug_assert!(count > 0 && start + count <= len && len <= u32::MAX as usize);
     (start as u32, count as u32, start + count)
 }
+
+// Split the unoccupied fragment slots in proportion to the child sizes.
+// Products widen before division, including on 32-bit targets.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires 0<left, 0<right, left+right<=cap, cap<=u32::MAX,
+        (cap-(left+right))*left<=u64::MAX,
+        (cap-(left+right))*left/(left+right)<=cap-(left+right),
+    ensures r.0 + r.1 == cap, left<=r.0<cap, right<=r.1<cap,
+        r.0==left+(cap-(left+right))*left/(left+right),
+))]
+#[inline]
+pub(crate) fn hq_capacity(cap: usize, left: usize, right: usize) -> (usize, usize) {
+    let used = left + right;
+    let spare = cap - used;
+    let first = left + ((spare as u64 * left as u64) / used as u64) as usize;
+    (first, cap - first)
+}

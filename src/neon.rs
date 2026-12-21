@@ -24,6 +24,9 @@ pub struct SimdBuildOptions {
     pub presplit_factor: Option<f32>,
     /// Remove duplicate references within leaves after presplitting.
     pub presplit_post_pass: bool,
+    /// Select Bonsai HQ when Bonsai is enabled. Its adaptive partitions
+    /// replace the fixed grid and the separate presplitting stage.
+    pub spatial_splits: bool,
     pub keep_splitting: bool,
     /// Zero uses the available CPU count. One disables worker threads.
     pub threads: usize,
@@ -36,6 +39,7 @@ impl SimdBuildOptions {
             bonsai: Some(BonsaiOptions::default()),
             presplit_factor: None,
             presplit_post_pass: true,
+            spatial_splits: false,
             keep_splitting: false,
             threads: 0,
         }
@@ -242,8 +246,10 @@ impl<'a> Bvh<'a> {
         assert!(count > 0 && count <= u32::MAX as usize / 3);
         let workers = super::hq::spatial_workers(count, threads);
         let (mut root, mut fragments) = prepare_bounds::<SIGNED>(geometry, count, workers);
+        let hq = options.spatial_splits && bonsai.is_some();
+        let mut cells = None;
         let mut pieces = None;
-        if let Some(factor) = presplit_factor {
+        if hq || presplit_factor.is_some() {
             let source = fragments
                 .into_iter()
                 .enumerate()
@@ -253,9 +259,22 @@ impl<'a> Bvh<'a> {
                     clipped: false,
                 })
                 .collect();
-            let (new_root, clipped) =
-                super::hq::presplit::divide(geometry, root, source, factor, workers);
-            root = new_root;
+            let clipped = if hq {
+                let (all, groups) = super::bonsai_hq::partition(geometry, source, workers);
+                cells = Some(groups);
+                root.tri_count = all.len() as u32;
+                all
+            } else {
+                let (new_root, all) = super::hq::presplit::divide(
+                    geometry,
+                    root,
+                    source,
+                    presplit_factor.unwrap(),
+                    workers,
+                );
+                root = new_root;
+                all
+            };
             fragments = clipped.iter().map(|f| f.bounds).collect();
             pieces = Some(clipped);
         }
@@ -270,6 +289,7 @@ impl<'a> Bvh<'a> {
                 force,
                 workers,
                 options,
+                cells,
             )
         }) {
             Builder {
@@ -284,7 +304,12 @@ impl<'a> Bvh<'a> {
             .run(&mut nodes, 0, &mut indices, workers, 0);
         }
         if let Some(pieces) = pieces.as_ref() {
-            super::hq::presplit::finish(&mut nodes, &mut indices, pieces, presplit_post_pass);
+            super::hq::presplit::finish(
+                &mut nodes,
+                &mut indices,
+                pieces,
+                !hq && presplit_post_pass,
+            );
         }
         Self {
             watertight: false,

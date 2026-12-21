@@ -1,5 +1,5 @@
 //! cargo bench --bench compare. Set NATIVE_CPP=1 to select the upstream
-//! optimized builder and report cross-layout differences separately.
+//! optimized builder. Both modes require matching hit fields and costs.
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -87,7 +87,7 @@ fn packed_kernel(native: bool) -> tinybvh_rust::CpuKernel {
 }
 
 macro_rules! bench {
-    ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr,$layouts:literal)=>{{
+    ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr,$layouts:tt)=>{{
         use $module::{Bvh,Ray,Triangle,FAR};
         type F=$float;
         let mut lo=[FAR;3];let mut hi=[-FAR;3];
@@ -149,6 +149,17 @@ macro_rules! bench {
                     (double)=>{};
                 }
                 oriented!($module);
+                macro_rules! bonsai_hq {
+                    (4)=>{{
+                        let mut options=single::SimdBuildOptions::new(native_builder().unwrap());
+                        options.threads=$threads;
+                        options.spatial_splits=true;
+                        profile!(Bvh::build_simd(&triangles, options),9);
+                    }};
+                    (3)=>{};
+                    (2)=>{};
+                }
+                bonsai_hq!($layouts);
                 times.push(row);
             }
             assert_eq!(bytes.len(),expected.len());
@@ -255,13 +266,17 @@ fn main() {
     let count = std::thread::available_parallelism().map_or(1, usize::from);
     let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
     if packed {
-        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion] for CPU4, CPU8 and f32 DOBB. Differences [hit, occlusion, cost].");
+        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion] for CPU4, CPU8, f32 DOBB and native f32 Bonsai HQ. Differences [hit, occlusion, cost].");
     } else {
         println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit] after warmup.");
     }
     use tinybvh_rust::{self as single, double};
     for n in [1, count] {
-        bench!(f32, single, n, native, raw, 3);
+        if packed && native && native_builder().is_some() {
+            bench!(f32, single, n, native, raw, 4);
+        } else {
+            bench!(f32, single, n, native, raw, 3);
+        }
         bench!(f64, double, n, native, raw, 2);
         if count == 1 {
             break;

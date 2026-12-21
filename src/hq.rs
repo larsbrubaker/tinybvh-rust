@@ -57,7 +57,7 @@ fn restrict(a: Node, b: Node) -> Node {
     }
 }
 impl Fragment {
-    fn cut(self, tri: Triangle, k: usize, pos: Float) -> [Option<Self>; 2] {
+    pub(super) fn cut(self, tri: Triangle, k: usize, pos: Float) -> [Option<Self>; 2] {
         let mut bounds = [Node::empty(); 2];
         for p in tri {
             bounds[usize::from(p[k] > pos)].grow(p, p);

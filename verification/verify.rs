@@ -240,4 +240,22 @@ fn consecutive_bonsai_cells(start:usize, a:usize, b:usize, len:usize, i:usize, j
     assert(p+n==q && q+m==end && end<=len);
     assert(p+i<q+j<len);
 }
+
+fn proportional_hq_split(cap:usize,left:usize,right:usize)
+    requires left>0, right>0, left+right<=cap, cap<=u32::MAX,
+{
+    proof {
+        let used=left+right;
+        let spare=cap-used;
+        let product=spare*left;
+        assert(0<=product<=u64::MAX) by(nonlinear_arith)
+            requires 0<=spare<=u32::MAX,0<left<=u32::MAX,product==spare*left;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(product,used);
+        assert(product/used<=spare) by(nonlinear_arith)
+            requires product==spare*left, 0<=spare, 0<left<used,
+                product==used*(product/used)+product%used, 0<=product%used;
+    }
+    let (lc,rc)=partition::hq_capacity(cap,left,right);
+    assert(left<=lc<cap && right<=rc<cap && lc+rc==cap);
+}
 }

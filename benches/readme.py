@@ -41,7 +41,7 @@ def measure(packed):
         if not match:
             continue
         precision, count, cpp, rust, differences = match.groups()
-        layouts = 3 if precision == "f32" else 2
+        layouts = 4 if precision == "f32" else 2
         if differences != (f"differences {[[0, 0, 0]] * layouts}" if packed else "0 hit differences"):
             raise SystemExit(f"Reference differences for {precision}, {count} workers. README unchanged.")
         values = list(zip(ast.literal_eval(cpp), ast.literal_eval(rust)))
@@ -58,10 +58,11 @@ def table(times, count):
              "Optimize", "Spatial HQ build", "Refit"] + [f"BVH{n} CPU {op}" for n in (4, 8)
              for op in ("build", "closest hit", "occlusion")]
     names.extend(["DOBB build", "DOBB closest hit", "DOBB occlusion"])
+    names.extend(["Bonsai HQ build", "Bonsai HQ closest hit", "Bonsai HQ occlusion"])
     for i, name in enumerate(names):
         row = f"| {name} |"
         for precision in ("f32", "f64"):
-            if precision == "f64" and name.startswith("DOBB"):
+            if precision == "f64" and name.startswith(("DOBB", "Bonsai HQ")):
                 row += " — | — | — |"
                 continue
             cpp, rust = times[count, precision][i]

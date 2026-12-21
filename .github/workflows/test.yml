@@ -34,7 +34,9 @@ jobs:
         env:
           NATIVE_CPP: "1"
           RUSTFLAGS: "-C target-cpu=native"
-        run: cargo bench --bench compare
+        run: |
+          cargo bench --bench compare
+          PACKED=1 cargo bench --bench compare
   proofs:
     runs-on: ubuntu-latest
     steps:

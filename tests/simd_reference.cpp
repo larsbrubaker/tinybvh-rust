@@ -42,7 +42,12 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
         tree.settings.bonsaiGridPrims = 64;
         tree.settings.bonsaiPruneFactor = 0;
     }
-    tree.settings.usePresplitting = mode >= 6;
+    tree.settings.usePresplitting = mode >= 6 && mode < 10;
+    if (mode >= 10) {
+        tree.settings.useSpatialSplits = true;
+        tree.settings.bonsaiTopTree = mode - 10;
+        if (mode == 13) tree.settings.bonsaiPruneFactor = 0;
+    }
     tree.settings.presplitPostPass = mode % 2 == 1;
     if (mode == 8) tree.settings.presplitFactor = 1.75f;
     struct Record { bvhvec4 point, padding; };
@@ -68,7 +73,7 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
 }
 
 static void builders(const Scene& scene) {
-    for (int mode=0; mode<10; ++mode)
+    for (int mode=0; mode<14; ++mode)
         for (bool force : {false,true})
             for (bool strided : {false,true}) builder(scene,force,strided,mode);
 }
@@ -176,12 +181,24 @@ int main() {
 #endif
     }
 #if defined(BVH_USEAVX2) || defined(BVH_USENEON)
+    // Exercise the 1024-fragment threshold on either side. Long,
+    // skinny triangles cross several successive partition planes.
+    Scene strips;
+    for (int i=0; i<4097; ++i) {
+        float x=float((i*2371)%128), y=float(i/128);
+        float w=(i%11==0) ? 32.f : 0.75f;
+        strips.verts.emplace_back(x,y,0.f,0.f);
+        strips.verts.emplace_back(x+w,y+0.5f,0.f,0.f);
+        strips.verts.emplace_back(x+w,y+0.51f,0.f,0.f);
+        strips.triCount++;
+        if (i==1023 || i==1024 || i==4096) builder(strips,false,false,10);
+    }
     Scene bunny;
     auto* file = fopen("cpp-reference/testdata/bunny.bin","rb");
     if (!file || fread(&bunny.triCount,4,1,file)!=1) std::abort();
     bunny.verts.resize(bunny.triCount * 3);
     if (fread(bunny.verts.data(),16,bunny.verts.size(),file)!=bunny.verts.size()) std::abort();
     fclose(file);
-    for (int mode : {1,6,7,8,9}) builder(bunny,false,false,mode);
+    for (int mode : {1,6,7,8,9,10,13}) builder(bunny,false,false,mode);
 #endif
 }

@@ -45,9 +45,11 @@ void run(unsigned threads,bool native){
     for(int repeat=0;repeat<6;repeat++){
         auto profile=[&](auto& cpu){
             cpu.settings.enableThreading=threads>1;
-            cpu.settings.useSIMDifavailable=false; // keep the binary tree fixed
+            constexpr bool hq=std::is_same_v<std::decay_t<decltype(cpu)>,Tree>;
+            cpu.settings.useSIMDifavailable=hq; // packed layouts keep the binary tree fixed
             auto start=Clock::now();
-            cpu.Build(triangles.data(),n);
+            if constexpr (hq) cpu.BuildHQ(triangles.data(),n);
+            else cpu.Build(triangles.data(),n);
             double build=ms(start);
             auto out=rays;
             start=Clock::now();
@@ -75,6 +77,12 @@ void run(unsigned threads,bool native){
         if constexpr (sizeof(F)==4) {
             BVH_DOBB oriented;
             profile(oriented);
+#if defined(BVH_USENEON) || defined(BVH_USEAVX)
+            if (native) {
+                Tree bonsai;
+                profile(bonsai);
+            }
+#endif
         }
         std::fprintf(stderr,"\n");
     }
