@@ -50,7 +50,23 @@ pub(super) struct Opacity<'a> {
     n: u32,
     stride: usize,
 }
-impl Opacity<'_> {
+impl<'a> Opacity<'a> {
+    pub(super) fn new(data: &'a [u32], resolution: u32, triangles: usize) -> Option<Self> {
+        if resolution == 0 {
+            return None;
+        }
+        let bits = resolution
+            .checked_mul(resolution)
+            .expect("map resolution overflow");
+        assert!(bits <= i32::MAX as u32);
+        let stride = bits.div_ceil(32) as usize;
+        assert!(data.len() / stride >= triangles);
+        Some(Self {
+            data,
+            n: resolution,
+            stride,
+        })
+    }
     pub(super) fn opaque(&self, h: Hit) -> bool {
         let n = self.n as Float;
         let row = ((h.u + h.v) * n) as i64;
@@ -73,20 +89,6 @@ impl<'a> Bvh<'a> {
     /// One bit per microtriangle in original primitive order. Each primitive
     /// starts on a fresh word. Resolution zero disables the maps.
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
-        if resolution == 0 {
-            self.opacity = None;
-            return;
-        }
-        let bits = resolution
-            .checked_mul(resolution)
-            .expect("map resolution overflow");
-        assert!(bits <= i32::MAX as u32);
-        let stride = bits.div_ceil(32) as usize;
-        assert!(data.len() / stride >= self.geometry.count());
-        self.opacity = Some(Opacity {
-            data,
-            n: resolution,
-            stride,
-        });
+        self.opacity = Opacity::new(data, resolution, self.geometry.count());
     }
 }

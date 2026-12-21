@@ -21,6 +21,8 @@ For upstream updates, diff the headers, examples and tests, run both pins on ide
 
 ## Upstream regression coverage
 
+`tests/simd_reference.rs` reuses the scene generators and transforms in `tiny_bvh_simd_reference_test.cpp`. It checks 20,000 rays per layout on triangle soup, an indexed grid, opacity maps and four rotated or translated instances. Tests compare hit bits, costs, instance IDs and both full and shortened shadow queries for CPU4 and CPU8 in f32 and CPU4 in f64. ARM also runs the native kernels. The x86 SIMD kernels and the separate builder comparisons remain open. Packed trees support replacing or disabling opacity maps after construction or loading.
+
 `tests/tlas_state.rs` mirrors `tiny_bvh_tlas_state_test.cpp` at both precisions. The selected instance ID, mask and distance limit must reach both custom primitive callbacks before a hit is returned. The parity corpus checks tree type flags and both allocating and caller-buffer CollectNodes output against C++.
 
 `tests/axis.rs` reproduces the six plates, three origins, signed-zero directions and four instance transforms from `tiny_bvh_axis_ray_test.cpp`. It checks the upstream analytic distance tolerance and both shadow intervals for binary and packed CPU layouts in both precisions and for the single-precision GPU, GPU4 and CWBVH CPU traversals. This geometric check complements the byte comparisons. The SIMD builder case uses the portable ARM implementation. The x86 variant remains pending.

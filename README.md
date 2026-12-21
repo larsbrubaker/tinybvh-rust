@@ -41,53 +41,53 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. The second table isolates single-thread performance.
 
 <!-- timings -->
-<!-- benchmark sources 7127add6adbd42cb -->
+<!-- benchmark sources f5c1571b6dd2dd00 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-20 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 2.66 | 2.80 | 1.05× | 4.99 | 5.64 | 1.13× |
-| Closest hit | 1.96 | 2.00 | 1.02× | 2.24 | 2.16 | 0.96× |
-| Occlusion | 1.67 | 1.77 | 1.06× | 1.91 | 1.82 | 0.95× |
-| Convert to MBVH4 | 2.82 | 1.18 | 0.42× | 1.36 | 1.02 | 0.75× |
-| Convert to MBVH8 | 1.19 | 1.32 | 1.11× | 1.50 | 1.25 | 0.83× |
-| Optimize | 4.51 | 6.65 | 1.47× | 5.61 | 7.89 | 1.41× |
-| Spatial HQ build | 7.87 | 11.18 | 1.42× | 8.97 | 11.95 | 1.33× |
-| Refit | 0.41 | 0.29 | 0.71× | 0.45 | 0.33 | 0.73× |
-| BVH4 CPU build | 7.41 | 8.08 | 1.09× | 7.93 | 9.54 | 1.20× |
-| BVH4 CPU closest hit | 0.75 | 1.29 | 1.72× | 0.83 | 1.29 | 1.55× |
-| BVH4 CPU occlusion | 0.58 | 1.01 | 1.74× | 0.66 | 1.08 | 1.64× |
-| BVH8 CPU build | 7.59 | 8.00 | 1.05× | 8.61 | 10.33 | 1.20× |
-| BVH8 CPU closest hit | 1.17 | 1.26 | 1.08× | 1.37 | 1.76 | 1.28× |
-| BVH8 CPU occlusion | 1.16 | 1.10 | 0.95× | 1.13 | 1.42 | 1.26× |
-| DOBB build | 14.37 | 10.21 | 0.71× | — | — | — |
-| DOBB closest hit | 2.67 | 2.34 | 0.88× | — | — | — |
-| DOBB occlusion | 2.62 | 2.12 | 0.81× | — | — | — |
+| Build | 2.64 | 2.80 | 1.06× | 5.04 | 5.94 | 1.18× |
+| Closest hit | 1.93 | 2.02 | 1.05× | 2.29 | 2.21 | 0.97× |
+| Occlusion | 1.67 | 1.76 | 1.05× | 1.92 | 1.81 | 0.94× |
+| Convert to MBVH4 | 2.89 | 1.19 | 0.41× | 1.38 | 1.03 | 0.75× |
+| Convert to MBVH8 | 1.20 | 1.31 | 1.09× | 1.42 | 1.25 | 0.88× |
+| Optimize | 4.57 | 6.71 | 1.47× | 5.61 | 8.00 | 1.43× |
+| Spatial HQ build | 7.98 | 11.29 | 1.41× | 8.81 | 11.94 | 1.36× |
+| Refit | 0.41 | 0.28 | 0.68× | 0.44 | 0.33 | 0.75× |
+| BVH4 CPU build | 7.52 | 8.02 | 1.07× | 7.90 | 9.70 | 1.23× |
+| BVH4 CPU closest hit | 0.78 | 1.29 | 1.65× | 0.82 | 1.30 | 1.59× |
+| BVH4 CPU occlusion | 0.56 | 1.05 | 1.88× | 0.66 | 1.11 | 1.68× |
+| BVH8 CPU build | 7.64 | 8.46 | 1.11× | 8.59 | 10.54 | 1.23× |
+| BVH8 CPU closest hit | 1.16 | 1.27 | 1.09× | 1.30 | 1.74 | 1.34× |
+| BVH8 CPU occlusion | 1.11 | 1.09 | 0.98× | 1.11 | 1.39 | 1.25× |
+| DOBB build | 14.50 | 10.34 | 0.71× | — | — | — |
+| DOBB closest hit | 2.63 | 2.28 | 0.87× | — | — | — |
+| DOBB occlusion | 2.60 | 2.06 | 0.79× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 6.78 | 8.94 | 1.32× | 17.88 | 17.50 | 0.98× |
-| Closest hit | 10.69 | 11.65 | 1.09× | 12.18 | 11.79 | 0.97× |
-| Occlusion | 9.13 | 10.33 | 1.13× | 10.62 | 10.57 | 1.00× |
-| Convert to MBVH4 | 1.37 | 1.05 | 0.77× | 1.19 | 1.04 | 0.87× |
-| Convert to MBVH8 | 1.35 | 1.19 | 0.88× | 1.41 | 1.23 | 0.87× |
-| Optimize | 13.65 | 12.77 | 0.94× | 15.06 | 13.37 | 0.89× |
-| Spatial HQ build | 28.33 | 42.36 | 1.50× | 31.71 | 43.45 | 1.37× |
-| Refit | 0.41 | 0.82 | 2.00× | 0.46 | 0.91 | 1.98× |
-| BVH4 CPU build | 20.09 | 21.46 | 1.07× | 21.61 | 24.05 | 1.11× |
-| BVH4 CPU closest hit | 3.17 | 6.64 | 2.09× | 3.60 | 6.75 | 1.88× |
-| BVH4 CPU occlusion | 2.23 | 5.46 | 2.45× | 2.73 | 5.66 | 2.07× |
-| BVH8 CPU build | 20.29 | 20.59 | 1.01× | 22.03 | 23.86 | 1.08× |
-| BVH8 CPU closest hit | 5.54 | 6.34 | 1.14× | 6.44 | 8.99 | 1.40× |
-| BVH8 CPU occlusion | 5.36 | 5.87 | 1.10× | 5.32 | 7.39 | 1.39× |
-| DOBB build | 25.21 | 25.19 | 1.00× | — | — | — |
-| DOBB closest hit | 13.23 | 11.50 | 0.87× | — | — | — |
-| DOBB occlusion | 13.70 | 10.52 | 0.77× | — | — | — |
+| Build | 6.78 | 9.04 | 1.33× | 18.06 | 17.96 | 0.99× |
+| Closest hit | 10.69 | 11.45 | 1.07× | 12.06 | 11.91 | 0.99× |
+| Occlusion | 9.14 | 10.29 | 1.13× | 10.57 | 10.37 | 0.98× |
+| Convert to MBVH4 | 1.36 | 1.07 | 0.79× | 1.20 | 1.05 | 0.88× |
+| Convert to MBVH8 | 1.33 | 1.19 | 0.89× | 1.41 | 1.30 | 0.92× |
+| Optimize | 13.92 | 12.69 | 0.91× | 14.54 | 13.92 | 0.96× |
+| Spatial HQ build | 28.35 | 42.47 | 1.50× | 31.87 | 43.45 | 1.36× |
+| Refit | 0.41 | 0.83 | 2.02× | 0.46 | 0.89 | 1.93× |
+| BVH4 CPU build | 20.06 | 21.80 | 1.09× | 21.47 | 24.49 | 1.14× |
+| BVH4 CPU closest hit | 3.16 | 6.76 | 2.14× | 3.59 | 6.82 | 1.90× |
+| BVH4 CPU occlusion | 2.24 | 5.59 | 2.50× | 2.73 | 5.65 | 2.07× |
+| BVH8 CPU build | 20.38 | 21.04 | 1.03× | 21.93 | 24.16 | 1.10× |
+| BVH8 CPU closest hit | 5.52 | 6.31 | 1.14× | 6.35 | 8.99 | 1.42× |
+| BVH8 CPU occlusion | 5.34 | 5.92 | 1.11× | 5.32 | 7.37 | 1.39× |
+| DOBB build | 25.25 | 25.58 | 1.01× | — | — | — |
+| DOBB closest hit | 13.41 | 11.40 | 0.85× | — | — | — |
+| DOBB occlusion | 13.72 | 10.57 | 0.77× | — | — | — |
 
 </details>
 
@@ -225,7 +225,7 @@ Use `Bvh::build_presplit(mesh, PresplitOptions::default())` to assign triangle s
 <details>
 <summary>Vertex formats, custom geometry, instances and bounds</summary>
 
-Use `VertexSlice::new` and `build_strided` to borrow interleaved native-endian XYZ data. Enable `set_watertight(true)` on each triangle tree for the upstream watertight test. `set_opacity_micro_maps` takes 32-bit words in primitive order. On exact triangle edges the upstream index can go beyond a primitive’s words. The Rust lookup honors supplied padding and treats missing storage as transparent.
+Use `VertexSlice::new` and `build_strided` to borrow interleaved native-endian XYZ data. Enable `set_watertight(true)` on each triangle tree for the upstream watertight test. `set_opacity_micro_maps` takes 32-bit words in primitive order. You can attach or replace maps on an existing `Bvh` or `CpuBvh`, including packed trees loaded from a cache. Pass an empty slice and resolution 0 to disable them. On exact triangle edges the upstream index can go beyond a primitive’s words. The Rust lookup honors supplied padding and treats missing storage as transparent.
 
 Use `Instance::new` with a bottom-level tree and a row-major transform. Use `Instance::from_cpu4` and `Instance::from_cpu8` to mix packed and binary trees in the same scene. Build a top-level tree with `Bvh::build_instances` or cap native workers with `Bvh::build_instances_with_threads`. A ray visits instances that share a mask bit with it. Read `hit.inst` and `hit.prim` separately, or use `hit.packed_prim(8)` for the single-precision example’s packed format. Use invertible transforms for tracing.
 
@@ -325,7 +325,7 @@ bash verification/check.sh --install-toolchain
 
 The integration test compiles the pinned TinyBVH 1.9.2 headers with C++17 and uses C++20 for the DOBB example’s `std::popcount`. Set `CXX` to select a compiler. Identical input bytes drive both implementations. Tests compare each initialized node field, the primitive permutation, reciprocal directions, traversal costs, occlusion and hit fields bit for bit. They exclude the reserved slot, padding and pointers. Passing this corpus establishes agreement on those cases only.
 
-The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For ordered trees it checks that both child indices lie in the suffix visited before their parent during refit. For parallel refit it verifies that both children of a local pair are in range and follow their parent. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. For CWBVH leaves it proves that the start slot and triangle count round-trip and that leaf bits stay out of the eight interior-child slots. It also checks that AMD node IDs preserve offsets and type bits. Cache proofs cover byte ranges and four-child permutations. For GFX12, they check that pair descriptors fit inside the record and never overlap. Voxel proofs check address bounds and coordinate recovery within a brick. DOBB proofs cover rotation lookup indices and the packed child address and rotation byte. Floating-point geometry, traversal and complete cache decoding remain outside that proof.
+The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For ordered trees it checks that both child indices lie in the suffix visited before their parent during refit. For parallel refit it verifies that both children of a local pair are in range and follow their parent. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. For valid opacity map bit indices, the proof checks that the word address stays within the selected primitive’s record and the supplied slice. For CWBVH leaves it proves that the start slot and triangle count round-trip and that leaf bits stay out of the eight interior-child slots. It also checks that AMD node IDs preserve offsets and type bits. Cache proofs cover byte ranges and four-child permutations. For GFX12, they check that pair descriptors fit inside the record and never overlap. Voxel proofs check address bounds and coordinate recovery within a brick. DOBB proofs cover rotation lookup indices and the packed child address and rotation byte. Floating-point geometry, traversal and complete cache decoding remain outside that proof.
 
 ## License
 

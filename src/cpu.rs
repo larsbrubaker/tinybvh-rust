@@ -38,7 +38,7 @@ pub struct CpuBvh<'a, const M: usize> {
     arm: bool,
     pub(super) root: super::Node,
 }
-impl<const M: usize> CpuBvh<'static, M> {
+impl<'a, const M: usize> CpuBvh<'a, M> {
     pub fn build(mesh: &[Triangle], threads: usize) -> Self {
         Self::construct(Geometry::Soup(mesh), threads)
     }
@@ -98,6 +98,11 @@ impl<const M: usize> CpuBvh<'static, M> {
 impl<'a, const M: usize> CpuBvh<'a, M> {
     const NODE_LINES: usize = (M * (6 * S + 8)).div_ceil(64);
     const CHILD: usize = 6 * M * S;
+    /// Attach one packed bit map per original triangle without rebuilding.
+    /// A resolution of zero disables opacity testing.
+    pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
+        self.opacity = Opacity::new(data, resolution, self.info.triangles);
+    }
     pub fn lines(&self) -> &[CacheLine] {
         &self.data
     }
@@ -449,7 +454,7 @@ impl<const M: usize> CpuBvh<'_, M> {
         self.info.write(out, M, self.root, &self.data)
     }
 }
-impl<const M: usize> CpuBvh<'static, M> {
+impl<'a, const M: usize> CpuBvh<'a, M> {
     /// Load native traversal blocks without rebuilding the intermediate trees.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
         let (info, root, data) = super::cache::PackedInfo::read(bytes, M)?;

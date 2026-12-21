@@ -86,6 +86,24 @@ fn map_lookup_fits(bit:u32,words:u32)
     assert(word<words && shift<32);
 }
 
+// For an in-range microtriangle, the word belongs to this primitive's
+// record and its absolute address fits the slice accepted by Opacity::new.
+fn opacity_record(bit:u32, stride:usize, primitive:usize, triangles:usize, len:usize)
+    requires stride>0, bit<32*stride, primitive<triangles, triangles<=len/stride,
+{
+    let (word,shift)=partition::map_bit(bit);
+    assert(word<stride && shift<32);
+    proof {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(len as int, stride as int);
+        assert((primitive+1)*stride <= stride*(len/stride)) by(nonlinear_arith)
+            requires primitive+1 <= len/stride, stride>0;
+        assert(primitive*stride+stride == (primitive+1)*stride) by(nonlinear_arith);
+    }
+    let base=primitive*stride;
+    let address=base+word as usize;
+    assert(base<=address && address<base+stride && address<len);
+}
+
 fn compact_round_trip(count:u32,start:u32)
     requires count<=127,start<=0xffffff,
 {
