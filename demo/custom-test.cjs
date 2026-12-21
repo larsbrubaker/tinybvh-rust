@@ -17,9 +17,9 @@ const cp=require('node:child_process');
    for(let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));
    return btoa(text);
  });
- for(const id of ['custom','custom_double']){
+ for(const id of ['collide','instancing','instancing_double','custom','custom_double']){
    const exe=process.cwd()+'/target/'+id+'-web-test';
-   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference',...(id==='custom'?[]:['-DWIDE']),'tests/custom.cpp','-o',exe]);
+   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
    cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
    const expected=fs.readFileSync(exe+'.raw');
    for(let i=0;i<expected.length;i+=4){[expected[i],expected[i+2]]=[expected[i+2],expected[i]];expected[i+3]=255}
@@ -27,6 +27,11 @@ const cp=require('node:child_process');
    const original=await read();
    assert.ok(expected.equals(Buffer.from(original,'base64')),id+' differs from C++');
    console.log(id,'all 480,000 pixels match');
+   if(id==='collide'){
+     await p.click('[data-key="32"]');await ready();
+     assert.equal(await p.locator('#tick').textContent(),'2');
+     assert.ok(original!==await read());
+   }
    await p.click('[data-key="87"]');await ready();
    assert.ok(original!==await read());
    await p.click('#reset');await ready();

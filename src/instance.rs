@@ -1,0 +1,145 @@
+use super::{geometry::Geometry, Bvh, Float, Node, Ray, Vec3};
+
+/// A bottom-level tree placed in world space by a row-major 4x4 matrix.
+#[derive(Debug, Clone, Copy)]
+pub struct Instance<'a> {
+    pub(super) blas: &'a Bvh<'a>,
+    pub(super) bounds: Node,
+    transform: [Float; 16],
+    inverse: [Float; 16],
+    pub mask: u16,
+}
+fn vector(m: &[Float; 16], v: Vec3, i: usize) -> Float {
+    m[i] * v[0] + m[i + 1] * v[1] + m[i + 2] * v[2]
+}
+fn point(m: &[Float; 16], v: Vec3) -> Vec3 {
+    let p = std::array::from_fn(|k| vector(m, v, 4 * k) + m[4 * k + 3]);
+    let w = vector(m, v, 12) + m[15];
+    if w == 1. {
+        p
+    } else {
+        p.map(|x| x * (1. / w))
+    }
+}
+impl<'a> Instance<'a> {
+    /// Use nonsingular transforms for ray traversal. For singular matrices
+    /// the upstream inversion routine leaves the unscaled adjugate in place.
+    pub fn new(blas: &'a Bvh<'a>, transform: [Float; 16]) -> Self {
+        let root = blas.nodes[0];
+        let mut bounds = Node::empty();
+        for j in 0..8 {
+            let corner = std::array::from_fn(|k| {
+                if j & (1 << k) != 0 {
+                    root.max[k]
+                } else {
+                    root.min[k]
+                }
+            });
+            let p = point(&transform, corner);
+            bounds.grow(p, p);
+        }
+        Self {
+            blas,
+            bounds,
+            transform,
+            inverse: invert(&transform),
+            mask: u16::MAX,
+        }
+    }
+    pub fn transform(&self) -> &[Float; 16] {
+        &self.transform
+    }
+    pub fn inverse(&self) -> &[Float; 16] {
+        &self.inverse
+    }
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        (self.bounds.min, self.bounds.max)
+    }
+    pub fn local_ray(&self, ray: &Ray) -> Ray {
+        Ray {
+            origin: point(&self.inverse, ray.origin),
+            direction: std::array::from_fn(|k| vector(&self.inverse, ray.direction, k * 4)),
+            ..*ray
+        }
+    }
+}
+impl<'a> Bvh<'a> {
+    /// Build a top-level acceleration structure over transformed trees.
+    pub fn build_instances(instances: &'a [Instance<'a>]) -> Self {
+        Self::construct(Geometry::Instances(instances), true, 0)
+    }
+}
+// TinyBVH BLASInstance::InvertTransform, preserving the MESA cofactor order.
+fn invert(m: &[Float; 16]) -> [Float; 16] {
+    let mut inv = [0.; 16];
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15]
+        + m[9] * m[7] * m[14]
+        + m[13] * m[6] * m[11]
+        - m[13] * m[7] * m[10];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15]
+        - m[9] * m[3] * m[14]
+        - m[13] * m[2] * m[11]
+        + m[13] * m[3] * m[10];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15]
+        + m[5] * m[3] * m[14]
+        + m[13] * m[2] * m[7]
+        - m[13] * m[3] * m[6];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11]
+        - m[5] * m[3] * m[10]
+        - m[9] * m[2] * m[7]
+        + m[9] * m[3] * m[6];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15]
+        - m[8] * m[7] * m[14]
+        - m[12] * m[6] * m[11]
+        + m[12] * m[7] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15]
+        + m[8] * m[3] * m[14]
+        + m[12] * m[2] * m[11]
+        - m[12] * m[3] * m[10];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15]
+        - m[4] * m[3] * m[14]
+        - m[12] * m[2] * m[7]
+        + m[12] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11]
+        + m[4] * m[3] * m[10]
+        + m[8] * m[2] * m[7]
+        - m[8] * m[3] * m[6];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15]
+        + m[8] * m[7] * m[13]
+        + m[12] * m[5] * m[11]
+        - m[12] * m[7] * m[9];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15]
+        - m[8] * m[3] * m[13]
+        - m[12] * m[1] * m[11]
+        + m[12] * m[3] * m[9];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15]
+        + m[4] * m[3] * m[13]
+        + m[12] * m[1] * m[7]
+        - m[12] * m[3] * m[5];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11]
+        - m[4] * m[3] * m[9]
+        - m[8] * m[1] * m[7]
+        + m[8] * m[3] * m[5];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14]
+        - m[8] * m[6] * m[13]
+        - m[12] * m[5] * m[10]
+        + m[12] * m[6] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14]
+        + m[8] * m[2] * m[13]
+        + m[12] * m[1] * m[10]
+        - m[12] * m[2] * m[9];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14]
+        - m[4] * m[2] * m[13]
+        - m[12] * m[1] * m[6]
+        + m[12] * m[2] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10]
+        + m[4] * m[2] * m[9]
+        + m[8] * m[1] * m[6]
+        - m[8] * m[2] * m[5];
+    let det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    if det == 0. {
+        inv
+    } else {
+        inv.map(|v| v * (1. / det))
+    }
+}

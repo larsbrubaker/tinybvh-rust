@@ -53,7 +53,10 @@ impl Bvh<'_> {
     /// Test a sphere against the triangle mesh.
     /// Panics on custom geometry, which has no triangle data.
     pub fn intersect_sphere(&self, pos: Vec3, radius: Float) -> bool {
-        assert!(!matches!(self.geometry, Geometry::Custom(_)));
+        assert!(!matches!(
+            self.geometry,
+            Geometry::Custom(_) | Geometry::Instances(_)
+        ));
         let min = pos.map(|p| p - radius);
         let max = pos.map(|p| p + radius);
         let rr = radius * radius;

@@ -28,3 +28,7 @@ pub use geometry::CustomGeometry;
 mod sphere;
 #[path = "sweep.rs"]
 mod sweep;
+
+#[path = "instance.rs"]
+mod instance;
+pub use instance::Instance;

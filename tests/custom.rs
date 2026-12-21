@@ -8,10 +8,25 @@ fn custom_example_frames() {
     let program = path.join(format!("custom-{}", std::process::id()));
     let frame = program.with_extension("raw");
     let bytes = std::fs::read("cpp-reference/testdata/cryteksponza.bin").unwrap();
-    for wide in [false, true] {
+    let bunny = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
+    for (instancing, wide, collide) in [
+        (false, false, true),
+        (true, false, false),
+        (true, true, false),
+        (false, false, false),
+        (false, true, false),
+    ] {
         assert!(
             Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
-                .args(["-std=c++17", "-O2", "-ffp-contract=off", "-Icpp-reference"])
+                .args([
+                    "-std=c++17",
+                    "-O2",
+                    "-pthread",
+                    "-ffp-contract=off",
+                    "-Icpp-reference"
+                ])
+                .args(collide.then_some("-DCOLLIDE"))
+                .args(instancing.then_some("-DINSTANCING"))
                 .args(wide.then_some("-DWIDE"))
                 .args(["tests/custom.cpp", "-o"])
                 .arg(&program)
@@ -26,7 +41,11 @@ fn custom_example_frames() {
             .unwrap()
             .success());
         let cpp = std::fs::read(&frame).unwrap();
-        let (rust, _) = spheres::render(&bytes, wide, &[]);
+        let (rust, _) = if collide {
+            spheres::collision(&bytes)
+        } else {
+            spheres::render(&bytes, wide, &[], if instancing { &bunny } else { &[] })
+        };
         assert_eq!(cpp.len(), 800 * 600 * 4);
         assert_eq!(rust.len(), cpp.len());
         for (i, (a, b)) in cpp
@@ -39,7 +58,7 @@ fn custom_example_frames() {
             assert_eq!(
                 u32::from_ne_bytes(*a),
                 u32::from_ne_bytes(*b),
-                "wide={wide} pixel ({},{})",
+                "instancing={instancing} wide={wide} pixel ({},{})",
                 i % 800,
                 i / 800
             );

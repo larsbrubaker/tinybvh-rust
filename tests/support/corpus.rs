@@ -83,6 +83,7 @@ pub fn run(exe: &str) {
         }
     }
     for mode in [
+        "instances",
         "quick",
         "sah",
         "indexed",
@@ -102,11 +103,15 @@ pub fn run(exe: &str) {
             .spawn()
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        let writer = std::thread::spawn(move || stdin.write_all(&data).unwrap());
+        let writer = std::thread::spawn(move || stdin.write_all(&data));
         let out = child.wait_with_output().unwrap();
-        writer.join().unwrap();
-
-        assert!(out.status.success());
+        assert!(
+            out.status.success(),
+            "{mode} {WIDTH} {} {:?}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout[out.stdout.len().saturating_sub(160)..])
+        );
+        writer.join().unwrap().unwrap();
         let (bytes, remainder) = out.stdout.as_chunks::<WIDTH>();
         let mut words = bytes.iter();
         for (s, scene) in scenes.iter().enumerate() {
@@ -118,8 +123,45 @@ pub fn run(exe: &str) {
                 .iter()
                 .map(|tri| tri.map(|[x, y, z]| [x, y, z + 0.375]))
                 .collect();
+
+            let blas;
+            let mut instances = Vec::new();
+            let mut rays = rays.clone();
+            if mode == "instances" {
+                blas = Bvh::build_with_threads(scene, 1);
+                for j in 0..7 {
+                    let x = j as Float;
+                    let mut inst = Instance::new(
+                        &blas,
+                        [
+                            1. + x * 0.15,
+                            x * (-0.125),
+                            0.,
+                            (x - 3.) * 1.25,
+                            -(x * (-0.125)),
+                            1.,
+                            0.,
+                            0.75,
+                            0.,
+                            0.,
+                            1. - x * 0.25,
+                            x * (-0.375),
+                            0.,
+                            0.,
+                            0.,
+                            1.,
+                        ],
+                    );
+                    inst.mask = if j == 4 { 0 } else { 1 << (j % 3) };
+                    instances.push(inst);
+                }
+                for (i, r) in rays.iter_mut().enumerate() {
+                    r.mask = (i % 8) as u16;
+                }
+            }
             let build = |threads| {
                 let mut tree = match mode {
+                    "instances" => Bvh::build_instances(&instances),
                     "quick" => Bvh::build_quick_with_threads(scene, threads),
                     "quick_force" | "sah_force" | "sweep" | "sweep_force" => {
                         Bvh::build_with_options(
@@ -164,6 +206,11 @@ pub fn run(exe: &str) {
                     "mode={mode}, scene {s}, {field} {i}: Rust {got:08x}, C++ {expected:08x}"
                 );
             };
+            for (j, inst) in instances.iter().enumerate() {
+                for x in inst.inverse() {
+                    check(x.to_bits(), "inverse", j);
+                }
+            }
             check(tree.is_indexed() as Index, "is indexed", 0);
             check(tree.nodes().len() as Index, "used nodes", 0);
             check(tree.node_count(), "node count", 0);
@@ -188,7 +235,7 @@ pub fn run(exe: &str) {
                 check(p, "primitive", i)
             }
             for (i, mut ray) in rays.iter().copied().enumerate() {
-                if i < 64 {
+                if mode != "instances" && i < 64 {
                     check(
                         tree.intersect_sphere(ray.origin, (i % 7) as Float * 0.125) as Index,
                         "sphere",
@@ -217,6 +264,7 @@ pub fn run(exe: &str) {
                 check(ray.hit.u.to_bits(), "u", i);
                 check(ray.hit.v.to_bits(), "v", i);
                 check(ray.hit.prim, "prim", i);
+                check(ray.hit.inst, "instance", i);
             }
         }
         assert!(words.next().is_none() && remainder.is_empty());

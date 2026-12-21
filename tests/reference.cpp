@@ -40,7 +40,27 @@ void run(const std::string& mode) {
         tree.settings.keepSplitting=mode.find("force")!=std::string::npos;
         tree.settings.useFullSweep=mode.find("sweep")!=std::string::npos;
         std::vector<I> indices;
-        if (mode=="indexed" || mode=="indexed_refit") {
+        Tree blas;
+        Tree* list[]={&blas};
+        impl::BLASInstance<F,I> inst[7];
+        if(mode=="instances"){
+            blas.settings.enableThreading=false;
+            blas.Build(vertices.data(),n);
+            n=7;
+            for(int j=0;j<7;j++){
+                auto& m=inst[j].transform;
+                m[0]=F(1)+F(j)*F(0.15);
+                m[1]=F(j)*F(-0.125);
+                m[4]=-m[1];
+                m[10]=F(1)-F(j)*F(0.25);
+                m[3]=F(j-3)*F(1.25);
+                m[7]=F(0.75);
+                m[11]=F(j)*F(-0.375);
+                inst[j].mask=j==4?0:1<<(j%3);
+            }
+            tree.Build(inst,n,list,1);
+            for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
+        } else if (mode=="indexed" || mode=="indexed_refit") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
             tree.Build(vertices.data(),indices.data(),n);
@@ -63,7 +83,8 @@ void run(const std::string& mode) {
         for(unsigned i=0;i<queries;i++) {
             auto o=input<F,V>(), d=input<F,V>();
             R ray(o,d,read_value<F>());
-            if(i<64) emit(I(tree.IntersectSphere(o,F(i%7)*F(0.125))));
+            if(mode=="instances") ray.mask=i%8;
+            else if(i<64) emit(I(tree.IntersectSphere(o,F(i%7)*F(0.125))));
             xyz(ray.rD);
             emit(tinybvh_intersect_aabb(ray,tree.aabbMin,tree.aabbMax));
             auto unit=ray;
@@ -71,7 +92,7 @@ void run(const std::string& mode) {
             xyz(unit.D);
             emit(I(tree.IsOccluded(ray)));
             emit(I(tree.Intersect(ray)));
-            emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim);
+            emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim); emit(ray.hit.inst);
         }
     }
 }

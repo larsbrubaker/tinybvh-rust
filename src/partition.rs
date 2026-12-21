@@ -57,3 +57,12 @@ pub(crate) fn forced_cut(n: usize, candidate: usize) -> usize {
         candidate
     }
 }
+
+// As in SetHitPrim, high bits outside each field are discarded.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 < shift < 32,
+    ensures r == ((instance << shift) | (primitive & (u32::MAX >> (32u32 - shift)))),
+))]
+pub(crate) fn pack(instance: u32, primitive: u32, shift: u32) -> u32 {
+    (instance << shift) | (primitive & (u32::MAX >> (32 - shift)))
+}

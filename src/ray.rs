@@ -9,6 +9,8 @@ pub struct Hit {
     pub u: Float,
     pub v: Float,
     pub prim: Index,
+    /// Instance index for a top-level hit.
+    pub inst: Index,
 }
 
 /// Ray with an exclusive upper bound in hit.t.
@@ -17,6 +19,8 @@ pub struct Ray {
     pub origin: Vec3,
     pub direction: Vec3,
     pub hit: Hit,
+    /// An instance is visible if any bit overlaps its mask.
+    pub mask: u16,
 }
 
 pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -35,11 +39,13 @@ impl Ray {
         Self {
             origin,
             direction,
+            mask: u16::MAX,
             hit: Hit {
                 t: t_max,
                 u: 0.,
                 v: 0.,
                 prim: 0,
+                inst: 0,
             },
         }
     }
@@ -101,7 +107,13 @@ impl Ray {
             return None;
         }
         let t = f * dot(e2, q);
-        (t >= 0. && t < self.hit.t).then_some(Hit { t, u, v, prim })
+        (t >= 0. && t < self.hit.t).then_some(Hit {
+            t,
+            u,
+            v,
+            prim,
+            inst: 0,
+        })
     }
 }
 
@@ -170,6 +182,25 @@ impl Bvh<'_> {
             let first = node.left_first as usize;
             if node.is_leaf() {
                 for &p in &self.indices[first..first + node.tri_count as usize] {
+                    if let Geometry::Instances(instances) = self.geometry {
+                        let instance = &instances[p as usize];
+                        if ray.mask & instance.mask == 0 {
+                            continue;
+                        }
+                        let mut local = instance.local_ray(ray);
+                        if ANY {
+                            if instance.blas.is_occluded(&local) {
+                                return (cost as i32, true);
+                            }
+                        } else {
+                            cost += instance.blas.intersect(&mut local) as Float;
+                            if local.hit.t < ray.hit.t {
+                                local.hit.inst = p;
+                                ray.hit = local.hit;
+                            }
+                        }
+                        continue;
+                    }
                     cost += 1.;
                     let accepted = match self.geometry {
                         Geometry::Custom(g) if ANY => {

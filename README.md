@@ -6,7 +6,7 @@
 
 An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
 
-**This is an unpublished, partial port.** It implements the single- and double-precision midpoint, eight-bin SAH and full-sweep SAH builders, indexed and unindexed triangle meshes, refitting, sphere collision, and closest-hit and occlusion queries including custom primitives. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+**This is an unpublished, partial port.** It implements the single- and double-precision midpoint, eight-bin SAH and full-sweep SAH builders, indexed and unindexed triangle meshes, refitting, sphere collision, masked instances, and closest-hit and occlusion queries including custom primitives. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
 
 ```sh
 cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust
@@ -44,7 +44,9 @@ The default types use f32 coordinates and u32 indices. Import `tinybvh_rust::dou
 
 Use `build_with_options` to select a `BuildMethod` and enable `keep_splitting`. All three builders can split independent subtrees across native workers. Full sweep also sorts the axes concurrently when at least three workers are active.
 
-The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. Floating-point geometry and traversal remain outside that proof.
+Use `Instance::new` with a bottom-level tree and a row-major transform. Build a top-level tree with `Bvh::build_instances`. A ray visits instances that share a mask bit with it. Read `hit.inst` and `hit.prim` separately, or use `hit.packed_prim(8)` for the single-precision example’s packed format. Use invertible transforms for tracing.
+
+The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. It also checks round-trip packing for 8-bit instance and 24-bit primitive IDs. Floating-point geometry and traversal remain outside that proof.
 
 See the [porting plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) for scope and missing features. MIT licensed. Upstream notices are retained in LICENSE.
 
@@ -58,6 +60,8 @@ Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public d
 Choose **Example 01** to trace the upstream minimal example's ray through 8,192 random triangles. The same example runs with `cargo run --example minimal` in a checkout. A fixed Park-Miller sequence replaces platform-dependent C rand() for reproducibility. All three builders receive the same generated geometry in the C++ comparison. The [example inventory and integration notes](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) track the remaining work.
 
 Examples 02 and 03 use the original Sponza test data from the pinned TinyBVH revision. Each triangle produces one sphere. Both the camera rays and the directional shadow rays use custom geometry callbacks. Use WASD, R/F and the arrow keys or the camera buttons. The native tests compare the first 800 × 600 frame from each precision directly with the corresponding upstream example. The demo uses discrete 50 ms steps for keyboard input.
+
+Examples 04 and 05 place eight copies of the sphere bunny in Sponza. Single precision uses a point light with shadows. Double precision keeps the upstream float camera and uses directional lighting. Example 06 rebuilds the top-level tree as a falling sphere collides with the mesh. Use **Step** for one physics tick, **Play** to advance between renders, or **Reset** to return to the first tick. Native example tests render independent scanlines on available CPUs.
 
 To check the demo with Playwright installed, serve demo/site on localhost port 8743 and run `node demo/redraw.cjs` and `node demo/custom-test.cjs` from the repository. Set CHROMIUM to override the browser executable.
 

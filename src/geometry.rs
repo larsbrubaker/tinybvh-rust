@@ -17,12 +17,14 @@ pub trait CustomGeometry: Sync + std::fmt::Debug {
 pub(super) enum Geometry<'a> {
     Soup(&'a [Triangle]),
     Indexed(&'a [Vec3], &'a [[Index; 3]]),
+    Instances(&'a [super::Instance<'a>]),
     Custom(&'a dyn CustomGeometry),
 }
 
 impl Geometry<'_> {
     pub(super) fn count(self) -> usize {
         match self {
+            Self::Instances(i) => i.len(),
             Self::Soup(t) => t.len(),
             Self::Indexed(_, faces) => faces.len(),
             Self::Custom(g) => g.primitive_count(),
@@ -34,10 +36,13 @@ impl Geometry<'_> {
             Self::Soup(t) => t[i as usize],
             Self::Indexed(v, faces) => faces[i as usize]
                 .map(|k| v[usize::try_from(k).expect("vertex index exceeds address space")]),
-            Self::Custom(_) => unreachable!("custom geometry has separate callbacks"),
+            Self::Custom(_) | Self::Instances(_) => unreachable!("expected a triangle mesh"),
         }
     }
     pub(super) fn fragment(self, i: Index) -> Node {
+        if let Self::Instances(v) = self {
+            return v[i as usize].bounds;
+        }
         if let Self::Custom(g) = self {
             let (min, max) = g.bounds(i);
             return Node {
@@ -92,7 +97,10 @@ impl<'a> Bvh<'a> {
     }
     fn update_bounds(&mut self, geometry: Geometry<'a>) {
         assert_eq!(geometry.count(), self.indices.len());
-        assert!(!matches!(self.geometry, Geometry::Custom(_)));
+        assert!(!matches!(
+            self.geometry,
+            Geometry::Custom(_) | Geometry::Instances(_)
+        ));
         for i in (0..self.nodes.len()).rev() {
             if i == 1 {
                 continue;

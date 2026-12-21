@@ -18,6 +18,9 @@
 <option value="minimal">Example 01 · Random triangles</option>
 <option value="custom">Example 02 · Spheres f32</option>
 <option value="custom_double">Example 03 · Spheres f64</option>
+<option value="instancing">Example 04 · Instances f32</option>
+<option value="instancing_double">Example 05 · Instances f64</option>
+<option value="collide">Example 06 · Collision</option>
 </select>
 <select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option><option value="sweep">Build · Full sweep</option></select>
 <label class="file">Open binary STL<input type="file" id="file" accept=".stl"></label>
@@ -32,6 +35,9 @@
 <button id="unpin" hidden>Release pinned ray</button>
 </div>
 <div id="sphereControls" hidden>
+<div id="physics" hidden><hr><h2>Sphere collision</h2>
+<button id="play">Play</button> <button data-key="32">Step</button>
+<div class="row">Tick<b id="tick">1</b></div></div>
 <hr><h2>Pinhole camera</h2>
 <p>Move</p>
 <button data-key="87">Forward</button> <button data-key="83">Back</button>

@@ -24,3 +24,17 @@ pub use geometry::CustomGeometry;
 mod sphere;
 #[path = "sweep.rs"]
 mod sweep;
+
+#[path = "instance.rs"]
+mod instance;
+pub use instance::Instance;
+
+impl Hit {
+    /// TinyBVH's packed hit. The upper `instance_bits` store the instance,
+    /// the remaining low bits store the primitive. Excess bits are discarded.
+    /// Use the separate fields for INST_IDX_BITS=32.
+    pub fn packed_prim(&self, instance_bits: u32) -> u32 {
+        assert!((1..32).contains(&instance_bits));
+        crate::partition::pack(self.inst, self.prim, 32 - instance_bits)
+    }
+}

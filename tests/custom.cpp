@@ -4,7 +4,14 @@
 #define NO_THREADED_BUILDS
 #define TINYBVH_NO_SIMD
 struct fenster {int keys[256]={};};
-#ifdef WIDE
+void fenster_update_title(fenster*,const char*){}
+#if defined(COLLIDE)
+#include "examples/tiny_bvh_collide.cpp"
+#elif defined(INSTANCING) && defined(WIDE)
+#include "examples/tiny_bvh_instancing_double.cpp"
+#elif defined(INSTANCING)
+#include "examples/tiny_bvh_instancing.cpp"
+#elif defined(WIDE)
 #include "examples/tiny_bvh_custom_double.cpp"
 #else
 #include "examples/tiny_bvh_custom.cpp"

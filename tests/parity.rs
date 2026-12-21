@@ -32,14 +32,14 @@ fn scalar_reference() {
 }
 
 mod single {
-    use tinybvh_rust::{Bvh, Ray, Triangle, FAR};
+    use tinybvh_rust::{Bvh, Instance, Ray, Triangle, FAR};
     type Float = f32;
     type Index = u32;
     const WIDTH: usize = 4;
     include!("support/corpus.rs");
 }
 mod double {
-    use tinybvh_rust::double::{Bvh, Ray, Triangle, FAR};
+    use tinybvh_rust::double::{Bvh, Instance, Ray, Triangle, FAR};
     type Float = f64;
     type Index = u64;
     const WIDTH: usize = 8;

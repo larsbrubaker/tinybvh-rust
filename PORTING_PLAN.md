@@ -5,10 +5,10 @@ Target [TinyBVH 1.9.2](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f
 | Area | Evidence or remaining work |
 | --- | --- |
 | Float and double BVH2 | BuildQuick, scalar Build, full sweep, forced splits, sphere collisions, SAH cost, counts, depth, standalone slabs, normalization, closest hit and occlusion compared by tests/parity.rs. Other settings pending. |
-| Geometry | Indexed builds and custom geometry callbacks tested at both widths. Strided input, masks, packed IDs, opacity maps, watertight mode and bundles pending. |
+| Geometry | Indexed builds and custom geometry callbacks tested at both widths. Strided input, opacity maps, watertight mode and bundles pending. |
 | Construction | HQ spatial splits, HPLOC, Bonsai, AABBs, presplits, upstream pool scheduling and SIMD paths pending. Safe scoped parallel construction and batch queries tested against serial results. |
 | Maintenance | Indexed and unindexed refit compared field by field. Optimization, compaction, extended statistics, verbose layout, conversion, ownership equivalents, serialization and cache compatibility pending. |
-| Instancing | BLASInstance, TLAS, transformed rays and mixed layouts pending. |
+| Instancing | BVH2 instances, transforms, 16-bit masks, closest-hit and shadow queries compared at both widths. Single-precision packed output tested with an 8-bit instance index. Other packing configurations and mixed layouts pending. |
 | Precision and platforms | Double layouts beyond BVH2, ARM and x86 specializations, stack limits and floating-point configuration matrix pending. |
 | Other layouts | MBVH4/8, BVH_GPU, BVH4_GPU, BVH4/8_CPU, BVH8_CWBVH, AMD HW layouts, DOBB and voxel paths pending. |
 | Distribution | C API, kernels, tools, upstream regression tests and benchmarks pending. Keep language bindings separate from the safe core. |
@@ -26,7 +26,8 @@ The pinned examples directory has 24 translation units. The groups below use fil
 | First ray | minimal | Demo and native example, deterministic random stream. The original host rand sequence varies by platform. |
 | CPU | viewer, renderer, pt, raybundle, speedtest | Pending. Validate camera, shading, path sampling, bundles and benchmark correctness separately. |
 | Custom geometry | custom, custom_double | Both initial frames compared pixel by pixel against the original Tick functions. Interactive keyboard timing differs. |
-| Geometry | instancing, instancing_double, collide, foliage, voxel | Pending masks, instance transforms and voxel traversal. |
+| Instancing | instancing, instancing_double, collide | Native and browser first frames compared with the upstream examples. Collision replay advances in discrete ticks. Long-run simulation parity pending. |
+| Geometry | foliage, voxel | Pending opacity maps and voxel traversal. |
 | Scene loading | gltf, gltf_lib | Pending shared loader and material support. |
 | Maintenance | optimizer, dobb_test | Pending tree edits and oriented bounds. |
 | GPU | minimal_gpu, gpu, gpu2, gpu_hair | Pending GPU layouts and kernel comparisons. |

@@ -40,4 +40,14 @@ fn forced_split_progress(n:usize, candidate:usize)
         assert(n-cut==cut || n-cut==cut+1);
     }
 }
+
+// The single-precision instancing example reserves eight high bits.
+fn instance_round_trip(i:u32,p:u32)
+    requires i<=255, p<=0x00ffffff,
+{
+    let word=partition::pack(i,p,24);
+    assert(word >> 24 == i && word & 0x00ffffff == p) by(bit_vector)
+        requires i<=255, p<=0x00ffffff,
+                 word == ((i << 24) | (p & (0xffffffffu32 >> 8)));
+}
 }
