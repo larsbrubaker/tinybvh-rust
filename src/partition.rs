@@ -133,6 +133,20 @@ pub(crate) fn wide_split(
     (slots - left, pending + 2)
 }
 
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures r == (count < 32768 && offset <= 65535),
+))]
+pub(crate) fn wide_leaf_fits(count: u32, offset: usize) -> bool {
+    count < 32768 && offset <= 65535
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures r == (count <= 127 && start <= 0xffffff),
+))]
+pub(crate) fn compact_leaf_fits(count: u32, start: u32) -> bool {
+    count <= 127 && start <= 0xffffff
+}
+
 // BVH4_GPU stores the relative offset in blocks of 16 bytes.
 #[cfg_attr(verus_keep_ghost,verus_spec(r =>
     requires count<32768, offset<=65535,

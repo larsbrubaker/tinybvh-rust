@@ -354,21 +354,21 @@ fn caches(input: &mut &[u8], kernel: CpuKernel, mesh: &[Triangle], settings: Bui
 
     // Each C handle converts from a fresh copy of the same binary cache.
     let source = cache(input);
-    let from_file = || Bvh::load(source).unwrap();
-    trace!(input, "converted GPU", 3000, GpuBvh::from_bvh(&from_file()));
-    cpu!("converted CPU4", CpuBvh::<4>::from_bvh(&mut from_file(), 1));
-    cpu!("converted CPU8", CpuBvh::<8>::from_bvh(&mut from_file(), 1));
+    trace!(input, "converted GPU", 3000, GpuBvh::load(source).unwrap());
+    cpu!("converted CPU4", CpuBvh::<4>::load(source).unwrap());
+    cpu!("converted CPU8", CpuBvh::<8>::load(source).unwrap());
     trace!(
         input,
         "converted GPU4",
         3000,
-        Gpu4Bvh::from_bvh(&from_file())
+        Gpu4Bvh::load(source).unwrap()
     );
-    let cw = if kernel == CpuKernel::Avx2 {
-        CwBvh::from_bvh_avx2_order(&mut from_file(), 1, false)
-    } else {
-        CwBvh::from_bvh(&mut from_file(), 1)
-    };
+    let cw = CwFormat {
+        avx2_order: kernel == CpuKernel::Avx2,
+        precomputed: false,
+    }
+    .load(source)
+    .unwrap();
     trace!(input, "converted CWBVH", 3000, cw);
     let embedded = Bvh::load(cache(input)).unwrap();
     trace!(input, "embedded geometry", 3000, embedded);

@@ -120,6 +120,9 @@ impl Gpu4Bvh {
         self.cache.write(out, FOUR, &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
+        if bytes.starts_with(&HEADER.to_ne_bytes()) {
+            return Self::convert_cache(bytes, Self::pack_default);
+        }
         let (cache, blocks, _) = Metadata::read(bytes, FOUR)?;
         let mut used = vec![false; blocks.len()];
         let mut ids = vec![false; cache.info.triangles];
@@ -154,6 +157,9 @@ impl Amd4Bvh {
         self.cache.write(out, AMD, &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
+        if bytes.starts_with(&HEADER.to_ne_bytes()) {
+            return Self::convert_cache(bytes, Self::pack_default);
+        }
         let (cache, blocks, _) = Metadata::read(bytes, AMD)?;
         let mut used = vec![false; blocks.len()];
         let mut ids = vec![false; cache.info.triangles];
@@ -205,6 +211,9 @@ impl CwBvh {
         self.cache.write(out, CW, &self.nodes, &self.triangles)
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
+        CwFormat::default().load(bytes)
+    }
+    fn load_native(bytes: &[u8]) -> Result<Self> {
         let (cache, nodes, triangles) = Metadata::read(bytes, CW)?;
         require(nodes.len() % 5 == 0)?;
         let mut used = vec![false; nodes.len() / 5];
@@ -272,6 +281,9 @@ impl Amd8Bvh {
     /// Check the graph, record boundaries and triangle references before
     /// exposing the buffer. Use trusted caches for GPU submissions.
     pub fn load(bytes: &[u8]) -> Result<Self> {
+        if bytes.starts_with(&HEADER.to_ne_bytes()) {
+            return Self::convert_cache(bytes, Self::pack_default);
+        }
         let (cache, blocks, _) = Metadata::read(bytes, GFX12)?;
         require(blocks.len().is_multiple_of(8) && blocks.len() <= 1 << 28)?;
         let mut used = vec![false; blocks.len() / 8];
@@ -404,13 +416,26 @@ macro_rules! packed_build {
                     settings,
                 )
             }
+            fn pack_default(tree: &Bvh<'_>, wide: &Mbvh<$width>, threads: usize) -> Result<Self> {
+                ($pack)(tree, wide, threads)
+            }
+            fn convert_cache(
+                bytes: &[u8],
+                pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
+            ) -> Result<Self> {
+                let mut tree = Bvh::load(bytes)?;
+                let threads = tree.conversion_threads();
+                let mut result = Self::collapse(&mut tree, threads, SahCosts::default(), pack)?;
+                result.cache.info.saved_settings = tree.conversion_settings();
+                Ok(result)
+            }
             fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
-                Self::configured_with(g, settings, $pack)
+                Self::configured_with(g, settings, Self::pack_default)
             }
             fn configured_with(
                 g: Geometry<'_>,
                 settings: BuildSettings,
-                pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Self,
+                pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
             ) -> Self {
                 let mut tree = Bvh::configured(
                     g,
@@ -422,38 +447,48 @@ macro_rules! packed_build {
                         ..settings
                     },
                 );
+                let mut packed = Self::collapse(&mut tree, settings.threads, settings.costs, pack)
+                    .expect("tree exceeds packed layout limits");
+                packed.cache.info.saved_settings = Some(Box::new(settings.into()));
+                packed
+            }
+            fn collapse(
+                tree: &mut Bvh<'_>,
+                threads: usize,
+                costs: SahCosts,
+                pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
+            ) -> Result<Self> {
                 if $split != 0 {
                     tree.split_leaves($split);
                 }
                 let wide = Mbvh::<$width>::from_bvh_configured(
-                    &tree,
+                    tree,
                     WideOptions {
-                        costs: settings.costs,
-                        threads: settings.threads,
+                        costs,
+                        threads,
                         leaf_limit: $merge,
                         ..Default::default()
                     },
                 );
-                let mut packed: Self = pack(&tree, &wide, settings.threads);
-                packed.cache.info.costs = settings.costs;
-                packed.cache.info.saved_settings = Some(Box::new(settings.into()));
-                packed
+                let mut packed = pack(tree, &wide, threads)?;
+                packed.cache.info.costs = costs;
+                Ok(packed)
             }
         }
     };
 }
-packed_build!(Gpu4Bvh, 4, 0, 0, |tree, wide, _| Gpu4Bvh::from_wide(
+packed_build!(Gpu4Bvh, 4, 0, 0, |tree, wide, _| Gpu4Bvh::try_from_wide(
     tree, wide
 ));
-packed_build!(Amd4Bvh, 4, 1, 0, |tree, wide, _| Amd4Bvh::from_wide(
+packed_build!(Amd4Bvh, 4, 1, 0, |tree, wide, _| Ok(Amd4Bvh::from_wide(
     tree, wide
-));
-packed_build!(Amd8Bvh, 8, 2, 2, |tree, wide, _| Amd8Bvh::from_wide(
+)));
+packed_build!(Amd8Bvh, 8, 2, 2, |tree, wide, _| Ok(Amd8Bvh::from_wide(
     tree, wide
-));
-packed_build!(CwBvh, 8, 3, 3, |tree, wide, threads| CwBvh::pack(
+)));
+packed_build!(CwBvh, 8, 3, 3, |tree, wide, threads| Ok(CwBvh::pack(
     tree, wide, false, false, threads
-));
+)));
 
 /// C++ compile-time choices for the compressed wide GPU layout.
 /// These control the packed bytes independently of the builder and host CPU.
@@ -465,6 +500,23 @@ pub struct CwFormat {
     pub avx2_order: bool,
 }
 impl CwFormat {
+    /// Apply the selected order and encoding when converting a BVH2 cache.
+    /// Native compressed caches already encode those choices.
+    pub fn load(self, bytes: &[u8]) -> Result<CwBvh> {
+        if !bytes.starts_with(&HEADER.to_ne_bytes()) {
+            return CwBvh::load_native(bytes);
+        }
+        CwBvh::convert_cache(bytes, |tree, wide, threads| {
+            Ok(CwBvh::pack(
+                tree,
+                wide,
+                self.precomputed,
+                self.avx2_order,
+                threads,
+            ))
+        })
+    }
+
     pub fn build(self, mesh: &[Triangle], settings: BuildSettings) -> CwBvh {
         self.configured(Geometry::Soup(mesh), settings)
     }
@@ -489,7 +541,13 @@ impl CwFormat {
     }
     fn configured(self, g: Geometry<'_>, settings: BuildSettings) -> CwBvh {
         CwBvh::configured_with(g, settings, |tree, wide, threads| {
-            CwBvh::pack(tree, wide, self.precomputed, self.avx2_order, threads)
+            Ok(CwBvh::pack(
+                tree,
+                wide,
+                self.precomputed,
+                self.avx2_order,
+                threads,
+            ))
         })
     }
 }

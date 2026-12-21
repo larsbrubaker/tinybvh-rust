@@ -174,6 +174,16 @@ fn opacity_record(bit:u32, stride:usize, primitive:usize, triangles:usize, len:u
     assert(base<=address && address<base+stride && address<len);
 }
 
+fn cache_leaf_limits(count:u32,start:u32,offset:usize){
+    if partition::compact_leaf_fits(count,start){
+        compact_round_trip(count,start);
+    }
+    if partition::wide_leaf_fits(count,offset){
+        assert(offset as u32 == offset);
+        wide_leaf_round_trip(count,offset as u32);
+    }
+}
+
 fn compact_round_trip(count:u32,start:u32)
     requires count<=127,start<=0xffffff,
 {

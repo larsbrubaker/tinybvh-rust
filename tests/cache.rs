@@ -1,3 +1,5 @@
+#[path = "support/cache_convert.rs"]
+mod cache_convert;
 use std::{fs, process::Command};
 
 // Compare every serialized payload byte. For the C++ host object, restrict
@@ -448,6 +450,13 @@ fn packed_invalid_addresses_and_layouts() {
 }
 
 fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
+    cache_convert::check(
+        exe,
+        tinybvh_rust::CwFormat {
+            precomputed: transformed,
+            avx2_order: avx2,
+        },
+    );
     use tinybvh_rust::{Amd4Bvh, Amd8Bvh, Bvh, CwBvh, Gpu4Bvh, Ray};
     let path = format!(
         "target/cache-{}-{transformed}-{avx2}.gpu",

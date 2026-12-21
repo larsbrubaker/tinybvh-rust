@@ -76,6 +76,28 @@ fn object(bytes: &mut &[u8], layout: u32, n: usize, size: usize) -> Result<Vec<u
 }
 
 impl<'a> Bvh<'a> {
+    // Static Load copies BVHBuildSettings but keeps the destination's
+    // default SAH costs and separate HQ tuning fields.
+    pub(super) fn conversion_threads(&self) -> usize {
+        if self
+            .saved_settings
+            .as_ref()
+            .is_some_and(|s| s.build[41] == 0)
+        {
+            1
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn conversion_settings(self) -> Option<Box<SavedSettings>> {
+        self.saved_settings.map(|mut saved| {
+            saved.hq = [0; 12];
+            put32(&mut saved.hq, 0, 8);
+            saved
+        })
+    }
+
     /// Borrow embedded triangle data from a TinyBVH binary cache. The nodes
     /// and primitive permutation are decoded into owned, editable vectors.
     pub fn load(bytes: &'a [u8]) -> Result<Self> {

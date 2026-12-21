@@ -25,6 +25,9 @@ impl Gpu4Bvh {
     }
     /// Use the same binary tree and primitive permutation used to build wide.
     pub fn from_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
+        Self::try_from_wide(tree, wide).expect("split oversized leaves before GPU conversion")
+    }
+    pub(super) fn try_from_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> std::io::Result<Self> {
         let nodes = wide.nodes();
         let mut blocks = Vec::<[u32; 4]>::with_capacity(
             4 * (nodes.len() - wide.leaf_count(0) as usize) + tree.primitive_indices().len() * 3,
@@ -34,7 +37,7 @@ impl Gpu4Bvh {
         while let Some((i, parent)) = stack.pop() {
             let n = &nodes[i];
             let base = blocks.len();
-            assert!(base < LEAF as usize);
+            super::cache::require(base < LEAF as usize)?;
             if let Some((p, slot)) = parent {
                 blocks[p][slot] = base as u32;
             }
@@ -60,10 +63,7 @@ impl Gpu4Bvh {
                     continue;
                 }
                 let relative = blocks.len() - base;
-                assert!(
-                    c.tri_count < 32768 && relative <= 65535,
-                    "split oversized leaves before GPU conversion"
-                );
+                super::cache::require(crate::partition::wide_leaf_fits(c.tri_count, relative))?;
                 blocks[base + 3][slot] = crate::partition::wide_leaf(c.tri_count, relative as u32);
                 for &prim in &tree.primitive_indices()
                     [c.first_tri as usize..(c.first_tri + c.tri_count) as usize]
@@ -82,10 +82,10 @@ impl Gpu4Bvh {
             blocks[base + 1][3] = x1;
             blocks[base + 2] = [y0, y1, z0, z1];
         }
-        Self {
+        Ok(Self {
             blocks,
             cache: super::gpu_cache::Metadata::new(tree, nodes.len()),
-        }
+        })
     }
 
     /// CPU emulation of the quantized traversal including the upstream sorting network.

@@ -561,8 +561,16 @@ impl<const M: usize> CpuBvh<'_, M> {
     }
 }
 impl<'a, const M: usize> CpuBvh<'a, M> {
-    /// Load native traversal blocks without rebuilding the intermediate trees.
+    /// Read native traversal blocks or collapse a BVH2 cache with embedded geometry.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
+        if bytes.starts_with(&super::cache::HEADER.to_ne_bytes()) {
+            super::cache::require(matches!(M, 4 | 8))?;
+            let mut tree = Bvh::load(bytes)?;
+            let threads = tree.conversion_threads();
+            let mut result = Self::pack(&mut tree, threads, None, Default::default());
+            result.info.saved_settings = tree.conversion_settings();
+            return Ok(result);
+        }
         let (info, root, data) = super::cache::PackedInfo::read(bytes, M)?;
         let (nodes, cost) =
             Self::inspect(&data, root, info.triangles, info.costs).ok_or_else(|| {

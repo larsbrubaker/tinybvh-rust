@@ -31,6 +31,17 @@ pub struct GpuBvh {
     vertices: Vec<[f32; 4]>,
 }
 impl GpuBvh {
+    /// Convert a BVH2 cache with embedded geometry into owned GPU buffers.
+    pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
+        let tree = Bvh::load(bytes)?;
+        for n in tree.nodes().iter().filter(|n| n.is_leaf()) {
+            super::cache::require(crate::partition::compact_leaf_fits(
+                n.tri_count,
+                n.left_first,
+            ))?;
+        }
+        Ok(Self::from_bvh(&tree))
+    }
     pub fn nodes(&self) -> &[GpuNode] {
         &self.nodes
     }

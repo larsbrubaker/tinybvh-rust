@@ -158,6 +158,14 @@ impl<const M: usize> Plan<M> {
 }
 
 impl<const M: usize> Mbvh<M> {
+    /// Collapse a BVH2 cache with embedded geometry. Keep the returned
+    /// binary tree alongside the wide nodes for leaf indices and vertices.
+    pub fn load(bytes: &[u8]) -> std::io::Result<(Self, Bvh<'_>)> {
+        super::cache::require(matches!(M, 4 | 8))?;
+        let tree = Bvh::load(bytes)?;
+        let wide = Self::with_threads(&tree, 0, tree.conversion_threads());
+        Ok((wide, tree))
+    }
     pub fn nodes(&self) -> &[WideNode<M>] {
         &self.nodes
     }

@@ -130,9 +130,13 @@ int run(const std::string &mode, const char *path, bool read) {
     }
     return 0;
 }
+#include "support/cache_convert.h"
 int main(int argc, char **argv) {
     if (argc != 5)
         return 1;
+    if (std::string(argv[4]) == "convert")
+        return argv[1][0] == '4' ? convert_cache<float,uint32_t>(argv[2], argv[3])
+                                 : convert_cache<double,uint64_t>(argv[2], argv[3]);
     bool read = std::string(argv[4]) == "load";
     std::string mode(argv[2]);
     if (mode == "gpu4" || mode == "gpu4_weighted")
