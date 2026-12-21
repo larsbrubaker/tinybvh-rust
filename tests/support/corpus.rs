@@ -517,8 +517,12 @@ pub fn run(exe: &str, watertight: bool) {
                 );
             };
             for (j, inst) in instances.iter().enumerate() {
-                for x in inst.inverse() {
-                    check(x.to_bits(), "inverse", j);
+                let id=if mode.starts_with("instances_mixed") { j%3 } else { 0 };
+                let bytes=inst.to_ne_bytes(id as Index);
+                for (k,word) in bytes.as_chunks::<{std::mem::size_of::<Index>()}>().0.iter().enumerate() {
+                    let value=Index::from_ne_bytes(*word);
+                    if k<40 { check(value,"instance record",40*j+k); }
+                    else { assert_eq!(value,0); }
                 }
             }
             if tree.is_tlas() { check_instance_gpu(&tree,&mut check); }

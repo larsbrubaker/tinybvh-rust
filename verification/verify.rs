@@ -188,6 +188,12 @@ fn cw_leaf_round_trip(start:u8,size:u8)
             r & 31 == start, r >> 5 == (1u8 << size)-1;
 }
 
+fn cw_bound_round_trip(q:u8){
+    let r=partition::cw_bound_bits(q);
+    assert(r>>23==127 && (r & 0x7fff)==0 && ((r>>15) as u8)==q) by(bit_vector)
+        requires r==(0x3f800000u32 | ((q as u32)<<15));
+}
+
 // Both the host and WebGPU traverse the union of these leaf masks.
 // Check membership for every possible bit, including interior bits 24..31.
 fn cw_leaf_membership(start:u8,size:u8,bit:u8)

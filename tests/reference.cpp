@@ -155,7 +155,13 @@ void run(const std::string& mode) {
                 if(mode.find("weighted")!=std::string::npos && j>=3) inst[j].mask<<=29;
             }
             tree.Build(inst,n,list,mixed?3:1);
-            for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
+            static_assert(sizeof(inst[0])==(sizeof(F)==4?192:320));
+            for(auto& v:inst){
+                I words[40]={};
+                // Only active bytes. The last four bytes of a double record are padding.
+                memcpy(words,&v,39*sizeof(F)+sizeof(v.mask));
+                for(auto w:words)emit(w);
+            }
             if constexpr(sizeof(F)==4) {
                 BVH_GPU gpu;
                 gpu.settings=tree.settings;

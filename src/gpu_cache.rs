@@ -17,7 +17,7 @@ const GFX12: u32 = 11;
 #[derive(Debug)]
 pub(super) struct Metadata {
     info: PackedInfo,
-    root: Node,
+    pub(super) root: Node,
     wide_nodes: Option<usize>,
 }
 impl Metadata {
@@ -259,6 +259,7 @@ impl CwBvh {
             nodes,
             triangles,
             stride,
+            kernel: Default::default(),
         })
     }
 }

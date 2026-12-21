@@ -1,11 +1,37 @@
 import {runBatch} from './batch.js';
-import init, {Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
+import {dragonRenderer} from './dragon.js';
+import init, {Dragons,Viewer,DobbView,VoxelView,PathTracer,SphereView,ascii_frame,example_pose} from './pkg/tinybvh_demo.js';
 const ready = init();
-let scene;
+let scene,dragonView;
 onmessage = async ({data}) => {
   try {
     await ready;
-    if(data.renderer){
+    if(data.dragons||dragonView){
+      if(data.dragons){
+        const read=async name=>{
+          const response=await fetch(new URL(name,data.dragons));
+          if(!response.ok)throw Error('Failed to load '+name);
+          return new Uint8Array(await response.arrayBuffer());
+        };
+        const [mesh,noise]=await Promise.all([read('dragon.bin'),read('blue_noise_128x128x8_2d.raw')]);
+        if(noise.length!==128*128*8*4)throw Error('Invalid blue noise');
+        postMessage({progress:'Building the dragon and 3,375 instances…'});
+        scene=new Dragons(mesh);
+        postMessage({progress:'Checking 17,775 primary and shadow rays…'});
+        const adapter=await navigator.gpu?.requestAdapter();
+        if(adapter){
+          dragonView=await dragonRenderer(scene,mesh,noise,adapter);
+          const records=dragonView.records;
+          postMessage({progress:'Tracing the first sample…',records},[records.buffer]);
+        }else{
+          dragonView={report:'WebGPU unavailable · CPU depth',fallback:true,
+            draw:()=>({pixels:scene.preview(),width:320})};
+        }
+      }
+      example_pose(data.pose||new Float32Array());
+      const {pixels,width}=await dragonView.draw(data.tick);
+      postMessage({pixels,width,nodes:scene.nodes(),report:dragonView.report,fallback:dragonView.fallback},[pixels.buffer]);
+    }else if(data.renderer){
       const stats=new Uint32Array(1);
       const text=ascii_frame(stats);
       postMessage({text,nodes:stats[0]});

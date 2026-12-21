@@ -151,7 +151,7 @@ pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh};
 
 #[path = "cwbvh.rs"]
 mod cwbvh;
-pub use cwbvh::CwBvh;
+pub use cwbvh::{CwBvh, CwKernel};
 
 #[path = "amd4.rs"]
 mod amd4;

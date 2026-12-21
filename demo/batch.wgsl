@@ -193,6 +193,12 @@ fn batch_wide(@builtin(global_invocation_id) id:vec3u){
     if id.x>=n{return;}
     let shadow=id.x>=n/2u;
     let ray=rays[id.x];
+    var hit=traceWide(ray,shadow);
+    if shadow&&hit.t>=0.{hit.t=select(0.,1.,hit.t<ray.hit.t);}
+    rays[id.x].hit=hit;
+}
+
+fn traceWide(ray:Ray,shadow:bool)->Hit{
     let o=ray.origin.xyz;
     let d=ray.direction.xyz;
     let inv=ray.inv.xyz;
@@ -228,7 +234,7 @@ fn batch_wide(@builtin(global_invocation_id) id:vec3u){
         while inner!=0u{
             let slot=firstTrailingBit(inner)^oct;
             inner&=inner-1u;
-            if sp>=64u{rays[id.x].hit=Hit(-1.,0.,0.,0u);return;}
+            if sp>=64u{return Hit(-1.,0.,0.,0u);}
             stack[sp]=refs.x+countOneBits(mask&((1u<<slot)-1u));
             sp++;
         }
@@ -237,9 +243,8 @@ fn batch_wide(@builtin(global_invocation_id) id:vec3u){
             let i=firstLeadingBit(hits);
             hits^=1u<<i;
             hit=wideTriangle(refs.y+stride*i,o,d,hit);
-            if shadow&&hit.t<ray.hit.t{rays[id.x].hit.t=1.;return;}
+            if shadow&&hit.t<ray.hit.t{return hit;}
         }
     }
-    if shadow{hit.t=0.;}
-    rays[id.x].hit=hit;
+    return hit;
 }

@@ -70,7 +70,7 @@ impl Viewer {
         Batch { gpu, rays }
     }
 }
-fn ray_words(r: Ray) -> [u32; 16] {
+pub(super) fn ray_words(r: Ray) -> [u32; 16] {
     let mut data = [0; 16];
     for (v, offset) in [(r.origin, 0), (r.direction, 4), (r.reciprocal(), 8)] {
         data[offset..offset + 3].copy_from_slice(&v.map(f32::to_bits));

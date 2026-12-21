@@ -211,9 +211,9 @@ impl VoxelSet {
     }
 }
 
-impl super::instance::VoxelTraversal for VoxelSet {
-    fn intersect(&self, ray: &mut Ray) -> u32 {
-        self.intersect(ray)
+impl super::instance::SingleTraversal for VoxelSet {
+    fn intersect(&self, ray: &mut Ray) -> i32 {
+        self.intersect(ray) as i32
     }
     fn is_occluded(&self, ray: &Ray) -> bool {
         self.is_occluded(ray)
@@ -223,7 +223,7 @@ impl<'a> super::Instance<'a> {
     /// Place a voxel volume in a single-precision top-level tree.
     pub fn from_voxels(grid: &'a VoxelSet, transform: [f32; 16]) -> Self {
         Self::place(
-            super::instance::Blas::Voxel(grid),
+            super::instance::Blas::Single(grid),
             super::Node {
                 max: [1.; 3],
                 ..Default::default()

@@ -140,25 +140,72 @@ fn precompute([a, b, c]: [Vec3; 3], id: u32) -> [Block; 4] {
     ]
 }
 
-fn transformed_hit(ray: &Ray, tri: &[Block]) -> Option<Hit> {
+fn transformed_hit<const CL: bool>(ray: &Ray, tri: &[Block]) -> Option<Hit> {
     let eval = |i: usize, p: Vec3| dot(xyz(tri[i]), p) + f32::from_bits(tri[i][3]);
     let d = dot(xyz(tri[2]), ray.direction);
     if d == 0. {
         return None;
     }
-    let t = -eval(2, ray.origin) / d;
-    if !(t > 0. && t < ray.hit.t) {
+    let s = -eval(2, ray.origin);
+    if CL && !(s * d > 0. && s.abs() < ray.hit.t * d.abs()) {
+        return None;
+    }
+    let t = s / d;
+    if !CL && !(t > 0. && t < ray.hit.t) {
         return None;
     }
     let p = std::array::from_fn(|k| ray.origin[k] + t * ray.direction[k]);
     let (u, v) = (eval(0, p), eval(1, p));
-    (u >= 0. && v >= 0. && u + v <= 1.).then_some(Hit {
+    (u >= 0. && v >= 0. && if CL { u + v < 1. } else { u + v <= 1. }).then_some(Hit {
         t,
         u,
         v,
         prim: tri[3][3],
         ..ray.hit
     })
+}
+
+// OpenCL cross and dot on Apple M5 use fused operations even with
+// contraction of ordinary expressions disabled. Preserve their order.
+fn fused_hit(ray: &Ray, tri: &[Block]) -> Option<Hit> {
+    let cross = |a: Vec3, b: Vec3| -> Vec3 {
+        std::array::from_fn(|k| {
+            let i = (k + 1) % 3;
+            let j = (k + 2) % 3;
+            a[i].mul_add(b[j], -(a[j] * b[i]))
+        })
+    };
+    let dot = |a: Vec3, b: Vec3| a[2].mul_add(b[2], a[1].mul_add(b[1], a[0] * b[0]));
+    let (a, b) = (xyz(tri[0]), xyz(tri[1]));
+    let r = cross(ray.direction, a);
+    let f = 1. / dot(b, r);
+    let s = sub(ray.origin, xyz(tri[2]));
+    let u = f * dot(s, r);
+    let q = cross(s, b);
+    let v = f * dot(ray.direction, q);
+    if !(u >= 0. && v >= 0. && u + v <= 1.) {
+        return None;
+    }
+    let t = f * dot(a, q);
+    (t > 0. && t < ray.hit.t).then_some(Hit {
+        t,
+        u,
+        v,
+        prim: tri[2][3],
+        ..ray.hit
+    })
+}
+
+/// Arithmetic for compressed wide traversal. Selection does not change
+/// the packed buffers and is not serialized in the cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CwKernel {
+    /// Scalar BVH8_CWBVH::Intersect in the C++ header.
+    #[default]
+    Host,
+    /// traverse_cwbvh.cl with SIMD_AABBTEST, QUNPACK_BITTRICK, FP_CONTRACT
+    /// disabled and fused vector builtins as observed on Apple M5.
+    OpenClFused,
 }
 
 /// Eight-way GPU format. Nodes occupy five 16-byte blocks each. Triangles
@@ -169,6 +216,7 @@ pub struct CwBvh {
     pub(super) nodes: Vec<Block>,
     pub(super) triangles: Vec<Block>,
     pub(super) stride: usize,
+    pub(super) kernel: CwKernel,
 }
 impl CwBvh {
     pub fn node_blocks(&self) -> &[Block] {
@@ -291,24 +339,55 @@ impl CwBvh {
             nodes,
             triangles,
             stride,
+            kernel: CwKernel::Host,
         }
     }
 
-    /// Host traversal of the packed records. The upstream kernel returns zero cost.
+    pub fn set_kernel(&mut self, kernel: CwKernel) {
+        self.kernel = kernel;
+    }
+    /// Trace the packed records. The upstream kernel returns zero cost.
     pub fn intersect(&self, ray: &mut Ray) -> i32 {
-        let inv = ray.reciprocal();
+        match self.kernel {
+            CwKernel::Host => self.trace::<false, false>(ray),
+            CwKernel::OpenClFused => self.trace::<true, false>(ray),
+        };
+        0
+    }
+    fn trace<const CL: bool, const ANY: bool>(&self, ray: &mut Ray) -> bool {
+        let inv = if CL {
+            ray.direction.map(|v| 1. / v)
+        } else {
+            ray.reciprocal()
+        };
         let [x, y, z] = ray.direction;
         let oct = 7 - ((x < 0.) as usize * 4 + (y < 0.) as usize * 2 + (z < 0.) as usize);
-        let mut stack = vec![0usize];
+        // Avoid an allocation per visited BLAS on the normal traversal path.
+        let mut pending = [0usize; 64];
+        let mut len = 1;
+        let mut overflow = Vec::new();
         let mut found = false;
-        while let Some(index) = stack.pop() {
+        while len != 0 {
+            len -= 1;
+            let index = if len < pending.len() {
+                pending[len]
+            } else {
+                overflow.pop().unwrap()
+            };
             let n = &self.nodes[index * 5..][..5];
             let [ex, ey, ez, mask] = n[0][3].to_le_bytes();
             let exp = [ex, ey, ez];
             let lo = xyz(n[0]);
-            let scale: Vec3 =
-                std::array::from_fn(|k| f32::from_bits((exp[k] as u32) << 23) * inv[k]);
-            let offset: Vec3 = std::array::from_fn(|k| -(ray.origin[k] - lo[k]) * inv[k]);
+            let scale: Vec3 = std::array::from_fn(|k| {
+                f32::from_bits((exp[k] as u32) << 23) * if CL { inv[k] * 256. } else { inv[k] }
+            });
+            let offset: Vec3 = std::array::from_fn(|k| {
+                if CL {
+                    (lo[k] - ray.origin[k]) * inv[k] - scale[k]
+                } else {
+                    -(ray.origin[k] - lo[k]) * inv[k]
+                }
+            });
             let byte = |i: usize| n[i / 16][i % 16 / 4].to_le_bytes()[i % 4];
             let mut hits = 0u32;
             for s in 0..8 {
@@ -317,7 +396,14 @@ impl CwBvh {
                     continue;
                 }
                 let slab = |k: usize| {
-                    let v = |j| byte(j) as f32 * scale[k] + offset[k];
+                    let v = |j| {
+                        let q = if CL {
+                            f32::from_bits(crate::partition::cw_bound_bits(byte(j)))
+                        } else {
+                            byte(j) as f32
+                        };
+                        q * scale[k] + offset[k]
+                    };
                     let i = 32 + 8 * k + s;
                     let pair = (v(i), v(i + 24));
                     if inv[k] < 0. {
@@ -343,7 +429,13 @@ impl CwBvh {
                 let s = inner.trailing_zeros() as usize ^ oct;
                 inner &= inner - 1;
                 let rank = (mask & ((1 << s) - 1)).count_ones();
-                stack.push((n[1][0] + rank) as usize);
+                let next = (n[1][0] + rank) as usize;
+                if len < pending.len() {
+                    pending[len] = next;
+                } else {
+                    overflow.push(next);
+                }
+                len += 1;
             }
             hits &= 0xffffff;
             while hits != 0 {
@@ -352,11 +444,16 @@ impl CwBvh {
                 let pos = n[1][1] as usize + self.stride * i as usize;
                 let t = &self.triangles[pos..pos + self.stride];
                 let hit = if self.stride == 4 {
-                    transformed_hit(ray, t)
+                    transformed_hit::<CL>(ray, t)
+                } else if CL {
+                    fused_hit(ray, t)
                 } else {
                     ray.triangle_edges(xyz(t[2]), xyz(t[1]), xyz(t[0]), t[2][3])
                 };
                 if let Some(hit) = hit {
+                    if ANY {
+                        return true;
+                    }
                     ray.hit = hit;
                     found = true;
                 }
@@ -367,12 +464,33 @@ impl CwBvh {
             ray.hit.v = 0.;
             ray.hit.prim = 0;
         }
-        0
+        found
     }
     pub fn is_occluded(&self, ray: &Ray) -> bool {
-        let mut copy = *ray;
-        self.intersect(&mut copy);
-        copy.hit.t < ray.hit.t
+        match self.kernel {
+            CwKernel::Host => self.trace::<false, true>(&mut { *ray }),
+            CwKernel::OpenClFused => self.trace::<true, true>(&mut { *ray }),
+        }
     }
 }
 crate::parallel::batch_queries!(CwBvh);
+
+impl super::instance::SingleTraversal for CwBvh {
+    fn intersect(&self, ray: &mut Ray) -> i32 {
+        self.intersect(ray)
+    }
+    fn is_occluded(&self, ray: &Ray) -> bool {
+        self.is_occluded(ray)
+    }
+}
+impl<'a> super::Instance<'a> {
+    /// Place a compressed eight-way GPU tree in a TLAS. Host queries use
+    /// the CWBVH CPU reference and retain the full instance index.
+    pub fn from_cwbvh(tree: &'a CwBvh, transform: [f32; 16]) -> Self {
+        Self::place(
+            super::instance::Blas::Single(tree),
+            tree.cache.root,
+            transform,
+        )
+    }
+}

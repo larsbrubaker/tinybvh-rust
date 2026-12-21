@@ -70,4 +70,6 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           curl --silent --fail --retry 5 --retry-connrefused http://127.0.0.1:8743/ >/dev/null
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node demo/batch-test.cjs
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          node demo/batch-test.cjs
+          node demo/dragon-test.cjs

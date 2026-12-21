@@ -289,6 +289,7 @@ fn bonsai_levels_follow_links_even_when_children_precede_parents() {
 }
 
 mod batch;
+mod dragon;
 pub use batch::Batch;
 
 mod renderer;

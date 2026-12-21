@@ -32,6 +32,7 @@ impl Hud {
             super::camera::rotation(-0.45, 1.05)
         } else {
             let view = match kind {
+                6 => Vec3::Z,
                 1 => Vec3::new(0.826, -0.438, -0.356),
                 2 => Vec3::new(0.83, -0.44, -0.36),
                 4 => Vec3::new(0.350, -0.402, 0.717),

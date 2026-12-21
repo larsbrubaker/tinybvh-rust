@@ -1,16 +1,18 @@
-use super::{geometry::Geometry, Bvh, CpuBvh, Float, Node, Ray, Vec3};
+use super::{geometry::Geometry, Bvh, CpuBvh, Float, Index, Node, Ray, Vec3};
 
-// The shared traversal is compiled at both widths. Only f32 has a
-// VoxelSet implementation and a public voxel instance constructor.
-pub(super) trait VoxelTraversal: Sync + std::fmt::Debug {
-    fn intersect(&self, ray: &mut Ray) -> u32;
+// The shared tree supports additional layouts at single precision.
+pub(super) trait SingleTraversal: Sync + std::fmt::Debug {
+    fn intersect(&self, ray: &mut Ray) -> i32;
     fn is_occluded(&self, ray: &Ray) -> bool;
 }
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Blas<'a> {
     Binary(&'a Bvh<'a>),
-    #[allow(dead_code, reason = "Voxel instances are single precision only")]
-    Voxel(&'a dyn VoxelTraversal),
+    #[allow(
+        dead_code,
+        reason = "Voxel and compressed wide instances are single precision only"
+    )]
+    Single(&'a dyn SingleTraversal),
     Four(&'a CpuBvh<'a, 4>),
     Eight(&'a CpuBvh<'a, 8>),
 }
@@ -18,7 +20,7 @@ impl Blas<'_> {
     pub(super) fn intersect(self, ray: &mut Ray) -> i32 {
         match self {
             Self::Binary(b) => b.intersect(ray),
-            Self::Voxel(b) => b.intersect(ray) as i32,
+            Self::Single(b) => b.intersect(ray),
             Self::Four(b) => b.intersect(ray),
             Self::Eight(b) => b.intersect(ray),
         }
@@ -26,12 +28,15 @@ impl Blas<'_> {
     pub(super) fn is_occluded(self, ray: &Ray) -> bool {
         match self {
             Self::Binary(b) => b.is_occluded(ray),
-            Self::Voxel(b) => b.is_occluded(ray),
+            Self::Single(b) => b.is_occluded(ray),
             Self::Four(b) => b.is_occluded(ray),
             Self::Eight(b) => b.is_occluded(ray),
         }
     }
 }
+
+// C++ rounds the BLASInstance stride up to 64 bytes.
+const INSTANCE_BYTES: usize = (39 * size_of::<Float>() + 4).next_multiple_of(64);
 
 /// A bottom-level tree placed in world space by a row-major 4x4 matrix.
 #[derive(Debug, Clone, Copy)]
@@ -87,6 +92,30 @@ impl<'a> Instance<'a> {
             inverse: invert(&transform),
             mask: 0xffff,
         }
+    }
+    /// Serialize the aligned TinyBVH BLASInstance record. The caller supplies
+    /// the BLAS list index used by the receiving scene. Padding is zeroed.
+    /// Single precision uses 192 bytes and double precision uses 320 bytes.
+    pub fn to_ne_bytes(&self, blas_index: Index) -> [u8; INSTANCE_BYTES] {
+        let mut bytes = [0u8; INSTANCE_BYTES];
+        let mut fields = bytes.as_chunks_mut::<{ size_of::<Float>() }>().0.iter_mut();
+        for v in self
+            .transform
+            .iter()
+            .chain(&self.inverse)
+            .chain(&self.bounds.min)
+        {
+            fields.next().unwrap().copy_from_slice(&v.to_ne_bytes());
+        }
+        fields
+            .next()
+            .unwrap()
+            .copy_from_slice(&blas_index.to_ne_bytes());
+        for v in self.bounds.max {
+            fields.next().unwrap().copy_from_slice(&v.to_ne_bytes());
+        }
+        fields.next().unwrap()[..4].copy_from_slice(&self.mask.to_ne_bytes());
+        bytes
     }
     pub fn transform(&self) -> &[Float; 16] {
         &self.transform

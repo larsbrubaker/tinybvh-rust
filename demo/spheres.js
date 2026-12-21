@@ -9,8 +9,8 @@ export function selectExample(id,worker,status,nav,restored){
   const {signal}=controller;
   const grid=id==='instancing'||id==='instancing_double';
   const collision=id==='collide',viewer=id==='viewer',bundle=id==='raybundle';
-  const pt=id==='pt',voxel=id==='voxel',xray=id==='xray';
-  $('nodeLabel').textContent=voxel?'Bricks':'BVH nodes';
+  const dragons=id==='gpu2',pt=id==='pt'||dragons,voxel=id==='voxel',xray=id==='xray';
+  $('nodeLabel').textContent=dragons?'TLAS nodes':voxel?'Bricks':'BVH nodes';
   $('physics').hidden=!collision&&!pt;
   $('timeTitle').textContent=pt?'Path tracing':'Sphere collision';
   $('timeLabel').textContent=pt?'Samples per pixel':'Tick';
@@ -25,10 +25,10 @@ export function selectExample(id,worker,status,nav,restored){
   $('view').width=xray?400:viewer?1600:active?800:1080;
   $('view').height=xray?400:bundle?800:viewer?900:active?600:720;
   $('hint').textContent='Arrows rotate · Shift + arrows pan · + / − zoom · F fit · O projection · T turntable · Home reset';
-  $('label').textContent=voxel?'Voxels':grid||collision?'Instances':active&&!xray&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
+  $('label').textContent=voxel?'Voxels':dragons||grid||collision?'Instances':active&&!xray&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
   if(!active)return false;
   $('key').hidden=true;
-  $('exampleInfo').textContent=xray?'Brighter blue means the camera ray tested more leaves. As in the benchmark, nodes without leaf slots stay axis-aligned. Try DOBB in the mesh explorer for rotated boxes.':voxel?'The ray skips empty regions, then visits 8 × 8 × 8 bricks to find the first colored voxel.':pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
+  $('exampleInfo').textContent=dragons?'One 871,306-triangle dragon repeated in a 15 × 15 × 15 grid. WebGPU traces three bounces with area lighting. Use Refine to accumulate samples.':xray?'Brighter blue means the camera ray tested more leaves. As in the benchmark, nodes without leaf slots stay axis-aligned. Try DOBB in the mesh explorer for rotated boxes.':voxel?'The ray skips empty regions, then visits 8 × 8 × 8 bricks to find the first colored voxel.':pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
     grid?'Eight instanced bunnies in the Sponza courtyard.':
     viewer?'The heatmap shows the traversal cost of each ray. White pixels are misses.':
     bundle?'Surface normals rendered with packets of 64 rays.':
@@ -112,14 +112,26 @@ export function selectExample(id,worker,status,nav,restored){
     if(signal.aborted)return;
     if(d.progress){status(d.progress);return}
     if(d.error){status(d.error);return}
+    if(dragons){
+      if(view.width!==d.width){view.width=d.width;view.height=d.width*9/16;}
+      $('report').textContent=d.report;
+      $('physics').hidden=d.fallback;
+      if(d.fallback)$('exampleInfo').textContent='CPU depth preview of 3,375 instances. Enable WebGPU for progressive lighting.';
+    }
     $('view').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),$('view').width),0,0);
-    $('faces').textContent=(voxel?d.voxels:pt?1697195:collision?2:grid?9:262267).toLocaleString();
+    $('faces').textContent=(dragons?3375:voxel?d.voxels:pt?1697195:collision?2:grid?9:262267).toLocaleString();
     $('nodes').textContent=d.nodes.toLocaleString();
     status('');tracing=false;
     if(dirty){dirty=false;request();return}
     $('tick').textContent=tick;
     if(playing)requestAnimationFrame(()=>{if(!signal.aborted&&playing&&!tracing)step()});
   };
+  if(dragons){
+    status('Loading dragon and blue noise…');
+    worker.postMessage({pose,tick,dragons:url});
+    $('model').blur();
+    return true;
+  }
   if(voxel){
     status('Loading voxel car…');
     worker.postMessage({pose,tick,voxel:new URL('voxels/legocar.bin',url).href});

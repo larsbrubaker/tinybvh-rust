@@ -501,3 +501,12 @@ pub(crate) fn highest_lane(matched: [bool; 4]) -> usize {
         0
     }
 }
+
+// OpenCL unpack_q8x4 places each quantized bound in mantissa bits 22..15.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures r == (0x3f800000u32 | ((q as u32) << 15)),
+))]
+#[inline]
+pub(crate) fn cw_bound_bits(q: u8) -> u32 {
+    0x3f800000 | ((q as u32) << 15)
+}
