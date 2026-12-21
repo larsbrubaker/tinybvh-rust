@@ -190,6 +190,17 @@ impl<'a> Bvh<'a> {
         let indices = &self.indices;
         let refit_leaf = |node: &mut Node| {
             let start = node.left_first as usize;
+            // Avoid the variable-length reduction for a single primitive.
+            // Write directly to the node so both precisions can vectorize.
+            // Retain the initial far sentinels and right-hand tie order.
+            if node.tri_count == 1 {
+                let [a, b, c] = triangle(indices[start]);
+                for k in 0..3 {
+                    node.min[k] = min(min(a[k], super::FAR), min(b[k], c[k]));
+                    node.max[k] = max(max(a[k], -super::FAR), max(b[k], c[k]));
+                }
+                return;
+            }
             let mut bounds = Node::empty();
             for &id in &indices[start..start + node.tri_count as usize] {
                 let [a, b, c] = triangle(id);

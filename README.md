@@ -41,71 +41,71 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. The second table isolates single-thread performance.
 
 <!-- timings -->
-<!-- benchmark sources f9dc4d62a4851b71 -->
+<!-- benchmark sources 994761232877b995 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-21 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 2.65 | 2.27 | 0.86× | 4.96 | 5.53 | 1.11× |
-| Closest hit | 1.90 | 1.95 | 1.03× | 2.23 | 2.13 | 0.96× |
-| Occlusion | 1.63 | 1.71 | 1.05× | 1.86 | 1.81 | 0.97× |
-| Convert to MBVH4 | 2.82 | 1.12 | 0.40× | 1.32 | 1.01 | 0.77× |
-| Convert to MBVH8 | 1.17 | 1.29 | 1.10× | 1.39 | 1.23 | 0.88× |
-| Optimize | 4.47 | 6.59 | 1.47× | 5.36 | 7.55 | 1.41× |
-| Spatial HQ build | 7.93 | 11.04 | 1.39× | 8.70 | 11.47 | 1.32× |
-| Refit | 0.40 | 0.27 | 0.68× | 0.42 | 0.31 | 0.74× |
-| Fit leaves | 0.15 | 0.21 | 1.40× | 0.18 | 0.28 | 1.56× |
-| Compact | 2.89 | 0.31 | 0.11× | 2.96 | 0.35 | 0.12× |
-| BVH4 CPU build | 7.31 | 7.70 | 1.05× | 7.68 | 8.97 | 1.17× |
-| BVH4 CPU closest hit | 0.63 | 0.95 | 1.51× | 0.82 | 0.99 | 1.21× |
-| BVH4 CPU occlusion | 0.47 | 0.73 | 1.55× | 0.66 | 0.78 | 1.18× |
-| BVH4 CPU refit | 2.05 | 2.18 | 1.06× | 2.33 | 3.07 | 1.32× |
-| BVH4 CPU optimize | 7.89 | 8.07 | 1.02× | 12.11 | 10.10 | 0.83× |
-| BVH8 CPU build | 7.58 | 7.69 | 1.01× | 8.27 | 9.91 | 1.20× |
-| BVH8 CPU closest hit | 1.08 | 1.01 | 0.94× | 1.28 | 1.47 | 1.15× |
-| BVH8 CPU occlusion | 1.01 | 0.84 | 0.83× | 1.08 | 1.09 | 1.01× |
-| BVH8 CPU refit | 2.22 | 2.37 | 1.07× | 2.84 | 4.13 | 1.45× |
-| BVH8 CPU optimize | 7.91 | 8.41 | 1.06× | 12.36 | 11.23 | 0.91× |
-| DOBB build | 14.17 | 10.27 | 0.72× | — | — | — |
+| Build | 2.64 | 2.28 | 0.86× | 4.96 | 5.62 | 1.13× |
+| Closest hit | 1.92 | 1.96 | 1.02× | 2.25 | 2.14 | 0.95× |
+| Occlusion | 1.63 | 1.73 | 1.06× | 1.89 | 1.83 | 0.97× |
+| Convert to MBVH4 | 2.80 | 1.14 | 0.41× | 1.39 | 1.02 | 0.73× |
+| Convert to MBVH8 | 1.14 | 1.30 | 1.14× | 1.47 | 1.23 | 0.84× |
+| Optimize | 4.51 | 6.58 | 1.46× | 5.41 | 7.76 | 1.43× |
+| Spatial HQ build | 8.09 | 11.03 | 1.36× | 8.92 | 11.55 | 1.29× |
+| Refit | 0.40 | 0.20 | 0.50× | 0.42 | 0.26 | 0.62× |
+| Fit leaves | 0.15 | 0.20 | 1.33× | 0.18 | 0.28 | 1.56× |
+| Compact | 2.83 | 0.32 | 0.11× | 2.83 | 0.35 | 0.12× |
+| BVH4 CPU build | 7.20 | 7.66 | 1.06× | 7.75 | 8.99 | 1.16× |
+| BVH4 CPU closest hit | 0.63 | 0.95 | 1.51× | 0.80 | 1.00 | 1.25× |
+| BVH4 CPU occlusion | 0.46 | 0.72 | 1.57× | 0.66 | 0.78 | 1.18× |
+| BVH4 CPU refit | 2.12 | 2.10 | 0.99× | 2.28 | 2.94 | 1.29× |
+| BVH4 CPU optimize | 7.78 | 7.95 | 1.02× | 12.22 | 10.17 | 0.83× |
+| BVH8 CPU build | 7.47 | 7.62 | 1.02× | 8.29 | 10.11 | 1.22× |
+| BVH8 CPU closest hit | 1.09 | 1.02 | 0.94× | 1.28 | 1.49 | 1.16× |
+| BVH8 CPU occlusion | 1.01 | 0.84 | 0.83× | 1.08 | 1.10 | 1.02× |
+| BVH8 CPU refit | 2.24 | 2.27 | 1.01× | 2.91 | 3.98 | 1.37× |
+| BVH8 CPU optimize | 7.89 | 8.27 | 1.05× | 12.49 | 11.21 | 0.90× |
+| DOBB build | 14.13 | 10.19 | 0.72× | — | — | — |
 | DOBB closest hit | 2.54 | 2.25 | 0.89× | — | — | — |
-| DOBB occlusion | 2.55 | 2.01 | 0.79× | — | — | — |
-| Bonsai HQ build | 3.84 | 4.29 | 1.12× | — | — | — |
-| Bonsai HQ closest hit | 1.82 | 1.92 | 1.05× | — | — | — |
-| Bonsai HQ occlusion | 1.57 | 1.72 | 1.10× | — | — | — |
+| DOBB occlusion | 2.56 | 2.03 | 0.79× | — | — | — |
+| Bonsai HQ build | 3.80 | 4.31 | 1.13× | — | — | — |
+| Bonsai HQ closest hit | 1.82 | 1.90 | 1.04× | — | — | — |
+| Bonsai HQ occlusion | 1.57 | 1.70 | 1.08× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 6.53 | 8.50 | 1.30× | 17.24 | 16.81 | 0.98× |
-| Closest hit | 9.81 | 10.75 | 1.10× | 11.04 | 11.01 | 1.00× |
-| Occlusion | 8.52 | 9.52 | 1.12× | 9.70 | 9.84 | 1.01× |
-| Convert to MBVH4 | 1.26 | 0.97 | 0.77× | 1.12 | 0.96 | 0.86× |
-| Convert to MBVH8 | 1.30 | 1.12 | 0.86× | 1.38 | 1.20 | 0.87× |
-| Optimize | 12.99 | 12.13 | 0.93× | 13.56 | 12.53 | 0.92× |
-| Spatial HQ build | 26.86 | 41.00 | 1.53× | 29.48 | 42.00 | 1.42× |
-| Refit | 0.40 | 0.81 | 2.02× | 0.42 | 0.84 | 2.00× |
-| Fit leaves | 0.45 | 0.34 | 0.76× | 0.46 | 0.48 | 1.04× |
-| Compact | 0.22 | 0.26 | 1.18× | 0.23 | 0.27 | 1.17× |
-| BVH4 CPU build | 19.03 | 20.71 | 1.09× | 20.50 | 22.65 | 1.10× |
-| BVH4 CPU closest hit | 3.09 | 5.09 | 1.65× | 3.51 | 5.21 | 1.48× |
-| BVH4 CPU occlusion | 2.19 | 3.65 | 1.67× | 2.68 | 3.89 | 1.45× |
-| BVH4 CPU refit | 2.57 | 3.93 | 1.53× | 2.93 | 4.79 | 1.63× |
-| BVH4 CPU optimize | 15.59 | 16.22 | 1.04× | 17.16 | 17.76 | 1.03× |
-| BVH8 CPU build | 19.36 | 20.27 | 1.05× | 21.05 | 22.47 | 1.07× |
-| BVH8 CPU closest hit | 5.44 | 5.22 | 0.96× | 6.21 | 7.57 | 1.22× |
-| BVH8 CPU occlusion | 5.23 | 4.39 | 0.84× | 5.19 | 5.70 | 1.10× |
-| BVH8 CPU refit | 2.87 | 3.46 | 1.21× | 3.53 | 4.49 | 1.27× |
-| BVH8 CPU optimize | 15.86 | 15.76 | 0.99× | 17.94 | 17.39 | 0.97× |
-| DOBB build | 24.19 | 24.86 | 1.03× | — | — | — |
-| DOBB closest hit | 12.78 | 11.15 | 0.87× | — | — | — |
-| DOBB occlusion | 13.10 | 10.07 | 0.77× | — | — | — |
-| Bonsai HQ build | 10.29 | 13.58 | 1.32× | — | — | — |
-| Bonsai HQ closest hit | 9.72 | 10.70 | 1.10× | — | — | — |
-| Bonsai HQ occlusion | 8.47 | 9.52 | 1.12× | — | — | — |
+| Build | 6.64 | 8.57 | 1.29× | 17.60 | 17.59 | 1.00× |
+| Closest hit | 10.28 | 11.15 | 1.08× | 11.60 | 11.45 | 0.99× |
+| Occlusion | 8.98 | 10.07 | 1.12× | 10.24 | 10.35 | 1.01× |
+| Convert to MBVH4 | 1.31 | 1.00 | 0.76× | 1.15 | 0.99 | 0.86× |
+| Convert to MBVH8 | 1.32 | 1.15 | 0.87× | 1.39 | 1.21 | 0.87× |
+| Optimize | 13.44 | 12.43 | 0.92× | 14.01 | 13.33 | 0.95× |
+| Spatial HQ build | 27.42 | 41.47 | 1.51× | 30.22 | 42.91 | 1.42× |
+| Refit | 0.40 | 0.49 | 1.22× | 0.43 | 0.62 | 1.44× |
+| Fit leaves | 0.46 | 0.34 | 0.74× | 0.48 | 0.49 | 1.02× |
+| Compact | 0.22 | 0.27 | 1.23× | 0.24 | 0.28 | 1.17× |
+| BVH4 CPU build | 19.29 | 20.91 | 1.08× | 20.69 | 23.40 | 1.13× |
+| BVH4 CPU closest hit | 3.12 | 5.15 | 1.65× | 3.55 | 5.29 | 1.49× |
+| BVH4 CPU occlusion | 2.21 | 3.66 | 1.66× | 2.70 | 3.95 | 1.46× |
+| BVH4 CPU refit | 2.58 | 3.35 | 1.30× | 2.99 | 4.26 | 1.42× |
+| BVH4 CPU optimize | 15.76 | 16.21 | 1.03× | 17.48 | 18.53 | 1.06× |
+| BVH8 CPU build | 19.63 | 20.33 | 1.04× | 21.31 | 23.08 | 1.08× |
+| BVH8 CPU closest hit | 5.54 | 5.30 | 0.96× | 6.31 | 7.65 | 1.21× |
+| BVH8 CPU occlusion | 5.31 | 4.47 | 0.84× | 5.29 | 5.76 | 1.09× |
+| BVH8 CPU refit | 2.89 | 2.97 | 1.03× | 3.55 | 3.98 | 1.12× |
+| BVH8 CPU optimize | 16.10 | 15.77 | 0.98× | 18.01 | 18.17 | 1.01× |
+| DOBB build | 24.53 | 25.07 | 1.02× | — | — | — |
+| DOBB closest hit | 13.05 | 11.23 | 0.86× | — | — | — |
+| DOBB occlusion | 13.48 | 10.16 | 0.75× | — | — | — |
+| Bonsai HQ build | 10.40 | 13.68 | 1.32× | — | — | — |
+| Bonsai HQ closest hit | 10.07 | 10.93 | 1.09× | — | — | — |
+| Bonsai HQ occlusion | 8.79 | 9.73 | 1.11× | — | — | — |
 
 </details>
 
@@ -273,7 +273,7 @@ cargo run --release --manifest-path demo/scene/Cargo.toml --bin foliage -- maske
 cargo test --release --manifest-path demo/scene/Cargo.toml
 ```
 
-The browser build uses native Rust to compute the default camera’s sky texture coordinates. This keeps samples on the same side of texel boundaries as the build host’s trigonometric functions. Moving the camera computes fresh coordinates in WebAssembly. The worker traces all rays and shades the scene in both cases.
+The browser build uses native Rust to compute the default camera’s sky texture coordinates. This keeps samples on the same side of texel boundaries as the build host’s trigonometric functions. Pages uses the same Ubuntu 24.04 environment as the browser comparison. Its three frames match the Linux C++ output. Comparing those frames to Apple M5 C++ instead changes 11 sky pixels per frame. Moving the camera computes fresh coordinates in WebAssembly. The worker traces all rays and shades the scene in both cases.
 
 </details>
 

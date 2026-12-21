@@ -442,3 +442,30 @@ fn weights_change_the_split_and_truncate_only_after_traversal() {
     assert_eq!(verbose.sah_cost(0), leaf.sah_cost());
     assert_eq!(forced.costs(), leaf.costs());
 }
+
+// All sign combinations must retain TinyBVH's right operand on equal
+// bounds. With one primitive the last vertex determines both zero signs.
+#[test]
+fn singleton_refit_ties_and_sentinels() {
+    macro_rules! check {
+        ($module:path,$f:ty) => {{
+            use $module as api;
+            let original = [[[1., 2., 3.], [4., 5., 6.], [7., 8., 9.]]];
+            for mask in 0..8 {
+                let mut bvh = api::Bvh::build_quick(&original);
+                let tri: api::Triangle = std::array::from_fn(|i| {
+                    let zero = if mask & (1 << i) == 0 { 0. } else { -0. };
+                    [zero, api::FAR, -api::FAR]
+                });
+                let mesh = [tri];
+                bvh.refit_with_threads(&mesh, 1);
+                let root = &bvh.nodes()[0];
+                assert_eq!(root.min.map(<$f>::to_bits), tri[2].map(<$f>::to_bits));
+                assert_eq!(root.max.map(<$f>::to_bits), tri[2].map(<$f>::to_bits));
+                assert_eq!((root.left_first, root.tri_count), (0, 1));
+            }
+        }};
+    }
+    check!(tinybvh_rust, f32);
+    check!(tinybvh_rust::double, f64);
+}
