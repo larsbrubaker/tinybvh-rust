@@ -150,6 +150,26 @@ template<class Acc> void compare(const Scene& scene, bool instances) {
     trace<R>(tlas, INSTANCES);
 }
 int main() {
+#ifdef BVH_USEAVX2
+    // The numerator test passes for this subnormal triangle, even though
+    // the reciprocal of its determinant overflows in single precision.
+    {
+        for(float w : {1.f,0x1p-65f}) {
+            const float h=0x1p-130f/w;
+            bvhvec4 tri[3]={bvhvec4(0,0,0,0),bvhvec4(w,0,0,0),bvhvec4(0,h,0,0)};
+            BVH8_CPU tree;
+            tree.settings.enableThreading=false;
+            tree.settings.useSIMDifavailable=false;
+            tree.Build(tri,1);
+            for(float limit:{1.f,2.f}) {
+                Ray r(bvhvec3(w*.25f,h*.25f,1),bvhvec3(0,0,-1),limit);
+                emit(uint32_t(tree.IsOccluded(r)));
+                emit(tree.Intersect(r));
+                emit(r.hit.t);emit(r.hit.u);emit(r.hit.v);emit(r.hit.prim);
+            }
+        }
+    }
+#endif
     for (int i = 0; i < 3; ++i) {
         Scene s = i == 1 ? MakeGrid(48, 777) : MakeSoup(4000, 12345);
         if (i == 2) AddOpacityMaps(s, 4, 4321);

@@ -482,3 +482,22 @@ pub(crate) fn quad_prims(count: u64) -> u64 {
 pub(crate) fn leaf_slot(first: usize, count: usize, lane: usize) -> usize {
     first + if lane < count { lane } else { count - 1 }
 }
+
+// SIMD minimum reduction resolves equal distances to the highest matching lane.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r < 4,
+        (matched[0] || matched[1] || matched[2] || matched[3]) ==> matched[r as int],
+        matched[1] ==> r >= 1, matched[2] ==> r >= 2, matched[3] ==> r == 3,
+))]
+#[inline]
+pub(crate) fn highest_lane(matched: [bool; 4]) -> usize {
+    if matched[3] {
+        3
+    } else if matched[2] {
+        2
+    } else if matched[1] {
+        1
+    } else {
+        0
+    }
+}

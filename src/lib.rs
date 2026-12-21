@@ -36,6 +36,27 @@ pub enum CpuKernel {
     Avx2,
 }
 
+impl CpuKernel {
+    /// Select the upstream traversal arithmetic for this host. Each packed
+    /// layout falls back to scalar where the specialization is unavailable.
+    pub fn native() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+                return Self::Avx2;
+            }
+            if is_x86_feature_detected!("sse4.2") {
+                return Self::Sse42;
+            }
+        }
+        if cfg!(target_arch = "aarch64") {
+            Self::Neon
+        } else {
+            Self::Scalar
+        }
+    }
+}
+
 /// CPU construction strategy. All methods use the same binary node format.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BuildMethod {

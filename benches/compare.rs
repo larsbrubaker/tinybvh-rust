@@ -44,27 +44,6 @@ fn cpp<const N: usize>(
 }
 use tinybvh_rust::SimdBuilder;
 
-fn packed_kernel(native: bool) -> tinybvh_rust::CpuKernel {
-    use tinybvh_rust::CpuKernel;
-    if !native {
-        return CpuKernel::Scalar;
-    }
-    #[cfg(target_arch = "x86_64")]
-    {
-        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-            return CpuKernel::Avx2;
-        }
-        if is_x86_feature_detected!("sse4.2") {
-            return CpuKernel::Sse42;
-        }
-    }
-    if cfg!(target_arch = "aarch64") {
-        CpuKernel::Neon
-    } else {
-        CpuKernel::Scalar
-    }
-}
-
 macro_rules! bench {
     ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr,$layouts:tt)=>{{
         use $module::{Bvh,Ray,Triangle,FAR};
@@ -121,7 +100,7 @@ macro_rules! bench {
                         let start=Instant::now();
                         let mut tree=$module::DynamicCpuBvh::<$lanes>::build(&triangles,cfg);
                         row[$offset]=start.elapsed().as_secs_f64()*1000.;
-                        tree.set_kernel(packed_kernel($native));
+                        if $native { tree.set_kernel(tinybvh_rust::CpuKernel::native()); }
                         queries!(tree.packed(),$offset);
                         for step in 0..2 {
                             let start=Instant::now();

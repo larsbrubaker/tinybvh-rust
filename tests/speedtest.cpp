@@ -1,11 +1,14 @@
 // Include the original speedtest camera setup and innermost tiled loop.
 #define TINYBVH_IMPLEMENTATION
-#define TINYBVH_NO_SIMD
 #define INST_IDX_BITS 10
 #include "tiny_bvh.h"
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 using namespace tinybvh;
+#define PART 0
+#include SPEEDTEST_CAMERA
+#undef PART
 template<typename T> void emit(T value) {
     if (fwrite(&value, sizeof(value), 1, stdout) != 1) std::abort();
 }
@@ -16,6 +19,10 @@ template<class Tree> void refits(Tree& tree, bvhvec4* data, uint32_t count) {
     emit(tree.SAHCost(0));
 }
 int main() {
+    // FP_FAST_FMAF can differ from Rust target_feature even on the same CPU.
+    // The separate product rounds to 1, while the fused result is -2^-46.
+    volatile float a=1.0f+0x1p-23f, b=1.0f-0x1p-23f;
+    emit(uint32_t(tinybvh_fma(a,b,-1.f)!=0.f));
     FILE* f = fopen("cpp-reference/testdata/cryteksponza.bin","rb");
     uint32_t n;
     if (!f || fread(&n,4,1,f) != 1) return 1;
@@ -27,34 +34,75 @@ int main() {
     { MBVH<4> four; refits(four,data.data(),n); }
     { MBVH<8> eight; refits(eight,data.data(),n); }
 
-    // The upstream loop fills three identical batches with view zero.
+    // Compute the identical primary camera once, then give TestRays three
+    // separate hit buffers so its warmup and reset affect the correct view.
     constexpr int i = 0;
     unsigned Nfull = 0, Nsmall = 0;
-    std::vector<Ray> fullBatch[1], smallBatch[1];
-    std::vector<RayEx> doubleBatch[1];
+    std::vector<Ray> fullBatch[1];
     fullBatch[0].resize(480*320*16);
-    smallBatch[0].resize(480*320*2);
-    doubleBatch[0].resize(480*320*2);
+    Ray *smallBatch[3], *smallDiffuse[3], *shadowBatch[3];
+    RayEx *doubleBatch[3], *doubleDiffuse[3], *doubleShadow[3];
+    for(int k=0;k<3;k++) {
+        smallBatch[k] = new Ray[480*320*2];
+        smallDiffuse[k] = new Ray[480*320*2];
+        doubleBatch[k] = new RayEx[480*320*2];
+        doubleDiffuse[k] = new RayEx[480*320*2];
+    }
+#define PART 1
 #include SPEEDTEST_CAMERA
+#undef PART
     emit(Nfull);
     emit(Nsmall);
     for (const Ray& r : fullBatch[0]) {
         emit(r.D.x); emit(r.D.y); emit(r.D.z);
     }
-    for (auto r : smallBatch[0]) {
-        emit(tree.Intersect(r));
-        emit(r.hit.t); emit(r.hit.u); emit(r.hit.v); emit(r.hit.prim);
+    std::vector<Ray>().swap(fullBatch[0]);
+    for (int k=1;k<3;k++) {
+        std::copy_n(smallBatch[0],Nsmall,smallBatch[k]);
+        std::copy_n(doubleBatch[0],Nsmall,doubleBatch[k]);
     }
-
+    auto hits=[&](auto& bvh,auto* batch){
+        for(unsigned j=0;j<Nsmall;j++) {
+            auto r=batch[j];
+            r.hit.t=bvh_far<decltype(r.hit.t)>;
+            emit(bvh.Intersect(r));
+            emit(r.hit.t); emit(r.hit.u); emit(r.hit.v); emit(r.hit.prim);
+        }
+    };
+    hits(tree,smallBatch[0]);
+    BVH *mybvh=&tree, *ref_bvh=&tree;
+    int verts=int(data.size());
+    auto* triangles=data.data();
+    float *refDist,refU,refV,traceTime;
+    unsigned refOccluded[3], *refOccl[3];
+    // C++ leaves constructor argument evaluation order to the compiler.
+    int sequence=0;
+    auto next=[&](){return float(++sequence);};
+    const bvhvec3 order(next(),next(),next());
+    emit(uint32_t(order.x));
+#define PART 2
+#include SPEEDTEST_CAMERA
+#undef PART
+    delete[] refDist;
+    for(auto batch:{smallDiffuse,shadowBatch})
+        for(int k=0;k<3;k++)for(unsigned j=0;j<Nsmall;j++){
+            auto& r=batch[k][j];
+            emit(r.O.x);emit(r.O.y);emit(r.O.z);
+            emit(r.D.x);emit(r.D.y);emit(r.D.z);emit(r.hit.t);
+        }
+    auto secondary=[&](auto& bvh, auto** diffuse, auto** shadow) {
+        for(int k=0;k<3;k++)hits(bvh,diffuse[k]);
+        for(int k=0;k<3;k++)for(unsigned j=0;j<Nsmall;j++)
+            emit(uint8_t(bvh.IsOccluded(shadow[k][j])));
+    };
+    secondary(tree,smallDiffuse,shadowBatch);
     std::vector<bvhdbl3> vertices(data.size());
     for (size_t j=0; j<data.size(); j++)
         vertices[j] = bvhdbl3(data[j].x, data[j].y, data[j].z);
     auto trace=[&](auto& bvh) {
         emit(bvh.SAHCost(0));
-        for (auto r : doubleBatch[0]) {
-            emit(bvh.Intersect(r));
-            emit(r.hit.t); emit(r.hit.u); emit(r.hit.v); emit(r.hit.prim);
-        }
+        hits(bvh,doubleBatch[0]);
+        secondary(bvh,doubleDiffuse,doubleShadow);
     };
     {
         BVH_Double binary;
@@ -62,8 +110,25 @@ int main() {
         binary.Build(vertices.data(),n);
         trace(binary);
     }
-    BVH4_Double packed;
-    packed.settings.enableThreading = false;
-    packed.BuildHQ(vertices.data(),n);
-    trace(packed);
+    {
+        BVH4_Double packed;
+        packed.settings.enableThreading = false;
+        packed.BuildHQ(vertices.data(),n);
+        trace(packed);
+    }
+    auto hq=[&](auto& bvh) {
+        bvh.settings.enableThreading=false;
+        bvh.BuildHQ(data.data(),n);
+        hits(bvh,smallBatch[0]);
+        secondary(bvh,smallDiffuse,shadowBatch);
+    };
+    { BVH binary; hq(binary); }
+    { BVH_GPU gpu; hq(gpu); }
+    { BVH4_CPU four; hq(four); }
+    { BVH8_CPU eight; hq(eight); }
+    for(int k=0;k<3;k++) {
+        delete[] smallBatch[k]; delete[] smallDiffuse[k];
+        delete[] doubleBatch[k]; delete[] doubleDiffuse[k];
+        free64(shadowBatch[k]); free64(doubleShadow[k]); delete[] refOccl[k];
+    }
 }

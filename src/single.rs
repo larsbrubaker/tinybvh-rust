@@ -80,15 +80,61 @@ impl Bvh<'_> {
     /// Replay the C++ slab arithmetic selected by the host compiler.
     /// Only valid for plain triangle soup without opacity or watertight tests.
     pub fn intersect_mesh_with_fma(&self, ray: &mut Ray, fused: bool) -> i32 {
-        let geometry::Geometry::Soup(mesh) = self.geometry else {
-            panic!("expected triangle soup")
-        };
-        assert!(!self.watertight && self.opacity.is_none());
+        let mesh = self.plain_mesh();
         if fused {
             self.walk::<false, true, true>(ray, |_| {}, mesh).0
         } else {
             self.walk::<false, true, false>(ray, |_| {}, mesh).0
         }
+    }
+
+    fn plain_mesh(&self) -> &[Triangle] {
+        let geometry::Geometry::Soup(mesh) = self.geometry else {
+            panic!("expected triangle soup")
+        };
+        assert!(!self.watertight && self.opacity.is_none());
+        mesh
+    }
+    /// Batch variant of `intersect_mesh_with_fma` for replaying a particular
+    /// compiler's plain triangle traversal. Zero threads uses the host limit.
+    pub fn intersect_mesh_batch_with_fma(
+        &self,
+        rays: &mut [Ray],
+        threads: usize,
+        fused: bool,
+    ) -> Vec<i32> {
+        let mesh = self.plain_mesh();
+        let mut costs = vec![0; rays.len()];
+        crate::parallel::chunks(rays, &mut costs, threads, |rays, costs| {
+            for (ray, cost) in rays.iter_mut().zip(costs) {
+                *cost = if fused {
+                    self.walk::<false, true, true>(ray, |_| {}, mesh).0
+                } else {
+                    self.walk::<false, true, false>(ray, |_| {}, mesh).0
+                };
+            }
+        });
+        costs
+    }
+
+    /// Shadow queries with the same slab rounding as `intersect_mesh_batch_with_fma`.
+    pub fn occluded_mesh_batch_with_fma(
+        &self,
+        rays: &[Ray],
+        threads: usize,
+        fused: bool,
+    ) -> Vec<bool> {
+        let mesh = self.plain_mesh();
+        crate::parallel::map_chunks(rays, threads, |rays, out| {
+            for (&input, flag) in rays.iter().zip(out) {
+                let mut ray = input;
+                *flag = if fused {
+                    self.walk::<true, true, true>(&mut ray, |_| {}, mesh).1
+                } else {
+                    self.walk::<true, true, false>(&mut ray, |_| {}, mesh).1
+                };
+            }
+        })
     }
 }
 

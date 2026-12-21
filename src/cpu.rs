@@ -1,7 +1,7 @@
 // BVH4_CPU / BVH8_CPU cache-line representation, including interleaved Tri4 leaves.
 use super::{
     geometry::{Faces, Geometry},
-    ray::{cross, dot, sub},
+    ray::sub,
     tree::{max, min},
     triangle::Opacity,
     BlockLayout, Bvh, Float, Hit, Index, Mbvh, Ray, Triangle, Vec3, WideNode, FAR,
@@ -9,6 +9,8 @@ use super::{
 use crate::{BuildSettings, CpuKernel, SahCosts};
 #[path = "dynamic.rs"]
 mod dynamic;
+#[path = "cpu_leaf.rs"]
+mod leaf;
 pub use dynamic::DynamicCpuBvh;
 
 const LEAF: u32 = 1 << 30;
@@ -385,125 +387,8 @@ impl<const M: usize> CpuBvh<'_, M> {
             let data = &self.data[(addr & MASK) as usize..];
             if addr & LEAF != 0 {
                 let data = &data[..LEAF_LINES];
-                // SIMD reduces the four distances together and selects the highest
-                // matching lane. Scalar traversal accepts the first tie instead.
-                let cross = |a: Vec3, b: Vec3| -> Vec3 {
-                    if !FUSED {
-                        return cross(a, b);
-                    }
-                    let [x, y, z] = a;
-                    let [u, v, w] = b;
-                    if X86 {
-                        // x86 fmsub rounds the second product. ARM fmls
-                        // rounds the first, then fuses the subtraction.
-                        return [
-                            y.mul_add(w, -(z * v)),
-                            z.mul_add(u, -(x * w)),
-                            x.mul_add(v, -(y * u)),
-                        ];
-                    }
-                    [
-                        (-z).mul_add(v, y * w),
-                        (-x).mul_add(w, z * u),
-                        (-y).mul_add(u, x * v),
-                    ]
-                };
-                let dot = |a: Vec3, b: Vec3| -> Float {
-                    if FUSED {
-                        a[2].mul_add(b[2], a[0].mul_add(b[0], a[1] * b[1]))
-                    } else {
-                        dot(a, b)
-                    }
-                };
-                let value = |i: usize| Float::from_ne_bytes(read(data, i * S));
-                let limit = ray.hit.t;
-                let candidates: [(Float, Float, Float); 4] = std::array::from_fn(|lane| {
-                    let vec =
-                        |i: usize| -> Vec3 { std::array::from_fn(|k| value((i + k) * 4 + lane)) };
-                    let (a, e1, e2) = (vec(0), vec(3), vec(6));
-                    let h = cross(ray.direction, e2);
-                    let det = dot(e1, h);
-                    let s = sub(ray.origin, a);
-                    let u = dot(s, h);
-                    let q = cross(s, e1);
-                    let v = dot(ray.direction, q);
-                    let t = dot(e2, q);
-                    if X86 && M == 8 {
-                        // BVH8 compares numerators before division, including
-                        // the strict endpoint test against the original t8.
-                        let signed = |x: Float| if det.is_sign_negative() { -x } else { x };
-                        let (t, u, v, d) = (signed(t), signed(u), signed(v), det.abs());
-                        if !(u >= 0. && v >= 0. && u + v <= d && t > 0. && t < limit * d) {
-                            return (Float::INFINITY, 0., 0.);
-                        }
-                        let f = 1. / d;
-                        return (f * t, f * u, f * v);
-                    }
-                    let f = 1. / det;
-                    (f * t, f * u, f * v)
-                });
-                // Test all four triangles against the entering distance before
-                // selecting the closest opaque lane. A shadow query can stop
-                // at the mask when the leaf has no opacity map.
-                if SIMD && M == 4 && self.opacity.is_none() {
-                    let dist = candidates.map(|(t, u, v)| {
-                        if (u >= 0.) & (v >= 0.) & (u + v <= 1.) & (t > 0.) & (t < limit) {
-                            t
-                        } else {
-                            Float::INFINITY
-                        }
-                    });
-                    let t = min(min(dist[0], dist[1]), min(dist[2], dist[3]));
-                    if t < limit {
-                        if ANY {
-                            return 1;
-                        }
-                        let lane = if dist[3] == t {
-                            3
-                        } else if dist[2] == t {
-                            2
-                        } else if dist[1] == t {
-                            1
-                        } else {
-                            0
-                        };
-                        let (_, u, v) = candidates[lane];
-                        ray.hit = Hit {
-                            t,
-                            u,
-                            v,
-                            prim: Index::from_ne_bytes(read(data, (36 + lane) * S)),
-                            inst: 0,
-                        };
-                    }
-                    continue;
-                }
-                let mut best = Float::INFINITY;
-                for i in 0..4 {
-                    let lane = if SIMD { 3 - i } else { i };
-                    let (t, u, v) = candidates[lane];
-                    if X86 && M == 8 {
-                        if t >= best || t.is_nan() {
-                            continue;
-                        }
-                    } else if !(u >= 0. && v >= 0. && u + v <= 1. && t > 0. && t < ray.hit.t) {
-                        continue;
-                    }
-                    let hit = Hit {
-                        t,
-                        u,
-                        v,
-                        prim: Index::from_ne_bytes(read(data, (36 + lane) * S)),
-                        inst: 0,
-                    };
-                    if self.opacity.is_some_and(|m| !m.opaque(hit)) {
-                        continue;
-                    }
-                    if ANY {
-                        return 1;
-                    }
-                    best = t;
-                    ray.hit = hit;
+                if leaf::test::<M, ANY, SIMD, X86, FUSED>(data, ray, self.opacity) && ANY {
+                    return 1;
                 }
                 continue;
             }

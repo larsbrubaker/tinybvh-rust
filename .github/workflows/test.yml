@@ -29,6 +29,7 @@ jobs:
       - name: Compare SSE4.2 and AVX2 on native x86
         run: |
           for feature in sse4_2 avx2 fma; do grep -qw "$feature" /proc/cpuinfo || exit 1; done
+          cargo test --release --test speedtest -- --test-threads=1
           cargo test --release --test wide --test dynamic --test simd_reference --no-fail-fast x86_packed_kernels
       - name: Compare native AVX Bonsai and scalar timings and outputs
         env:

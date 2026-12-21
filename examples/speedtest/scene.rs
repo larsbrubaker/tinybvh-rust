@@ -1,6 +1,6 @@
 // tiny_bvh_speedtest.cpp, Crytek Sponza and the 4x4 tiled primary batch.
 use std::time::{Duration, Instant};
-use tinybvh_rust::{BuildSettings, Bvh, Mbvh, Ray, Triangle, Vec3, FAR};
+use tinybvh_rust::{BuildSettings, Bvh, CpuKernel, Mbvh, Ray, Triangle, Vec3, FAR};
 
 pub fn sponza() -> Vec<Triangle> {
     let raw = std::fs::read("cpp-reference/testdata/cryteksponza.bin")
@@ -80,37 +80,91 @@ pub fn refits(mesh: &[Triangle], cfg: BuildSettings) -> (Bvh<'_>, [Timing; 3]) {
     (tree, rows)
 }
 
-// Upstream widens the already normalized single-precision rays and mesh.
-// Construct new rays so a prior closest-hit query cannot shorten the batch.
+#[path = "batches.rs"]
+mod batches;
+pub use batches::Batches;
+
+type Intersect<'a, R> = &'a dyn Fn(&mut [R]) -> Vec<i32>;
+type Occlude<'a, R> = &'a dyn Fn(&[R]) -> Vec<bool>;
+pub struct Layout<'a, R> {
+    pub name: &'static str,
+    pub intersect: Intersect<'a, R>,
+    pub occlude: Occlude<'a, R>,
+}
+
+macro_rules! layout {
+    ($name:literal,$tree:ident,$threads:expr) => {
+        Layout {
+            name: $name,
+            intersect: &|batch| $tree.intersect_batch(batch, $threads),
+            occlude: &|batch| $tree.occluded_batch(batch, $threads),
+        }
+    };
+}
+
+fn binary(
+    tree: &Bvh<'_>,
+    threads: usize,
+    fused: bool,
+    name: &'static str,
+    mut run: impl FnMut(Layout<'_, Ray>),
+) {
+    run(Layout {
+        name,
+        intersect: &|rays| tree.intersect_mesh_batch_with_fma(rays, threads, fused),
+        occlude: &|rays| tree.occluded_mesh_batch_with_fma(rays, threads, fused),
+    });
+}
+pub fn reference(tree: &Bvh<'_>, threads: usize, fused: bool, run: impl FnMut(Layout<'_, Ray>)) {
+    binary(tree, threads, fused, "BVH2 f32", run);
+}
 pub fn double_precision(
     mesh: &[Triangle],
-    primary: &[Ray],
     threads: usize,
-    mut report: impl FnMut(&str, f64, Duration, &[tinybvh_rust::double::Ray], &[i32]),
+    kernel: CpuKernel,
+    mut run: impl FnMut(Layout<'_, tinybvh_rust::double::Ray>, f64),
 ) {
-    use tinybvh_rust::double::{Bvh, CpuBvh, Ray, FAR};
+    use tinybvh_rust::double::{Bvh, CpuBvh};
     let vertices: Vec<_> = mesh
         .iter()
         .map(|tri| tri.map(|p| p.map(f64::from)))
         .collect();
-    let rays = || {
-        primary
-            .iter()
-            .map(|r| Ray::new(r.origin.map(f64::from), r.direction.map(f64::from), FAR))
-            .collect::<Vec<_>>()
-    };
     {
         let tree = Bvh::build_with_threads(&vertices, threads);
-        let mut batch = rays();
-        let start = Instant::now();
-        let costs = tree.intersect_batch(&mut batch, threads);
-        let duration = start.elapsed();
-        report("BVH2 f64", tree.sah_cost(), duration, &batch, &costs);
+        run(layout!("BVH2 f64", tree, threads), tree.sah_cost());
     }
-    let tree = CpuBvh::<4>::build_hq(&vertices, threads);
-    let mut batch = rays();
-    let start = Instant::now();
-    let costs = tree.intersect_batch(&mut batch, threads);
-    let duration = start.elapsed();
-    report("BVH4 HQ f64", tree.sah_cost(), duration, &batch, &costs);
+    let mut tree = CpuBvh::<4>::build_hq(&vertices, threads);
+    tree.set_kernel(kernel);
+    run(layout!("BVH4 HQ f64", tree, threads), tree.sah_cost());
+}
+
+pub fn spatial(
+    mesh: &[Triangle],
+    cfg: BuildSettings,
+    kernel: CpuKernel,
+    fused: bool,
+    mut run: impl FnMut(Layout<'_, Ray>),
+) {
+    use tinybvh_rust::{CpuBvh, GpuBvh};
+    let settings = BuildSettings {
+        use_spatial_splits: true,
+        ..cfg
+    };
+    let threads = settings.threads;
+    {
+        let tree = Bvh::build_configured(mesh, settings);
+        binary(&tree, threads, fused, "BVH2 HQ f32", &mut run);
+    }
+    {
+        let tree = GpuBvh::build_configured(mesh, settings);
+        run(layout!("BVH_GPU HQ f32", tree, threads));
+    }
+    {
+        let mut tree = CpuBvh::<4>::build_configured(mesh, settings);
+        tree.set_kernel(kernel);
+        run(layout!("BVH4 HQ f32", tree, threads));
+    }
+    let mut tree = CpuBvh::<8>::build_configured(mesh, settings);
+    tree.set_kernel(kernel);
+    run(layout!("BVH8 HQ f32", tree, threads));
 }

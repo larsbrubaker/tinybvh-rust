@@ -146,6 +146,16 @@ fn run(kernel: tinybvh_rust::CpuKernel) {
     std::fs::remove_file(exe).unwrap();
     assert!(out.status.success());
     let mut input = Records(&out.stdout);
+    if kernel == CpuKernel::Avx2 {
+        for (shadow, cost, hit) in [1., 2f32.powi(-65)].into_iter().flat_map(tiny_determinant) {
+            assert_eq!(input.count(), usize::from(shadow));
+            assert_eq!(input.count(), cost as usize);
+            for v in [hit.t, hit.u, hit.v] {
+                assert_eq!(input.take(), v.to_ne_bytes());
+            }
+            assert_eq!(input.count(), hit.prim as usize);
+        }
+    }
     for scene in 0..3 {
         let verts: Vec<[f32; 3]> = (0..input.count())
             .map(|_| std::array::from_fn(|_| input.component()))
@@ -248,4 +258,25 @@ fn packed_kernel_ties_endpoints_and_fallbacks() {
             }
         }
     }
+}
+
+fn tiny_determinant(w: f32) -> [(bool, i32, single::Hit); 2] {
+    let h = f32::from_bits(1 << 19) / w; // determinant 2^-130
+    let mut tree = single::CpuBvh::<8>::build(&[[[0., 0., 0.], [w, 0., 0.], [0., h, 0.]]], 1);
+    tree.set_kernel(CpuKernel::Avx2);
+    [1., 2.].map(|limit| {
+        let mut r = single::Ray::new([w * 0.25, h * 0.25, 1.], [0., 0., -1.], limit);
+        (tree.is_occluded(&r), tree.intersect(&mut r), r.hit)
+    })
+}
+
+#[test]
+fn avx2_tests_numerators_before_reciprocal_overflow() {
+    // A capped reciprocal for the parallel y slab rejects the narrow
+    // triangle before reaching its leaf. Equal sides reach the same determinant.
+    assert!(!tiny_determinant(1.)[1].0);
+    let [endpoint, inside] = tiny_determinant(2f32.powi(-65));
+    assert!(!endpoint.0);
+    assert!(inside.0);
+    assert_eq!(inside.2.t, f32::INFINITY);
 }
