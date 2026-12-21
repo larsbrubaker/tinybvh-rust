@@ -316,7 +316,9 @@ where
                 });
                 return;
             }
-            tasks.extend([child + 1, child]);
+            if node.tri_count > 2 {
+                tasks.extend([child + 1, child]);
+            }
         }
     }
 }

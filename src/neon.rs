@@ -205,15 +205,22 @@ pub(super) fn split<const SIGNED: bool>(
         }
     });
     let bin = |f: Node, k: usize| {
-        (((f.min[k] + f.max[k] - 2. * node.min[k]) * scale[k]) as u8).min(7) as usize
+        (((f.min[k] + f.max[k] - 2. * node.min[k]) * scale[k]) as u32).min(7) as usize
     };
-    let mut bins = [[Node::empty(); 8]; 3];
+    // Negated minima and maxima share the same reduction, as on ARM.
+    // Keep counts separate so the eight floating lanes can vectorize.
+    let mut bins = [[[-FAR; 8]; 8]; 3];
+    let mut counts = [[0u32; 8]; 3];
+    let union = |a: [f32; 8], b: [f32; 8]| -> [f32; 8] { std::array::from_fn(|i| a[i].max(b[i])) };
     for &id in ids.iter() {
         let f = frags[id as usize];
+        let packed = [
+            -f.min[0], -f.min[1], -f.min[2], 0., f.max[0], f.max[1], f.max[2], 0.,
+        ];
         for (k, list) in bins.iter_mut().enumerate() {
-            let b = &mut list[bin(f, k)];
-            b.grow(f.min, f.max);
-            b.tri_count += 1;
+            let j = bin(f, k);
+            list[j] = union(list[j], packed);
+            counts[k][j] += 1;
         }
     }
     let mut best = FAR;
@@ -224,20 +231,24 @@ pub(super) fn split<const SIGNED: bool>(
         }
         let mut left = [0.; 7];
         let mut right = [0.; 7];
-        let mut l = Node::empty();
-        let mut r = l;
-        let accumulate = |n: &mut Node, b: Node| {
-            n.grow(b.min, b.max);
-            n.tri_count += b.tri_count;
-            if n.tri_count == 0 {
-                FAR
-            } else {
-                n.surface_area() * n.tri_count as f32
+        let score = |v: [f32; 8], count: u32| {
+            if count == 0 {
+                return FAR;
             }
+            let (x, y, z) = (v[4] + v[0], v[5] + v[1], v[6] + v[2]);
+            (x * y + y * z + z * x) * count as f32
         };
-        for j in 0..7 {
-            left[j] = accumulate(&mut l, list[j]);
-            right[6 - j] = accumulate(&mut r, list[7 - j]);
+        let (mut l, mut r) = (list[0], list[7]);
+        let (mut nl, mut nr) = (counts[k][0], counts[k][7]);
+        left[0] = score(l, nl);
+        right[6] = score(r, nr);
+        for j in 1..7 {
+            l = union(l, list[j]);
+            r = union(r, list[7 - j]);
+            nl += counts[k][j];
+            nr += counts[k][7 - j];
+            left[j] = score(l, nl);
+            right[6 - j] = score(r, nr);
         }
         for j in [3, 2, 4, 5, 1, 0, 6] {
             let cost = left[j] + right[j];
