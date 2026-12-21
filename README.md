@@ -270,7 +270,7 @@ Use `is_tlas`, `is_blas`, `is_indexed` and `has_custom_geometry` to inspect a tr
 
 For animated meshes with unchanged triangle counts, use `refit`, `refit_indexed` or `refit_strided`. Each uses available native CPUs for large meshes. Append `_with_threads` and pass a final worker limit to control concurrency. A limit of one keeps the single reverse sweep. WebAssembly always uses this serial path.
 
-Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `collect_nodes(root)` for a preorder list or `collect_nodes_into(root, &mut buffer)` to reuse storage large enough for the subtree. Use `compact` to reorder a branching tree and remove unreachable storage. A single-leaf root keeps its storage, as in TinyBVH.
+Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `collect_nodes(root)` for a preorder list or `collect_nodes_into(root, &mut buffer)` to reuse storage large enough for the subtree. Use `compact` to reorder a branching tree and remove unreachable storage. A single-leaf root keeps its storage, as in TinyBVH. Repeated fits can exhaust the fixed C++ node pool. Rust grows its storage in that case. Cache exchange tests cover fits that stay within the upstream capacity.
 
 For large trees, `fit_leaves` and `compact` use available native CPUs. Use `fit_leaves_with_threads(4, 1)` to fit at most four primitives per leaf on one worker. Pass the same worker limit to `compact_with_threads` to control the subsequent rewrite. Zero selects available CPUs. Compare `sah_cost` and `epo_cost` on the same mesh. The endpoint overlap calculation clips triangles against node bounds and is much more expensive than SAH.
 

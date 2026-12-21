@@ -322,3 +322,39 @@ fn fit_and_compact_cross_worker_boundaries() {
     test_width!(tinybvh_rust, f32);
     test_width!(tinybvh_rust::double, f64);
 }
+
+// Upstream rejects fits beyond allocatedNodes. A Rust tree can grow while
+// preserving every detached pair, including pairs made in an earlier fit.
+#[test]
+fn repeated_fitting_keeps_detached_chains_loadable() {
+    macro_rules! check {
+        ($api:path, $f:ty) => {{
+            use $api as b;
+            let mesh: Vec<b::Triangle> = (0..64)
+                .map(|i| {
+                    let x = i as $f;
+                    [[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]]
+                })
+                .collect();
+            let mut tree = b::Bvh::build_quick(&mesh);
+            for limit in [8, 3, 4, 1] {
+                tree.fit_leaves(limit);
+                let mut data = Vec::new();
+                tree.save(&mut data, false).unwrap();
+                let restored = b::Bvh::load_with_mesh(&data, &mesh).unwrap();
+                assert_eq!(restored.nodes(), tree.nodes());
+                assert_eq!(restored.primitive_indices(), tree.primitive_indices());
+                tree = restored;
+            }
+            assert!(tree.nodes().len() > 2 * mesh.len());
+            tree.compact();
+            assert_eq!(tree.nodes().len(), 2 * mesh.len());
+            assert_eq!(tree.leaf_count() as usize, mesh.len());
+            let mut ids = tree.primitive_indices().to_vec();
+            ids.sort_unstable();
+            assert!(ids.iter().enumerate().all(|(i, &v)| v as usize == i));
+        }};
+    }
+    check!(tinybvh_rust, f32);
+    check!(tinybvh_rust::double, f64);
+}
