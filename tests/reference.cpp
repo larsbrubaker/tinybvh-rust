@@ -57,7 +57,11 @@ void run(const std::string& mode) {
         tree.settings.useHPLOC=mode=="hploc";
         std::vector<I> indices;
         Tree blas;
-        Tree* list[]={&blas};
+        impl::BVH4_CPU<F,I> cpu4;
+        impl::BVH8_CPU<F,I> cpu8;
+        impl::BVHBase<F,I>* list[]={&blas,&cpu4,&cpu8};
+        const bool mixed=mode=="instances_mixed";
+        const bool tlas=mixed||mode=="instances";
         impl::BLASInstance<F,I> inst[7];
         struct Record{Vertex point; F pad[4];};
         std::vector<Record> records;
@@ -81,12 +85,19 @@ void run(const std::string& mode) {
                 for(auto& r:records)r.point.z+=F(0.375);
                 tree.Refit();
             }
-        }else if(mode=="instances"){
+        }else if(tlas){
             blas.settings.enableThreading=false;
             blas.settings.useSIMDifavailable=false;
             blas.Build(vertices.data(),n);
+            if(mixed){
+                cpu4.settings.enableThreading=cpu8.settings.enableThreading=false;
+                cpu4.settings.useSIMDifavailable=cpu8.settings.useSIMDifavailable=false;
+                cpu4.Build(vertices.data(),n);
+                cpu8.Build(vertices.data(),n);
+            }
             n=7;
             for(int j=0;j<7;j++){
+                if(mixed)inst[j].blasIdx=j%3;
                 auto& m=inst[j].transform;
                 m[0]=F(1)+F(j)*F(0.15);
                 m[1]=F(j)*F(-0.125);
@@ -97,7 +108,7 @@ void run(const std::string& mode) {
                 m[11]=F(j)*F(-0.375);
                 inst[j].mask=j==4?0:1<<(j%3);
             }
-            tree.Build(inst,n,list,1);
+            tree.Build(inst,n,list,mixed?3:1);
             for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
         } else if (mode=="indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
             // Nonidentity index order also checks primitive identifiers.
@@ -146,7 +157,7 @@ void run(const std::string& mode) {
         for(unsigned i=0;i<queries;i++) {
             auto o=input<F,V>(), d=input<F,V>();
             R ray(o,d,read_value<F>());
-            if(mode=="instances") ray.mask=i%8;
+            if(tlas) ray.mask=i%8;
             else if(i<64) emit(I(tree.IntersectSphere(o,F(i%7)*F(0.125))));
             if (i<TINYBVH_BUNDLE_RAYS) bundle[i]=ray;
             xyz(ray.rD);
@@ -158,7 +169,7 @@ void run(const std::string& mode) {
             emit(I(tree.Intersect(ray)));
             emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim); emit(ray.hit.inst);
         }
-        if(mode=="instances" && queries>=TINYBVH_BUNDLE_RAYS) {
+        if(tlas && queries>=TINYBVH_BUNDLE_RAYS) {
             bool shadow[TINYBVH_BUNDLE_RAYS];
             emit(I(tree.IsOccludedBundle(bundle,shadow)));
             for(bool x:shadow)emit(I(x));

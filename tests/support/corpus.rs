@@ -118,6 +118,7 @@ pub fn run(exe: &str, watertight: bool) {
         "merge",
         "compact",
         "instances",
+        "instances_mixed",
         "quick",
         "sah",
         "indexed",
@@ -190,34 +191,43 @@ pub fn run(exe: &str, watertight: bool) {
                 .map(|i| i.wrapping_mul(2654435761).wrapping_add(0x3918ca1))
                 .collect();
             let mut blas;
+            let (mut four, eight);
             let mut instances = Vec::new();
             let mut rays = rays.clone();
-            if mode == "instances" {
+            if mode.starts_with("instances") {
                 blas = Bvh::build_with_threads(scene, 1);
                 blas.set_watertight(watertight);
+                let mixed = mode == "instances_mixed";
+                four = mixed.then(|| CpuBvh::<4>::build(scene, 4));
+                eight = mixed.then(|| CpuBvh::<8>::build(scene, 4));
+                if let Some(cpu) = four.as_mut() {
+                    cpu.set_arm_kernel(cfg!(target_arch = "aarch64"));
+                }
                 for j in 0..7 {
                     let x = j as Float;
-                    let mut inst = Instance::new(
-                        &blas,
-                        [
-                            1. + x * 0.15,
-                            x * (-0.125),
-                            0.,
-                            (x - 3.) * 1.25,
-                            -(x * (-0.125)),
-                            1.,
-                            0.,
-                            0.75,
-                            0.,
-                            0.,
-                            1. - x * 0.25,
-                            x * (-0.375),
-                            0.,
-                            0.,
-                            0.,
-                            1.,
-                        ],
-                    );
+                    let transform = [
+                        1. + x * 0.15,
+                        x * (-0.125),
+                        0.,
+                        (x - 3.) * 1.25,
+                        -(x * (-0.125)),
+                        1.,
+                        0.,
+                        0.75,
+                        0.,
+                        0.,
+                        1. - x * 0.25,
+                        x * (-0.375),
+                        0.,
+                        0.,
+                        0.,
+                        1.,
+                    ];
+                    let mut inst = match j % 3 {
+                        1 if mixed => Instance::from_cpu4(four.as_ref().unwrap(), transform),
+                        2 if mixed => Instance::from_cpu8(eight.as_ref().unwrap(), transform),
+                        _ => Instance::new(&blas, transform),
+                    };
                     inst.mask = if j == 4 { 0 } else { 1 << (j % 3) };
                     instances.push(inst);
                 }
@@ -313,7 +323,9 @@ pub fn run(exe: &str, watertight: bool) {
                         }
                         tree
                     }
-                    "instances" => Bvh::build_instances(&instances),
+                    "instances" | "instances_mixed" => {
+                        Bvh::build_instances_with_threads(&instances, threads)
+                    }
                     "quick" => Bvh::build_quick_with_threads(scene, threads),
                     "quick_force" | "sah_force" | "sweep" | "sweep_force" => {
                         Bvh::build_with_options(
@@ -437,7 +449,7 @@ pub fn run(exe: &str, watertight: bool) {
                 check(p, "primitive", i)
             }
             for (i, mut ray) in rays.iter().copied().enumerate() {
-                if mode != "instances" && i < 64 {
+                if !mode.starts_with("instances") && i < 64 {
                     check(
                         tree.intersect_sphere(ray.origin, (i % 7) as Float * 0.125) as Index,
                         "sphere",
@@ -468,7 +480,7 @@ pub fn run(exe: &str, watertight: bool) {
                 check(ray.hit.prim, "prim", i);
                 check(ray.hit.inst, "instance", i);
             }
-            if mode == "instances" {
+            if mode.starts_with("instances") {
                 let mut bundle: [Ray; 64] = rays[..64].try_into().unwrap();
                 let mut occluded = [false; 64];
                 check(

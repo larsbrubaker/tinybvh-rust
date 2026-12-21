@@ -1,9 +1,32 @@
-use super::{geometry::Geometry, Bvh, Float, Node, Ray, Vec3};
+use super::{geometry::Geometry, Bvh, CpuBvh, Float, Node, Ray, Vec3};
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Blas<'a> {
+    Binary(&'a Bvh<'a>),
+    Four(&'a CpuBvh<'a, 4>),
+    Eight(&'a CpuBvh<'a, 8>),
+}
+impl Blas<'_> {
+    pub(super) fn intersect(self, ray: &mut Ray) -> i32 {
+        match self {
+            Self::Binary(b) => b.intersect(ray),
+            Self::Four(b) => b.intersect(ray),
+            Self::Eight(b) => b.intersect(ray),
+        }
+    }
+    pub(super) fn is_occluded(self, ray: &Ray) -> bool {
+        match self {
+            Self::Binary(b) => b.is_occluded(ray),
+            Self::Four(b) => b.is_occluded(ray),
+            Self::Eight(b) => b.is_occluded(ray),
+        }
+    }
+}
 
 /// A bottom-level tree placed in world space by a row-major 4x4 matrix.
 #[derive(Debug, Clone, Copy)]
 pub struct Instance<'a> {
-    pub(super) blas: &'a Bvh<'a>,
+    pub(super) blas: Blas<'a>,
     pub(super) bounds: Node,
     transform: [Float; 16],
     inverse: [Float; 16],
@@ -25,7 +48,15 @@ impl<'a> Instance<'a> {
     /// Use nonsingular transforms for ray traversal. For singular matrices
     /// the upstream inversion routine leaves the unscaled adjugate in place.
     pub fn new(blas: &'a Bvh<'a>, transform: [Float; 16]) -> Self {
-        let root = blas.nodes[0];
+        Self::place(Blas::Binary(blas), blas.nodes[0], transform)
+    }
+    pub fn from_cpu4(blas: &'a CpuBvh<'a, 4>, transform: [Float; 16]) -> Self {
+        Self::place(Blas::Four(blas), blas.root, transform)
+    }
+    pub fn from_cpu8(blas: &'a CpuBvh<'a, 8>, transform: [Float; 16]) -> Self {
+        Self::place(Blas::Eight(blas), blas.root, transform)
+    }
+    fn place(blas: Blas<'a>, root: Node, transform: [Float; 16]) -> Self {
         let mut bounds = Node::empty();
         for j in 0..8 {
             let corner = std::array::from_fn(|k| {
@@ -66,7 +97,10 @@ impl<'a> Instance<'a> {
 impl<'a> Bvh<'a> {
     /// Build a top-level acceleration structure over transformed trees.
     pub fn build_instances(instances: &'a [Instance<'a>]) -> Self {
-        Self::construct(Geometry::Instances(instances), true, 0)
+        Self::build_instances_with_threads(instances, 0)
+    }
+    pub fn build_instances_with_threads(instances: &'a [Instance<'a>], threads: usize) -> Self {
+        Self::construct(Geometry::Instances(instances), true, threads)
     }
 }
 // TinyBVH BLASInstance::InvertTransform, preserving the MESA cofactor order.

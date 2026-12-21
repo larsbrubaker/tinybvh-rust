@@ -35,6 +35,7 @@ pub struct CpuBvh<'a, const M: usize> {
     cost: Float,
     nodes: usize,
     arm: bool,
+    pub(super) root: super::Node,
 }
 impl<const M: usize> CpuBvh<'static, M> {
     pub fn build(mesh: &[Triangle], threads: usize) -> Self {
@@ -129,6 +130,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             cost: wide.sah_cost(0),
             nodes: wide.nodes().len(),
             arm: false,
+            root: tree.nodes()[0],
         }
     }
     fn emit(

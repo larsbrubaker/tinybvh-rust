@@ -35,7 +35,7 @@ fn scalar_reference() {
 }
 
 mod single {
-    use tinybvh_rust::{Bvh, Instance, Ray, Triangle, VertexSlice, FAR};
+    use tinybvh_rust::{Bvh, CpuBvh, Instance, Ray, Triangle, VertexSlice, FAR};
     fn arm<'a>(scene: &'a [Triangle], workers: usize, mode: &str) -> Bvh<'a> {
         use tinybvh_rust::{BonsaiOptions, BonsaiTopTree};
         let force = mode.ends_with("force");
@@ -61,7 +61,7 @@ mod single {
     include!("support/corpus.rs");
 }
 mod double {
-    use tinybvh_rust::double::{Bvh, Instance, Ray, Triangle, VertexSlice, FAR};
+    use tinybvh_rust::double::{Bvh, CpuBvh, Instance, Ray, Triangle, VertexSlice, FAR};
     fn arm<'a>(_: &'a [Triangle], _: usize, _: &str) -> Bvh<'a> {
         unreachable!("ARM single-precision only")
     }
