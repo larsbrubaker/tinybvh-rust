@@ -1,4 +1,4 @@
-// Compare the exact same primary-ray function called from renderGrid to
+// Compare the exact same primary-ray function used by the renderer to
 // wavefront2.cl Generate. Set OPENCL=1 for both original-size image buffers.
 const fs=require('node:fs');
 const cp=require('node:child_process');
@@ -82,7 +82,7 @@ function reference(full,extend){
         for(const i of [0,1]){
           const f=new Float32Array(20);
           f.set(i?[7,7,-8,0,0,0,1,0,1,0,0,0,0,.8,0,0]:[0,30,0,0,-1,0,0,0,0,0,1,0,0,.8,0,0]);
-          new Uint32Array(f.buffer).set([width,height,i*4,1+i*4],16);
+          new Uint32Array(f.buffer).set([width,height,i*4,0],16);
           device.queue.writeBuffer(params,0,f);
           const enc=device.createCommandEncoder(),pass=enc.beginComputePass();
           pass.setPipeline(pipeline);pass.setBindGroup(0,group);

@@ -83,11 +83,10 @@ fn checkGrid(@builtin(global_invocation_id) id:vec3u){
     rays[id.x].hit=hit;
 }
 
-// wavefront2.cl. Keep one path per invocation across the three extensions.
-// Resolve its shadow contributions after the last bounce in reverse queue order.
+// wavefront2.cl. Reuse a strip of path and shadow records between dispatches.
 struct Camera {
     eye:vec4f, dir:vec4f, right:vec4f, up:vec4f,
-    width:u32,height:u32,sampleIndex:u32,frameIndex:u32
+    width:u32,height:u32,sampleIndex:u32,firstRow:u32
 }
 @group(0) @binding(8) var<storage,read> mesh:array<Vertex>;
 @group(0) @binding(9) var<storage,read> noise:array<u32>;
@@ -118,7 +117,7 @@ fn samples(id:u32,state:u32,bounce:u32)->vec4f{
         let page=camera.sampleIndex*2u;
         return vec4f(blue(id,page),blue(id,page+1u));
     }
-    var seed=wang(state+camera.frameIndex*17117u);
+    var seed=wang(state+(camera.sampleIndex+1u)*17117u);
     let a=random(&seed);
     let b=random(&seed);
     let c=random(&seed);
@@ -183,83 +182,115 @@ fn generate(p:vec3u)->PathState{
 @group(0) @binding(12) var<storage,read_write> paths:array<PathState>;
 @compute @workgroup_size(8,8)
 fn generatePaths(@builtin(global_invocation_id) p:vec3u){
-    if p.x>=camera.width||p.y>=camera.height{return;}
-    paths[p.x+p.y*camera.width]=generate(p);
+    let row=p.y+camera.firstRow;
+    if p.x>=camera.width||row>=camera.height{return;}
+    paths[p.x+p.y*camera.width]=generate(vec3u(p.x,row,0u));
 }
 @compute @workgroup_size(8,8)
 fn extendPaths(@builtin(global_invocation_id) p:vec3u){
-    if p.x>=camera.width||p.y>=camera.height{return;}
-    let id=p.x+p.y*camera.width;
-    let path=paths[id];
-    paths[id].hit=traceGrid(pathRay(path.O.xyz,path.D.xyz,path.D.w),false);
+    if p.x>=camera.width||p.y+camera.firstRow>=camera.height{return;}
+    let slot=p.x+p.y*camera.width;
+    let path=paths[slot];
+    if path.D.w==0.{return;}
+    paths[slot].hit=traceGrid(pathRay(path.O.xyz,path.D.xyz,path.D.w),false);
 }
+
+struct Potential { T:vec4f, O:vec4f, D:vec4f }
+@group(0) @binding(13) var<storage,read_write> shadows:array<Potential>;
+
+// The strip slot remains stable through all bounces. A zero distance
+// deactivates a path. Each depth owns one possible shadow per pixel.
 @compute @workgroup_size(8,8)
-fn renderGrid(@builtin(global_invocation_id) p:vec3u){
-    if p.x>=camera.width||p.y>=camera.height{return;}
-    let id=p.x+p.y*camera.width;
-    let path=generate(p);
-    var o=path.O.xyz;
+fn shadePaths(@builtin(global_invocation_id) p:vec3u){
+    if p.x>=camera.width||p.y+camera.firstRow>=camera.height{return;}
+    let slot=p.x+p.y*camera.width;
+    let path=paths[slot];
+    if path.D.w==0.{return;}
+    paths[slot].D.w=0.;
+    let state=bitcast<u32>(path.O.w);
+    let id=slot+camera.firstRow*camera.width;
+    let depth=(state>>4u)&15u;
+    var flags=state&15u;
+    let o=path.O.xyz;
     var d=path.D.xyz;
-    var color=vec3f(0.);
-    if camera.sampleIndex>0u{color=sum[id].xyz;}
-    var T=vec3f(1.);
-    var pdf=1.;
-    var flags=1u;
-    var direct:array<vec3f,3>;
+    var T=path.T.xyz;
+    var pdf=path.T.w;
+    let hit=path.hit;
+    if hit.t<0.{sum[id]=vec4f(-1.);return;}
+    if hit.t==1e30{
+        sum[id]+=vec4f(round3(T*vec3f(0.7,0.7,1.2)),1.);
+        return;
+    }
     let light=vec3f(25.,25.,22.);
     let eps=0.0001;
     let invpi=0.31830988618;
-    for(var depth=0u;depth<3u;depth++){
-        let hit=traceGrid(pathRay(o,d,1e30),false);
-        if hit.t<0.{sum[id]=vec4f(-1.);return;}
-        if hit.t==1e30{color+=round3(T*vec3f(0.7,0.7,1.2));break;}
-        let inst=hit.prim>>24u;
-        let k=(hit.prim&0xffffffu)*3u;
-        let a0=mesh[k];
-        var material=a0.data>>24u;
-        if material==1u{
-            var weight=1.;
-            if (flags&1u)==0u{weight=1./(lightPDF(1e30,d)+pdf);}
-            color+=T*weight*light;
-            break;
-        }
-        let r=samples(id,(id<<8u)+(depth<<4u)+flags,depth);
-        T=round3(T*quotient(1.,pdf));
-        let point=round3(o+round3(hit.t*d));
-        let face=fusedCross(mesh[k+1u].xyz-a0.xyz,mesh[k+2u].xyz-a0.xyz);
-        var n=fastNormalize(transformVector(inst*12u,face));
-        if fusedDot(n,d)>0.{n=-n;}
-        var albedo=vec3f(1.);
-        if inst==0u{
-            albedo=vec3f((vec3u(a0.data)>>vec3u(16,8,0))&vec3u(255))*0.00392;
-        }else if inst==66u{albedo=vec3f(1.,1.,0.);material=2u;}
-        else if (inst&1u)!=0u{albedo=vec3f(0.13,0.13,0.16);material=2u;}
-        if material==2u{
-            d=round3(d-round3(2.*n*fusedDot(n,d)));
-            T*=albedo;pdf=1.;flags=1u;
-        }else{
-            let brdf=albedo*invpi;
-            let jitter=round3(vec3f(rounded(r.x*9.)-4.5,0.,rounded(r.y*5.)-2.5));
-            let source=round3(vec3f(-22.,12.,2.)+jitter);
-            let delta=round3(source-point);
-            let dist=exactSqrt(fusedDot(delta,delta));
-            let l=round3(delta*quotient(1.,dist));
-            let cosL=fusedDot(n,l);
-            if cosL>0.{
-                let limit=dist-2.*eps;
-                let block=traceGrid(pathRay(point+round3(l*eps),l,limit),true);
-                if block.t<0.{sum[id]=vec4f(-1.);return;}
-                if block.t==limit{direct[depth]=round3(round3(round3(T*light)*brdf)*quotient(cosL,lightPDF(dist,l)+rounded(cosL*invpi)));}
-            }
-            if (flags&2u)!=0u{break;}
-            let radius=exactSqrt(1.-rounded(r.w*r.w));
-            let phi=12.56637061436*r.z;
-            d=fastNormalize(n+round3(vec3f(cos(phi)*radius,sin(phi)*radius,r.w)));
-            pdf=fusedDot(n,d)*invpi;
-            T*=round3(fusedDot(n,d)*brdf);
-            flags=2u;
-        }
-        o=round3(point+round3(d*eps));
+    let inst=hit.prim>>24u;
+    let k=(hit.prim&0xffffffu)*3u;
+    let a0=mesh[k];
+    var material=a0.data>>24u;
+    if material==1u{
+        var weight=1.;
+        if (flags&1u)==0u{weight=1./(lightPDF(1e30,d)+pdf);}
+        sum[id]+=vec4f(T*weight*light,1.);
+        return;
     }
-    sum[id]=vec4f(round3(round3(color+direct[2])+direct[1])+direct[0],1.);
+    let r=samples(id,(id<<8u)+(depth<<4u)+flags,depth);
+    T=round3(T*quotient(1.,pdf));
+    let point=round3(o+round3(hit.t*d));
+    let face=fusedCross(mesh[k+1u].xyz-a0.xyz,mesh[k+2u].xyz-a0.xyz);
+    var n=fastNormalize(transformVector(inst*12u,face));
+    if fusedDot(n,d)>0.{n=-n;}
+    var albedo=vec3f(1.);
+    if inst==0u{
+        albedo=vec3f((vec3u(a0.data)>>vec3u(16,8,0))&vec3u(255))*0.00392;
+    }else if inst==66u{albedo=vec3f(1.,1.,0.);material=2u;}
+    else if (inst&1u)!=0u{albedo=vec3f(0.13,0.13,0.16);material=2u;}
+    if material==2u{
+        d=round3(d-round3(2.*n*fusedDot(n,d)));
+        T*=albedo;pdf=1.;flags=1u;
+    }else{
+        let brdf=albedo*invpi;
+        let jitter=round3(vec3f(rounded(r.x*9.)-4.5,0.,rounded(r.y*5.)-2.5));
+        let source=round3(vec3f(-22.,12.,2.)+jitter);
+        let delta=round3(source-point);
+        let dist=exactSqrt(fusedDot(delta,delta));
+        let l=round3(delta*quotient(1.,dist));
+        let cosL=fusedDot(n,l);
+        if cosL>0.{
+            let limit=dist-2.*eps;
+            let factor=quotient(cosL,lightPDF(dist,l)+rounded(cosL*invpi));
+            let contribution=round3(round3(round3(T*light)*brdf)*factor);
+            shadows[3u*slot+depth]=Potential(vec4f(contribution,0.),
+                vec4f(point+round3(l*eps),bitcast<f32>(id)),vec4f(l,limit));
+        }
+        if (flags&2u)!=0u{return;}
+        let radius=exactSqrt(1.-rounded(r.w*r.w));
+        let phi=12.56637061436*r.z;
+        d=fastNormalize(n+round3(vec3f(cos(phi)*radius,sin(phi)*radius,r.w)));
+        pdf=fusedDot(n,d)*invpi;
+        T*=round3(fusedDot(n,d)*brdf);
+        flags=2u;
+    }
+    let word=(id<<8u)+((depth+1u)<<4u)+flags;
+    paths[slot].T=vec4f(T,pdf);
+    paths[slot].O=vec4f(point+round3(d*eps),bitcast<f32>(word));
+    paths[slot].D=vec4f(d,1e30);
+}
+
+// Connect pops the last generated shadow first. One invocation per pixel
+// preserves that order and removes concurrent writes to the accumulator.
+@compute @workgroup_size(8,8)
+fn connectPaths(@builtin(global_invocation_id) p:vec3u){
+    if p.x>=camera.width||p.y+camera.firstRow>=camera.height{return;}
+    let slot=p.x+p.y*camera.width;
+    let id=slot+camera.firstRow*camera.width;
+    var color=sum[id];
+    for(var i=3u;i>0u;i--){
+        let shadow=shadows[3u*slot+i-1u];
+        if shadow.D.w<=0.{continue;}
+        let block=traceGrid(pathRay(shadow.O.xyz,shadow.D.xyz,shadow.D.w),true);
+        if block.t<0.{sum[id]=vec4f(-1.);return;}
+        if block.t==shadow.D.w{color+=shadow.T;}
+    }
+    sum[id]=color;
 }
