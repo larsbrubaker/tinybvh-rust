@@ -41,53 +41,53 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. The second table isolates single-thread performance.
 
 <!-- timings -->
-<!-- benchmark sources f5c1571b6dd2dd00 -->
+<!-- benchmark sources 23d502a1cf318526 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-20 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 2.64 | 2.80 | 1.06× | 5.04 | 5.94 | 1.18× |
-| Closest hit | 1.93 | 2.02 | 1.05× | 2.29 | 2.21 | 0.97× |
-| Occlusion | 1.67 | 1.76 | 1.05× | 1.92 | 1.81 | 0.94× |
-| Convert to MBVH4 | 2.89 | 1.19 | 0.41× | 1.38 | 1.03 | 0.75× |
-| Convert to MBVH8 | 1.20 | 1.31 | 1.09× | 1.42 | 1.25 | 0.88× |
-| Optimize | 4.57 | 6.71 | 1.47× | 5.61 | 8.00 | 1.43× |
-| Spatial HQ build | 7.98 | 11.29 | 1.41× | 8.81 | 11.94 | 1.36× |
-| Refit | 0.41 | 0.28 | 0.68× | 0.44 | 0.33 | 0.75× |
-| BVH4 CPU build | 7.52 | 8.02 | 1.07× | 7.90 | 9.70 | 1.23× |
-| BVH4 CPU closest hit | 0.78 | 1.29 | 1.65× | 0.82 | 1.30 | 1.59× |
-| BVH4 CPU occlusion | 0.56 | 1.05 | 1.88× | 0.66 | 1.11 | 1.68× |
-| BVH8 CPU build | 7.64 | 8.46 | 1.11× | 8.59 | 10.54 | 1.23× |
-| BVH8 CPU closest hit | 1.16 | 1.27 | 1.09× | 1.30 | 1.74 | 1.34× |
-| BVH8 CPU occlusion | 1.11 | 1.09 | 0.98× | 1.11 | 1.39 | 1.25× |
-| DOBB build | 14.50 | 10.34 | 0.71× | — | — | — |
-| DOBB closest hit | 2.63 | 2.28 | 0.87× | — | — | — |
-| DOBB occlusion | 2.60 | 2.06 | 0.79× | — | — | — |
+| Build | 2.71 | 2.90 | 1.07× | 4.94 | 5.67 | 1.15× |
+| Closest hit | 2.00 | 2.02 | 1.01× | 2.27 | 2.22 | 0.98× |
+| Occlusion | 1.68 | 1.76 | 1.05× | 1.92 | 1.83 | 0.95× |
+| Convert to MBVH4 | 2.84 | 1.20 | 0.42× | 1.39 | 1.03 | 0.74× |
+| Convert to MBVH8 | 1.16 | 1.34 | 1.16× | 1.41 | 1.24 | 0.88× |
+| Optimize | 4.53 | 6.79 | 1.50× | 5.54 | 8.30 | 1.50× |
+| Spatial HQ build | 8.18 | 11.18 | 1.37× | 9.12 | 11.49 | 1.26× |
+| Refit | 0.41 | 0.29 | 0.71× | 0.46 | 0.33 | 0.72× |
+| BVH4 CPU build | 7.48 | 8.04 | 1.07× | 8.00 | 9.62 | 1.20× |
+| BVH4 CPU closest hit | 0.76 | 1.29 | 1.70× | 0.84 | 1.33 | 1.58× |
+| BVH4 CPU occlusion | 0.58 | 1.02 | 1.76× | 0.67 | 1.08 | 1.61× |
+| BVH8 CPU build | 7.64 | 8.20 | 1.07× | 8.46 | 10.43 | 1.23× |
+| BVH8 CPU closest hit | 1.18 | 1.26 | 1.07× | 1.30 | 1.77 | 1.36× |
+| BVH8 CPU occlusion | 1.13 | 1.10 | 0.97× | 1.10 | 1.39 | 1.26× |
+| DOBB build | 14.31 | 10.35 | 0.72× | — | — | — |
+| DOBB closest hit | 2.64 | 2.32 | 0.88× | — | — | — |
+| DOBB occlusion | 2.56 | 2.02 | 0.79× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 6.78 | 9.04 | 1.33× | 18.06 | 17.96 | 0.99× |
-| Closest hit | 10.69 | 11.45 | 1.07× | 12.06 | 11.91 | 0.99× |
-| Occlusion | 9.14 | 10.29 | 1.13× | 10.57 | 10.37 | 0.98× |
-| Convert to MBVH4 | 1.36 | 1.07 | 0.79× | 1.20 | 1.05 | 0.88× |
-| Convert to MBVH8 | 1.33 | 1.19 | 0.89× | 1.41 | 1.30 | 0.92× |
-| Optimize | 13.92 | 12.69 | 0.91× | 14.54 | 13.92 | 0.96× |
-| Spatial HQ build | 28.35 | 42.47 | 1.50× | 31.87 | 43.45 | 1.36× |
-| Refit | 0.41 | 0.83 | 2.02× | 0.46 | 0.89 | 1.93× |
-| BVH4 CPU build | 20.06 | 21.80 | 1.09× | 21.47 | 24.49 | 1.14× |
-| BVH4 CPU closest hit | 3.16 | 6.76 | 2.14× | 3.59 | 6.82 | 1.90× |
-| BVH4 CPU occlusion | 2.24 | 5.59 | 2.50× | 2.73 | 5.65 | 2.07× |
-| BVH8 CPU build | 20.38 | 21.04 | 1.03× | 21.93 | 24.16 | 1.10× |
-| BVH8 CPU closest hit | 5.52 | 6.31 | 1.14× | 6.35 | 8.99 | 1.42× |
-| BVH8 CPU occlusion | 5.34 | 5.92 | 1.11× | 5.32 | 7.37 | 1.39× |
-| DOBB build | 25.25 | 25.58 | 1.01× | — | — | — |
-| DOBB closest hit | 13.41 | 11.40 | 0.85× | — | — | — |
-| DOBB occlusion | 13.72 | 10.57 | 0.77× | — | — | — |
+| Build | 6.76 | 9.06 | 1.34× | 17.88 | 17.83 | 1.00× |
+| Closest hit | 10.77 | 11.60 | 1.08× | 12.16 | 11.93 | 0.98× |
+| Occlusion | 9.14 | 10.07 | 1.10× | 10.48 | 10.47 | 1.00× |
+| Convert to MBVH4 | 1.37 | 1.05 | 0.77× | 1.18 | 1.04 | 0.88× |
+| Convert to MBVH8 | 1.34 | 1.18 | 0.88× | 1.41 | 1.31 | 0.93× |
+| Optimize | 13.84 | 12.91 | 0.93× | 14.92 | 14.36 | 0.96× |
+| Spatial HQ build | 28.25 | 42.52 | 1.51× | 31.89 | 43.71 | 1.37× |
+| Refit | 0.41 | 0.81 | 1.98× | 0.45 | 0.88 | 1.96× |
+| BVH4 CPU build | 20.01 | 21.86 | 1.09× | 21.53 | 24.59 | 1.14× |
+| BVH4 CPU closest hit | 3.16 | 6.65 | 2.10× | 3.60 | 6.78 | 1.88× |
+| BVH4 CPU occlusion | 2.27 | 5.46 | 2.41× | 2.72 | 5.63 | 2.07× |
+| BVH8 CPU build | 20.19 | 21.15 | 1.05× | 21.80 | 24.09 | 1.11× |
+| BVH8 CPU closest hit | 5.49 | 6.30 | 1.15× | 6.39 | 8.95 | 1.40× |
+| BVH8 CPU occlusion | 5.34 | 5.88 | 1.10× | 5.37 | 7.46 | 1.39× |
+| DOBB build | 25.10 | 25.66 | 1.02× | — | — | — |
+| DOBB closest hit | 13.34 | 11.49 | 0.86× | — | — | — |
+| DOBB occlusion | 13.78 | 10.36 | 0.75× | — | — | — |
 
 </details>
 
@@ -214,7 +214,7 @@ The default types use f32 coordinates and u32 indices. Import `tinybvh_rust::dou
 
 Use `build_with_options` to select a `BuildMethod` and enable `keep_splitting`. Midpoint, binned SAH and full sweep can split independent subtrees across native workers. H-PLOC computes Morton codes in parallel and merges mutual nearest neighbors in deterministic order. Full sweep also sorts the axes concurrently when at least three workers are active.
 
-The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM binned and default Bonsai algorithms in portable safe Rust. Both take a mesh, worker limit and forced-split flag. Use `build_bonsai_with_options` to configure the grid, pruning and top tree. The ARM tests compare against the actual NEON kernels.
+The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM binned and default Bonsai algorithms in portable safe Rust. Both take a mesh, worker limit and forced-split flag. Use `build_neon_indexed` or `build_bonsai_indexed` for shared vertices. Their `_strided` counterparts take a `VertexSlice` and optional indices. All four borrow the original geometry. The ARM C++ comparisons use a 32-byte stride. Use `build_bonsai_with_options` to configure the grid, pruning and top tree. The ARM tests compare against the actual NEON kernels.
 
 Use `Bvh::build_hq` for spatial splits. A clipped triangle can occur in several leaves under its original primitive ID. Rebuild after geometry changes because refitting would lose the clipped bounds. For both precisions, `Bvh::build_hq_binned::<32, 32>(mesh, options)` uses 32 bins throughout and `::<8, 9>` alternates by depth. The default is eight bins. Set `HqOptions { leaf_prims: 4, keep_splitting: true, threads: 0 }` to stop forced splits at four primitives. Large nodes share binning work across native CPUs and combine results in input order.
 

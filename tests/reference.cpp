@@ -73,7 +73,7 @@ void run(const std::string& mode) {
                 for(I i=0;i<3*n;i++)indices.push_back(3*n-1-i);
                 tree.BuildHQ(vertices.data(),indices.data(),n);
             }else tree.BuildHQ(vertices.data(),n);
-        }else if(mode.find("strided")==0){
+        }else if(mode.find("strided")!=std::string::npos){
             for(auto v:vertices)records.push_back({v,{F(-17),F(32),F(400),F(1)}});
             typename Tree::Slice view(&records[0].point,3*n,sizeof(Record));
             if(mode=="strided_quick")tree.BuildQuick(view);
@@ -81,7 +81,7 @@ void run(const std::string& mode) {
             else if(mode=="strided_hq_indexed"){
                 for(I i=0;i<3*n;i++)indices.push_back(3*n-1-i);
                 tree.BuildHQ(view,indices.data(),n);
-            }else if(mode=="strided_indexed"){
+            }else if(mode.find("strided_indexed")!=std::string::npos){
                 for(I i=0;i<3*n;i++)indices.push_back(3*n-1-i);
                 tree.Build(view,indices.data(),n);
             }else tree.Build(view);
@@ -114,7 +114,7 @@ void run(const std::string& mode) {
             }
             tree.Build(inst,n,list,mixed?3:1);
             for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
-        } else if (mode=="indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
+        } else if (mode=="indexed" || mode=="neon_indexed" || mode=="bonsai_indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
             tree.Build(vertices.data(),indices.data(),n);

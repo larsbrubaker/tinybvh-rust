@@ -1,11 +1,15 @@
 // Portable rendition of tiny_bvh_arm_float.h's BuildSIMDSubtree.
 // Keep NEON's split choices separate from the scalar builder.
-use super::{geometry::Geometry, tree::Builder, BonsaiOptions, Bvh, Node, Triangle, FAR};
+use super::{
+    geometry::{Faces, Geometry},
+    tree::Builder,
+    BonsaiOptions, Bvh, Node, Triangle, Vec3, VertexSlice, FAR,
+};
 impl<'a> Bvh<'a> {
     /// Use the ARM builder's partition order, including exact small splits.
     /// Safe Rust on all CPUs. No target intrinsics required.
     pub fn build_neon(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
-        Self::arm_build(mesh, threads, force, None)
+        Self::arm_build(Geometry::Soup(mesh), threads, force, None)
     }
     /// Default ARM Bonsai grid, pruning and binned top tree.
     pub fn build_bonsai(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
@@ -17,41 +21,93 @@ impl<'a> Bvh<'a> {
         force: bool,
         options: BonsaiOptions,
     ) -> Self {
-        Self::arm_build(mesh, threads, force, Some(options))
+        Self::arm_build(Geometry::Soup(mesh), threads, force, Some(options))
+    }
+    /// ARM binned builder over shared vertices. Face order determines primitive IDs.
+    pub fn build_neon_indexed(
+        vertices: &'a [Vec3],
+        faces: &'a [[u32; 3]],
+        threads: usize,
+        force: bool,
+    ) -> Self {
+        Self::arm_build(Geometry::Indexed(vertices, faces), threads, force, None)
+    }
+    /// ARM Bonsai builder over shared vertices.
+    pub fn build_bonsai_indexed(
+        vertices: &'a [Vec3],
+        faces: &'a [[u32; 3]],
+        threads: usize,
+        force: bool,
+    ) -> Self {
+        Self::arm_build(
+            Geometry::Indexed(vertices, faces),
+            threads,
+            force,
+            Some(BonsaiOptions::default()),
+        )
+    }
+    /// ARM binned builder over interleaved records, optionally indexed.
+    pub fn build_neon_strided(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[u32; 3]]>,
+        threads: usize,
+        force: bool,
+    ) -> Self {
+        Self::arm_build(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            threads,
+            force,
+            None,
+        )
+    }
+    /// ARM Bonsai builder over interleaved records, optionally indexed.
+    pub fn build_bonsai_strided(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[u32; 3]]>,
+        threads: usize,
+        force: bool,
+    ) -> Self {
+        Self::arm_build(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            threads,
+            force,
+            Some(BonsaiOptions::default()),
+        )
     }
     fn arm_build(
-        mesh: &'a [Triangle],
+        geometry: Geometry<'a>,
         threads: usize,
         force: bool,
         bonsai: Option<BonsaiOptions>,
     ) -> Self {
-        // Only the presence of negative zero can distinguish total order from
-        // ordinary comparisons on finite geometry. Specialize once per mesh.
-        if mesh
-            .as_flattened()
-            .as_flattened()
-            .iter()
-            .any(|v| v.to_bits() == (-0f32).to_bits())
-        {
-            Self::prepare::<true>(mesh, threads, force, bonsai)
+        // Only signed zero can distinguish total order from ordinary
+        // comparisons on finite geometry. Ignore padding in strided records.
+        let negative_zero = |v: &f32| v.to_bits() == (-0f32).to_bits();
+        let signed = match geometry {
+            Geometry::Soup(mesh) => mesh.as_flattened().as_flattened().iter().any(negative_zero),
+            Geometry::Indexed(vertices, _) => vertices.as_flattened().iter().any(negative_zero),
+            Geometry::Strided(v, _) => (0..v.count).any(|i| v.vertex(i).iter().any(negative_zero)),
+            _ => unreachable!(),
+        };
+        if signed {
+            Self::prepare::<true>(geometry, threads, force, bonsai)
         } else {
-            Self::prepare::<false>(mesh, threads, force, bonsai)
+            Self::prepare::<false>(geometry, threads, force, bonsai)
         }
     }
     fn prepare<const SIGNED: bool>(
-        mesh: &'a [Triangle],
+        geometry: Geometry<'a>,
         threads: usize,
         force: bool,
         bonsai: Option<BonsaiOptions>,
     ) -> Self {
-        let count = mesh.len();
+        let count = geometry.count();
         assert!(count > 0 && count <= u32::MAX as usize / 3);
         let mut root = Node::empty();
-        let fragments: Vec<_> = mesh
-            .iter()
-            .map(|tri| {
+        let fragments: Vec<_> = (0..count as u32)
+            .map(|i| {
                 let mut f = Node::empty();
-                for &v in tri {
+                for v in geometry.triangle(i) {
                     grow::<SIGNED>(&mut f, v, v);
                 }
                 grow::<SIGNED>(&mut root, f.min, f.max);
@@ -93,7 +149,7 @@ impl<'a> Bvh<'a> {
             opacity: None,
             ordered: bonsai.is_none(),
             spatial: false,
-            geometry: Geometry::Soup(mesh),
+            geometry,
             nodes,
             indices,
         }

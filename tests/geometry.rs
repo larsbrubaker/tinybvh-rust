@@ -227,3 +227,52 @@ fn refit_across_worker_boundaries() {
     check!(tinybvh_rust, f32);
     check!(tinybvh_rust::double, f64);
 }
+
+#[test]
+fn arm_builders_keep_shared_vertex_ids_and_ignore_attributes() {
+    const N: u32 = 80;
+    let vertices: Vec<_> = (0..=N)
+        .flat_map(|y| (0..=N).map(move |x| [x as f32, y as f32, if y == 0 { -0. } else { 0. }]))
+        .collect();
+    let faces: Vec<_> = (0..N)
+        .flat_map(|y| {
+            (0..N).flat_map(move |x| {
+                let k = x + (N + 1) * y;
+                [[k, k + 1, k + N + 1], [k + 1, k + N + 2, k + N + 1]]
+            })
+        })
+        .collect();
+    let soup: Vec<_> = faces
+        .iter()
+        .map(|f| f.map(|j| vertices[j as usize]))
+        .collect();
+    let mut records = Vec::new();
+    for v in &vertices {
+        for x in v {
+            records.extend(x.to_ne_bytes())
+        }
+        records.extend([0xff; 20]);
+    }
+    let view = tinybvh_rust::VertexSlice::new(&records, vertices.len(), 32).unwrap();
+    for (plain, indexed, strided) in [
+        (
+            Bvh::build_neon(&soup, 1, false),
+            Bvh::build_neon_indexed(&vertices, &faces, 4, false),
+            Bvh::build_neon_strided(view, Some(&faces), 4, false),
+        ),
+        (
+            Bvh::build_bonsai(&soup, 1, false),
+            Bvh::build_bonsai_indexed(&vertices, &faces, 4, false),
+            Bvh::build_bonsai_strided(view, Some(&faces), 4, false),
+        ),
+    ] {
+        for tree in [indexed, strided] {
+            assert!(tree.is_indexed());
+            assert_eq!(tree.nodes(), plain.nodes());
+            assert_eq!(tree.primitive_indices(), plain.primitive_indices());
+            let mut ray = Ray::new([17.75, 6.75, 5.], [0., 0., -1.], FAR);
+            tree.intersect(&mut ray);
+            assert_eq!(ray.hit.prim, 2 * (6 * N + 17) + 1);
+        }
+    }
+}

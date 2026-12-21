@@ -36,9 +36,31 @@ fn scalar_reference() {
 
 mod single {
     use tinybvh_rust::{Bvh, CpuBvh, Instance, Ray, Triangle, VertexSlice, FAR};
-    fn arm<'a>(scene: &'a [Triangle], workers: usize, mode: &str) -> Bvh<'a> {
+    fn arm<'a>(
+        scene: &'a [Triangle],
+        workers: usize,
+        mode: &str,
+        faces: &'a [[u32; 3]],
+        vertices: Option<VertexSlice<'a>>,
+    ) -> Bvh<'a> {
         use tinybvh_rust::{BonsaiOptions, BonsaiTopTree};
         let force = mode.ends_with("force");
+        let indexed = mode.ends_with("indexed");
+        if let Some(v) = vertices {
+            let f = indexed.then_some(faces);
+            return if mode.starts_with("neon") {
+                Bvh::build_neon_strided(v, f, workers, force)
+            } else {
+                Bvh::build_bonsai_strided(v, f, workers, force)
+            };
+        }
+        if indexed {
+            return if mode.starts_with("neon") {
+                Bvh::build_neon_indexed(scene.as_flattened(), faces, workers, force)
+            } else {
+                Bvh::build_bonsai_indexed(scene.as_flattened(), faces, workers, force)
+            };
+        }
         if mode.starts_with("neon") {
             return Bvh::build_neon(scene, workers, force);
         }
@@ -62,7 +84,13 @@ mod single {
 }
 mod double {
     use tinybvh_rust::double::{Bvh, CpuBvh, Instance, Ray, Triangle, VertexSlice, FAR};
-    fn arm<'a>(_: &'a [Triangle], _: usize, _: &str) -> Bvh<'a> {
+    fn arm<'a>(
+        _: &'a [Triangle],
+        _: usize,
+        _: &str,
+        _: &'a [[u64; 3]],
+        _: Option<VertexSlice<'a>>,
+    ) -> Bvh<'a> {
         unreachable!("ARM single-precision only")
     }
     type Float = f64;

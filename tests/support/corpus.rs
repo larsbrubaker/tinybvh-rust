@@ -97,6 +97,12 @@ pub fn run(exe: &str, watertight: bool) {
         "hq_odd",
         "hq_quad_force",
         "hq_indexed",
+        "neon_indexed",
+        "neon_strided",
+        "neon_strided_indexed",
+        "bonsai_indexed",
+        "bonsai_strided",
+        "bonsai_strided_indexed",
         "bonsai_sweep",
         "bonsai_hploc",
         "bonsai_grid",
@@ -177,7 +183,7 @@ pub fn run(exe: &str, watertight: bool) {
             let stride = if WIDTH == 4 { 32 } else { 56 };
             let packed = |mesh: &[Triangle]| {
                 let mut result = Vec::new();
-                if mode.starts_with("strided") {
+                if mode.contains("strided") {
                     for p in mesh.as_flattened() {
                         for &v in p {
                             result.extend(v.to_ne_bytes());
@@ -286,7 +292,8 @@ pub fn run(exe: &str, watertight: bool) {
                     ),
                     "hq_indexed" => Bvh::build_hq_indexed(vertices, &faces, threads, false),
                     name if name.starts_with("neon") || name.starts_with("bonsai") => {
-                        arm(scene, threads, mode)
+                        arm(scene, threads, mode, &faces,
+                            VertexSlice::new(&bytes, vertices.len(), stride))
                     }
                     "hploc" => Bvh::build_with_options(
                         scene,
