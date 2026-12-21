@@ -70,7 +70,7 @@ pub use gpu::{GpuBvh, GpuNode};
 
 #[path = "wide.rs"]
 mod wide;
-pub use wide::{BlockLayout, Mbvh, WideNode};
+pub use wide::{BlockLayout, Mbvh, WideNode, WideOptions};
 
 #[path = "gpu4.rs"]
 mod gpu4;

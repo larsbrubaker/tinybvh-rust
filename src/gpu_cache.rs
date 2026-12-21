@@ -2,8 +2,10 @@
 // Only the compressed wide format has a separate triangle stream.
 use super::{
     cache::{invalid, put32, require, take, PackedInfo, HEADER},
-    Amd4Bvh, Amd8Bvh, Bvh, CwBvh, Gpu4Bvh, Node,
+    geometry::{Faces, Geometry},
+    Amd4Bvh, Amd8Bvh, Bvh, CwBvh, Gpu4Bvh, Mbvh, Node, Triangle, Vec3, VertexSlice, WideOptions,
 };
+use crate::{BuildSettings, SahCosts};
 use std::io::{Result, Write};
 
 type Block = [u32; 4];
@@ -21,7 +23,7 @@ pub(super) struct Metadata {
 impl Metadata {
     pub fn new(tree: &Bvh<'_>, wide_nodes: usize) -> Self {
         Self {
-            info: PackedInfo::from_tree(tree),
+            info: PackedInfo::from_tree(tree, Default::default()),
             root: tree.nodes()[0],
             wide_nodes: Some(wide_nodes),
         }
@@ -371,3 +373,76 @@ fn check_record(words: &[u32], pairs: u32, ids: &mut [bool]) -> Result<()> {
     }
     Ok(())
 }
+
+// The four packed layouts share PassSettingsTo and keep the caller's
+// original settings in their cache header. Leaf restrictions apply only
+// to the intermediate BVH2 and MBVH.
+macro_rules! packed_build {
+    ($layout:ident, $width:literal, $split:literal, $merge:literal, $pack:expr) => {
+        impl $layout {
+            pub fn costs(&self) -> SahCosts {
+                self.cache.info.costs
+            }
+            pub fn build_configured(mesh: &[Triangle], settings: BuildSettings) -> Self {
+                Self::configured(Geometry::Soup(mesh), settings)
+            }
+            pub fn build_indexed_configured(
+                vertices: &[Vec3],
+                faces: &[[u32; 3]],
+                settings: BuildSettings,
+            ) -> Self {
+                Self::configured(Geometry::Indexed(vertices, faces), settings)
+            }
+            pub fn build_strided_configured(
+                vertices: VertexSlice<'_>,
+                faces: Option<&[[u32; 3]]>,
+                settings: BuildSettings,
+            ) -> Self {
+                Self::configured(
+                    Geometry::Strided(vertices, faces.map(Faces::Native)),
+                    settings,
+                )
+            }
+            fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
+                let mut tree = Bvh::configured(
+                    g,
+                    BuildSettings {
+                        keep_splitting: $split == 1 || settings.keep_splitting,
+                        hq_leaf_prims: 0,
+                        hq_bins: 8,
+                        hq_odd_even: false,
+                        ..settings
+                    },
+                );
+                if $split != 0 {
+                    tree.split_leaves($split);
+                }
+                let wide = Mbvh::<$width>::from_bvh_configured(
+                    &tree,
+                    WideOptions {
+                        costs: settings.costs,
+                        threads: settings.threads,
+                        leaf_limit: $merge,
+                        ..Default::default()
+                    },
+                );
+                let mut packed: Self = ($pack)(&tree, &wide, settings.threads);
+                packed.cache.info.costs = settings.costs;
+                packed.cache.info.saved_settings = Some(Box::new(settings.into()));
+                packed
+            }
+        }
+    };
+}
+packed_build!(Gpu4Bvh, 4, 0, 0, |tree, wide, _| Gpu4Bvh::from_wide(
+    tree, wide
+));
+packed_build!(Amd4Bvh, 4, 1, 0, |tree, wide, _| Amd4Bvh::from_wide(
+    tree, wide
+));
+packed_build!(Amd8Bvh, 8, 2, 2, |tree, wide, _| Amd8Bvh::from_wide(
+    tree, wide
+));
+packed_build!(CwBvh, 8, 3, 3, |tree, wide, threads| CwBvh::pack(
+    tree, wide, false, false, threads
+));

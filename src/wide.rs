@@ -34,9 +34,25 @@ impl<const M: usize> WideNode<M> {
     }
 }
 
+/// Destination settings for MBVH::ConvertFrom. These are independent of
+/// the binary tree's original build settings.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WideOptions<'a> {
+    pub costs: crate::SahCosts,
+    /// Maximum size for merged leaves. Zero disables merging.
+    pub leaf_limit: Index,
+    /// Optional per-node weights in place of surface areas.
+    pub probabilities: Option<&'a [Float]>,
+    /// Round primitive counts up to full groups of four during collapse.
+    pub quads: bool,
+    /// Zero selects available native workers. One selects serial conversion.
+    pub threads: usize,
+}
+
 /// A breadth-first hierarchy. Leaf spans address the original BVH's primitive permutation.
 #[derive(Debug)]
 pub struct Mbvh<const M: usize> {
+    costs: crate::SahCosts,
     nodes: Vec<WideNode<M>>,
 }
 
@@ -59,9 +75,23 @@ impl<const M: usize> Plan<M> {
         leaf: false,
     };
     #[inline(always)]
-    fn collapse<const QUADS: bool>(node: Node, plans: &[Self], limit: Index, area: Float) -> Self {
-        let leaf_cost =
-            |n: Index| area * (0.8 + (if QUADS { n.div_ceil(4) * 4 } else { n }) as Float);
+    fn collapse<const QUADS: bool>(
+        node: Node,
+        plans: &[Self],
+        limit: Index,
+        area: Float,
+        costs: crate::SahCosts,
+    ) -> Self {
+        let intersection = costs.intersection as Float;
+        let fixed = 0.8 * intersection;
+        let leaf_cost = |n: Index| {
+            let prims = if QUADS {
+                crate::partition::quad_prims(n as u64) as Float
+            } else {
+                n as Float
+            };
+            area * (fixed + intersection * prims)
+        };
         if node.is_leaf() {
             return Self {
                 first: node.left_first,
@@ -109,7 +139,7 @@ impl<const M: usize> Plan<M> {
             distribute(7);
             distribute(8);
         }
-        let branch = area + p.costs[M - 1];
+        let branch = area * costs.traversal as Float + p.costs[M - 1];
         let leaf = if contiguous && count <= limit {
             leaf_cost(count)
         } else {
@@ -131,13 +161,36 @@ impl<const M: usize> Mbvh<M> {
     pub fn nodes(&self) -> &[WideNode<M>] {
         &self.nodes
     }
+    /// Convert using the destination's cost model and optional per-node probabilities.
+    pub fn from_bvh_configured(tree: &Bvh<'_>, options: WideOptions<'_>) -> Self {
+        if let Some(weights) = options.probabilities {
+            assert!(tree.ordered, "compact before assigning probabilities");
+            assert_eq!(weights.len(), tree.nodes().len());
+        }
+        if options.quads {
+            Self::convert::<true>(tree, options)
+        } else {
+            Self::convert::<false>(tree, options)
+        }
+    }
+    pub fn costs(&self) -> crate::SahCosts {
+        self.costs
+    }
+
     /// Zero disables leaf merging. This never splits existing leaves.
     pub fn from_bvh(tree: &Bvh<'_>, leaf_limit: Index) -> Self {
         Self::with_threads(tree, leaf_limit, 0)
     }
     /// Zero selects the host's available CPUs. One forces serial conversion.
     pub fn with_threads(tree: &Bvh<'_>, leaf_limit: Index, threads: usize) -> Self {
-        Self::convert::<false>(tree, leaf_limit, threads, None)
+        Self::from_bvh_configured(
+            tree,
+            WideOptions {
+                leaf_limit,
+                threads,
+                ..Default::default()
+            },
+        )
     }
     /// Replace surface area weights with probabilities indexed by source node.
     pub fn with_probabilities(
@@ -146,22 +199,46 @@ impl<const M: usize> Mbvh<M> {
         probabilities: &[Float],
         threads: usize,
     ) -> Self {
-        assert!(tree.ordered, "compact before assigning probabilities");
-        assert_eq!(probabilities.len(), tree.nodes().len());
-        Self::convert::<false>(tree, leaf_limit, threads, Some(probabilities))
+        Self::from_bvh_configured(
+            tree,
+            WideOptions {
+                leaf_limit,
+                threads,
+                probabilities: Some(probabilities),
+                ..Default::default()
+            },
+        )
     }
     /// Split oversized leaves in the input, then price each group of four
     /// primitives as one full quad, as BVH4_CPU and BVH8_CPU do.
     pub fn for_cpu_layout(tree: &mut Bvh<'_>, threads: usize) -> Self {
-        tree.split_leaves(4);
-        Self::convert::<true>(tree, 4, threads, None)
+        Self::for_cpu_with_costs(tree, threads, Default::default())
     }
-    fn convert<const QUADS: bool>(
-        tree: &Bvh<'_>,
-        leaf_limit: Index,
+    pub(super) fn for_cpu_with_costs(
+        tree: &mut Bvh<'_>,
         threads: usize,
-        probabilities: Option<&[Float]>,
+        costs: crate::SahCosts,
     ) -> Self {
+        tree.split_leaves(4);
+        Self::convert::<true>(
+            tree,
+            WideOptions {
+                leaf_limit: 4,
+                threads,
+                costs,
+                quads: true,
+                probabilities: None,
+            },
+        )
+    }
+    fn convert<const QUADS: bool>(tree: &Bvh<'_>, options: WideOptions<'_>) -> Self {
+        let WideOptions {
+            leaf_limit,
+            threads,
+            probabilities,
+            costs,
+            ..
+        } = options;
         assert!(M == 4 || M == 8);
         let source = tree.nodes();
         let weight = |i: usize| {
@@ -181,7 +258,8 @@ impl<const M: usize> Mbvh<M> {
             }
             for i in (0..source.len()).rev() {
                 if plans[i].contiguous {
-                    plans[i] = Plan::collapse::<QUADS>(source[i], &plans, leaf_limit, weight(i));
+                    plans[i] =
+                        Plan::collapse::<QUADS>(source[i], &plans, leaf_limit, weight(i), costs);
                 }
             }
             order.push(0);
@@ -208,15 +286,25 @@ impl<const M: usize> Mbvh<M> {
                 let ids = &mut order[range];
                 if ids.len() < 8192 || threads == 1 {
                     for &i in ids.iter() {
-                        plans[i] =
-                            Plan::collapse::<QUADS>(source[i], &plans, leaf_limit, weight(i));
+                        plans[i] = Plan::collapse::<QUADS>(
+                            source[i],
+                            &plans,
+                            leaf_limit,
+                            weight(i),
+                            costs,
+                        );
                     }
                 } else {
                     scratch.resize(ids.len(), Plan::EMPTY);
                     crate::parallel::chunks(ids, &mut scratch, threads, |src, dst| {
                         for (&i, out) in src.iter().zip(dst) {
-                            *out =
-                                Plan::collapse::<QUADS>(source[i], &plans, leaf_limit, weight(i));
+                            *out = Plan::collapse::<QUADS>(
+                                source[i],
+                                &plans,
+                                leaf_limit,
+                                weight(i),
+                                costs,
+                            );
                         }
                     });
                     for (&i, p) in ids.iter().zip(&scratch) {
@@ -264,7 +352,7 @@ impl<const M: usize> Mbvh<M> {
             }
             pos += 1;
         }
-        Self { nodes }
+        Self { nodes, costs }
     }
 
     /// Refit from the same binary tree after updating its geometry.
@@ -315,12 +403,22 @@ impl<const M: usize> Mbvh<M> {
     pub fn sah_cost(&self, root: Index) -> Float {
         let mut cost = 0f64;
         self.visit(root, |n| {
-            cost += n.area() as f64 * n.tri_count.max(1) as f64
+            cost += weighted_area(self.costs, n.area(), n.tri_count)
         });
         if root == 0 {
             cost /= self.nodes[0].area() as f64;
         }
         cost as Float
+    }
+}
+
+// SAHCost multiplies the area before the primitive count, in f64.
+// Unlike collapse, it charges only for the actual number of primitives.
+pub(super) fn weighted_area(costs: crate::SahCosts, area: Float, count: Index) -> f64 {
+    if count == 0 {
+        costs.traversal as f64 * area as f64
+    } else {
+        costs.intersection as f64 * area as f64 * count as f64
     }
 }
 

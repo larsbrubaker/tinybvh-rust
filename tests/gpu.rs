@@ -66,7 +66,7 @@ fn compare(precomputed: bool) {
             input = &input[4..];
         }
     }
-    weighted(&batch_mesh, &mut input);
+    weighted(&batch_mesh, &mut input, precomputed);
     let hardware = tinybvh_rust::Amd4Bvh::build_hq(&batch_mesh, 1);
     let packed = hardware.blocks();
     assert_eq!(
@@ -332,7 +332,7 @@ fn transformed_triangle_rejects_parallel_and_zero_distance_hits() {
     assert_eq!(degenerate.triangle_blocks(), &[[0; 4]; 4]);
 }
 
-fn weighted(mesh: &[tinybvh_rust::Triangle], input: &mut &[u8]) {
+fn weighted(mesh: &[tinybvh_rust::Triangle], input: &mut &[u8], precomputed: bool) {
     use tinybvh_rust::{BuildSettings, SahCosts};
     let costs = SahCosts {
         traversal: 1.75,
@@ -397,5 +397,76 @@ fn weighted(mesh: &[tinybvh_rust::Triangle], input: &mut &[u8]) {
             );
         }
         *input = remaining;
+    }
+
+    if precomputed {
+        return;
+    }
+    fn blocks(input: &mut &[u8], name: &str, data: &[[u32; 4]]) {
+        assert_eq!(
+            input.split_off(..4).unwrap(),
+            (data.len() as u32).to_ne_bytes(),
+            "{name} block count"
+        );
+        for (i, w) in data.iter().flatten().enumerate() {
+            assert_eq!(
+                input.split_off(..4).unwrap(),
+                w.to_ne_bytes(),
+                "{name} word {i}"
+            );
+        }
+    }
+    for mode in 0..3 {
+        let settings = BuildSettings {
+            costs,
+            simd: None,
+            threads: 4,
+            use_spatial_splits: mode == 2,
+            ..Default::default()
+        };
+        macro_rules! build {
+            ($ty:ident) => {{
+                let gpu = match mode {
+                    0 => $ty::build_configured(mesh, settings),
+                    1 => $ty::build_indexed_configured(v, &faces, settings),
+                    _ => $ty::build_strided_configured(
+                        VertexSlice::new(&bytes, v.len(), 20).unwrap(),
+                        Some(&faces),
+                        settings,
+                    ),
+                };
+                assert_eq!(gpu.costs(), costs);
+                gpu
+            }};
+        }
+        use tinybvh_rust::{Amd4Bvh, Amd8Bvh, CwBvh};
+        let four = build!(Gpu4Bvh);
+        blocks(input, "GPU4", four.blocks());
+        for i in 0..1024 {
+            let mut ray = Ray::new(
+                [0.5, 0.5, -1.],
+                [0.1, i as f32 / 1024. - 0.5, 2.],
+                if i % 3 == 0 { 0.65 } else { FAR },
+            );
+            let cost = four.intersect(&mut ray);
+            for value in [
+                cost as u32,
+                ray.hit.t.to_bits(),
+                ray.hit.u.to_bits(),
+                ray.hit.v.to_bits(),
+                ray.hit.prim,
+            ] {
+                assert_eq!(
+                    input.split_off(..4).unwrap(),
+                    value.to_ne_bytes(),
+                    "mode {mode} ray {i}"
+                );
+            }
+        }
+        let cw = build!(CwBvh);
+        blocks(input, "CW nodes", cw.node_blocks());
+        blocks(input, "CW triangles", cw.triangle_blocks());
+        blocks(input, "AMD4", build!(Amd4Bvh).blocks());
+        blocks(input, "GFX12", build!(Amd8Bvh).blocks());
     }
 }

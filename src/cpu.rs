@@ -6,7 +6,7 @@ use super::{
     triangle::Opacity,
     BlockLayout, Bvh, Float, Hit, Index, Mbvh, Ray, Triangle, Vec3, WideNode, FAR,
 };
-use crate::CpuKernel;
+use crate::{BuildSettings, CpuKernel, SahCosts};
 const LEAF: u32 = 1 << 30;
 const EMPTY: u32 = 1 << 31;
 const MASK: u32 = 0x1fffffff;
@@ -40,6 +40,49 @@ pub struct CpuBvh<'a, const M: usize> {
     pub(super) root: super::Node,
 }
 impl<'a, const M: usize> CpuBvh<'a, M> {
+    /// Build the binary tree and collapse it using the same SAH weights.
+    /// The CPU layout forces splits and caps SBVH leaves at four primitives.
+    pub fn build_configured(mesh: &[Triangle], settings: BuildSettings) -> Self {
+        Self::configured(Geometry::Soup(mesh), settings)
+    }
+    pub fn build_indexed_configured(
+        vertices: &[Vec3],
+        faces: &[[Index; 3]],
+        settings: BuildSettings,
+    ) -> Self {
+        Self::configured(Geometry::Indexed(vertices, faces), settings)
+    }
+    pub fn build_strided_configured(
+        vertices: super::VertexSlice<'_>,
+        faces: Option<&[[Index; 3]]>,
+        settings: BuildSettings,
+    ) -> Self {
+        Self::configured(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            settings,
+        )
+    }
+    fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
+        // PassSettingsTo copies BVHBuildSettings and costs. The binary
+        // tree keeps its own SBVH bin counts and CPU-specific leaf limit.
+        let mut tree = Bvh::configured(
+            g,
+            BuildSettings {
+                keep_splitting: true,
+                hq_leaf_prims: 4,
+                hq_bins: 8,
+                hq_odd_even: false,
+                ..settings
+            },
+        );
+        let mut packed = Self::pack(&mut tree, settings.threads, None, settings.costs);
+        packed.info.saved_settings = Some(Box::new(settings.into()));
+        packed
+    }
+    pub fn costs(&self) -> SahCosts {
+        self.info.costs
+    }
+
     pub fn build(mesh: &[Triangle], threads: usize) -> Self {
         Self::construct(Geometry::Soup(mesh), threads)
     }
@@ -66,7 +109,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 ..Default::default()
             },
         );
-        Self::pack(&mut tree, threads, None)
+        Self::pack(&mut tree, threads, None, Default::default())
     }
     pub fn build_hq(mesh: &[Triangle], threads: usize) -> Self {
         Self::construct_hq(Geometry::Soup(mesh), threads)
@@ -93,7 +136,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 keep_splitting: true,
             },
         );
-        Self::pack(&mut tree, threads, None)
+        Self::pack(&mut tree, threads, None, Default::default())
     }
 }
 impl<'a, const M: usize> CpuBvh<'a, M> {
@@ -114,14 +157,23 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         self.cost
     }
     pub fn from_bvh(tree: &mut Bvh<'a>, threads: usize) -> Self {
-        Self::pack(tree, threads, tree.opacity)
+        Self::from_bvh_with_costs(tree, threads, Default::default())
     }
-    fn pack(tree: &mut Bvh<'_>, threads: usize, opacity: Option<Opacity<'a>>) -> Self {
+    /// Apply destination costs during CPU collapse without rebuilding the binary tree.
+    pub fn from_bvh_with_costs(tree: &mut Bvh<'a>, threads: usize, costs: SahCosts) -> Self {
+        Self::pack(tree, threads, tree.opacity, costs)
+    }
+    fn pack(
+        tree: &mut Bvh<'_>,
+        threads: usize,
+        opacity: Option<Opacity<'a>>,
+        costs: SahCosts,
+    ) -> Self {
         assert!(matches!(
             tree.geometry,
             Geometry::Soup(_) | Geometry::Indexed(..) | Geometry::Strided(..)
         ));
-        let wide = Mbvh::<M>::for_cpu_layout(tree, threads);
+        let wide = Mbvh::<M>::for_cpu_with_costs(tree, threads, costs);
         let layout = wide.block_layout(Self::NODE_LINES as u32, LEAF_LINES as u32);
         let len = layout.blocks[0] as usize + if M == 8 { LEAF_LINES } else { 0 };
         assert!(len <= MASK as usize);
@@ -160,7 +212,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         }
         Self {
             data,
-            info: super::cache::PackedInfo::from_tree(tree),
+            info: super::cache::PackedInfo::from_tree(tree, costs),
             opacity,
             cost: wide.sah_cost(0),
             nodes: wide.nodes().len(),
@@ -594,12 +646,13 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     /// Load native traversal blocks without rebuilding the intermediate trees.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
         let (info, root, data) = super::cache::PackedInfo::read(bytes, M)?;
-        let (nodes, cost) = Self::inspect(&data, root, info.triangles).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "invalid packed TinyBVH blocks",
-            )
-        })?;
+        let (nodes, cost) =
+            Self::inspect(&data, root, info.triangles, info.costs).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid packed TinyBVH blocks",
+                )
+            })?;
         Ok(Self {
             info,
             root,
@@ -613,7 +666,12 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
 
     // Check the reachable block graph before traversal. Reconstruct the
     // wide tree's breadth-first SAH sum in the original accumulation order.
-    fn inspect(data: &[CacheLine], root: super::Node, triangles: usize) -> Option<(usize, Float)> {
+    fn inspect(
+        data: &[CacheLine],
+        root: super::Node,
+        triangles: usize,
+        costs: SahCosts,
+    ) -> Option<(usize, Float)> {
         use std::collections::VecDeque;
         let end = data
             .len()
@@ -651,7 +709,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 while n > 1 && ids[n - 2] == ids[n - 1] {
                     n -= 1;
                 }
-                cost += area as f64 * n as f64;
+                cost += super::wide::weighted_area(costs, area, n as Index);
                 continue;
             }
             if M == 4 {
@@ -665,7 +723,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                     }
                 }
             }
-            cost += area as f64;
+            cost += super::wide::weighted_area(costs, area, 0);
             let mut children = 0;
             for lane in 0..M {
                 let child = u32::from_ne_bytes(read(lines, Self::CHILD + 4 * lane));

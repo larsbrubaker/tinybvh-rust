@@ -47,7 +47,7 @@ mod triangle;
 
 #[path = "wide.rs"]
 mod wide;
-pub use wide::{BlockLayout, Mbvh, WideNode};
+pub use wide::{BlockLayout, Mbvh, WideNode, WideOptions};
 
 #[path = "verbose.rs"]
 mod verbose;

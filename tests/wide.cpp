@@ -6,7 +6,7 @@ using namespace tinybvh;
 template<class T> void emit(T v){ if(fwrite(&v,sizeof(v),1,stdout)!=1) std::abort(); }
 template<int M,class F,class I,class B,class V>
 void compare(){
-    for(I n:{1,3,4,37,32768}){
+    for(bool weighted:{false,true}) for(I n:{1,3,4,37,32768}){
         std::vector<V> vertices(n*3);
         uint32_t seed=47;
         auto rnd=[&](){seed=1664525*seed+1013904223;return F(seed>>16)/65536;};
@@ -20,6 +20,10 @@ void compare(){
             vertices[i].x=F(i%3==1);vertices[i].y=F(i%3==2);vertices[i].z=0;
         }
         B b;b.settings.enableThreading=false;b.settings.useSIMDifavailable=false;
+        auto configure=[weighted](auto& tree){
+            if(weighted){tree.c_trav=2.35f;tree.c_int=.7f;}
+        };
+        configure(b);
         std::vector<I> idx(n*3);
         for(I i=0;i<3*n;i++)idx[i]=3*n-1-i;
         if(n==37)b.Build(vertices.data(),idx.data(),n);
@@ -28,6 +32,7 @@ void compare(){
         BVHContext ctx;
         ctx.malloc=[](size_t bytes,void*){return memset(malloc64(bytes),0,bytes);};
         Cpu cpu(ctx);
+        configure(cpu);
         cpu.settings.enableThreading=false;
         cpu.settings.useSIMDifavailable=false;
         if(n==37)cpu.Build(vertices.data(),idx.data(),n);
@@ -39,6 +44,7 @@ void compare(){
             typename B::Slice view(&records[0].point,n*3,sizeof(Record));
             for(int k=0;k<6;k++){
                 Cpu alt(ctx);
+                configure(alt);
                 alt.settings.enableThreading=false;
                 alt.settings.useSIMDifavailable=false;
                 switch(k){
@@ -54,6 +60,23 @@ void compare(){
                 else fwrite(alt.bvh8Data,64,alt.usedBlocks,stdout);
             }
         }
+#if defined(BVH_USENEON) || defined(BVH_USEAVX2)
+        if constexpr(sizeof(F)==4) if(weighted && n==32768) {
+            for(int variant=0;variant<4;variant++){
+                Cpu native(ctx);
+                configure(native);
+                native.settings.enableThreading=false;
+                native.settings.binnedBVH=(variant&1)!=0;
+                native.settings.useSpatialSplits=variant>=2;
+                native.Build(vertices.data(),n);
+                emit(native.SAHCost(0));
+                emit(native.usedBlocks);
+                if constexpr(M==4)fwrite(native.bvh4Data,64,native.usedBlocks,stdout);
+                else fwrite(native.bvh8Data,64,native.usedBlocks,stdout);
+            }
+        }
+#endif
+        emit(cpu.SAHCost(0));
         emit(cpu.usedBlocks);
         if constexpr(M==4)fwrite(cpu.bvh4Data,64,cpu.usedBlocks,stdout);
         else fwrite(cpu.bvh8Data,64,cpu.usedBlocks,stdout);
@@ -69,7 +92,10 @@ void compare(){
         }
         for(I limit:{0,2,3,4}){
             tinybvh::impl::MBVH<M,F,I> w;
+            configure(w);
             w.settings.enableThreading=false;
+            w.settings.useSIMDifavailable=false;
+            if(weighted && limit==2){w.c_trav=.375f;w.c_int=1.25f;}
             std::vector<F> probabilities(b.usedNodes);
             if(limit==2){
                 for(I i=0;i<b.usedNodes;i++)probabilities[i]=F(1+(i%16))/16;
@@ -77,7 +103,10 @@ void compare(){
             }
             if(limit==3){b.SplitLeafs(4);w.lQuads=true;}
             w.leafPrimLimit=limit==3?4:limit;
-            w.ConvertFrom(b);
+            if(weighted && limit==0){
+                if(n==37)w.Build(vertices.data(),idx.data(),n);
+                else w.Build(vertices.data(),n);
+            }else w.ConvertFrom(b);
             if(limit==4){
                 for(auto& v:vertices)v.y=v.x-v.y*2;
                 w.Refit();

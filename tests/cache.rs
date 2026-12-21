@@ -211,7 +211,7 @@ macro_rules! cases {
         macro_rules! packed_cases {
             ($lanes:literal) => {{
                 type Cpu = api::CpuBvh<'static, $lanes>;
-                for suffix in ["", "_indexed", "_hq", "_hq_indexed"] {
+                for suffix in ["", "_indexed", "_hq", "_hq_indexed", "_weighted_indexed"] {
                     let mode = format!("cpu{}{}", $lanes, suffix);
                     let oracle = |op: &str| {
                         assert!(
@@ -226,6 +226,22 @@ macro_rules! cases {
                     oracle("save");
                     let bytes = fs::read(&path).unwrap();
                     let cpu = match suffix {
+                        "_weighted_indexed" => Cpu::build_indexed_configured(
+                            mesh.as_flattened(),
+                            &faces,
+                            tinybvh_rust::BuildSettings {
+                                simd: None,
+                                threads: 1,
+                                use_spatial_splits: true,
+                                binned_bvh: true,
+                                spatial_skip_smallest_axis: false,
+                                costs: tinybvh_rust::SahCosts {
+                                    traversal: 2.35,
+                                    intersection: 0.7,
+                                },
+                                ..Default::default()
+                            },
+                        ),
                         "" => Cpu::build(&mesh, 1),
                         "_indexed" => Cpu::build_indexed(mesh.as_flattened(), &faces, 1),
                         "_hq" => Cpu::build_hq(&mesh, 1),
@@ -236,6 +252,7 @@ macro_rules! cases {
                     compare(&bytes, &rust, w, &mode);
                     for file in [&bytes, &rust] {
                         let loaded = Cpu::load(file).unwrap();
+                        assert_eq!(loaded.costs(), cpu.costs());
                         assert_eq!(loaded.lines(), cpu.lines());
                         assert_eq!(loaded.node_count(), cpu.node_count());
                         assert_eq!(loaded.sah_cost().to_bits(), cpu.sah_cost().to_bits());
@@ -442,14 +459,40 @@ fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
             [[x, 0., -0.], [x + 1., 0., 0.], [x, 1., 0.]]
         })
         .collect();
-    for mode in ["gpu4", "amd", "amd8", "cw"] {
+    for case in [
+        "gpu4",
+        "amd",
+        "amd8",
+        "cw",
+        "gpu4_weighted",
+        "amd_weighted",
+        "amd8_weighted",
+        "cw_weighted",
+    ] {
+        let mode = case.trim_end_matches("_weighted");
+        let weighted = mode != case;
+        if weighted && (transformed || avx2) {
+            continue;
+        }
+        let settings = tinybvh_rust::BuildSettings {
+            simd: None,
+            threads: 1,
+            use_spatial_splits: true,
+            binned_bvh: true,
+            spatial_skip_smallest_axis: false,
+            costs: tinybvh_rust::SahCosts {
+                traversal: 2.35,
+                intersection: 0.7,
+            },
+            ..Default::default()
+        };
         if (transformed || avx2) && mode != "cw" {
             continue;
         }
         let oracle = |op: &str| {
             assert!(
                 Command::new(exe)
-                    .args(["4", mode, &path, op])
+                    .args(["4", case, &path, op])
                     .status()
                     .unwrap()
                     .success(),
@@ -462,16 +505,27 @@ fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
         let mut rust = Vec::new();
         match mode {
             "gpu4" => {
-                let gpu = Gpu4Bvh::from_bvh(&tree);
+                let gpu = if weighted {
+                    Gpu4Bvh::build_configured(&mesh, settings)
+                } else {
+                    Gpu4Bvh::from_bvh(&tree)
+                };
                 gpu.save(&mut rust).unwrap();
                 let loaded = Gpu4Bvh::load(&bytes).unwrap();
+                assert_eq!(gpu.costs(), loaded.costs());
+                let mut r = Ray::new([0.25, 0.25, 2.], [0., 0., -1.], 10.);
+                assert_eq!(gpu.intersect(&mut r.clone()), loaded.intersect(&mut r));
                 assert_eq!(loaded.blocks(), gpu.blocks());
                 let mut bad = bytes.clone();
                 bad[840 + 48..840 + 52].copy_from_slice(&u32::MAX.to_ne_bytes());
                 assert!(Gpu4Bvh::load(&bad).is_err());
             }
             "amd8" => {
-                let gpu = Amd8Bvh::build(&mesh, 1);
+                let gpu = if weighted {
+                    Amd8Bvh::build_configured(&mesh, settings)
+                } else {
+                    Amd8Bvh::build(&mesh, 1)
+                };
                 gpu.save(&mut rust).unwrap();
                 assert_eq!(gpu.blocks(), Amd8Bvh::load(&bytes).unwrap().blocks());
                 for at in [840, 844, 848, 867, 883, bytes.len() - 1] {
@@ -481,7 +535,11 @@ fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
                 }
             }
             "amd" => {
-                let gpu = Amd4Bvh::build(&mesh, 1);
+                let gpu = if weighted {
+                    Amd4Bvh::build_configured(&mesh, settings)
+                } else {
+                    Amd4Bvh::build(&mesh, 1)
+                };
                 gpu.save(&mut rust).unwrap();
                 let loaded = Amd4Bvh::load(&bytes).unwrap();
                 assert_eq!(loaded.blocks(), gpu.blocks());
@@ -491,7 +549,9 @@ fn gpu_caches(exe: &str, transformed: bool, avx2: bool) {
                 assert!(Amd4Bvh::load(&bad).is_err());
             }
             _ => {
-                let gpu = if avx2 {
+                let gpu = if weighted {
+                    CwBvh::build_configured(&mesh, settings)
+                } else if avx2 {
                     CwBvh::from_bvh_avx2_order(&mut tree, 1, transformed)
                 } else if transformed {
                     CwBvh::from_bvh_precomputed(&mut tree, 1)

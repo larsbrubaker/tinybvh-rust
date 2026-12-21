@@ -176,16 +176,12 @@ impl<'a> Bvh<'a> {
         let ordered = obj[3] != 0;
         let spatial = obj[0] == 0;
         validate(&nodes, &indices, n, ordered, spatial)?;
-        let (trav, intersect) = crate::partition::cost_offsets(W);
         Ok(Self {
             geometry,
             nodes,
             indices,
             ordered,
-            costs: crate::SahCosts {
-                traversal: f32::from_ne_bytes(obj[trav..trav + 4].try_into().unwrap()),
-                intersection: f32::from_ne_bytes(obj[intersect..intersect + 4].try_into().unwrap()),
-            },
+            costs: read_costs(obj),
             saved_settings: Some(Box::new(SavedSettings::read(obj))),
             leaf_limit: 0, // Load discards the untrusted leaf size hint.
             spatial,
@@ -390,6 +386,14 @@ impl Bvh<'_> {
     }
 }
 
+fn read_costs(obj: &[u8]) -> crate::SahCosts {
+    let (trav, intersect) = crate::partition::cost_offsets(W);
+    let field = |offset: usize| f32::from_ne_bytes(obj[offset..offset + 4].try_into().unwrap());
+    crate::SahCosts {
+        traversal: field(trav),
+        intersection: field(intersect),
+    }
+}
 fn settings(obj: &mut [u8], costs: crate::SahCosts) {
     // Default scalar BVHBuildSettings. Runtime allocator, scheduler and
     // opacity map pointers are restored by C++ Load, never serialized.
@@ -412,6 +416,8 @@ fn settings(obj: &mut [u8], costs: crate::SahCosts) {
 const CPU_SIZE: usize = if W == 4 { 832 } else { 1000 };
 #[derive(Debug)]
 pub(super) struct PackedInfo {
+    pub costs: crate::SahCosts,
+    pub saved_settings: Option<Box<SavedSettings>>,
     pub triangles: usize,
     references: usize,
     indexed: bool,
@@ -419,8 +425,10 @@ pub(super) struct PackedInfo {
     ordered: bool,
 }
 impl PackedInfo {
-    pub fn from_tree(tree: &Bvh<'_>) -> Self {
+    pub fn from_tree(tree: &Bvh<'_>, costs: crate::SahCosts) -> Self {
         Self {
+            costs,
+            saved_settings: None,
             triangles: tree.geometry.count(),
             references: tree.indices.len(),
             indexed: tree.is_indexed(),
@@ -473,7 +481,7 @@ impl PackedInfo {
         Ok((info, root, lines))
     }
     pub fn write_base(&self, obj: &mut [u8], layout: u32, root: Node) -> Result<()> {
-        settings(obj, Default::default());
+        settings(obj, self.costs);
         obj[0] = u8::from(!self.spatial);
         obj[1] = 1;
         obj[3] = u8::from(self.ordered);
@@ -484,6 +492,9 @@ impl PackedInfo {
         put(obj, INDICES, self.references)?;
         obj[INDICES + W] = u8::from(layout == 5 || layout == 8);
         put32(obj, INDICES + W + 4, 8);
+        if let Some(saved) = &self.saved_settings {
+            saved.write(obj);
+        }
         put_point(obj, INDICES + W + 16, root.min);
         put_point(obj, INDICES + 4 * W + 16, root.max);
         Ok(())
@@ -507,6 +518,8 @@ impl PackedInfo {
         };
         Ok((
             Self {
+                costs: read_costs(obj),
+                saved_settings: Some(Box::new(SavedSettings::read(obj))),
                 triangles,
                 references,
                 indexed: obj[5] != 0,

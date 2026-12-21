@@ -55,6 +55,13 @@ int run(const std::string &mode, const char *path, bool read) {
     const bool embedded = mode.find("external") == std::string::npos;
     auto faces = indexed ? idx.data() : nullptr;
     if (!read) {
+        if(mode.find("weighted")!=std::string::npos){
+            tree.c_trav=2.35f;
+            tree.c_int=.7f;
+            tree.settings.useSpatialSplits=true;
+            tree.settings.binnedBVH=true;
+            tree.settings.spatialSkipSmallestAxis=false;
+        }
         if(mode.find("configured")==0){
             auto& s=tree.settings;
             tree.c_trav=0.75f;
@@ -128,13 +135,13 @@ int main(int argc, char **argv) {
         return 1;
     bool read = std::string(argv[4]) == "load";
     std::string mode(argv[2]);
-    if (mode == "gpu4")
+    if (mode == "gpu4" || mode == "gpu4_weighted")
         return run<BVH4_GPU, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
-    if (mode == "cw")
+    if (mode == "cw" || mode == "cw_weighted")
         return run<BVH8_CWBVH, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
-    if (mode == "amd8")
+    if (mode == "amd8" || mode == "amd8_weighted")
         return run<CWBVH8_AMD_HW, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
-    if (mode == "amd")
+    if (mode == "amd" || mode == "amd_weighted")
         return run<BVH4_AMD_HW, bvhvec4, uint32_t, Ray>(mode, argv[3], read);
     if (mode.find("cpu4") == 0)
         return argv[1][0] == '4' ? run<BVH4_CPU, bvhvec4, uint32_t, Ray>(mode, argv[3], read)

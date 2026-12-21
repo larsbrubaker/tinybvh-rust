@@ -461,3 +461,13 @@ pub(crate) fn constructor_mask(bits: u32) -> u32 {
 pub(crate) fn instance_visible(ray: u32, instance: u32) -> bool {
     ray & instance != 0
 }
+
+// MBVH::LeafPrims. A partial quad consumes a full set of four lanes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires count <= u64::MAX - 3,
+    ensures count <= r <= count + 3, r % 4 == 0,
+))]
+pub(crate) fn quad_prims(count: u64) -> u64 {
+    let end = count + 3;
+    end - end % 4
+}

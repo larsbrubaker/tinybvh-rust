@@ -196,9 +196,18 @@ impl CwBvh {
         Self::convert(tree, threads, precomputed, true)
     }
     fn convert(tree: &mut Bvh<'_>, threads: usize, transformed: bool, avx2: bool) -> Self {
-        let stride = if transformed { 4 } else { 3 };
         tree.split_leaves(3);
         let wide = Mbvh::<8>::with_threads(tree, 3, threads);
+        Self::pack(tree, &wide, transformed, avx2, threads)
+    }
+    pub(super) fn pack(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<8>,
+        transformed: bool,
+        avx2: bool,
+        threads: usize,
+    ) -> Self {
+        let stride = if transformed { 4 } else { 3 };
         let src = wide.nodes();
         let mut nodes = vec![[0; 4]; 5];
         let mut order = Vec::with_capacity(tree.primitive_indices().len());

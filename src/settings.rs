@@ -35,7 +35,7 @@ impl<'a> Bvh<'a> {
         )
     }
 
-    fn configured(g: Geometry<'a>, s: BuildSettings) -> Self {
+    pub(super) fn configured(g: Geometry<'a>, s: BuildSettings) -> Self {
         let simd = SIMD_BUILD.zip(s.simd);
         let scalar = |method| {
             let options = BuildOptions {

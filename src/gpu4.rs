@@ -98,7 +98,7 @@ impl Gpu4Bvh {
         let mut overflow = Vec::new();
         let xyz = |[x, y, z, _]: [u32; 4]| [x, y, z].map(f32::from_bits);
         loop {
-            cost += 1.;
+            cost += self.costs().traversal;
             let [a, b, c, info] = self.blocks[offset..].first_chunk::<4>().unwrap();
             let low = xyz(*a);
             let step = xyz(*b);
@@ -136,7 +136,7 @@ impl Gpu4Bvh {
                     let start = offset + (id & 65535) as usize;
                     let count = ((id >> 16) & 32767) as usize;
                     for &[v, e1, e2] in self.blocks[start..start + count * 3].as_chunks::<3>().0 {
-                        cost += 1.;
+                        cost += self.costs().intersection;
                         if let Some(hit) = ray.triangle_edges(xyz(v), xyz(e1), xyz(e2), v[3]) {
                             ray.hit = hit;
                         }
