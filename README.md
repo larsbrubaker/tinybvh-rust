@@ -1,15 +1,15 @@
 # tinybvh-rust
 
-[Live demo](https://larsbrubaker.github.io/tinybvh-rust/) · [Crate](https://crates.io/crates/tinybvh-rust) · [Documentation](https://docs.rs/tinybvh-rust) · [Rust apps](https://github.com/larsbrubaker/rust-apps)
+[Live demo](https://larsbrubaker.github.io/tinybvh-rust/) · [Rust apps](https://github.com/larsbrubaker/rust-apps)
 
 [![Explore the ray-traced spiral shell and its bounding volumes](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_HERO.png)](https://larsbrubaker.github.io/tinybvh-rust/)
 
 An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
 
-**0.1.0 is a partial port.** It implements the single-precision midpoint and eight-bin SAH builders, closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+**This is an unpublished, partial port.** It implements the single-precision midpoint and eight-bin SAH builders, closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
 
 ```sh
-cargo add tinybvh-rust
+cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust --rev b41aa1c691b8f4a31891c11caf9964c89545e1b1
 ```
 
 ```rust
