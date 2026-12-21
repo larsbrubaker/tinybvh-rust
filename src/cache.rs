@@ -166,7 +166,8 @@ impl<'b> BinaryImage<'b> {
                 && used <= number(obj, ALLOC)?
                 && obj[120..124] == 1u32.to_ne_bytes()
                 && obj[0] <= 1
-                && obj[3] <= 1,
+                && obj[3] <= 1
+                && obj[5] <= 1,
         )?;
         let raw = take(&mut bytes, used, 8 * W)?;
         let ids = take(&mut bytes, slots, W)?;
@@ -185,8 +186,15 @@ impl<'b> BinaryImage<'b> {
         let embedded = if vertices == 0 {
             None
         } else {
+            let mut records = VertexSlice::new(xyz, vertices, VERTEX).ok_or_else(invalid)?;
+            records.embedded = true;
+            // ConvertFrom(verbose) can copy the complete vertex slice but
+            // leave vertIdx null. Unused triples still round-trip on Save.
+            if !indexed {
+                records.triangles = crate::reload_policy::unindexed_count(vertices, n, obj[5] != 0);
+            }
             Some(Geometry::Strided(
-                VertexSlice::new(xyz, vertices, VERTEX).ok_or_else(invalid)?,
+                records,
                 indexed.then_some(Faces::Bytes(faces)),
             ))
         };
@@ -245,7 +253,7 @@ impl<'b> BinaryImage<'b> {
             // BVH::Load checks count / 3. One or two trailing records
             // belong to the saved vertex slice but never form a primitive.
             if vertices != 0 {
-                let original = crate::reload_policy::triangle_count(vertices);
+                let original = crate::reload_policy::unindexed_count(vertices, n, obj[5] != 0);
                 // Member Load can take an external array padded to the file's
                 // fragment count. The smaller embedded array still bounds IDs.
                 require(original == primitives || (padded && original < primitives))?;
@@ -292,6 +300,7 @@ impl<'b> BinaryImage<'b> {
             } else {
                 n as Index
             },
+            over_indices: obj[5] != 0,
             watertight: false,
             opacity: None,
         })
@@ -388,6 +397,7 @@ impl<'a> Geometry<'a> {
     fn source(self) -> Result<(usize, Option<Faces<'a>>)> {
         match self {
             Self::Soup(t) => Ok((t.len() * 3, None)),
+            Self::Triples(v, _) => Ok((v.len(), None)),
             Self::Indexed(v, f) => Ok((v.len(), Some(Faces::Native(f)))),
             Self::Strided(v, f) => Ok((v.count, f)),
             _ => Err(Error::new(
@@ -435,7 +445,7 @@ impl Bvh<'_> {
         obj[0] = u8::from(self.is_refittable());
         obj[1] = 1;
         obj[3] = u8::from(self.ordered);
-        obj[5] = u8::from(faces.is_some());
+        obj[5] = u8::from(self.is_over_indices());
         obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
         settings(&mut obj, self.costs);
         put32(&mut obj, 120, 1);
@@ -503,7 +513,7 @@ impl Bvh<'_> {
                 let mut b = [0; VERTEX];
                 match self.geometry {
                     Geometry::Soup(t) => put_point(&mut b, 0, t[i / 3][i % 3]),
-                    Geometry::Indexed(v, _) => put_point(&mut b, 0, v[i]),
+                    Geometry::Triples(v, _) | Geometry::Indexed(v, _) => put_point(&mut b, 0, v[i]),
                     Geometry::Strided(v, _) => {
                         let start = i * v.stride;
                         let len = v.stride.min(VERTEX).min(v.bytes.len() - start);
@@ -571,7 +581,7 @@ impl PackedInfo {
             saved_settings: None,
             triangles: tree.geometry.count(),
             references: tree.indices.len(),
-            indexed: tree.is_indexed(),
+            indexed: tree.is_over_indices(),
             spatial: !tree.is_refittable(),
             ordered: tree.ordered,
             rebuildable: true,

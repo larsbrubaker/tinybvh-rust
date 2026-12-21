@@ -20,6 +20,10 @@ mod partition;
 mod refit_order;
 #[path="../src/reload_policy.rs"]
 mod reload_policy;
+mod reload_triples;
+#[path="../src/wide_state.rs"]
+mod wide_state;
+mod wide_maps;
 #[path="../examples/gpu/sampling.rs"]
 mod sampling;
 #[path="../examples/gpu2/state.rs"]

@@ -486,7 +486,8 @@ impl Bvh<'_> {
         epsilon: Float,
         threads: usize,
     ) {
-        let mut tree = VerboseBvh::from_bvh(self);
+        // BVH::Optimize calls PassSettingsTo before ConvertFrom.
+        let mut tree = VerboseBvh::from_bvh_with_costs(self, self.costs());
         tree.optimize_with_threads(iterations, mu, epsilon, threads);
         tree.sort_indices();
         // CopyBasePropertiesFrom resets the leaf hint during conversion,

@@ -66,6 +66,7 @@ template<int M, class F, class I, class V> void check(const char* path) {
     Wide external;
     external.ConvertFrom(tree);
     dump(external);
+    dump(tree); // ConvertFrom compacted the externally owned source in place.
     auto loaded = Wide::Load(path);
     dump(loaded);
 }

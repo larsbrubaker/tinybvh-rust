@@ -55,6 +55,8 @@ pub struct Bvh<'a> {
     pub(super) nodes: Vec<Node>,
     pub(super) indices: Vec<Index>,
     pub(super) ordered: bool,
+    // CopyBasePropertiesFrom copies this flag independently of vertIdx.
+    pub(super) over_indices: bool,
     pub(super) costs: crate::SahCosts,
     pub(super) saved_settings: Option<Box<super::cache::SavedSettings>>,
     // TinyBVH leafsSplit. Zero means no known upper bound.
@@ -211,6 +213,15 @@ pub struct BoundsBvh {
     indices: Vec<Index>,
 }
 impl BoundsBvh {
+    pub(super) fn detach(tree: Bvh<'_>) -> Self {
+        Self {
+            leaf_limit: tree.leaf_limit,
+            costs: tree.costs,
+            nodes: tree.nodes,
+            indices: tree.indices,
+        }
+    }
+
     /// Reinsert nodes using their existing bounds, then sort the primitive
     /// permutation in leaf order. No geometry is required.
     pub fn optimize_with_threads(
@@ -248,6 +259,7 @@ impl BoundsBvh {
     fn attach(self, geometry: Geometry<'_>) -> Bvh<'_> {
         Bvh {
             geometry,
+            over_indices: geometry.indexed(),
             watertight: false,
             opacity: None,
             ordered: true,

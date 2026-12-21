@@ -41,10 +41,18 @@ macro_rules! compare {
                 assert!(!tree.has_ordered_nodes());
                 snapshot!(tree, $stream);
                 tree.set_opacity_micro_maps(&[1; 37], 1);
-                snapshot!(Mbvh::<$m>::from_bvh(&tree, 0), $stream);
+                let immutable = Mbvh::<$m>::from_bvh(&tree, 0);
+                let mut same = $stream.clone();
+                snapshot!(immutable, same);
+                let slot = api::MbvhSlot::<$m>::convert_from(&mut tree, Default::default());
+                snapshot!(slot.wide().unwrap(), $stream);
+                snapshot!(slot.binary().unwrap(), $stream);
+                assert!(tree.has_ordered_nodes());
                 let (wide, binary) = Mbvh::<$m>::load(&bytes).unwrap();
                 assert!(binary.has_ordered_nodes());
                 snapshot!(wide, $stream);
+                assert_eq!(binary.nodes(), tree.nodes());
+                assert_eq!(binary.primitive_indices(), tree.primitive_indices());
             }};
         }
         width!(4);

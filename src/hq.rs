@@ -669,6 +669,7 @@ impl<'a> Bvh<'a> {
             refittable: false,
             tri_count: geometry.count() as Index,
             spatial: true,
+            over_indices: geometry.indexed(),
             watertight: false,
             opacity: None,
         }

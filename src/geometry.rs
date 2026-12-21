@@ -41,19 +41,24 @@ impl Faces<'_> {
 pub(super) enum Geometry<'a> {
     Strided(VertexSlice<'a>, Option<Faces<'a>>),
     Soup(&'a [Triangle]),
+    // A fresh conversion can retain unused records beyond its final face.
+    Triples(&'a [Vec3], usize),
     Indexed(&'a [Vec3], &'a [[Index; 3]]),
     Instances(&'a [super::Instance<'a>]),
     Custom(&'a dyn CustomGeometry),
 }
 
 impl Geometry<'_> {
+    pub(super) fn indexed(self) -> bool {
+        matches!(self, Self::Indexed(..) | Self::Strided(_, Some(_)))
+    }
+
     pub(super) fn count(self) -> usize {
         match self {
             Self::Instances(i) => i.len(),
-            Self::Strided(v, faces) => {
-                faces.map_or(crate::reload_policy::triangle_count(v.count), Faces::len)
-            }
+            Self::Strided(v, faces) => faces.map_or(v.triangles, Faces::len),
             Self::Soup(t) => t.len(),
+            Self::Triples(_, n) => n,
             Self::Indexed(_, faces) => faces.len(),
             Self::Custom(g) => g.primitive_count(),
         }
@@ -66,6 +71,7 @@ impl Geometry<'_> {
                 .map(|k| v.vertex(usize::try_from(k).unwrap())),
             Self::Strided(v, None) => std::array::from_fn(|k| v.vertex(i as usize * 3 + k)),
             Self::Soup(t) => t[i as usize],
+            Self::Triples(v, _) => v.as_chunks::<3>().0[i as usize],
             Self::Indexed(v, faces) => faces[i as usize]
                 .map(|k| v[usize::try_from(k).expect("vertex index exceeds address space")]),
             Self::Custom(_) | Self::Instances(_) => unreachable!("expected a triangle mesh"),
@@ -136,7 +142,7 @@ impl<'a> Bvh<'a> {
     }
     /// Whether the builder used an index buffer to look up vertices.
     pub fn is_over_indices(&self) -> bool {
-        self.is_indexed()
+        self.over_indices
     }
     /// A zero subdivision disables the attached opacity maps.
     pub fn has_opacity_micro_maps(&self) -> bool {
@@ -155,10 +161,7 @@ impl<'a> Bvh<'a> {
         matches!(self.geometry, Geometry::Custom(_))
     }
     pub fn is_indexed(&self) -> bool {
-        matches!(
-            self.geometry,
-            Geometry::Indexed(..) | Geometry::Strided(_, Some(_))
-        )
+        self.geometry.indexed()
     }
     pub fn build_custom(primitives: &'a dyn CustomGeometry) -> Self {
         Self::build_custom_configured(primitives, Default::default())
@@ -321,7 +324,10 @@ impl<'a> Bvh<'a> {
 pub struct VertexSlice<'a> {
     pub(super) bytes: &'a [u8],
     pub(super) count: usize,
+    pub(super) triangles: usize,
     pub(super) stride: usize,
+    // Provenance follows this exact slice through conversion and refit.
+    pub(super) embedded: bool,
 }
 impl<'a> VertexSlice<'a> {
     /// Reject overlapping coordinates, truncation and offset overflow.
@@ -336,6 +342,8 @@ impl<'a> VertexSlice<'a> {
             bytes,
             count,
             stride,
+            triangles: crate::reload_policy::triangle_count(count),
+            embedded: false,
         })
     }
     pub(super) fn vertex(self, i: usize) -> Vec3 {

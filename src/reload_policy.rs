@@ -54,3 +54,23 @@ pub(crate) fn action(
 pub(crate) fn triangle_count(vertices: usize) -> usize {
     vertices / 3
 }
+
+// A fresh BVH converted from an indexed verbose tree keeps overIndices
+// but lacks vertIdx. Its saved slice may hold spare records beyond the
+// declared triangles. Ordinary soup still uses every complete triple.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        3 * r <= vertices,
+        over_indices ==> r <= declared,
+        (over_indices && 3 * declared <= vertices) ==> r == declared,
+        (!over_indices || vertices < 3 * declared) ==> vertices < 3 * r + 3,
+))]
+#[inline]
+pub(crate) fn unindexed_count(vertices: usize, declared: usize, over_indices: bool) -> usize {
+    let complete = triangle_count(vertices);
+    if over_indices && declared < complete {
+        declared
+    } else {
+        complete
+    }
+}

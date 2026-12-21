@@ -187,6 +187,7 @@ impl<'a> Bvh<'a> {
             spatial: true,
             refittable: settings.method == BuildMethod::FullSweep,
             tri_count: frags.len() as Index,
+            over_indices: geometry.indexed(),
             watertight: false,
             opacity: None,
         }

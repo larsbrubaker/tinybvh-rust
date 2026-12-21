@@ -48,11 +48,11 @@ jobs:
           for feature in sse4_2 avx2 fma; do grep -qw "$feature" /proc/cpuinfo || exit 1; done
           cargo test --release --test cache avx2_cache_both_directions
           cargo test --release --test slot --test cwbvh_dynamic --test normalize
-      - name: Check C++ optimizer node ownership under AddressSanitizer
+      - name: Check C++ node and geometry ownership under AddressSanitizer
         env:
           TINYBVH_OPTIMIZER_ASAN: "1"
           CXX: clang++
-        run: cargo test --release --test optimizer --test parallel_optimize
+        run: cargo test --release --test optimizer --test parallel_optimize --test mbvh_ownership --test mbvh_owned --test free_geometry
       - name: Compare traversal at all 31 packed instance widths
         run: cargo test --release --test packed_hit traversal -- --include-ignored --test-threads=4
       - name: Check C regression rays with scalar, SSE4.2 and AVX2 kernels

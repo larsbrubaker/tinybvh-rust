@@ -434,7 +434,12 @@ fn weights_change_the_split_and_truncate_only_after_traversal() {
     assert_eq!(a, b);
     let mut forced = build(6.25, 0.625, true);
     assert_eq!(forced.node_count(), 3);
-    let mut verbose = VerboseBvh::from_bvh(&forced);
+    let mut fresh = VerboseBvh::from_bvh(&forced);
+    assert_eq!(fresh.costs(), SahCosts::default());
+    fresh.merge_leaves(2);
+    assert_eq!(fresh.to_bvh().nodes(), split.nodes());
+
+    let mut verbose = VerboseBvh::from_bvh_with_costs(&forced, forced.costs());
     verbose.merge_leaves(2);
     forced.merge_leaves(2);
     assert_eq!(forced.nodes(), leaf.nodes());

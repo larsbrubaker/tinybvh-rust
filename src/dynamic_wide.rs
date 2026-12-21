@@ -134,3 +134,7 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
         self.wide.refit(&self.binary);
     }
 }
+
+#[path = "wide_slot.rs"]
+mod slot;
+pub use slot::{LayoutState, MbvhSlot};

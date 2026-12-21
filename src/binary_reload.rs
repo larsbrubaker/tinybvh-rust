@@ -1,6 +1,6 @@
 // Mutable BVH::Load receivers can be empty. Keep this state separate
 // from Bvh, whose traversal and maintenance methods require a root.
-use super::super::triangle::Opacity;
+use super::super::{triangle::Opacity, BoundsBvh};
 use super::{
     invalid, read_costs, require, BinaryImage, Bvh, Faces, Geometry, Index, Result, Triangle, Vec3,
     VertexSlice,
@@ -13,7 +13,8 @@ use crate::{
 #[derive(Debug)]
 enum Contents<'a> {
     Loaded(Bvh<'a>),
-    Empty {
+    Inactive {
+        bounds: Option<BoundsBvh>,
         flags: [bool; 6],
         costs: SahCosts,
         opacity: Option<Opacity<'a>>,
@@ -38,7 +39,8 @@ impl<'a> From<Bvh<'a>> for BvhSlot<'a> {
 
 impl Default for BvhSlot<'_> {
     fn default() -> Self {
-        Self(Contents::Empty {
+        Self(Contents::Inactive {
+            bounds: None,
             flags: [true, true, false, true, false, false],
             costs: SahCosts::default(),
             opacity: None,
@@ -52,7 +54,7 @@ macro_rules! base_flag {
         pub fn $name(&self) -> bool {
             match &self.0 {
                 Contents::Loaded(tree) => tree.$name(),
-                Contents::Empty { flags, .. } => flags[$offset],
+                Contents::Inactive { flags, .. } => flags[$offset],
             }
         }
     };
@@ -66,27 +68,69 @@ impl<'a> BvhSlot<'a> {
     base_flag!(is_over_aabbs, 4);
     base_flag!(is_over_indices, 5);
 
+    /// Whether this slot still refers to vertices embedded in a cache.
+    /// The Rust loader borrows the file bytes from the caller.
+    pub fn has_embedded_geometry(&self) -> bool {
+        self.tree()
+            .is_some_and(|tree| matches!(tree.geometry, Geometry::Strided(v, _) if v.embedded))
+    }
+
+    /// Presence of an attached vertex index buffer. After FreeGeometry this
+    /// can be false while the original build flag [Self::is_over_indices] is true.
+    pub fn is_indexed(&self) -> bool {
+        self.tree().is_some_and(Bvh::is_indexed)
+    }
+
+    /// Detach only file-backed vertices and faces, preserving nodes, costs
+    /// and primitive order. Repeated calls and external geometry are unchanged.
+    /// Ray queries require a successful reload after detachment.
+    pub fn free_geometry(&mut self) {
+        if self.has_embedded_geometry() {
+            let tree = self.release_ownership().unwrap();
+            let Contents::Inactive { bounds, .. } = &mut self.0 else {
+                unreachable!()
+            };
+            *bounds = Some(BoundsBvh::detach(tree));
+        }
+    }
+
+    /// The surviving hierarchy after [Self::free_geometry].
+    pub fn detached_bounds(&self) -> Option<&BoundsBvh> {
+        match &self.0 {
+            Contents::Inactive { bounds, .. } => bounds.as_ref(),
+            Contents::Loaded(_) => None,
+        }
+    }
+
     pub fn tree(&self) -> Option<&Bvh<'a>> {
         match &self.0 {
             Contents::Loaded(tree) => Some(tree),
-            Contents::Empty { .. } => None,
+            Contents::Inactive { .. } => None,
         }
     }
     pub fn tree_mut(&mut self) -> Option<&mut Bvh<'a>> {
         match &mut self.0 {
             Contents::Loaded(tree) => Some(tree),
-            Contents::Empty { .. } => None,
+            Contents::Inactive { .. } => None,
         }
     }
     /// Transfer the tree without copying its buffers, leaving a reusable
     /// empty receiver as in `BVH::ReleaseOwnership`. Flags, costs, opacity
     /// maps and the watertight option survive the transfer. Releasing an
-    /// already empty slot returns `None` without changing its settings.
+    /// inactive slot clears any detached bounds and returns `None`
+    /// without changing its settings.
     ///
     /// For a non-owning reference, borrow with [Self::tree] instead.
     pub fn release_ownership(&mut self) -> Option<Bvh<'a>> {
-        let tree = self.tree()?;
-        let empty = Contents::Empty {
+        let tree = match &mut self.0 {
+            Contents::Loaded(tree) => tree,
+            Contents::Inactive { bounds, .. } => {
+                *bounds = None;
+                return None;
+            }
+        };
+        let empty = Contents::Inactive {
+            bounds: None,
             flags: [
                 tree.is_refittable(),
                 tree.is_rebuildable(),
@@ -105,26 +149,26 @@ impl<'a> BvhSlot<'a> {
     pub fn into_tree(self) -> Option<Bvh<'a>> {
         match self.0 {
             Contents::Loaded(tree) => Some(tree),
-            Contents::Empty { .. } => None,
+            Contents::Inactive { .. } => None,
         }
     }
     pub fn costs(&self) -> SahCosts {
         match &self.0 {
             Contents::Loaded(tree) => tree.costs(),
-            Contents::Empty { costs, .. } => *costs,
+            Contents::Inactive { costs, .. } => *costs,
         }
     }
     pub fn has_opacity_micro_maps(&self) -> bool {
         match &self.0 {
             Contents::Loaded(tree) => tree.has_opacity_micro_maps(),
-            Contents::Empty { opacity, .. } => opacity.is_some(),
+            Contents::Inactive { opacity, .. } => opacity.is_some(),
         }
     }
     /// Map capacity is checked again against each newly loaded geometry.
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
         match &mut self.0 {
             Contents::Loaded(tree) => tree.set_opacity_micro_maps(data, resolution),
-            Contents::Empty { opacity, .. } => *opacity = Opacity::new(data, resolution, 0),
+            Contents::Inactive { opacity, .. } => *opacity = Opacity::new(data, resolution, 0),
         }
     }
 
@@ -169,7 +213,7 @@ impl<'a> BvhSlot<'a> {
         let file = BinaryImage::read(bytes)?;
         let (opacity, watertight) = match &self.0 {
             Contents::Loaded(tree) => (tree.opacity, tree.watertight),
-            Contents::Empty {
+            Contents::Inactive {
                 opacity,
                 watertight,
                 ..
@@ -184,7 +228,8 @@ impl<'a> BvhSlot<'a> {
         ) {
             Action::Keep => return Err(invalid()),
             Action::Clear => {
-                self.0 = Contents::Empty {
+                self.0 = Contents::Inactive {
+                    bounds: None,
                     flags: std::array::from_fn(|i| file.image[i] != 0),
                     costs: read_costs(&file.image),
                     opacity,
@@ -242,4 +287,38 @@ fn reload_validates_payload_and_preserves_live_options() {
     let result = slot.into_tree().unwrap();
     assert!(result.watertight && !result.has_opacity_micro_maps());
     assert_eq!(result.nodes(), tree.nodes());
+}
+
+#[test]
+fn detach_respects_reload_failure_phases_and_new_external_slices() {
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    let tree = Bvh::build(&mesh);
+    let mut file = Vec::new();
+    let mut no_geometry = Vec::new();
+    tree.save(&mut file, true).unwrap();
+    tree.save(&mut no_geometry, false).unwrap();
+    let mut slot = BvhSlot::from(Bvh::load(&file).unwrap());
+    slot.free_geometry();
+    let ptr = slot.detached_bounds().unwrap().nodes().as_ptr();
+    assert!(slot.reload_with_mesh(&file, &[]).is_err());
+    assert_eq!(ptr, slot.detached_bounds().unwrap().nodes().as_ptr());
+    assert!(slot.reload(&no_geometry).is_err());
+    assert!(slot.detached_bounds().is_none());
+    slot.reload(&file).unwrap();
+    slot.free_geometry();
+    assert!(slot.release_ownership().is_none());
+    assert!(slot.detached_bounds().is_none());
+
+    // Even a byte-for-byte copy of cached records is external when the
+    // caller supplies it through the strided overload.
+    let stride = super::VERTEX;
+    let data = file[file.len() - 3 * stride..].to_vec();
+    let records = VertexSlice::new(&data, 3, stride).unwrap();
+    slot.reload_strided(&file, records, None).unwrap();
+    slot.free_geometry();
+    assert!(slot.tree().is_some() && !slot.has_embedded_geometry());
+    slot.reload(&file).unwrap();
+    slot.tree_mut().unwrap().refit_strided(records, None);
+    slot.free_geometry();
+    assert!(slot.tree().is_some() && !slot.has_embedded_geometry());
 }

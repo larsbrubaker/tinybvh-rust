@@ -74,7 +74,7 @@ pub use wide::{BlockLayout, Mbvh, WideDecode, WideNode, WideOptions};
 
 #[path = "dynamic_wide.rs"]
 mod dynamic_wide;
-pub use dynamic_wide::DynamicMbvh;
+pub use dynamic_wide::{DynamicMbvh, LayoutState, MbvhSlot};
 
 #[path = "gpu4.rs"]
 mod gpu4;

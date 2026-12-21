@@ -60,7 +60,7 @@ pub struct Mbvh<const M: usize> {
     refittable: bool,
     over_aabbs: bool,
     indexed: bool,
-    has_opacity: bool,
+    pub(super) has_opacity: bool,
 }
 
 #[derive(Clone, Copy)]

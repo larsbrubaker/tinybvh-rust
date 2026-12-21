@@ -199,7 +199,8 @@ pub fn trace(tree: &Bvh<'_>, rays: &[Ray], fused: bool) -> (f32, Vec<Ray>, Vec<i
 // Stage two calls Verbose::Optimize(1, false, true). The current header
 // interprets its last two arguments as mu=0 (clamped to 1) and epsilon=1.
 pub fn proposal<'a>(tree: &Bvh<'a>) -> Bvh<'a> {
-    let mut verbose = tinybvh_rust::VerboseBvh::from_bvh(tree);
+    // The example sets C_TRAV to 1.2 for both binary and verbose receivers.
+    let mut verbose = tinybvh_rust::VerboseBvh::from_bvh_with_costs(tree, tree.costs());
     verbose.optimize(1, 0, 1.);
     verbose.to_bvh()
 }

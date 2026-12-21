@@ -38,6 +38,7 @@ pub struct VerboseBvh<'a> {
     nodes: Vec<VerboseNode>,
     refittable: bool,
     ordered: bool,
+    over_indices: bool,
     holes: bool,
     tri_count: Index,
     spatial: bool,
@@ -69,10 +70,7 @@ impl<'a> VerboseBvh<'a> {
         matches!(self.geometry, Geometry::Instances(_) | Geometry::Custom(_))
     }
     pub fn is_over_indices(&self) -> bool {
-        matches!(
-            self.geometry,
-            Geometry::Indexed(..) | Geometry::Strided(_, Some(_))
-        )
+        self.over_indices
     }
     pub fn has_opacity_micro_maps(&self) -> bool {
         self.opacity.is_some()
@@ -108,10 +106,17 @@ impl<'a> VerboseBvh<'a> {
         }
         nodes
     }
+    /// Convert into a fresh verbose destination using its default SAH costs.
     pub fn from_bvh(tree: &Bvh<'a>) -> Self {
+        Self::from_bvh_with_costs(tree, crate::SahCosts::default())
+    }
+
+    /// Convert with the destination's traversal and intersection costs.
+    pub fn from_bvh_with_costs(tree: &Bvh<'a>, costs: crate::SahCosts) -> Self {
         let nodes = Self::expand(&tree.nodes);
         Self {
-            costs: tree.costs,
+            costs,
+            over_indices: tree.is_over_indices(),
             geometry: tree.geometry,
             indices: tree.indices.clone(),
             nodes,
@@ -124,6 +129,10 @@ impl<'a> VerboseBvh<'a> {
             opacity: tree.opacity,
         }
     }
+    pub fn costs(&self) -> crate::SahCosts {
+        self.costs
+    }
+
     fn preorder(&self, root: Index) -> Vec<usize> {
         Self::node_order(&self.nodes, root)
     }
@@ -162,7 +171,9 @@ impl<'a> VerboseBvh<'a> {
         }
         cost[root as usize]
     }
-    /// Emit adjacent sibling pairs in depth-first order, omitting holes.
+    /// Collapse as in a conversion back into the original receiver, keeping
+    /// attached faces and the verbose cost model. For a fresh destination
+    /// with no face index buffer use [Bvh::from_verbose].
     pub fn to_bvh(&self) -> Bvh<'a> {
         let nodes = Self::collapse(&self.nodes);
         Bvh {
@@ -178,6 +189,7 @@ impl<'a> VerboseBvh<'a> {
             saved_settings: None,
             leaf_limit: 0,
             ordered: true,
+            over_indices: self.over_indices,
         }
     }
     fn collapse(source: &[VerboseNode]) -> Vec<Node> {
@@ -348,3 +360,52 @@ mod optimize;
 
 #[path = "verbose_refit.rs"]
 mod refit;
+
+impl<'a> Bvh<'a> {
+    /// Convert into a fresh binary receiver. Like TinyBVH, this copies the
+    /// indexed build flag but leaves the destination's face pointer absent.
+    /// Triangles are addressed as consecutive vertex triples. Use
+    /// [VerboseBvh::to_bvh] to retain the actual face indices.
+    pub fn from_verbose(source: &VerboseBvh<'a>) -> std::io::Result<Self> {
+        Self::from_verbose_with_costs(source, crate::SahCosts::default())
+    }
+
+    /// Fresh conversion using the supplied destination costs. Reject sources
+    /// without sufficient consecutive triangle vertices before traversal.
+    pub fn from_verbose_with_costs(
+        source: &VerboseBvh<'a>,
+        costs: crate::SahCosts,
+    ) -> std::io::Result<Self> {
+        let invalid = || {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "fresh verbose conversion requires complete triangle triples",
+            )
+        };
+        let geometry = match source.geometry {
+            Geometry::Soup(_) | Geometry::Triples(..) => source.geometry,
+            Geometry::Indexed(vertices, faces) => {
+                if vertices.len() / 3 < faces.len() {
+                    return Err(invalid());
+                }
+                Geometry::Triples(vertices, faces.len())
+            }
+            Geometry::Strided(mut vertices, faces) => {
+                if let Some(faces) = faces {
+                    if vertices.triangles < faces.len() {
+                        return Err(invalid());
+                    }
+                    vertices.triangles = faces.len();
+                }
+                // A new receiver borrows even the file-backed source's records.
+                vertices.embedded = false;
+                Geometry::Strided(vertices, None)
+            }
+            Geometry::Instances(_) | Geometry::Custom(_) => return Err(invalid()),
+        };
+        let mut result = source.to_bvh();
+        result.geometry = geometry;
+        result.costs = costs;
+        Ok(result)
+    }
+}

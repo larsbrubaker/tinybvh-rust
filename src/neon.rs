@@ -238,7 +238,9 @@ impl<'a> Bvh<'a> {
         let negative_zero = |v: &f32| v.to_bits() == (-0f32).to_bits();
         let signed = match geometry {
             Geometry::Soup(mesh) => mesh.as_flattened().as_flattened().iter().any(negative_zero),
-            Geometry::Indexed(vertices, _) => vertices.as_flattened().iter().any(negative_zero),
+            Geometry::Triples(vertices, _) | Geometry::Indexed(vertices, _) => {
+                vertices.as_flattened().iter().any(negative_zero)
+            }
             Geometry::Strided(v, _) => (0..v.count).any(|i| v.vertex(i).iter().any(negative_zero)),
             _ => unreachable!(),
         };
@@ -331,6 +333,7 @@ impl<'a> Bvh<'a> {
             );
         }
         Self {
+            over_indices: geometry.indexed(),
             watertight: false,
             opacity: None,
             costs,

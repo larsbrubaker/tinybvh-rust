@@ -235,7 +235,10 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     ) -> Self {
         assert!(matches!(
             tree.geometry,
-            Geometry::Soup(_) | Geometry::Indexed(..) | Geometry::Strided(..)
+            Geometry::Soup(_)
+                | Geometry::Triples(..)
+                | Geometry::Indexed(..)
+                | Geometry::Strided(..)
         ));
         let wide = Mbvh::<M>::for_cpu_with_costs(tree, threads, costs);
         let layout =

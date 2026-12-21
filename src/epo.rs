@@ -107,7 +107,10 @@ impl Bvh<'_> {
     pub fn subtree_epo_cost(&self, root: Index, threads: usize) -> Float {
         assert!(matches!(
             self.geometry,
-            Geometry::Soup(_) | Geometry::Indexed(..) | Geometry::Strided(..)
+            Geometry::Soup(_)
+                | Geometry::Triples(..)
+                | Geometry::Indexed(..)
+                | Geometry::Strided(..)
         ));
         let ids = self.collect_nodes(root);
         let tasks = ids.len().min(256);
