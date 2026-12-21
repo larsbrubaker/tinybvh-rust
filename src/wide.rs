@@ -11,7 +11,7 @@ pub struct WideNode<const M: usize> {
     pub child_count: u32,
 }
 impl<const M: usize> WideNode<M> {
-    fn branch(n: Node) -> Self {
+    pub(super) fn branch(n: Node) -> Self {
         Self {
             min: n.min,
             max: n.max,

@@ -28,6 +28,7 @@
 <option value="minimal_amd">Example 11 · AMD BOX32</option>
 <option value="pt">Example 12 · Path tracer</option>
 <option value="voxel">Example 13 · Voxel car</option>
+<option value="xray">Example 14 · Sponza leaf X-ray</option>
 </select>
 <select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option><option value="sweep">Build · Full sweep</option>
 <option value="hploc">Build · H-PLOC</option>
@@ -35,9 +36,11 @@
 <option value="bonsai">ARM · Bonsai</option>
 <option value="hq">BuildHQ · Spatial splits</option>
 <option value="optimized">BuildQuick · Optimize ×4</option>
-<option value="presplit">Build · Presplit SAH</option></select>
+<option value="presplit">Build · Presplit SAH</option>
+<option value="dobb">DOBB · Oriented BVH8</option></select>
 <label class="file">Open binary STL<input type="file" id="file" accept=".stl"></label>
 <div class="row"><span id="label">Triangles</span><b id="faces">–</b></div><div class="row"><span id="nodeLabel">BVH nodes</span><b id="nodes">–</b></div>
+<div class="row" id="rotatedRow" hidden>Rotated nodes<b id="rotated">–</b></div>
 <small id="report" role="status"></small><button hidden id="export">Download 1,024 rays</button><div id="explorer"><hr><h2>Bounding volumes</h2>
 <label><input type="checkbox" id="boxes" checked> Show hierarchy</label>
 <div class="row"><label for="level">Level</label><b id="value">2</b></div>

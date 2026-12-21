@@ -35,6 +35,10 @@ impl Hud {
                 1 => Vec3::new(0.826, -0.438, -0.356),
                 2 => Vec3::new(0.83, -0.44, -0.36),
                 4 => Vec3::new(0.350, -0.402, 0.717),
+                5 => {
+                    let height = 1f32 - 1. / 25.;
+                    Vec3::new(-(1. - height * height).sqrt(), -height, 0.)
+                }
                 _ => Vec3::NEG_X,
             }
             .normalize();

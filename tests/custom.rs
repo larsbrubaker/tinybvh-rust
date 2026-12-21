@@ -115,3 +115,47 @@ fn custom_example_frames() {
 
 #[path = "support/voxel.rs"]
 mod voxel;
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn dobb_leaf_xray() {
+    use spheres::dobb_view::{build, mesh, render};
+    let program = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("dobb-view-{}", std::process::id()));
+    assert!(
+        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args([
+                "-std=c++20",
+                "-O2",
+                "-pthread",
+                "-ffp-contract=off",
+                "-Icpp-reference",
+                "tests/dobb_view.cpp",
+                "-o"
+            ])
+            .arg(&program)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let reference = Command::new(&program)
+        .current_dir("cpp-reference")
+        .output()
+        .unwrap();
+    std::fs::remove_file(program).unwrap();
+    assert!(reference.status.success());
+    let triangles = mesh(&std::fs::read("cpp-reference/testdata/cryteksponza.bin").unwrap());
+    let pixels = render(&build(&triangles), &triangles);
+    assert_eq!(pixels.len(), reference.stdout.len());
+    for (i, (a, b)) in pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(reference.stdout.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
+        assert_eq!(a, b, "Sponza X-ray pixel {i}");
+    }
+}

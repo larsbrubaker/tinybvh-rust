@@ -1,0 +1,480 @@
+// Discrete oriented bounding boxes, TinyBVH 1.9.2 BVH_DOBB.
+use super::{
+    geometry::Geometry,
+    ray::{cross, dot, sub},
+    tree::{max, min},
+    Bvh, Mbvh, Ray, Triangle, Vec3, VertexSlice, WideNode, FAR,
+};
+mod build;
+mod lut;
+pub use lut::DobbLut;
+
+fn unit(v: Vec3) -> Vec3 {
+    let len = dot(v, v).sqrt();
+    let inv = if len == 0. { 0. } else { 1. / len };
+    v.map(|x| x * inv)
+}
+fn basis(a: Triangle, b: Option<Triangle>) -> [Vec3; 3] {
+    let frame = |x, y| {
+        let x = unit(x);
+        let z = unit(cross(x, y));
+        [x, unit(cross(z, x)), z]
+    };
+    if let Some(b) = b {
+        let mut first = None;
+        let mut second = None;
+        for (i, &v) in a.iter().enumerate() {
+            for (j, &w) in b.iter().enumerate() {
+                if v != w {
+                    continue;
+                }
+                if let Some((p, q)) = first {
+                    if i != p && j != q {
+                        second = Some((i, j))
+                    }
+                } else {
+                    first = Some((i, j))
+                }
+            }
+        }
+        if let (Some((p, q)), Some((r, s))) = (first, second) {
+            return frame(sub(a[3 - p - r], a[p]), sub(b[3 - q - s], a[p]));
+        }
+    }
+    let edges = [sub(a[1], a[0]), sub(a[2], a[1]), sub(a[0], a[2])];
+    let len = edges.map(|v| dot(v, v));
+    let mut longest = usize::from(len[0] <= len[1]);
+    if len[2] > len[longest] {
+        longest = 2
+    }
+    let i = (longest + 2) % 3;
+    let j = (i + 2) % 3;
+    let x = edges[i];
+    let y = edges[j].map(|v| -v);
+    if len[i] < len[j] {
+        frame(x, y)
+    } else {
+        frame(y, x)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Side {
+    extent: [[f32; 2]; 13],
+    rotation: u8,
+    area: f32,
+}
+impl Default for Side {
+    fn default() -> Self {
+        Self {
+            extent: [[FAR, -FAR]; 13],
+            rotation: 0,
+            area: 0.,
+        }
+    }
+}
+impl Side {
+    fn include(&mut self, i: usize, lo: f32, hi: f32) {
+        self.extent[i][0] = min(lo, self.extent[i][0]);
+        self.extent[i][1] = max(hi, self.extent[i][1]);
+    }
+    fn axis_bounds(&self) -> [Vec3; 2] {
+        std::array::from_fn(|i| std::array::from_fn(|d| self.extent[d][i]))
+    }
+    fn oriented(&self, lut: &DobbLut, rotation: usize) -> [Vec3; 2] {
+        let axes = lut::columns(lut.rotations[rotation]);
+        let h: [f32; 6] = std::array::from_fn(|i| {
+            let proj = lut.reprojections[rotation][i];
+            let [a, b, c] = proj.map(|(k, s)| lut.axes[k as usize].map(|v| v * s as f32));
+            let [x, y, z] = proj.map(|(k, s)| {
+                if s == 1 {
+                    self.extent[k as usize][1]
+                } else {
+                    -self.extent[k as usize][0]
+                }
+            });
+            let u = cross(b, c);
+            let v = cross(c, a);
+            let w = cross(a, b);
+            let denom = dot(a, u);
+            let apex = std::array::from_fn(|d| (u[d] * x + v[d] * y + w[d] * z) / denom);
+            let dir = axes[i / 2];
+            dot(if i % 2 == 0 { dir } else { dir.map(|f| -f) }, apex)
+        });
+        [[-h[1], -h[3], -h[5]], [h[0], h[2], h[4]]]
+    }
+}
+fn project(tree: &Bvh<'_>, nodes: &[WideNode<8>], lut: &DobbLut, threads: usize) -> Vec<Side> {
+    let mut all = crate::parallel::map_chunks(nodes, threads, |part, out: &mut [Side]| {
+        for (n, s) in part.iter().zip(out) {
+            if !n.is_leaf() {
+                continue;
+            }
+            assert!(
+                n.tri_count <= 3,
+                "DOBB accepts at most three triangles per leaf"
+            );
+            let tri = |i: usize| {
+                tree.geometry
+                    .triangle(tree.indices[n.first_tri as usize + i])
+            };
+            s.rotation = lut.rotation_for_basis(basis(tri(0), (n.tri_count > 1).then(|| tri(1))));
+            for t in 0..n.tri_count as usize {
+                for v in tri(t) {
+                    for (k, &axis) in lut.axes.iter().enumerate() {
+                        let p = dot(axis, v);
+                        s.include(k, p, p)
+                    }
+                }
+            }
+        }
+    });
+    for (i, n) in nodes.iter().enumerate().rev() {
+        if n.is_leaf() {
+            continue;
+        }
+        let mut s = Side::default();
+        let mut largest = 0.;
+        for &child in &n.child[..n.child_count as usize] {
+            assert!(
+                child as usize > i,
+                "DOBB requires parent-before-child order"
+            );
+            let b = &all[child as usize];
+            for (k, &[lo, hi]) in b.extent.iter().enumerate() {
+                s.include(k, lo, hi)
+            }
+            let [lo, hi] = b.axis_bounds();
+            let [x, y, z] = sub(lo, hi).map(f32::abs);
+            let area = 2. * (x * y + y * z + z * x);
+            s.area += area;
+            if area > largest {
+                largest = area;
+                s.rotation = b.rotation
+            }
+        }
+        all[i] = s;
+    }
+    all
+}
+
+/// An 80-byte, eight-way node. Rotation 255 uses the world axes.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DobbNode {
+    pub min: Vec3,
+    pub exponent: [i8; 3],
+    pub interior_mask: u8,
+    pub child_rotation: u32,
+    pub triangle_base: u32,
+    pub meta: [u8; 8],
+    pub lo: [[u8; 8]; 3],
+    pub hi: [[u8; 8]; 3],
+}
+impl DobbNode {
+    pub fn rotation(&self) -> u8 {
+        (self.child_rotation >> 24) as u8
+    }
+    pub fn child_base(&self) -> u32 {
+        self.child_rotation & 0xffffff
+    }
+    pub fn occupied_mask(&self) -> u8 {
+        self.meta
+            .iter()
+            .enumerate()
+            .fold(0, |acc, (i, &m)| acc | (u8::from(m != 0) << i))
+    }
+    pub fn leaf_mask(&self) -> u8 {
+        self.occupied_mask() & !self.interior_mask
+    }
+    pub fn to_ne_bytes(&self) -> [u8; 80] {
+        let mut bytes = [0; 80];
+        bytes[..12].copy_from_slice(self.min.map(f32::to_ne_bytes).as_flattened());
+        bytes[12..15].copy_from_slice(&self.exponent.map(|e| e as u8));
+        bytes[15] = self.interior_mask;
+        bytes[16..20].copy_from_slice(&self.child_rotation.to_ne_bytes());
+        bytes[20..24].copy_from_slice(&self.triangle_base.to_ne_bytes());
+        bytes[24..32].copy_from_slice(&self.meta);
+        bytes[32..56].copy_from_slice(self.lo.as_flattened());
+        bytes[56..].copy_from_slice(self.hi.as_flattened());
+        bytes
+    }
+    fn quantize(&mut self, boxes: &[[Vec3; 2]]) {
+        let mut lo = [FAR; 3];
+        let mut hi = [-FAR; 3];
+        for [a, b] in boxes {
+            for d in 0..3 {
+                lo[d] = min(lo[d], a[d]);
+                hi[d] = max(hi[d], b[d])
+            }
+        }
+        self.min = lo;
+        for d in 0..3 {
+            let extent = hi[d] - lo[d];
+            let mut e = if extent > 0. {
+                ((extent / 255.).log2().ceil() as i32).clamp(-126, 127)
+            } else {
+                -126
+            };
+            if e < 127 && 255. * power(e) < extent {
+                e += 1
+            }
+            self.exponent[d] = e as i8;
+            let inv = power(-e);
+            for (i, [a, b]) in boxes.iter().enumerate() {
+                self.lo[d][i] = ((a[d] - lo[d]) * inv).floor() as u8;
+                self.hi[d][i] = ((b[d] - lo[d]) * inv).ceil() as u8;
+            }
+        }
+    }
+}
+fn power(e: i32) -> f32 {
+    if e == -127 {
+        f32::from_bits(1 << 22)
+    } else {
+        f32::from_bits(((e + 127) as u32) << 23)
+    }
+}
+
+/// Single-precision discrete oriented BVH borrowing the original mesh.
+#[derive(Debug)]
+pub struct DobbBvh<'a> {
+    geometry: Geometry<'a>,
+    nodes: Vec<DobbNode>,
+    indices: Vec<u32>,
+}
+impl<'a> DobbBvh<'a> {
+    pub fn nodes(&self) -> &[DobbNode] {
+        &self.nodes
+    }
+    pub fn primitive_indices(&self) -> &[u32] {
+        &self.indices
+    }
+    pub fn build(mesh: &'a [Triangle], threads: usize) -> Self {
+        Self::build_tree(Bvh::build_with_threads(mesh, threads), threads, false)
+    }
+    pub fn build_indexed(
+        vertices: &'a [Vec3],
+        faces: &'a [[u32; 3]],
+        threads: usize,
+        force_internal_aabb: bool,
+    ) -> Self {
+        Self::build_tree(
+            Bvh::build_indexed_with_threads(vertices, faces, threads),
+            threads,
+            force_internal_aabb,
+        )
+    }
+    pub fn build_strided(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[u32; 3]]>,
+        threads: usize,
+        force_internal_aabb: bool,
+    ) -> Self {
+        Self::build_tree(
+            Bvh::build_strided(
+                vertices,
+                faces,
+                crate::BuildOptions {
+                    threads,
+                    ..Default::default()
+                },
+            ),
+            threads,
+            force_internal_aabb,
+        )
+    }
+    /// Compact, pair, refit and widen an existing triangle tree. This also
+    /// accepts Bonsai input. Spatial splits and presplitting are unsupported.
+    pub fn from_bvh(tree: Bvh<'a>, force_internal_aabb: bool) -> Self {
+        Self::build_tree(tree, 0, force_internal_aabb)
+    }
+    fn build_tree(mut tree: Bvh<'a>, threads: usize, force: bool) -> Self {
+        assert!(!tree.spatial, "DOBB cannot refit spatial splits");
+        let wide = build::widen(&mut tree, threads);
+        Self::pack(&tree, &wide, threads, force)
+    }
+    /// Convert an ordered MBVH8 of the same geometry with at most three
+    /// triangles per leaf. The root must be an interior node.
+    pub fn from_wide(tree: &Bvh<'a>, wide: &Mbvh<8>, force_internal_aabb: bool) -> Self {
+        Self::pack(tree, wide.nodes(), 0, force_internal_aabb)
+    }
+    fn pack(tree: &Bvh<'a>, wide: &[WideNode<8>], threads: usize, force: bool) -> Self {
+        assert!(!wide[0].is_leaf());
+        let lut = DobbLut::get();
+        let side = project(tree, wide, lut, threads);
+        let mut stack = vec![(0, 0)];
+        let mut nodes = vec![DobbNode::default()];
+        let mut indices = Vec::with_capacity(tree.indices.len());
+        while let Some((i, out)) = stack.pop() {
+            let n: &WideNode<8> = &wide[i];
+            let children = &n.child[..n.child_count as usize];
+            let mut boxes = [[[0.; 3]; 2]; 8];
+            let mut rotation = side[i].rotation;
+            let mut area = 0.;
+            let mut has_leaf = false;
+            for (k, &j) in children.iter().enumerate() {
+                let j = j as usize;
+                let [lo, hi] = side[j].oriented(lut, rotation as usize);
+                boxes[k] = [lo, hi];
+                let [x, y, z] = sub(hi, lo);
+                area += 2. * (x * y + x * z + y * z);
+                has_leaf |= wide[j].is_leaf();
+            }
+            if (force && !has_leaf) || area >= 0.9 * side[i].area || area.is_nan() {
+                rotation = 255;
+                for (k, &j) in children.iter().enumerate() {
+                    boxes[k] = side[j as usize].axis_bounds()
+                }
+            }
+            let mut packed = DobbNode::default();
+            packed.quantize(&boxes[..children.len()]);
+            let mut base = 0;
+            let mut count = 0;
+            for (slot, &j) in children.iter().enumerate() {
+                let c = &wide[j as usize];
+                if c.is_leaf() {
+                    if count == 0 {
+                        packed.triangle_base = indices.len() as u32
+                    }
+                    packed.meta[slot] = crate::partition::cw_leaf(count, c.tri_count as u8);
+                    count += c.tri_count as u8;
+                    let first = c.first_tri as usize;
+                    indices.extend_from_slice(&tree.indices[first..first + c.tri_count as usize]);
+                } else {
+                    if base == 0 {
+                        base = nodes.len() as u32
+                    }
+                    assert!(nodes.len() < 0xffffff);
+                    stack.push((j as usize, nodes.len()));
+                    nodes.push(DobbNode::default());
+                    packed.interior_mask |= 1 << slot;
+                    packed.meta[slot] = 56 + slot as u8;
+                }
+            }
+            packed.child_rotation = crate::partition::dobb_address(base, rotation);
+            nodes[out] = packed;
+        }
+        Self {
+            geometry: tree.geometry,
+            nodes,
+            indices,
+        }
+    }
+}
+
+impl DobbBvh<'_> {
+    pub fn intersect(&self, ray: &mut Ray) -> i32 {
+        self.trace::<false>(ray, |_, _| {}).0
+    }
+    pub fn is_occluded(&self, ray: &Ray) -> bool {
+        let mut copy = *ray;
+        self.trace::<true>(&mut copy, |_, _| {}).1
+    }
+    /// Visit each entered node with None and each tested leaf with its
+    /// slot in that node. Upstream traversal cost counts interiors only.
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_with_visit(
+        &self,
+        ray: &mut Ray,
+        visit: impl FnMut(usize, Option<usize>),
+    ) -> i32 {
+        self.trace::<false>(ray, visit).0
+    }
+    fn trace<const ANY: bool>(
+        &self,
+        ray: &mut Ray,
+        mut visit: impl FnMut(usize, Option<usize>),
+    ) -> (i32, bool) {
+        let mut steps = 0;
+        // Child addresses fit in 24 bits. Spill only on exceptionally deep
+        // traversals rather than clearing 512 entries for every ray.
+        let mut stack = [(0u32, 0f32); 32];
+        let mut spill = Vec::new();
+        let world_inv = ray.reciprocal();
+        stack[0] = (0, -FAR);
+        let mut len = 1;
+        while len != 0 {
+            len -= 1;
+            let (index, entry) = if len < stack.len() {
+                stack[len]
+            } else {
+                spill.pop().unwrap()
+            };
+            let i = index as usize;
+            if !ANY && entry >= ray.hit.t {
+                continue;
+            }
+            steps += 1;
+            visit(i, None);
+            let n = &self.nodes[i];
+            let mut local = *ray;
+            let inv = if n.rotation() != 255 {
+                let axes = lut::columns(DobbLut::get().rotations[n.rotation() as usize]);
+                local.origin = axes.map(|a| dot(a, ray.origin));
+                local.direction = axes.map(|a| dot(a, ray.direction));
+                local.reciprocal()
+            } else {
+                world_inv
+            };
+            let scale = n.exponent.map(|e| power(e as i32));
+            let mut slots = [(0usize, 0f32); 8];
+            let mut count = 0;
+            // pack() writes a contiguous prefix of nonzero metadata.
+            for s in 0..8 {
+                if n.meta[s] == 0 {
+                    break;
+                }
+                let decode = |v: &[[u8; 8]; 3]| {
+                    std::array::from_fn(|k| n.min[k] + v[k][s] as f32 * scale[k])
+                };
+                let dist = local.slab_distance(decode(&n.lo), decode(&n.hi), inv);
+                if dist >= FAR {
+                    continue;
+                }
+                let mut p = count;
+                while !ANY && p > 0 && slots[p - 1].1 > dist {
+                    slots[p] = slots[p - 1];
+                    p -= 1
+                }
+                slots[p] = (s, dist);
+                count += 1;
+            }
+            for &(s, dist) in &slots[..count] {
+                if n.interior_mask & (1 << s) != 0 {
+                    continue;
+                }
+                if !ANY && dist >= ray.hit.t {
+                    break;
+                }
+                visit(i, Some(s));
+                let first = (n.triangle_base + (n.meta[s] & 31) as u32) as usize;
+                let num = (n.meta[s] >> 5).count_ones() as usize;
+                for &id in &self.indices[first..first + num] {
+                    if let Some(hit) = ray.triangle(self.geometry.triangle(id), id) {
+                        if ANY {
+                            return (steps, true);
+                        }
+                        ray.hit = hit;
+                    }
+                }
+            }
+            for k in 0..count {
+                let (s, dist) = slots[if ANY { k } else { count - 1 - k }];
+                if n.interior_mask & (1 << s) == 0 || (!ANY && dist >= ray.hit.t) {
+                    continue;
+                }
+                let offset = (n.interior_mask & ((1 << s) - 1)).count_ones();
+                let next = (n.child_base() + offset, dist);
+                if len < stack.len() {
+                    stack[len] = next;
+                } else {
+                    spill.push(next);
+                }
+                len += 1;
+            }
+        }
+        (steps, false)
+    }
+}
+crate::parallel::batch_queries!(DobbBvh<'_>);

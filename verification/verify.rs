@@ -197,4 +197,12 @@ fn worker_refit_order(base:usize,parent:usize,left:usize,len:usize)
         assert(left+1>=base+len);
     }
 }
+
+fn oriented_child_and_frame(base:u32,rotation:u8)
+    requires base<0x1000000,
+{
+    let v=partition::dobb_address(base,rotation);
+    assert((v&0xffffff)==base && (v>>24)==rotation as u32) by(bit_vector)
+        requires base<0x1000000, v==(base | ((rotation as u32)<<24));
+}
 }

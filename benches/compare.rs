@@ -55,7 +55,7 @@ macro_rules! build {
     };
 }
 macro_rules! bench {
-    ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr)=>{{
+    ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr,$layouts:literal)=>{{
         use $module::{Bvh,Ray,Triangle,FAR};
         type F=$float;
         let mut lo=[FAR;3];let mut hi=[-FAR;3];
@@ -79,16 +79,15 @@ macro_rules! bench {
         for r in &rays{for x in r.origin.into_iter().chain(r.direction){input.extend(x.to_ne_bytes());}}
         let width=size_of::<F>();
         if std::env::var_os("PACKED").is_some(){
-            let (baseline,expected)=cpp::<6>(&input,width,$threads,$native);
+            let (baseline,expected)=cpp::<{3*$layouts}>(&input,width,$threads,$native);
             let mut times=Vec::new();
             let mut bytes=Vec::new();
             for rep in 0..6 {
-                let mut row=[0.;6];
+                let mut row=[0.;3*$layouts];
                 macro_rules! profile {
-                    ($lanes:tt,$offset:literal)=>{{
+                    ($builder:expr,$offset:literal)=>{{
                         let start=Instant::now();
-                        let mut tree=$module::CpuBvh::<$lanes>::build(&triangles,$threads);
-                        tree.set_arm_kernel($native && cfg!(target_arch="aarch64"));
+                        let tree=$builder;
                         row[$offset]=start.elapsed().as_secs_f64()*1000.;
                         let mut out=rays.clone();
                         let start=Instant::now();
@@ -104,15 +103,27 @@ macro_rules! bench {
                         }}
                     }}
                 }
-                profile!(4,0);
-                profile!(8,3);
+                macro_rules! cpu {
+                    ($lanes:literal)=>{{
+                        let mut tree=$module::CpuBvh::<$lanes>::build(&triangles,$threads);
+                        tree.set_arm_kernel($native && cfg!(target_arch="aarch64"));
+                        tree
+                    }}
+                }
+                profile!(cpu!(4),0);
+                profile!(cpu!(8),3);
+                macro_rules! oriented {
+                    (single)=>{profile!(single::DobbBvh::build(&triangles,$threads),6)};
+                    (double)=>{};
+                }
+                oriented!($module);
                 times.push(row);
             }
             assert_eq!(bytes.len(),expected.len());
             let result=median(times);
-            let ratio:[f64;6]=std::array::from_fn(|i|result[i]/baseline[i]);
+            let ratio:[f64;3*$layouts]=std::array::from_fn(|i|result[i]/baseline[i]);
             let stride=4*width+5;
-            let mut diffs=[[0usize;3];2];
+            let mut diffs=[[0usize;3];$layouts];
             for (i,(a,b)) in bytes.chunks(stride).zip(expected.chunks(stride)).enumerate(){
                 let d=&mut diffs[i/rays.len()];
                 d[0]+=usize::from(a[..4*width]!=b[..4*width]);
@@ -120,7 +131,7 @@ macro_rules! bench {
                 d[2]+=usize::from(a[stride-4..]!=b[stride-4..]);
             }
             println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | differences {diffs:?}",stringify!($float),$threads,baseline,result,ratio);
-            if !$native || cfg!(target_arch="aarch64") {assert_eq!(diffs,[[0;3];2]);}
+            if !$native || cfg!(target_arch="aarch64") {assert_eq!(diffs,[[0;3];$layouts]);}
         }else{
         let (baseline,expected)=cpp::<8>(&input,width,$threads,$native);
         let mut times=Vec::new();
@@ -212,14 +223,14 @@ fn main() {
     let count = std::thread::available_parallelism().map_or(1, usize::from);
     let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
     if packed {
-        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion] for CPU4 then CPU8. Differences [hit, occlusion, cost].");
+        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion] for CPU4, CPU8 and f32 DOBB. Differences [hit, occlusion, cost].");
     } else {
         println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit] after warmup.");
     }
     use tinybvh_rust::{self as single, double};
     for n in [1, count] {
-        bench!(f32, single, n, native, raw);
-        bench!(f64, double, n, native, raw);
+        bench!(f32, single, n, native, raw, 3);
+        bench!(f64, double, n, native, raw, 2);
         if count == 1 {
             break;
         }

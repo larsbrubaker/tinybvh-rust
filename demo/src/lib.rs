@@ -2,16 +2,43 @@ mod minimal;
 use agg_gui::{Color, Framebuffer, GfxCtx};
 use glam::Vec3;
 mod camera;
+mod hierarchy;
 mod hud;
 use camera::Camera;
+use hierarchy::Hierarchy;
 use tinybvh_rust::{BuildMethod, BuildOptions, Bvh, Ray, Triangle, FAR};
 use wasm_bindgen::prelude::*;
+
+fn binary_tree(m: &[Triangle], method: u8) -> Bvh<'_> {
+    let method = match method {
+        1 => BuildMethod::Binned,
+        2 => BuildMethod::FullSweep,
+        3 => BuildMethod::Hploc,
+        4 => return Bvh::build_neon(m, 0, false),
+        5 => return Bvh::build_bonsai(m, 0, false),
+        6 => return Bvh::build_hq(m),
+        7 => {
+            let mut tree = Bvh::build_quick(m);
+            tree.optimize(4, 8, 0.1);
+            return tree;
+        }
+        8 => return Bvh::build_presplit(m, Default::default()),
+        _ => BuildMethod::Midpoint,
+    };
+    Bvh::build_with_options(
+        m,
+        BuildOptions {
+            method,
+            ..BuildOptions::default()
+        },
+    )
+}
 
 self_cell::self_cell!(
     struct Scene {
         owner: Vec<Triangle>,
         #[covariant]
-        dependent: Bvh,
+        dependent: Hierarchy,
     }
 );
 
@@ -73,42 +100,13 @@ impl Viewer {
     }
     fn from_mesh(mesh: Vec<Triangle>, method: u8) -> Viewer {
         let scene = Scene::new(mesh, |m| {
-            let method = match method {
-                1 => BuildMethod::Binned,
-                2 => BuildMethod::FullSweep,
-                3 => BuildMethod::Hploc,
-                4 => return Bvh::build_neon(m, 0, false),
-                5 => return Bvh::build_bonsai(m, 0, false),
-                6 => return Bvh::build_hq(m),
-                7 => {
-                    let mut tree = Bvh::build_quick(m);
-                    tree.optimize(4, 8, 0.1);
-                    return tree;
-                }
-                8 => return Bvh::build_presplit(m, Default::default()),
-                _ => BuildMethod::Midpoint,
-            };
-            Bvh::build_with_options(
-                m,
-                BuildOptions {
-                    method,
-                    ..BuildOptions::default()
-                },
-            )
-        });
-        let nodes = scene.borrow_dependent().nodes();
-        let mut levels = vec![0; nodes.len()];
-        // Bonsai child pairs may be stored before their parents.
-        for id in scene.borrow_dependent().collect_nodes(0) {
-            let i = id as usize;
-            let n = nodes[i];
-            if !n.is_leaf() {
-                let j = n.left_first as usize;
-                levels[j] = levels[i] + 1;
-                levels[j + 1] = levels[i] + 1;
+            if method == 9 && m.len() >= 3 {
+                return Hierarchy::oriented(m);
             }
-        }
-        let center = (Vec3::from(nodes[0].min) + Vec3::from(nodes[0].max)) * 0.5;
+            Hierarchy::Binary(binary_tree(m, method))
+        });
+        let levels = scene.borrow_dependent().levels();
+        let center = scene.borrow_dependent().center();
         Self(scene, levels, Camera::new(center))
     }
     pub fn rebuild(&mut self, method: u8) {
@@ -117,8 +115,7 @@ impl Viewer {
         *self = replacement;
     }
     pub fn reset(&mut self) {
-        let n = self.0.borrow_dependent().nodes()[0];
-        self.2 = Camera::new((Vec3::from(n.min) + Vec3::from(n.max)) * 0.5);
+        self.2 = Camera::new(self.0.borrow_dependent().center());
     }
     pub fn offsets(&self) -> Vec<f32> {
         [self.2.center, self.2.pivot, self.2.local]
@@ -158,25 +155,20 @@ impl Viewer {
         self.2.pivot -= delta;
     }
     pub fn nodes(&self) -> usize {
-        self.0.borrow_dependent().nodes().len() - 1
+        self.0.borrow_dependent().count()
+    }
+    pub fn rotated(&self) -> usize {
+        self.0.borrow_dependent().rotated()
     }
     // Return face, deepest level, triangle tests and one projected box per visit.
     pub fn probe(&self, x: f32, y: f32, zoom: f32) -> Vec<f32> {
         let mut ray = self.2.ray(x / (0.39 * zoom), y / (0.39 * zoom));
         let tree = self.0.borrow_dependent();
         let mut data = vec![-1., 0f32, 0.];
-        tree.intersect_with_visit(&mut ray, |i| {
-            let n = tree.nodes()[i];
-            data[1] = data[1].max(self.1[i] as f32);
-            data[2] += n.tri_count as f32;
-            for mask in 0usize..8 {
-                let p = Vec3::from_array(std::array::from_fn(|k| {
-                    if mask & (1 << k) == 0 {
-                        n.min[k]
-                    } else {
-                        n.max[k]
-                    }
-                }));
+        tree.trace(&mut ray, &self.1, |id, level, count| {
+            data[1] = data[1].max(level as f32);
+            data[2] += count as f32;
+            for p in tree.corners(id) {
                 let v = self.2.project(p) * (0.39 * zoom);
                 data.extend([v.x, v.y]);
             }
@@ -201,7 +193,9 @@ impl Viewer {
             let mut ray = self.2.ray(x / scale, y / scale);
             let eye = -Vec3::from(ray.direction);
             let mut deepest = 0;
-            let cost = tree.intersect_with_visit(&mut ray, |j| deepest = deepest.max(self.1[j]));
+            let cost = tree.trace(&mut ray, &self.1, |_, level, _| {
+                deepest = deepest.max(level)
+            });
             let rgb = if mode != 0 {
                 let t = (if mode == 1 {
                     deepest as f32 / 24.
@@ -248,38 +242,24 @@ impl Viewer {
             let mut ctx = GfxCtx::new(&mut frame);
             ctx.set_line_width(w as f64 / 950.);
             ctx.set_stroke_color(Color::rgba(1., 0.72, 0.31, 0.68));
-            let mut stack = vec![(0, 0)];
-            while let Some((i, d)) = stack.pop() {
-                let n = tree.nodes()[i];
-                if d < depth.min(9) && !n.is_leaf() {
-                    let j = n.left_first as usize;
-                    stack.extend([(j, d + 1), (j + 1, d + 1)]);
-                    continue;
-                }
-                let project = |mask: usize| {
-                    let p = Vec3::from_array(std::array::from_fn(|k| {
-                        if mask & (1 << k) == 0 {
-                            n.min[k]
-                        } else {
-                            n.max[k]
-                        }
-                    }));
+            tree.frontier(depth.min(9), |id| {
+                let points = tree.corners(id).map(|p| {
                     let v = self.2.project(p) * scale;
                     ((v.x + w as f32 * 0.5) as f64, (v.y + h as f32 * 0.5) as f64)
-                };
+                });
                 ctx.begin_path();
                 for corner in 0..8 {
                     for bit in [1, 2, 4] {
                         if corner & bit == 0 {
-                            let (x, y) = project(corner);
-                            let (u, v) = project(corner | bit);
+                            let (x, y) = points[corner];
+                            let (u, v) = points[corner | bit];
                             ctx.move_to(x, y);
                             ctx.line_to(u, v);
                         }
                     }
                 }
                 ctx.stroke();
-            }
+            });
         }
         frame.pixels_flipped()
     }
@@ -292,7 +272,7 @@ mod spheres;
 #[test]
 fn bonsai_levels_follow_links_even_when_children_precede_parents() {
     let viewer = Viewer::from_mesh(minimal::triangles(), 5);
-    let tree = viewer.0.borrow_dependent();
+    let tree = viewer.0.borrow_dependent().binary();
     let nodes = tree.nodes();
     assert!(nodes
         .iter()
@@ -329,7 +309,7 @@ impl Viewer {
             .map(|_| Ray::new([0.5, 0.5, -1.], [0.1, random() - 0.5, 2.], FAR))
             .collect();
         Batch {
-            gpu: tinybvh_rust::GpuBvh::from_bvh(self.0.borrow_dependent()),
+            gpu: tinybvh_rust::GpuBvh::from_bvh(self.0.borrow_dependent().binary()),
             rays,
         }
     }

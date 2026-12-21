@@ -117,3 +117,7 @@ mod gpu_cache;
 #[path = "voxel.rs"]
 mod voxel;
 pub use voxel::VoxelSet;
+
+#[path = "dobb/mod.rs"]
+mod dobb;
+pub use dobb::{DobbBvh, DobbLut, DobbNode};

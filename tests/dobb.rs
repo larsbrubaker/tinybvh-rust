@@ -1,0 +1,267 @@
+use std::{fs, process::Command};
+use tinybvh_rust::{Bvh, DobbBvh, DobbLut, Mbvh, Ray, Triangle, VertexSlice, FAR};
+
+fn read<const N: usize>(input: &mut &[u8]) -> [u8; N] {
+    let (a, b) = input.split_at(N);
+    *input = b;
+    a.try_into().unwrap()
+}
+fn word(input: &mut &[u8]) -> u32 {
+    u32::from_ne_bytes(read(input))
+}
+fn check_tables(input: &mut &[u8]) {
+    let lut = DobbLut::get();
+    for i in 0..104 {
+        for (j, &f) in lut.rotations[i].iter().flatten().enumerate() {
+            assert_eq!(f.to_bits(), word(input), "rotation {i} element {j}");
+        }
+        for face in &lut.reprojections[i] {
+            for &(axis, sign) in face {
+                assert_eq!(axis, read::<1>(input)[0]);
+                assert_eq!(sign as i32, word(input) as i32);
+            }
+        }
+    }
+    for (i, &v) in lut.azimuth_angles.iter().enumerate() {
+        assert_eq!(v, read::<1>(input)[0], "angle bin {i}");
+    }
+}
+fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray]) {
+    let faces: Vec<_> = (0..mesh.len())
+        .map(|i| std::array::from_fn(|j| (3 * (mesh.len() - i) - 1 - j) as u32))
+        .collect();
+    let mut raw = Vec::new();
+    for v in mesh.as_flattened() {
+        for f in v {
+            raw.extend(f.to_ne_bytes())
+        }
+        raw.extend([0x9a; 20]);
+    }
+    let force = flags & 2 != 0;
+    let tree = if flags & 16 != 0 {
+        DobbBvh::from_bvh(Bvh::build_bonsai(mesh, 4, false), false)
+    } else if flags & 4 != 0 {
+        let mut tree = Bvh::build(mesh);
+        tree.split_leaves(3);
+        let wide = Mbvh::<8>::from_bvh(&tree, 3);
+        DobbBvh::from_wide(&tree, &wide, force)
+    } else if flags & 8 != 0 {
+        let v = VertexSlice::new(&raw, mesh.len() * 3, 32).unwrap();
+        DobbBvh::build_strided(v, (flags & 1 != 0).then_some(&faces), 4, force)
+    } else if flags & 1 != 0 {
+        DobbBvh::build_indexed(mesh.as_flattened(), &faces, 4, force)
+    } else if force {
+        DobbBvh::from_bvh(Bvh::build(mesh), true)
+    } else {
+        DobbBvh::build(mesh, 4)
+    };
+    assert_eq!(
+        tree.nodes().len(),
+        word(input) as usize,
+        "{flags} node count"
+    );
+    let mut rotated = 0;
+    for (i, node) in tree.nodes().iter().enumerate() {
+        let expected = read::<80>(input);
+        let actual = node.to_ne_bytes();
+        if let Some(j) = actual.iter().zip(expected).position(|(&a, b)| a != b) {
+            panic!(
+                "mode {flags} node {i} byte {j} rotation {} vs {} Rust {actual:?} C++ {expected:?}",
+                node.rotation(),
+                expected[19]
+            );
+        }
+        if node.rotation() != 255 {
+            rotated += 1
+        }
+        assert_eq!(node.leaf_mask() & node.interior_mask, 0);
+    }
+    if mesh.len() > 1000 {
+        assert!(rotated > 0)
+    }
+    for &id in tree.primitive_indices() {
+        assert_eq!(id, word(input), "primitive order")
+    }
+    assert_eq!(tree.primitive_indices().len(), mesh.len());
+    let mut actual = rays.to_vec();
+    let costs = tree.intersect_batch(&mut actual, 4);
+    let shadow = tree.occluded_batch(rays, 4);
+    for (j, r) in actual.iter().enumerate() {
+        let result = [
+            shadow[j] as u32,
+            costs[j] as u32,
+            r.hit.t.to_bits(),
+            r.hit.u.to_bits(),
+            r.hit.v.to_bits(),
+            r.hit.prim,
+        ];
+        assert_eq!(
+            result,
+            std::array::from_fn(|_| word(input)),
+            "mode {flags} ray {j} {:?}",
+            rays[j]
+        );
+    }
+}
+#[test]
+fn oriented_boxes() {
+    assert_eq!(size_of::<tinybvh_rust::DobbNode>(), 80);
+    let path = format!("target/dobb-{}", std::process::id());
+    fs::create_dir_all("target").unwrap();
+    assert!(
+        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args([
+                "-std=c++17",
+                "-O2",
+                "-ffp-contract=off",
+                "-pthread",
+                "-Icpp-reference",
+                "tests/dobb.cpp",
+                "-o",
+                &path
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let raw = fs::read("cpp-reference/testdata/bunny.bin").unwrap();
+    let bunny: Vec<Triangle> = raw[4..]
+        .as_chunks::<48>()
+        .0
+        .iter()
+        .map(|tri| {
+            std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    let p = i * 16 + j * 4;
+                    f32::from_le_bytes(tri[p..p + 4].try_into().unwrap())
+                })
+            })
+        })
+        .collect();
+    let mut seed = 47u32;
+    let mut rng = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / 16777216.
+    };
+    let random: Vec<Triangle> = (0..2049)
+        .map(|_| {
+            let a = [rng(), rng(), rng()];
+            [
+                a,
+                a.map(|x| x + 0.125 * rng()),
+                a.map(|x| x - 0.125 * rng()),
+            ]
+        })
+        .collect();
+    let mut flat = vec![];
+    for i in 0..11 {
+        let x = i as f32;
+        let (a, b, c, d) = (
+            [x, 0., -0.],
+            [x + 1., 0., 0.],
+            [x, 1., 0.],
+            [x + 1., 1., 0.],
+        );
+        flat.extend([[a, b, c], [c, b, d]]);
+    }
+    let mut rays = vec![];
+    for i in 0..4096 {
+        let x = i % 64;
+        let y = i / 64;
+        let o = [(x as f32 + 0.5) / 64., (y as f32 + 0.5) / 64., -1.];
+        rays.push(Ray::new(
+            o,
+            if i % 2 == 0 {
+                [-0., 0., 1.]
+            } else {
+                [0.03, -0.02, 1.]
+            },
+            if i % 3 == 0 { 1. } else { FAR },
+        ));
+        rays.push(Ray::new(
+            [o[0] * 16. - 8., o[1] * 16. - 4., -12.],
+            [0., 0., 1.],
+            FAR,
+        ));
+    }
+    let coincident = vec![flat[0]; 13];
+    let cases = [
+        (0, &flat),
+        (0, &coincident),
+        (0, &random),
+        (1, &random),
+        (8, &random),
+        (9, &random),
+        (2, &random),
+        (4, &random),
+        (0, &bunny),
+        #[cfg(target_arch = "aarch64")]
+        (16, &bunny),
+    ];
+    let mut bytes = Vec::new();
+    for (mode, mesh) in cases {
+        for x in [mode, mesh.len() as u32, rays.len() as u32] {
+            bytes.extend(x.to_ne_bytes())
+        }
+        for f in mesh.as_flattened().as_flattened() {
+            bytes.extend(f.to_ne_bytes())
+        }
+        for r in &rays {
+            for f in r.origin.into_iter().chain(r.direction).chain([r.hit.t]) {
+                bytes.extend(f.to_ne_bytes())
+            }
+        }
+    }
+    let file = format!("{path}.input");
+    fs::write(&file, bytes).unwrap();
+    let out = Command::new(&path)
+        .stdin(fs::File::open(&file).unwrap())
+        .output()
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_file(file).unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut input = out.stdout.as_slice();
+    check_tables(&mut input);
+    for (mode, mesh) in cases {
+        check_case(&mut input, mode, mesh, &rays)
+    }
+    assert!(input.is_empty());
+}
+
+// All planes overlap in projection. A ray through a corner of every box
+// misses every triangle and must drain both the inline and spill stacks.
+#[test]
+fn deep_overlapping_boxes() {
+    let mesh: Vec<Triangle> = (0..131072)
+        .map(|i| {
+            let z = i as f32;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let bvh = Bvh::build_with_threads(&mesh, 4);
+    let wide = Mbvh::<8>::from_bvh(&bvh, 3);
+    let tree = DobbBvh::from_wide(&bvh, &wide, true);
+    let mut pending = vec![0usize];
+    let mut peak = 0;
+    while let Some(i) = pending.pop() {
+        let node = &tree.nodes()[i];
+        let first = node.child_base() as usize;
+        pending.extend((first..first + node.interior_mask.count_ones() as usize).rev());
+        peak = peak.max(pending.len());
+    }
+    assert!(peak > 32, "only {peak} pending nodes");
+    let mut miss = Ray::new([0.9, 0.9, -1.], [0., 0., 1.], FAR);
+    assert_eq!(tree.intersect(&mut miss) as usize, tree.nodes().len());
+    assert_eq!(miss.hit.t, FAR);
+    assert!(!tree.is_occluded(&miss));
+    let mut hit = Ray::new([0.25, 0.25, -1.], [0., 0., 1.], FAR);
+    assert!(tree.is_occluded(&hit));
+    tree.intersect(&mut hit);
+    assert_eq!(hit.hit.prim, 0);
+    assert_eq!(hit.hit.t, 1.);
+}

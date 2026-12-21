@@ -36,12 +36,17 @@ const assert = require('node:assert/strict');
     const count=()=>page.locator('#nodes').textContent();
     const before=await count();
     const original=await page.evaluate(()=>framesDrawn.length-1);
-    for (const builder of ['sah','sweep','hploc','neon','bonsai','hq','optimized','presplit','quick']) {
+    for (const builder of ['sah','sweep','hploc','neon','bonsai','hq','optimized','presplit','dobb','quick']) {
       const n=await page.evaluate(()=>framesDrawn.length);
       await page.selectOption('#builder',builder);
       await page.waitForFunction(n=>framesDrawn.length>n,n);
       await wait();
       console.log(builder,await count());
+      if(builder==='dobb'){
+        const rotated=Number((await page.locator('#rotated').textContent()).replace(/[^0-9]/g,''));
+        assert.ok(rotated>0,'expected oriented nodes');
+        assert.ok(await page.locator('#rotatedRow').isVisible());
+      }
       if(builder!=='optimized')assert.equal(await count()===before,builder==='quick');
       else assert.equal(await count(),before,'reinsertion preserves node count');
       assert.ok(await page.evaluate(()=>framesDrawn.at(-1)!==framesDrawn.at(-2)));
@@ -49,6 +54,24 @@ const assert = require('node:assert/strict');
       await page.waitForFunction(()=>document.querySelector('#visited').textContent!=='–');
     }
     assert.ok(await page.evaluate(i=>framesDrawn.at(-1)===framesDrawn[i],original),'camera changed');
+    await page.selectOption('#builder','dobb');
+    await wait();
+    const nodes=await count();
+    const n=await page.evaluate(()=>framesDrawn.length);
+    await page.locator('#level').evaluate(input=>{
+      input.value='3';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await page.waitForFunction(n=>framesDrawn.length>n,n);
+    assert.ok(await page.evaluate(()=>framesDrawn.at(-1)!==framesDrawn.at(-2)),'missing oriented overlay');
+    await page.reload();
+    await wait();
+    assert.equal(await count(),nodes);
+    assert.equal(await page.inputValue('#builder'),'dobb');
+    assert.equal(await page.inputValue('#level'),'3');
+    assert.ok(await page.isChecked('#boxes'));
+    assert.ok(await page.locator('#unpin').isVisible());
+    await page.waitForFunction(()=>Number(document.querySelector('#visited').textContent)>0);
     assert.deepEqual(errors,[]);
   } finally {await browser.close()}
 })();

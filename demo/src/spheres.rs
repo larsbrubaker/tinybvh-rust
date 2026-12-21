@@ -429,3 +429,12 @@ pub mod pt;
 
 #[path = "voxel.rs"]
 pub mod voxel;
+
+#[cfg(target_arch = "wasm32")]
+#[path = "dobb_view.rs"]
+pub mod dobb_view;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "diagnostics")]
+#[path = "dobb_view.rs"]
+pub mod dobb_view;

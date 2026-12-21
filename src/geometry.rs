@@ -153,7 +153,7 @@ impl<'a> Bvh<'a> {
             .all(|&i| (i as u64) < vertices.len() as u64));
         self.update_bounds(Geometry::Indexed(vertices, faces), threads);
     }
-    fn update_bounds(&mut self, geometry: Geometry<'a>, threads: usize) {
+    pub(super) fn update_bounds(&mut self, geometry: Geometry<'a>, threads: usize) {
         assert!(
             !self.spatial,
             "rebuild spatial splits after changing geometry"

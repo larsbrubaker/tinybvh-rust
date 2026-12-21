@@ -47,7 +47,18 @@ function drawProbe(p){
   ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();ctx.lineWidth=1;
 }
 let revision=0, rebuildInfo,offset,preferredBuilder;
+function showTree(data){
+  const oriented=$('builder').value==='dobb';
+  $('nodes').textContent=data.nodes.toLocaleString();
+  $('rotatedRow').hidden=!oriented;
+  if(oriented)$('rotated').textContent=data.rotated.toLocaleString();
+  // A cut at depth 8 could draw millions of edges on an eight-way tree.
+  $('level').max=oriented?3:8;
+  $('level').value=Math.min(preferredLevel,+$('level').max);
+  $('value').textContent=$('level').value;
+}
 async function load(file){
+  $('rotatedRow').hidden=true;
   stop();revision++;rebuildInfo=null;$('report').textContent="";
   worker?.terminate();
   const w=worker=new Worker('./worker.js',{type:'module'});
@@ -89,11 +100,13 @@ async function load(file){
     if(w!==worker || (d.revision!==undefined && d.revision!==revision))return;
     if(d.rebuilt){
       rebuildInfo=d;
+      showTree(d);
       ready=true;busy=false;render();return;
     }
     if(d.error){status(d.error);return}
     if(d.nodes){
-      for(const k of ['nodes','faces'])$(k).textContent=d[k].toLocaleString();
+      showTree(d);
+      $('faces').textContent=d.faces.toLocaleString();
       $('sample').hidden=!d.sample;
       $('sample').textContent=d.sample||'';
       if(d.csv){
@@ -115,7 +128,6 @@ async function load(file){
       off.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),width),0,0);
       view.getContext('2d').drawImage(off,0,0,1080,720);
       if(rebuildInfo){
-        $('nodes').textContent=rebuildInfo.nodes.toLocaleString();
         $('report').textContent=$('builder').selectedOptions[0].textContent+' rebuilt in '+Math.round(rebuildInfo.ms)+' ms';
         rebuildInfo=null;
       }
@@ -129,6 +141,10 @@ async function load(file){
     if(file?.size>50000084)throw Error('STL exceeds one million triangles.');
     if(!file&&!source.ok)throw Error('Mesh unavailable. Choose another model.');
     const bytes=new Uint8Array(await source.arrayBuffer());
+    if(w!==worker)return;
+    const small=bytes.length<84+3*50;
+    $('builder').querySelector('[value=dobb]').disabled=small;
+    if(small&&preferredBuilder==='dobb')$('builder').value='quick';
     if(w===worker){status('Building BVH…');w.postMessage({bytes,method:$('builder').selectedIndex},[bytes.buffer])}
   }catch(e){if(w===worker)status(String(e))}
 }
@@ -145,7 +161,7 @@ $('file').onchange=e=>{
 };
 $('reset').onclick=()=>{stop();if(ready){worker.postMessage({reset:true});reset()}};
 $('boxes').onchange=()=>render();
-$('level').oninput=e=>{$('value').textContent=e.target.value;$('boxes').checked=true;render()};
+$('level').oninput=e=>{preferredLevel=+e.target.value;$('value').textContent=e.target.value;$('boxes').checked=true;render()};
 $('probe').onchange=inspect;
 $('unpin').onclick=()=>{pin(false);point=null;clear()};
 const modes=[...$('modes').children];
@@ -172,7 +188,8 @@ const stop=turntable(overlay,{
   finish:()=>render()
 });
 const initial=restore();
+let preferredLevel=+$('level').value;
 preferredBuilder=$('builder').value;
 modes[initial].click();
-remember(()=>({mode,builder:preferredBuilder,camera:nav.snapshot()}));
+remember(()=>({mode,level:preferredLevel,builder:preferredBuilder,camera:nav.snapshot()}));
 load();

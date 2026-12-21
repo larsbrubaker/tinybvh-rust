@@ -1,7 +1,7 @@
 use super::{Bvh, Float, Index, Node};
 
 impl Bvh<'_> {
-    fn split_at(&mut self, i: usize, count: Index) {
+    pub(super) fn split_at(&mut self, i: usize, count: Index) {
         let leaf = self.nodes[i];
         let child = self.nodes.len();
         debug_assert!(count > 0 && count < leaf.tri_count);

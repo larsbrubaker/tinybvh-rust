@@ -9,7 +9,7 @@ export function selectExample(id,worker,status,nav,restored){
   const {signal}=controller;
   const grid=id==='instancing'||id==='instancing_double';
   const collision=id==='collide',viewer=id==='viewer',bundle=id==='raybundle';
-  const pt=id==='pt',voxel=id==='voxel';
+  const pt=id==='pt',voxel=id==='voxel',xray=id==='xray';
   $('nodeLabel').textContent=voxel?'Bricks':'BVH nodes';
   $('physics').hidden=!collision&&!pt;
   $('timeTitle').textContent=pt?'Path tracing':'Sphere collision';
@@ -19,16 +19,16 @@ export function selectExample(id,worker,status,nav,restored){
   $('ascii').hidden=!ascii;
   $('ascii').textContent='';
   $('reset').hidden=ascii;
-  const active=voxel||pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
+  const active=xray||voxel||pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
   for(const name of ['explorer','modes','builder','overlay'])$(name).hidden=active;
   $('sphereControls').hidden=ascii||!active;
-  $('view').width=viewer?1600:active?800:1080;
-  $('view').height=bundle?800:viewer?900:active?600:720;
+  $('view').width=xray?400:viewer?1600:active?800:1080;
+  $('view').height=xray?400:bundle?800:viewer?900:active?600:720;
   $('hint').textContent='Arrows rotate · Shift + arrows pan · + / − zoom · F fit · O projection · T turntable · Home reset';
-  $('label').textContent=voxel?'Voxels':grid||collision?'Instances':active&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
+  $('label').textContent=voxel?'Voxels':grid||collision?'Instances':active&&!xray&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
   if(!active)return false;
   $('key').hidden=true;
-  $('exampleInfo').textContent=voxel?'The ray skips empty regions, then visits 8 × 8 × 8 bricks to find the first colored voxel.':pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
+  $('exampleInfo').textContent=xray?'Brighter blue means the camera ray tested more leaves. As in the benchmark, nodes without leaf slots stay axis-aligned. Try DOBB in the mesh explorer for rotated boxes.':voxel?'The ray skips empty regions, then visits 8 × 8 × 8 bricks to find the first colored voxel.':pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
     grid?'Eight instanced bunnies in the Sponza courtyard.':
     viewer?'The heatmap shows the traversal cost of each ray. White pixels are misses.':
     bundle?'Surface normals rendered with packets of 64 rays.':
@@ -140,8 +140,8 @@ export function selectExample(id,worker,status,nav,restored){
   }
   Promise.all([read(url),grid?read(new URL('bunny.bin',url)):new Uint8Array()]).then(([spheres,bunny])=>{
     if(signal.aborted)return;
-    status(bundle?'Tracing 10,000 ray bundles…':viewer?'Tracing Sponza heatmap…':grid?'Tracing instances…':'Tracing spheres and shadows…');
-    worker.postMessage({pose,tick,spheres,bunny,collision,viewer,bundle,wideFabs:new URLSearchParams(location.search).get('fabs')==='64',wide:id.endsWith('_double')},[spheres.buffer,bunny.buffer]);
+    status(xray?'Building the Sponza X-ray…':bundle?'Tracing 10,000 ray bundles…':viewer?'Tracing Sponza heatmap…':grid?'Tracing instances…':'Tracing spheres and shadows…');
+    worker.postMessage({pose,tick,xray,spheres,bunny,collision,viewer,bundle,wideFabs:new URLSearchParams(location.search).get('fabs')==='64',wide:id.endsWith('_double')},[spheres.buffer,bunny.buffer]);
   }).catch(e=>{if(!signal.aborted)status(String(e))});
   $('model').blur();
   return true;

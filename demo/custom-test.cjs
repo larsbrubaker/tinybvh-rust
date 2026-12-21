@@ -25,10 +25,13 @@ const cp=require('node:child_process');
    for(let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));
    return btoa(text);
  });
- for(const id of ['voxel','raybundle','viewer','collide','instancing','instancing_double','custom','custom_double']){
+ for(const id of ['xray','voxel','raybundle','viewer','collide','instancing','instancing_double','custom','custom_double']){
    const exe=process.cwd()+'/target/'+id+'-web-test';
    let expected;
-   if(id==='voxel'){
+   if(id==='xray'){
+     cp.execFileSync(process.env.CXX||'c++',['-std=c++20','-O2','-ffp-contract=off','-Icpp-reference','-pthread','tests/dobb_view.cpp','-o',exe]);
+     expected=cp.execFileSync(exe,[],{cwd:'cpp-reference'});
+   }else if(id==='voxel'){
      cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread','tests/voxel.cpp','-lz','-o',exe]);
      expected=cp.execFileSync(exe,[],{cwd:'cpp-reference',input:Buffer.alloc(0),maxBuffer:2000000});
    }else{

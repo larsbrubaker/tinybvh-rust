@@ -72,6 +72,10 @@ void run(unsigned threads,bool native){
         std::fprintf(stderr,"TIMING");
         profile(four);
         profile(eight);
+        if constexpr (sizeof(F)==4) {
+            BVH_DOBB oriented;
+            profile(oriented);
+        }
         std::fprintf(stderr,"\n");
     }
 #else

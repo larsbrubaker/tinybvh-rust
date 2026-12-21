@@ -73,6 +73,7 @@ impl Ray {
     pub fn intersect_aabb(&self, lo: Vec3, hi: Vec3) -> Float {
         self.slab_distance(lo, hi, self.reciprocal())
     }
+    #[inline(always)]
     pub(super) fn slab_distance(&self, lo: Vec3, hi: Vec3, inv: Vec3) -> Float {
         let slab = |i: usize| {
             let a = (lo[i] - self.origin[i]) * inv[i];
@@ -93,7 +94,7 @@ impl Ray {
     }
 
     #[inline(always)]
-    fn triangle(&self, [a, b, c]: Triangle, prim: Index) -> Option<Hit> {
+    pub(super) fn triangle(&self, [a, b, c]: Triangle, prim: Index) -> Option<Hit> {
         self.triangle_edges(a, sub(b, a), sub(c, a), prim)
     }
     #[inline(always)]

@@ -41,10 +41,11 @@ def measure(packed):
         if not match:
             continue
         precision, count, cpp, rust, differences = match.groups()
-        if differences != ("differences [[0, 0, 0], [0, 0, 0]]" if packed else "0 hit differences"):
+        layouts = 3 if precision == "f32" else 2
+        if differences != (f"differences {[[0, 0, 0]] * layouts}" if packed else "0 hit differences"):
             raise SystemExit(f"Reference differences for {precision}, {count} workers. README unchanged.")
         values = list(zip(ast.literal_eval(cpp), ast.literal_eval(rust)))
-        if len(values) != (6 if packed else 8) or min(min(pair) for pair in values) <= 0:
+        if len(values) != (3 * layouts if packed else 8) or min(min(pair) for pair in values) <= 0:
             raise SystemExit("Unusable benchmark timings")
         times[int(count), precision] = values
     return times
@@ -56,9 +57,13 @@ def table(times, count):
     names = ["Build", "Closest hit", "Occlusion", "Convert to MBVH4", "Convert to MBVH8",
              "Optimize", "Spatial HQ build", "Refit"] + [f"BVH{n} CPU {op}" for n in (4, 8)
              for op in ("build", "closest hit", "occlusion")]
+    names.extend(["DOBB build", "DOBB closest hit", "DOBB occlusion"])
     for i, name in enumerate(names):
         row = f"| {name} |"
         for precision in ("f32", "f64"):
+            if precision == "f64" and name.startswith("DOBB"):
+                row += " — | — | — |"
+                continue
             cpp, rust = times[count, precision][i]
             row += f" {cpp:.2f} | {rust:.2f} | {rust / cpp:.2f}× |"
         rows.append(row)
