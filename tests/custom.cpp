@@ -1,3 +1,5 @@
+#include <vector>
+#include <atomic>
 // Drive the untouched example's own Init, Tick and Shutdown without opening
 // a window. No key input during the first frame.
 #define FENSTER_H
