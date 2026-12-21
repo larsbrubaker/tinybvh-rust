@@ -261,3 +261,11 @@ pub(crate) fn unique_ranks(a: u32, b: u32, c: u32, d: u32) -> bool {
 pub(crate) fn pair_offset(i: u32) -> u32 {
     1024 - 29 * (i + 1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires x<8, y<8, z<8,
+    ensures r<512, r==x+8*y+64*z,
+))]
+pub(crate) fn voxel_offset(x: usize, y: usize, z: usize) -> usize {
+    x + y * 8 + z * 64
+}

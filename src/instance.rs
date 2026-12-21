@@ -1,8 +1,16 @@
 use super::{geometry::Geometry, Bvh, CpuBvh, Float, Node, Ray, Vec3};
 
+// The shared traversal is compiled at both widths. Only f32 has a
+// VoxelSet implementation and a public voxel instance constructor.
+pub(super) trait VoxelTraversal: Sync + std::fmt::Debug {
+    fn intersect(&self, ray: &mut Ray) -> u32;
+    fn is_occluded(&self, ray: &Ray) -> bool;
+}
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Blas<'a> {
     Binary(&'a Bvh<'a>),
+    #[allow(dead_code, reason = "Voxel instances are single precision only")]
+    Voxel(&'a dyn VoxelTraversal),
     Four(&'a CpuBvh<'a, 4>),
     Eight(&'a CpuBvh<'a, 8>),
 }
@@ -10,6 +18,7 @@ impl Blas<'_> {
     pub(super) fn intersect(self, ray: &mut Ray) -> i32 {
         match self {
             Self::Binary(b) => b.intersect(ray),
+            Self::Voxel(b) => b.intersect(ray) as i32,
             Self::Four(b) => b.intersect(ray),
             Self::Eight(b) => b.intersect(ray),
         }
@@ -17,6 +26,7 @@ impl Blas<'_> {
     pub(super) fn is_occluded(self, ray: &Ray) -> bool {
         match self {
             Self::Binary(b) => b.is_occluded(ray),
+            Self::Voxel(b) => b.is_occluded(ray),
             Self::Four(b) => b.is_occluded(ray),
             Self::Eight(b) => b.is_occluded(ray),
         }
@@ -56,7 +66,7 @@ impl<'a> Instance<'a> {
     pub fn from_cpu8(blas: &'a CpuBvh<'a, 8>, transform: [Float; 16]) -> Self {
         Self::place(Blas::Eight(blas), blas.root, transform)
     }
-    fn place(blas: Blas<'a>, root: Node, transform: [Float; 16]) -> Self {
+    pub(super) fn place(blas: Blas<'a>, root: Node, transform: [Float; 16]) -> Self {
         let mut bounds = Node::empty();
         for j in 0..8 {
             let corner = std::array::from_fn(|k| {

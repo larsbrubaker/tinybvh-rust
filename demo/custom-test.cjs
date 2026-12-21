@@ -25,16 +25,24 @@ const cp=require('node:child_process');
    for(let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));
    return btoa(text);
  });
- for(const id of ['raybundle','viewer','collide','instancing','instancing_double','custom','custom_double']){
+ for(const id of ['voxel','raybundle','viewer','collide','instancing','instancing_double','custom','custom_double']){
    const exe=process.cwd()+'/target/'+id+'-web-test';
-   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='raybundle'?['-DBUNDLE']:[]),...(id==='viewer'?['-DVIEWER','-DWEB_FMA']:[]),...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
-   const info=cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
-   if(id==='collide'){
-     const url=new URL(p.url());
-     url.searchParams.set('fabs',info.toString().includes('fabs-width=8')?'64':'32');
-     await p.goto(url.href);await ready();
+   let expected;
+   if(id==='voxel'){
+     cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread','tests/voxel.cpp','-lz','-o',exe]);
+     expected=cp.execFileSync(exe,[],{cwd:'cpp-reference',input:Buffer.alloc(0),maxBuffer:2000000});
+   }else{
+     cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference','-pthread',...(id==='raybundle'?['-DBUNDLE']:[]),...(id==='viewer'?['-DVIEWER','-DWEB_FMA']:[]),...(id==='collide'?['-DCOLLIDE']:[]),...(id.endsWith('_double')?['-DWIDE']:[]),...(id.startsWith('instancing')?['-DINSTANCING']:[]),'tests/custom.cpp','-o',exe]);
+     const info=cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
+     if(id==='collide'){
+       const url=new URL(p.url());
+       url.searchParams.set('fabs',info.toString().includes('fabs-width=8')?'64':'32');
+       await p.goto(url.href);await ready();
+     }
+     expected=fs.readFileSync(exe+'.raw');
+     fs.unlinkSync(exe+'.raw');
    }
-   const expected=fs.readFileSync(exe+'.raw');
+   fs.unlinkSync(exe);
    for(let i=0;i<expected.length;i+=4){[expected[i],expected[i+2]]=[expected[i+2],expected[i]];expected[i+3]=255}
    await p.selectOption('#model',id);await ready();
    const original=await read();
@@ -46,7 +54,14 @@ const cp=require('node:child_process');
      assert.ok(original!==await read());
    }
    await p.keyboard.press("ArrowRight");await ready();
-   assert.ok(original!==await read());
+   const rotated=await read();
+   assert.ok(original!==rotated);
+   if(id==='voxel'){
+     await p.reload();await ready();
+     assert.equal(await p.locator('#model').inputValue(),id);
+     assert.equal(await p.locator('#nodeLabel').textContent(),'Bricks');
+     assert.ok(rotated===await read());
+   }
    await p.click('#reset');await ready();
    assert.ok(original===await read());
  }

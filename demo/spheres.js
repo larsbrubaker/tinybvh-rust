@@ -9,7 +9,8 @@ export function selectExample(id,worker,status,nav,restored){
   const {signal}=controller;
   const grid=id==='instancing'||id==='instancing_double';
   const collision=id==='collide',viewer=id==='viewer',bundle=id==='raybundle';
-  const pt=id==='pt';
+  const pt=id==='pt',voxel=id==='voxel';
+  $('nodeLabel').textContent=voxel?'Bricks':'BVH nodes';
   $('physics').hidden=!collision&&!pt;
   $('timeTitle').textContent=pt?'Path tracing':'Sphere collision';
   $('timeLabel').textContent=pt?'Samples per pixel':'Tick';
@@ -18,16 +19,16 @@ export function selectExample(id,worker,status,nav,restored){
   $('ascii').hidden=!ascii;
   $('ascii').textContent='';
   $('reset').hidden=ascii;
-  const active=pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
+  const active=voxel||pt||ascii||bundle||viewer||collision||grid||id==='custom'||id==='custom_double';
   for(const name of ['explorer','modes','builder','overlay'])$(name).hidden=active;
   $('sphereControls').hidden=ascii||!active;
   $('view').width=viewer?1600:active?800:1080;
   $('view').height=bundle?800:viewer?900:active?600:720;
   $('hint').textContent='Arrows rotate · Shift + arrows pan · + / − zoom · F fit · O projection · T turntable · Home reset';
-  $('label').textContent=grid||collision?'Instances':active&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
+  $('label').textContent=voxel?'Voxels':grid||collision?'Instances':active&&!viewer&&!bundle&&!pt?'Spheres':'Triangles';
   if(!active)return false;
   $('key').hidden=true;
-  $('exampleInfo').textContent=pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
+  $('exampleInfo').textContent=voxel?'The ray skips empty regions, then visits 8 × 8 × 8 bricks to find the first colored voxel.':pt?'Nine meshes in Sponza · 78 MiB. Each sample adds two diffuse bounces. Move the camera to start a new accumulation.':collision?'Step through the sphere collision or play the simulation.':
     grid?'Eight instanced bunnies in the Sponza courtyard.':
     viewer?'The heatmap shows the traversal cost of each ray. White pixels are misses.':
     bundle?'Surface normals rendered with packets of 64 rays.':
@@ -53,6 +54,7 @@ export function selectExample(id,worker,status,nav,restored){
   }
   const state=restored?.offset.length===2?restored:null;
   let pose,offsetX=0,offsetY=0,zoom=1;
+  const panScale=voxel?0.45/18:1;
   const current=()=>Float32Array.of(...nav.pose().slice(0,5),offsetX,offsetY,zoom);
   function change(){
     if(pt)tick=1;
@@ -71,13 +73,13 @@ export function selectExample(id,worker,status,nav,restored){
     mode:nav.mode,orbit:nav.orbit,
     pick(){},hover(){},finish(){},
     pin(p){
-      offsetX+=(p.x/1080-.5)*30*(viewer?1600/900:1)/zoom;
-      offsetY+=(.5-p.y/720)*24/zoom;
+      offsetX+=(p.x/1080-.5)*30*panScale*(viewer?1600/900:1)/zoom;
+      offsetY+=(.5-p.y/720)*24*panScale/zoom;
       change();
     },
     pan(dx,dy){
-      offsetX-=dx/1080*30*(viewer?1600/900:1)/zoom;
-      offsetY-=dy/720*24/zoom;
+      offsetX-=dx/1080*30*panScale*(viewer?1600/900:1)/zoom;
+      offsetY-=dy/720*24*panScale/zoom;
       change();
     },
     zoom(p,f){zoom=Math.max(.25,Math.min(10,zoom*f));change()}
@@ -111,13 +113,19 @@ export function selectExample(id,worker,status,nav,restored){
     if(d.progress){status(d.progress);return}
     if(d.error){status(d.error);return}
     $('view').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),$('view').width),0,0);
-    $('faces').textContent=(pt?1697195:collision?2:grid?9:262267).toLocaleString();
+    $('faces').textContent=(voxel?d.voxels:pt?1697195:collision?2:grid?9:262267).toLocaleString();
     $('nodes').textContent=d.nodes.toLocaleString();
     status('');tracing=false;
     if(dirty){dirty=false;request();return}
     $('tick').textContent=tick;
     if(playing)requestAnimationFrame(()=>{if(!signal.aborted&&playing&&!tracing)step()});
   };
+  if(voxel){
+    status('Loading voxel car…');
+    worker.postMessage({pose,tick,voxel:new URL('voxels/legocar.bin',url).href});
+    $('model').blur();
+    return true;
+  }
   if(pt){
     status('Loading path tracer…');
     worker.postMessage({pose,tick,pathScene:url,reverse:new URLSearchParams(location.search).get('rng')==='reverse'});

@@ -34,6 +34,7 @@ impl Hud {
             let view = match kind {
                 1 => Vec3::new(0.826, -0.438, -0.356),
                 2 => Vec3::new(0.83, -0.44, -0.36),
+                4 => Vec3::new(0.350, -0.402, 0.717),
                 _ => Vec3::NEG_X,
             }
             .normalize();
@@ -155,6 +156,10 @@ pub struct Lens {
 }
 
 pub fn lens(eye: Vec3, dir: Vec3) -> Option<Lens> {
+    lens_at(eye, dir, 18.)
+}
+
+pub fn lens_at(eye: Vec3, dir: Vec3, focus: f32) -> Option<Lens> {
     let p = OVERRIDE.get()?;
     let q = Quat::from_slice(&p);
     let to_scene = |axis| {
@@ -166,7 +171,7 @@ pub fn lens(eye: Vec3, dir: Vec3) -> Option<Lens> {
         to_scene(Vec3::NEG_Y),
         to_scene(Vec3::NEG_Z),
     );
-    let focus = 18.;
+
     let center = eye + dir * focus + right * p[5] + up * p[6];
     let ortho = p[4] == 0.;
     let scale = if ortho { focus / 1.2 } else { 1. } / p[7];

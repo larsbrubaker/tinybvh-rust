@@ -174,4 +174,14 @@ fn pair_descriptors_disjoint(i:u32,j:u32)
     assert(b+29<=a);
     assert(792<=b && a+29<=1024);
 }
+
+fn voxel_address(x:usize,y:usize,z:usize)
+    requires x<8,y<8,z<8,
+{
+    let i=partition::voxel_offset(x,y,z);
+    assert(i/32<16);
+    assert(i%8==x);
+    assert((i/8)%8==y);
+    assert(i/64==z);
+}
 }

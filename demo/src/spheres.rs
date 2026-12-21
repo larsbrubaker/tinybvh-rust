@@ -426,3 +426,6 @@ mod web {
 
 #[path = "pt.rs"]
 pub mod pt;
+
+#[path = "voxel.rs"]
+pub mod voxel;

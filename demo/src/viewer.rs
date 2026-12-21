@@ -19,8 +19,14 @@ fn heat(t: f32) -> u32 {
     (r << 16) | (g << 8) | b
 }
 pub(super) fn camera(aspect: f32) -> impl Fn(f32, f32) -> Ray + Sync {
-    let eye = [0., 30., 0.];
-    let view = [-1., 0., 0.];
+    camera_at(aspect, [0., 30., 0.], [-1., 0., 0.], 18.)
+}
+pub(super) fn camera_at(
+    aspect: f32,
+    eye: Vec3,
+    view: Vec3,
+    _focus: f32,
+) -> impl Fn(f32, f32) -> Ray + Sync {
     let basis = |v| {
         let right = unit(cross([0., 1., 0.], v));
         (right, scale(cross(v, right), 0.8))
@@ -28,17 +34,17 @@ pub(super) fn camera(aspect: f32) -> impl Fn(f32, f32) -> Ray + Sync {
     #[cfg(not(target_arch = "wasm32"))]
     let (eye, view, (right, up), ortho) = (eye, view, basis(view), false);
     #[cfg(target_arch = "wasm32")]
-    let (eye, view, (right, up), ortho) = if let Some(l) = crate::hud::lens(eye.into(), view.into())
-    {
-        (
-            l.eye.to_array(),
-            l.dir.to_array(),
-            (l.right.to_array(), l.up.to_array()),
-            l.ortho,
-        )
-    } else {
-        (eye, view, basis(view), false)
-    };
+    let (eye, view, (right, up), ortho) =
+        if let Some(l) = crate::hud::lens_at(eye.into(), view.into(), _focus) {
+            (
+                l.eye.to_array(),
+                l.dir.to_array(),
+                (l.right.to_array(), l.up.to_array()),
+                l.ortho,
+            )
+        } else {
+            (eye, view, basis(view), false)
+        };
     let center = add(eye, scale(view, 1.2));
     let across = scale(right, aspect);
     let p1 = add(sub(center, across), up);

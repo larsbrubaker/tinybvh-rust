@@ -112,3 +112,6 @@ fn custom_example_frames() {
     std::fs::remove_file(program).unwrap();
     std::fs::remove_file(frame).unwrap();
 }
+
+#[path = "support/voxel.rs"]
+mod voxel;

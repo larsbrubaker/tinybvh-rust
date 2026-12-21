@@ -113,3 +113,7 @@ mod cache;
 
 #[path = "gpu_cache.rs"]
 mod gpu_cache;
+
+#[path = "voxel.rs"]
+mod voxel;
+pub use voxel::VoxelSet;
