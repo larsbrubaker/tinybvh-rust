@@ -95,30 +95,33 @@ struct Camera {
 
 // Evaluate the same M5 native_rsqrt model as examples/gpu2/normalize.rs.
 // The one-word buffer selects the hardware reciprocal square root on Apple.
-@group(0) @binding(14) var<storage,read> rsqrtTable:array<u32>;
+@group(0) @binding(14) var<storage,read> mathTable:array<u32>;
 fn timesFraction(a:i32,t:i32)->i32{
     // Split before multiplying to keep both products within 32 bits.
     return (a>>14u)*t+(((a&16383)*t)>>14u);
 }
 fn inverseLength(norm:f32)->f32{
-    if arrayLength(&rsqrtTable)==1u || norm<1.17549435e-38f || norm>3.4028234e38f {
+    if arrayLength(&mathTable)==1u || norm<1.17549435e-38f || norm>3.4028234e38f {
         return inverseSqrt(norm);
     }
     let relative=bitcast<i32>(norm)-0x3f800000;
-    let key=u32(relative)&0xffffffu;
+    let value=interpolateTable(0u,8192u,u32(relative)&0xffffffu);
+    return bitcast<f32>(value-((relative>>24u)<<23u));
+}
+fn interpolateTable(base:u32,corrections:u32,key:u32)->i32{
     let t=i32(key&16383u);
-    let start=(key>>14u)*8u;
-    let q=i32(rsqrtTable[start+3u])+timesFraction(i32(rsqrtTable[start+4u]),t);
-    let r=i32(rsqrtTable[start+2u])+timesFraction(q,t);
-    let y=i32(rsqrtTable[start+1u])+timesFraction(r,t);
-    var result=i32(rsqrtTable[start])+(y>>16u)-((relative>>24u)<<23u);
+    let start=base+(key>>14u)*8u;
+    let q=i32(mathTable[start+3u])+timesFraction(i32(mathTable[start+4u]),t);
+    let r=i32(mathTable[start+2u])+timesFraction(q,t);
+    let y=i32(mathTable[start+1u])+timesFraction(r,t);
+    var result=i32(mathTable[start])+(y>>16u);
     let frac=y&65535;
-    if min(frac,65535-frac)<i32(rsqrtTable[start+7u]){
-        var lo=rsqrtTable[start+5u];
-        var hi=rsqrtTable[start+6u];
+    if min(frac,65535-frac)<i32(mathTable[start+7u]){
+        var lo=mathTable[start+5u];
+        var hi=mathTable[start+6u];
         while lo<hi{
             let mid=(lo+hi)>>1u;
-            let word=rsqrtTable[8192u+(mid>>1u)];
+            let word=mathTable[corrections+(mid>>1u)];
             let term=(word>>((mid&1u)*16u))&65535u;
             let index=i32(term>>1u);
             if index<t{lo=mid+1u;}
@@ -126,32 +129,27 @@ fn inverseLength(norm:f32)->f32{
             else{result+=select(-1,1,(term&1u)!=0u);break;}
         }
     }
-    return bitcast<f32>(result);
+    return result;
 }
 
-// SwiftShader's built-in sin/cos can differ from OpenCL by hundreds
-// of float steps. Reduce the path sampler's [0,4*pi] range to +/-pi/4.
-fn angleVector(phi:f32,depth:u32,u:f32)->vec2f{
-    if arrayLength(&rsqrtTable)==1u{return vec2f(cos(phi),sin(phi));}
-    // The blue-noise sampler has exactly 256 possible azimuths.
-    if depth==0u && camera.sampleIndex<4u{
-        let j=21824u+2u*u32(round(u*255.));
-        return bitcast<vec2f>(vec2u(rsqrtTable[j],rsqrtTable[j+1u]));
-    }
-    let quadrant=round(phi*0.63661977236758134f);
-    let a=pathFma(quadrant,-1.5707963705062866f,phi);
-    let x=pathFma(quadrant,4.371138828673793e-8f,a);
-    let z=rounded(x*x);
-    var c=pathFma(z,-2.75573192e-7f,2.48015873e-5f);
-    c=pathFma(z,c,-1.38888889e-3f);
-    c=pathFma(z,c,4.16666667e-2f);
-    c=pathFma(z,c,-0.5);
-    c=pathFma(z,c,1.);
-    var s=pathFma(z,-2.50521084e-8f,2.75573192e-6f);
-    s=pathFma(z,s,-1.98412698e-4f);
-    s=pathFma(z,s,8.33333333e-3f);
-    s=pathFma(z,s,-0.166666667f);
-    s=pathFma(x*z,s,x);
+// Match the half-period multiplier used by examples/gpu2/normalize.rs.
+fn reducedSine(x:f32)->f32{
+    let key=u32(abs(x)*16777216.);
+    if key==8388608u{return x*2.;}
+    let m=interpolateTable(21824u,21824u+4096u,key);
+    return x*(f32(m)*(1./4194304.));
+}
+fn angleVector(phi:f32)->vec2f{
+    if arrayLength(&mathTable)==1u{return vec2f(cos(phi),sin(phi));}
+    if phi<=0.000244140625{return vec2f(1.,phi);}
+    // Compare before rounding the product to binary32 at a half quadrant.
+    let base=floor(phi*0.63661977237f);
+    let quadrant=base+select(0.,1.,pathFma(phi,0.63661977237f,-(base+0.5))>=0.);
+    let a=pathFma(phi,0.31830988618f,-0.5*quadrant);
+    let b=pathFma(phi,1.28412765e-8f,a);
+    let r=pathFma(phi,1.4685478e-16f,b);
+    let c=reducedSine(0.5-abs(r));
+    let s=reducedSine(r);
     switch u32(quadrant)&3u{
         case 1u:{return vec2f(-s,c);}
         case 2u:{return vec2f(-c,-s);}
@@ -335,7 +333,7 @@ fn shadePaths(@builtin(global_invocation_id) p:vec3u){
         if (flags&2u)!=0u{return;}
         let radius=exactSqrt(1.-rounded(r.w*r.w));
         let phi=12.56637061436*r.z;
-        d=fastNormalize(n+round3(vec3f(angleVector(phi,depth,r.z)*radius,r.w)));
+        d=fastNormalize(n+round3(vec3f(angleVector(phi)*radius,r.w)));
         pdf=fusedDot(n,d)*invpi;
         T*=round3(fusedDot(n,d)*brdf);
         flags=2u;

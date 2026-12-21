@@ -6,7 +6,7 @@ export async function normalizationBuffer(device,adapter){
     const response=await fetch('m5-math.bin');
     if(!response.ok)throw Error('Missing M5 math tables');
     data=new Uint32Array(await response.arrayBuffer());
-    if(data.length!==21824+512)throw Error('Invalid M5 math tables');
+    if(data.length!==21824+9887)throw Error('Invalid M5 math tables');
   }
   const buffer=device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   device.queue.writeBuffer(buffer,0,data);

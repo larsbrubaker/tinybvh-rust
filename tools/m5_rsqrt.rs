@@ -1,4 +1,4 @@
-// Build a small software implementation of the Apple M5 native_rsqrt primitive.
+// Build a small software implementation of the Apple M5 native_rsqrt and reduced sine primitives.
 // Input is a device-wide sweep, independent of any mesh or ray corpus.
 // rustc -O --edition 2021 tools/m5_rsqrt.rs -o target/m5-rsqrt
 use std::io::{self, Read, Write};
@@ -45,7 +45,12 @@ fn cubic(words: &[u32]) -> [i32; 4] {
 fn main() -> io::Result<()> {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
-    assert_eq!(input.len(), 4 * N * BINS);
+    let bins = if std::env::args().nth(1).as_deref() == Some("sine") {
+        512
+    } else {
+        BINS
+    };
+    assert_eq!(input.len(), 4 * N * bins);
     let mut header = Vec::new();
     let mut residuals = Vec::<u16>::new();
     let mut searches = 0usize;
@@ -54,7 +59,14 @@ fn main() -> io::Result<()> {
             .chunks_exact(4)
             .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
             .collect();
+        if bins == 512 {
+            assert!(
+                words.iter().all(|v| (8388608..=13176795).contains(v)),
+                "ambiguous sine multiplier"
+            );
+        }
         let [a, b, c, d] = cubic(&words);
+        let base = words[0];
         let mut threshold = 0;
         let offset = residuals.len();
         let eval = |t: i64| {
@@ -68,7 +80,8 @@ fn main() -> io::Result<()> {
         };
         for (i, &v) in words.iter().enumerate() {
             let y = eval(i as i64);
-            let delta = i64::from(v) - i64::from(words[0]) - (y >> 16);
+            let prediction = i64::from(base) + (y >> 16);
+            let delta = i64::from(v) - prediction;
             if delta != 0 {
                 assert!(delta.abs() == 1);
                 let frac = y & 65535;
@@ -81,7 +94,7 @@ fn main() -> io::Result<()> {
             searches += usize::from(frac.min(65535 - frac) < threshold);
         }
         header.extend([
-            words[0],
+            base,
             a as u32,
             b as u32,
             c as u32,

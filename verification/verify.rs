@@ -11,6 +11,14 @@ fn reciprocal_root_interval(relative:u32) {
         requires bin==((relative & 0xffffffu32)>>14), t==(relative & 0x3fffu32);
 }
 
+fn reduced_sine_interval(key:u32)
+    requires key < 0x800000,
+{
+    let (bin,t)=state::interval(key);
+    assert(bin<512 && t<16384 && (bin<<14 | t)==key && bin*32u32+31u32<16384u32) by(bit_vector)
+        requires key < 0x800000, bin==((key & 0xffffffu32)>>14), t==(key & 0x3fffu32);
+}
+
 fn bounce_fields(primary:u32,depth:u32,flags:u32)
     requires depth < 16, flags < 16,
 {

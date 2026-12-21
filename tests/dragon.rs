@@ -194,12 +194,15 @@ fn opencl_dragon_instances() {
                 );
                 dragon.set_kernel(tinybvh_rust::CwKernel::OpenClFused);
                 let grid = scene::instances(&dragon);
-                check_primary(
-                    &Bvh::build_instances_with_threads(&grid, 0),
-                    &input,
-                    &hits,
-                    0,
-                );
+                let tree = Bvh::build_instances_with_threads(&grid, 0);
+                let frames = Command::new(&exe)
+                    .arg("extend-render-full")
+                    .current_dir("cpp-reference")
+                    .output()
+                    .unwrap();
+                assert!(frames.status.success());
+                check_lighting(&tree, 0, 1280, 720, &frames.stdout);
+                check_primary(&tree, &input, &hits, 0);
                 eprintln!(
                     "{} full camera records matched Rust Extend",
                     input.len() / 64
@@ -380,8 +383,47 @@ fn cpu_generate_matches_m5() {
 
 #[test]
 fn m5_inverse_length_all_mantissas() {
+    check_sweep(
+        (0x3f800000..0x40800000).map(|word| path::normalize::inverse_length(f32::from_bits(word))),
+        "8efe56273aa38e6ec8e21084c3ddf23dcd378095cc9b61192ca6f59e443736fe",
+    );
+}
+
+#[test]
+fn m5_sine_half_period() {
+    check_sweep(
+        (0..1 << 24).map(|i| path::normalize::reduced_sine(i as f32 * (1. / 33554432.))),
+        "7df3b2a7ad322c4ff4886eb3dd9ceb38398e1ee21a8d467700d8bfdfd5d2f44c",
+    );
+    for (i, pair) in include_bytes!("data/gpu2-m5-angles.bin")
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .enumerate()
+    {
+        let angle = 2. * std::f32::consts::TAU * (i as f32 * 0.00392);
+        assert_eq!(
+            path::normalize::angle(angle)
+                .map(f32::to_le_bytes)
+                .as_flattened(),
+            pair,
+            "angle {i}"
+        );
+    }
+}
+
+#[test]
+fn m5_angle_sweep() {
+    // 2^-18 steps over [0,16), including all diffuse quadrants.
+    check_sweep(
+        (0..1 << 22).flat_map(|i| path::normalize::angle(i as f32 * (1. / 262144.))),
+        "a8dc36d26a0e071d8f9facee4421ee03beafe8dd065c94cf8e32b31060b96b36",
+    );
+}
+
+fn check_sweep(values: impl Iterator<Item = f32>, digest: &str) {
     use std::io::{BufWriter, Write};
-    // Pin the entire independent 64 MiB device sweep without shipping it.
+    // Pin each independent device sweep without shipping it.
     let mut check = Command::new("python3")
         .args([
             "-c",
@@ -392,18 +434,14 @@ fn m5_inverse_length_all_mantissas() {
         .spawn()
         .unwrap();
     let mut dst = BufWriter::new(check.stdin.take().unwrap());
-    for word in 0x3f800000..0x40800000 {
-        let result = path::normalize::inverse_length(f32::from_bits(word));
+    for result in values {
         dst.write_all(&result.to_le_bytes()).unwrap();
     }
     dst.flush().unwrap();
     drop(dst);
     let output = check.wait_with_output().unwrap();
     assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim(),
-        "8efe56273aa38e6ec8e21084c3ddf23dcd378095cc9b61192ca6f59e443736fe"
-    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), digest);
 }
 
 #[test]
@@ -422,8 +460,26 @@ fn m5_inverse_length_device() {
     assert!(angles.status.success());
     assert_eq!(
         angles.stdout,
-        include_bytes!("../examples/gpu2/m5-angles.bin").as_slice()
+        include_bytes!("data/gpu2-m5-angles.bin").as_slice()
     );
+    let sweep = Command::new(&exe).arg("sweep").output().unwrap();
+    assert!(sweep.status.success());
+    assert_eq!(sweep.stdout.len(), 8 << 22);
+    for (i, pair) in sweep.stdout.as_chunks::<8>().0.iter().enumerate() {
+        let v = path::normalize::angle(i as f32 * (1. / 262144.));
+        assert_eq!(v.map(f32::to_le_bytes).as_flattened(), pair, "angle {i}");
+    }
+    let sine = Command::new(&exe).arg("sine").output().unwrap();
+    assert!(sine.status.success());
+    assert_eq!(sine.stdout.len(), 4 << 24);
+    for (i, &bytes) in sine.stdout.as_chunks::<4>().0.iter().enumerate() {
+        let x = i as f32 * (1. / 33554432.);
+        assert_eq!(
+            path::normalize::reduced_sine(x).to_le_bytes(),
+            bytes,
+            "sinpi({x})"
+        );
+    }
     for scaled in [false, true] {
         let result = Command::new(&exe)
             .args(scaled.then_some("scaled"))

@@ -1,6 +1,9 @@
 // Native wavefront2.cl for the dragon grid. Each worker owns whole paths,
 // including their shadow contributions. No shared accumulator writes.
-use super::path::{normalize::inverse_length, sample, wang, Camera, PathState};
+use super::path::{
+    normalize::{angle, inverse_length},
+    sample, wang, Camera, PathState,
+};
 use std::{
     array::from_fn,
     f32::consts::{FRAC_1_PI, TAU},
@@ -10,7 +13,6 @@ use tinybvh_rust::{Bvh, Ray, FAR};
 type V = [f32; 3];
 const LIGHT: V = [25., 25., 22.];
 const EPS: f32 = 0.0001;
-const ANGLES: &[u8; 2048] = include_bytes!("m5-angles.bin");
 
 fn dot(a: V, b: V) -> f32 {
     a[2].mul_add(b[2], a[1].mul_add(b[1], a[0] * b[0]))
@@ -51,7 +53,7 @@ pub struct Render<'a> {
 
 impl Render<'_> {
     fn samples(&self, state: u32, spp: u32) -> ([f32; 4], [f32; 2]) {
-        if state & 0xf0 == 0 && spp <= 4 {
+        let r = if state & 0xf0 == 0 && spp <= 4 {
             let id = state >> 8;
             // The original indexes both coordinates using height.
             let x = (id % self.height) & 127;
@@ -59,15 +61,12 @@ impl Render<'_> {
             let at = (((spp - 1) << 15) + (y << 7) + x) as usize * 4;
             let a = read(self.noise, at);
             let b = read(self.noise, at + 65536);
-            let r = [a >> 16, (a >> 8) & 255, b >> 16, (b >> 8) & 255].map(|v| v as f32 * 0.00392);
-            let j = (b >> 16) as usize * 8;
-            (r, from_fn(|k| f32::from_bits(read(ANGLES, j + 4 * k))))
+            [a >> 16, (a >> 8) & 255, b >> 16, (b >> 8) & 255].map(|v| v as f32 * 0.00392)
         } else {
             let mut seed = wang(state.wrapping_add(spp.wrapping_mul(17117)));
-            let r = from_fn(|_| sample(&mut seed));
-            let (s, c) = (2. * TAU * r[2]).sin_cos();
-            (r, [c, s])
-        }
+            from_fn(|_| sample(&mut seed))
+        };
+        (r, angle(2. * TAU * r[2]))
     }
 
     fn trace(&self, tree: &Bvh<'_>, p: &PathState, spp: u32, sum: &mut [f32; 4]) {

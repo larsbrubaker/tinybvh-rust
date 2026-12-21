@@ -53,7 +53,7 @@ OPENCL=1 EXTEND=1 node demo/generate-test.cjs
 OPENCL=1 node demo/lighting-test.cjs
 ```
 
-Native Rust, Metal and SwiftShader matched all 117,964,800 bytes per stage. Metal matched all 4,608,000 displayed RGB pixels. The compact lighting test matches every pixel on all three paths. At 720p both Rust and SwiftShader differ from ordered OpenCL at 0, 1, 1, 0 and 8 pixels for the five frames. These opt-in full-resolution lighting comparisons still fail. The software browser test runs the production shader directly to override the interactive software resolution.
+Native Rust, Metal and SwiftShader matched all 117,964,800 bytes per stage. Metal matched all 4,608,000 displayed RGB pixels. The compact lighting test matches every pixel on all three paths. At 720p both Rust and SwiftShader also matched every pixel across all five ordered frames. FULL_CAMERA runs the native comparison against the device directly. The commands below also allow replay of a saved reference. The software browser test runs the production shader directly to override the interactive software resolution.
 
 ```sh
 (cd cpp-reference && ../target/edges extend-render-full) > target/lighting-full.bin
@@ -65,7 +65,9 @@ SOFTWARE=1 OPENCL=1 node demo/lighting-test.cjs
 
 The CPU and non-Apple WebGPU paths emulate the M5 native reciprocal square root. The inputs to the generator are scalar numbers independent of the mesh, camera and image. A 10-bit interval index selects a fixed-point cubic. A 14-bit coordinate locates the input within that interval. The table stores 27,264 one-ULP corrections near rounding boundaries. The standard test checks the SHA-256 of all 16,777,216 binary32 results in [1, 4). The device test also compares 4,096 inputs for each of the 254 normal exponents. Subnormal inputs are outside this model.
 
-The second table holds cosine and sine for all 256 azimuths possible from one blue-noise byte. Later random samples use Rust sine and cosine or a range-reduced polynomial in WGSL. Apple WebGPU uses the device functions directly. The tables are example assets and the library has no OpenCL dependency.
+A second table models the M5 reduced sine. Each of the 8,388,608 intervals on [0, 0.5) uses a common multiplier for sin(πx). The device probe narrows the multiplier to one integer from neighboring rounded products. The generator rejects ambiguous intervals. The resulting 39,548-byte table uses 512 cubics and 11,582 corrections. The sampler reduces its angle to a quadrant using a three-term approximation of 1/π. The test suite compares SHA-256 digests of 16,777,216 reduced sine results and 4,194,304 cosine and sine pairs over [0,16). It also checks all 256 blue-noise angles against `gpu2-m5-angles.bin`.
+
+Apple WebGPU uses native functions. Other adapters use the same tables as Rust and compensate for separate multiply and add rounding in the OpenCL vector operations. Both tables are example assets. The Rust library has no OpenCL dependency.
 
 Rebuild and verify the tables on an Apple M5 with these commands.
 
@@ -74,7 +76,9 @@ c++ -std=c++17 -O2 tests/rsqrt.cpp -framework OpenCL -o target/rsqrt
 rustc -O --edition 2021 tools/m5_rsqrt.rs -o target/m5-rsqrt
 target/rsqrt | target/m5-rsqrt > target/rebuilt.bin
 cmp examples/gpu2/m5-rsqrt.bin target/rebuilt.bin
+target/rsqrt factors | target/m5-rsqrt sine > target/rebuilt-sine.bin
+cmp examples/gpu2/m5-sine.bin target/rebuilt-sine.bin
 target/rsqrt angles > target/angles.bin
-cmp examples/gpu2/m5-angles.bin target/angles.bin
+cmp tests/data/gpu2-m5-angles.bin target/angles.bin
 cargo test --release --test dragon m5_inverse_length_device -- --ignored
 ```
