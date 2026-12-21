@@ -390,7 +390,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                 *flag = self.trace::<true>(&mut copy, &mut stack) != 0;
             }
         };
-        crate::parallel::shadows(rays, threads, run)
+        crate::parallel::map_chunks(rays, threads, run)
     }
 }
 

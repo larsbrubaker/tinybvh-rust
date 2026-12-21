@@ -84,6 +84,7 @@ impl Viewer {
                     tree.optimize(4, 8, 0.1);
                     return tree;
                 }
+                8 => return Bvh::build_presplit(m, Default::default()),
                 _ => BuildMethod::Midpoint,
             };
             Bvh::build_with_options(

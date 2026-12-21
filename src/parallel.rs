@@ -40,27 +40,27 @@ pub(crate) fn chunks<T: Send, U: Send>(
     });
 }
 
-pub(crate) fn shadows<T: Sync>(
-    rays: &[T],
+pub(crate) fn map_chunks<T: Sync, U: Send + Default + Clone>(
+    input: &[T],
     threads: usize,
-    process: impl Fn(&[T], &mut [bool]) + Sync,
-) -> Vec<bool> {
+    process: impl Fn(&[T], &mut [U]) + Sync,
+) -> Vec<U> {
     let process = &process;
-    let mut result = vec![false; rays.len()];
-    if rays.is_empty() {
+    let mut result = vec![U::default(); input.len()];
+    if input.is_empty() {
         return result;
     }
-    let n = if rays.len() < 512 {
+    let n = if input.len() < 512 {
         1
     } else {
-        workers(threads).min(rays.len() / 256)
+        workers(threads).min(input.len() / 256)
     };
     if n == 1 {
-        process(rays, &mut result)
+        process(input, &mut result)
     } else {
-        let size = rays.len().div_ceil(n);
+        let size = input.len().div_ceil(n);
         std::thread::scope(|scope| {
-            let mut chunks = rays.chunks(size).zip(result.chunks_mut(size));
+            let mut chunks = input.chunks(size).zip(result.chunks_mut(size));
             let (first, out) = chunks.next().unwrap();
             for (x, y) in chunks {
                 scope.spawn(move || process(x, y));
@@ -92,7 +92,7 @@ macro_rules! batch_queries {
                         *flag = self.is_occluded(r)
                     }
                 };
-                crate::parallel::shadows(rays, threads, process)
+                crate::parallel::map_chunks(rays, threads, process)
             }
         }
     };

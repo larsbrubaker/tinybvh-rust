@@ -52,6 +52,8 @@ The single-precision `build_neon` and `build_bonsai` methods reproduce the ARM b
 
 Use `Bvh::build_hq` for spatial splits. A clipped triangle can occur in several leaves under its original primitive ID. Rebuild after geometry changes because refitting would lose the clipped bounds. For both precisions, `Bvh::build_hq_binned::<32, 32>(mesh, options)` uses 32 bins throughout and `::<8, 9>` alternates by depth. The default is eight bins. Set `HqOptions { leaf_prims: 4, keep_splitting: true, threads: 0 }` to stop forced splits at four primitives. Large nodes share binning work across native CPUs and combine results in input order.
 
+Use `Bvh::build_presplit(mesh, PresplitOptions::default())` to assign triangle splits before SAH construction. The default budget is 30% of the triangle count. Priority calculations run across native workers and sums are accumulated in original order. The post-pass can leave unused slots in `primitive_indices()`. Use `primitive_count()` for the number of active references. Rebuild after changing geometry.
+
 Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `compact` to reorder a branching tree and remove unreachable storage. Compare `sah_cost` and `epo_cost` on the same mesh. The endpoint overlap calculation clips triangles against node bounds and is much more expensive than SAH.
 
 Use `Mbvh::<4>::from_bvh(&tree, 0)` or `Mbvh::<8>::from_bvh(&tree, 4)` to collapse a binary tree. The second argument limits leaf merging. Zero disables merging. After updating the original geometry, call `wide.refit(&tree)` with the same primitive order. Both precisions support `Mbvh::with_threads` for explicit CPU limits.

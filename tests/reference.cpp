@@ -50,6 +50,10 @@ void run(const std::string& mode) {
             tree.settings.bonsaiGridPrims=64;
             tree.settings.bonsaiPruneFactor=0;
         }
+        tree.settings.usePresplitting=mode.find("presplit")==0;
+        if(mode=="presplit_raw") tree.settings.presplitPostPass=false;
+        if(mode=="presplit_sweep")tree.settings.useFullSweep=true;
+        if(mode=="presplit_indexed")tree.settings.presplitFactor=0.7f;
         tree.settings.useHPLOC=mode=="hploc";
         std::vector<I> indices;
         Tree blas;
@@ -95,7 +99,7 @@ void run(const std::string& mode) {
             }
             tree.Build(inst,n,list,1);
             for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
-        } else if (mode=="indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
+        } else if (mode=="indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
             tree.Build(vertices.data(),indices.data(),n);

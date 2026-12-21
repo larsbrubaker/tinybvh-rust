@@ -1,0 +1,161 @@
+// Karras and Aila presplitting as implemented in tiny_bvh_base.h.
+use super::super::{
+    epo,
+    tree::{build_fragments, longest_axis, max},
+};
+use super::{Bvh, Float, Fragment, Geometry, Index, Node, Triangle, Vec3};
+use crate::{BuildMethod, BuildOptions, PresplitOptions};
+
+fn largest(n: Node) -> Float {
+    let k = longest_axis(n);
+    n.max[k] - n.min[k]
+}
+fn priority(n: Node, tri: Triangle) -> Float {
+    let d = largest(n);
+    let empty = max(n.surface_area() - epo::area(tri), 0.);
+    // The seed and the input to the Newton iteration are single precision
+    // even in BVH_Double. Only the refinement widens.
+    let x = (d * d * empty) as f32;
+    let y = f32::from_bits(0x2a51067f + x.to_bits() / 3) as Float;
+    (2. * y + x as Float / (y * y)) * (1f32 / 3.) as Float
+}
+fn split_plane(root: Node, n: Node, k: usize) -> Option<Float> {
+    let size = n.max[k] - n.min[k];
+    if size <= 0. {
+        return None;
+    }
+    let global = root.max[k] - root.min[k];
+    #[allow(
+        clippy::unnecessary_cast,
+        reason = "GetNodeSize narrows the ratio even for f64 geometry"
+    )]
+    let ratio = (size / global) as f32;
+    let scaled = f32::from_bits(ratio.to_bits() & 0x7f800000) as Float * global;
+    let step = if scaled > 0. { scaled } else { size * 0.5 };
+    let mid = (n.max[k] + n.min[k]) * 0.5;
+    let index = ((mid - root.min[k]) / step).round();
+    let pos = root.min[k] + index * step;
+    (pos > n.min[k] && pos < n.max[k]).then_some(pos)
+}
+
+fn fragments(g: Geometry<'_>, factor: f32, threads: usize) -> (Node, Vec<Fragment>) {
+    let n = g.count();
+    assert!(factor.is_finite() && factor >= 0.);
+    let mut remaining = (n as f32 * factor) as usize;
+    assert!(n > 0 && n.saturating_add(remaining) <= Index::MAX as usize / 3);
+    let workers = super::spatial_workers(n, threads);
+    let (mut root, mut fragments) = super::prepare(g, n, workers);
+    let priorities = crate::parallel::map_chunks(&fragments, workers, |items, out| {
+        for (f, p) in items.iter().zip(out) {
+            *p = priority(f.bounds, g.triangle(f.id));
+        }
+    });
+    // Floating-point reduction must remain in source order.
+    let total = priorities.iter().fold(0f64, |sum, &p| sum + p as f64);
+    let scale = if total > 0. {
+        (n as f64 * factor as f64 / total) as Float
+    } else {
+        0.
+    };
+    let mut counts: Vec<_> = priorities
+        .into_iter()
+        .map(|p| {
+            let share = p * scale;
+            let extra = if share > 0. {
+                (share.min(remaining as Float) as usize).min(remaining)
+            } else {
+                0
+            };
+            remaining -= extra;
+            1 + extra
+        })
+        .collect();
+    // Revisit the first piece immediately and append the second one. The
+    // resulting fragment IDs affect the subsequent SAH partition order.
+    let mut i = 0;
+    while i < fragments.len() {
+        let count = counts[i];
+        if count > 1 {
+            let f = fragments[i];
+            let k = longest_axis(f.bounds);
+            if let Some(pos) = split_plane(root, f.bounds, k) {
+                if let [Some(a), Some(b)] = f.cut(g.triangle(f.id), k, pos) {
+                    let da = largest(a.bounds);
+                    let sum = da + largest(b.bounds);
+                    let first = if sum > 0. {
+                        (count as Float * da / sum) as usize
+                    } else {
+                        count / 2
+                    };
+                    let (left, right) = crate::partition::split_budget(count, first);
+                    counts[i] = left;
+                    counts.push(right);
+                    fragments[i] = a;
+                    fragments.push(b);
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    root.tri_count = fragments.len() as Index;
+    (root, fragments)
+}
+impl<'a> Bvh<'a> {
+    /// Divide high-priority triangles before the binned or full-sweep build.
+    pub fn build_presplit(mesh: &'a [Triangle], options: PresplitOptions) -> Self {
+        Self::presplit(Geometry::Soup(mesh), options)
+    }
+    pub fn build_presplit_indexed(
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        options: PresplitOptions,
+    ) -> Self {
+        Self::presplit(Geometry::Indexed(vertices, faces), options)
+    }
+    fn presplit(geometry: Geometry<'a>, options: PresplitOptions) -> Self {
+        let (root, frags) = fragments(geometry, options.factor, options.threads);
+        let settings = BuildOptions {
+            method: if options.full_sweep {
+                BuildMethod::FullSweep
+            } else {
+                BuildMethod::Binned
+            },
+            threads: options.threads,
+            keep_splitting: options.keep_splitting,
+        };
+        let (mut nodes, mut indices) =
+            build_fragments(root, frags.iter().map(|f| f.bounds).collect(), settings);
+        for id in &mut indices {
+            *id = frags[*id as usize].id;
+        }
+        if options.post_pass {
+            // Upstream skips the root and advances k after replacing a duplicate.
+            // Retain the unused trailing slots to preserve all later offsets.
+            for n in nodes.iter_mut().skip(2).filter(|n| n.is_leaf()) {
+                let first = n.left_first as usize;
+                let mut j = 0;
+                while j < n.tri_count as usize {
+                    let mut k = j + 1;
+                    while k < n.tri_count as usize {
+                        if indices[first + j] == indices[first + k] {
+                            n.tri_count -= 1;
+                            indices[first + k] = indices[first + n.tri_count as usize];
+                        }
+                        k += 1;
+                    }
+                    j += 1;
+                }
+            }
+        }
+        Self {
+            geometry,
+            nodes,
+            indices,
+            ordered: true,
+            spatial: true,
+            watertight: false,
+            opacity: None,
+        }
+    }
+}

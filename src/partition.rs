@@ -177,3 +177,20 @@ pub(crate) fn fragment_key(ordered: u64, slot: u64) -> u64 {
 pub(crate) fn cpu_leaf(block: u32) -> u32 {
     block | 0x40000000
 }
+
+// Each successful presplit consumes one unit and passes two strictly
+// smaller, positive budgets to its children.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires total>=2,
+    ensures 0<r.0<total,0<r.1<total,r.0+r.1==total,
+))]
+pub(crate) fn split_budget(total: usize, chosen: usize) -> (usize, usize) {
+    let left = if chosen == 0 {
+        1
+    } else if chosen >= total {
+        total - 1
+    } else {
+        chosen
+    };
+    (left, total - left)
+}

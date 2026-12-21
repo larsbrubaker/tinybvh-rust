@@ -87,6 +87,10 @@ pub fn run(exe: &str, watertight: bool) {
         }
     }
     for mode in [
+        "presplit",
+        "presplit_sweep",
+        "presplit_raw",
+        "presplit_indexed",
         "hq",
         "hq_force",
         "hq32",
@@ -223,6 +227,26 @@ pub fn run(exe: &str, watertight: bool) {
             }
             let build = |threads| {
                 let mut tree = match mode {
+                    name if name.starts_with("presplit") => {
+                        let options = tinybvh_rust::PresplitOptions {
+                            threads,
+                            full_sweep: mode == "presplit_sweep",
+                            post_pass: mode != "presplit_raw",
+                            ..Default::default()
+                        };
+                        if mode == "presplit_indexed" {
+                            Bvh::build_presplit_indexed(
+                                vertices,
+                                &faces,
+                                tinybvh_rust::PresplitOptions {
+                                    factor: 0.7,
+                                    ..options
+                                },
+                            )
+                        } else {
+                            Bvh::build_presplit(scene, options)
+                        }
+                    }
                     "hq" | "hq_force" => {
                         Bvh::build_hq_with_threads(scene, threads, mode == "hq_force")
                     }
@@ -338,6 +362,13 @@ pub fn run(exe: &str, watertight: bool) {
             if scene.len() == 69630 && mode == "hq" {
                 // The bunny must exercise actual spatial duplication at both widths.
                 assert_eq!(tree.primitive_count(), 69766);
+            }
+            if scene.len() == 69630 && mode == "presplit" {
+                // Each width removes three duplicate references, preserving slots.
+                assert_eq!(
+                    tree.primitive_indices().len(),
+                    tree.primitive_count() as usize + 3
+                );
             }
             let parallel = build(4);
             assert_eq!(tree.primitive_indices(), parallel.primitive_indices());

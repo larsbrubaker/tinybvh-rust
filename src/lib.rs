@@ -52,3 +52,26 @@ pub struct HqOptions {
     /// Zero selects available native CPUs. One disables parallel builds.
     pub threads: usize,
 }
+
+/// Preallocate spatial splits by triangle priority before SAH construction.
+#[derive(Debug, Clone, Copy)]
+pub struct PresplitOptions {
+    /// Extra fragment budget as a fraction of the input primitive count.
+    pub factor: f32,
+    /// Remove duplicate triangle references within a leaf after construction.
+    pub post_pass: bool,
+    pub full_sweep: bool,
+    pub keep_splitting: bool,
+    pub threads: usize,
+}
+impl Default for PresplitOptions {
+    fn default() -> Self {
+        Self {
+            factor: 0.3,
+            post_pass: true,
+            full_sweep: false,
+            keep_splitting: false,
+            threads: 0,
+        }
+    }
+}

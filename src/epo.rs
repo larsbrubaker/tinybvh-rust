@@ -2,7 +2,7 @@ use super::geometry::Geometry;
 use super::ray::{cross, dot, sub};
 use super::{Bvh, Float, Index, Node, Triangle, Vec3};
 
-fn area([a, b, c]: Triangle) -> Float {
+pub(super) fn area([a, b, c]: Triangle) -> Float {
     let n = cross(sub(b, a), sub(c, a));
     0.5 * dot(n, n).sqrt()
 }

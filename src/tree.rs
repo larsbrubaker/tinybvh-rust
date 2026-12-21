@@ -188,7 +188,7 @@ impl BoundsBvh {
     }
 }
 
-fn build_fragments(
+pub(super) fn build_fragments(
     root: Node,
     fragments: Vec<Node>,
     options: BuildOptions,

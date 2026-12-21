@@ -68,13 +68,20 @@ impl Bvh<'_> {
         counts
     }
 
+    // A presplit post-pass can leave gaps between adjacent leaves. Collapsing
+    // their ranges by count is only valid after removing those gaps.
+    fn prepare_collapse(&mut self) {
+        if !self.ordered || (self.spatial && self.primitive_count() as usize != self.indices.len())
+        {
+            self.compact();
+        }
+    }
+
     /// Collapse subtrees that fit the limit, then split off full groups from
     /// large leaves. As in FitLeafs, collapsed descendants remain in storage.
     pub fn fit_leaves(&mut self, limit: Index) {
         assert_ne!(limit, 0);
-        if !self.ordered {
-            self.compact();
-        }
+        self.prepare_collapse();
         let counts = self.subtree_counts();
         for (i, &count) in counts.iter().enumerate().rev() {
             if i == 1 || self.nodes[i].is_leaf() || count > limit {
@@ -96,9 +103,7 @@ impl Bvh<'_> {
 
     /// Merge subtrees when the unsplit SAH cost is no greater, up to limit.
     pub fn merge_leaves(&mut self, limit: Index) {
-        if !self.ordered {
-            self.compact();
-        }
+        self.prepare_collapse();
         let counts = self.subtree_counts();
         let mut work = vec![0];
         while let Some(i) = work.pop() {

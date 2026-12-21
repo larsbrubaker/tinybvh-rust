@@ -650,21 +650,8 @@ impl<'a> Bvh<'a> {
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
         let capacity = count + count / 2;
-        let mut src = Vec::with_capacity(capacity);
-        let mut root = Node {
-            tri_count: count as Index,
-            ..Node::empty()
-        };
-        for id in 0..count as Index {
-            let bounds = geometry.fragment(id);
-            root.grow(bounds.min, bounds.max);
-            src.push(Fragment {
-                bounds,
-                id,
-                clipped: false,
-            });
-        }
-        src.resize(capacity, Fragment::default());
+        let workers = spatial_workers(count, threads);
+        let (root, mut src) = prepare(geometry, capacity, workers);
         let mut dst = vec![Fragment::default(); capacity];
         let mut indices = Vec::with_capacity(capacity);
         let mut nodes = Vec::with_capacity(2 * count);
@@ -677,11 +664,6 @@ impl<'a> Bvh<'a> {
             force: options.keep_splitting,
             leaf_prims: options.leaf_prims as usize,
         };
-        let workers = if count < 5000 || (threads == 0 && count < 50000) {
-            1
-        } else {
-            crate::parallel::workers(threads)
-        };
         builder.build::<EVEN, ODD>(
             &mut nodes,
             0,
@@ -689,7 +671,6 @@ impl<'a> Bvh<'a> {
             Work {
                 src: &mut src,
                 dst: &mut dst,
-
                 start: 0,
             },
             workers,
@@ -708,4 +689,66 @@ impl<'a> Bvh<'a> {
             opacity: None,
         }
     }
+}
+
+#[path = "presplit.rs"]
+mod presplit;
+
+fn spatial_workers(n: usize, limit: usize) -> usize {
+    if n < 5000 || (limit == 0 && n < 50000) {
+        1
+    } else {
+        crate::parallel::workers(limit)
+    }
+}
+
+// Initialize independent contiguous ranges. Combining the per-range bounds
+// in ascending order retains the last input's sign on equal zero extrema.
+fn prepare(g: Geometry<'_>, capacity: usize, workers: usize) -> (Node, Vec<Fragment>) {
+    let n = g.count();
+    let tasks = workers.min(n.div_ceil(8192));
+    let mut src = Vec::with_capacity(capacity);
+    let mut root = Node::empty();
+    if tasks == 1 {
+        for id in 0..n as Index {
+            let bounds = g.fragment(id);
+            root.grow(bounds.min, bounds.max);
+            src.push(Fragment {
+                bounds,
+                id,
+                clipped: false,
+            });
+        }
+        src.resize(capacity, Fragment::default());
+    } else {
+        src.resize(capacity, Fragment::default());
+        let size = n.div_ceil(tasks);
+        let fill = |chunk: &mut [Fragment], start: usize| {
+            let mut result = Node::empty();
+            for (i, f) in chunk.iter_mut().enumerate() {
+                let id = (start + i) as Index;
+                let bounds = g.fragment(id);
+                result.grow(bounds.min, bounds.max);
+                *f = Fragment {
+                    bounds,
+                    id,
+                    clipped: false,
+                };
+            }
+            result
+        };
+        std::thread::scope(|scope| {
+            let mut chunks = src[..n].chunks_mut(size).enumerate();
+            let (_, first) = chunks.next().unwrap();
+            let handles: Vec<_> = chunks
+                .map(|(i, chunk)| scope.spawn(move || fill(chunk, i * size)))
+                .collect();
+            root = fill(first, 0);
+            for h in handles {
+                root = union(root, h.join().unwrap());
+            }
+        });
+    }
+    root.tri_count = n as Index;
+    (root, src)
 }

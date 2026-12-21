@@ -15,6 +15,9 @@ impl Bvh<'_> {
         count
     }
     pub fn primitive_count(&self) -> Index {
+        if self.spatial {
+            return self.subtree_primitive_count(0);
+        }
         if self.nodes[0].is_leaf() {
             self.nodes[0].tri_count
         } else {
