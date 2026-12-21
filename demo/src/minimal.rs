@@ -2,12 +2,15 @@
 // here so native Rust, WebAssembly and the parity test share one input.
 use tinybvh_rust::{Ray, Triangle, FAR};
 
-pub fn triangles() -> Vec<Triangle> {
+pub fn stream() -> impl FnMut() -> f32 {
     let mut state = 1u64;
-    let mut sample = || {
+    move || {
         state = state * 16807 % 2147483647;
         state as f32 / 2147483647f32
-    };
+    }
+}
+pub fn triangles() -> Vec<Triangle> {
+    let mut sample = stream();
     (0..8192)
         .map(|_| {
             let p = [sample(), sample(), sample()];

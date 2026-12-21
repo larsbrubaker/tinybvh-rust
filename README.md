@@ -83,3 +83,7 @@ NATIVE_CPP=1 RUSTFLAGS="-C target-cpu=native" cargo bench --bench compare
 ```
 
 Both runs time the same upstream bunny triangle data and 65,536 orthographic rays. They report median milliseconds over five timed repetitions after warmup, including per-batch scheduling. The first run compares the scalar builder with identical fields and traversal costs required. The second enables upstream's platform builder. On AArch64 it compares Rust’s single-precision Bonsai implementation with the NEON original and requires identical hit fields and costs. Other architectures still report cross-layout differences. Ratios are Rust elapsed time divided by C++ elapsed time.
+
+Example 07 runs the upstream `minimal_gpu` batch of 1,024 rays on WebGPU when available. The viewer still renders on the CPU. Download the CSV for individual results. The browser compares each distance, barycentric coordinate and triangle ID with Rust on the CPU. Run `node demo/batch-test.cjs` with Playwright available and the demo served on port 8743 to compare the CSV against C++ `BVH_GPU::Intersect`. Set `REQUIRE_GPU=1` to require an adapter. This checks the host reference. OpenCL device comparisons remain pending.
+
+`GpuBvh::from_bvh` exports 64-byte nodes and ordered triangle data. Leaf references have a seven-bit count and a 24-bit offset. Keep both within range before conversion. The Rust converter populates vertices even for a single root leaf, where upstream returns early.

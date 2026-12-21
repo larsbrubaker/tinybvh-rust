@@ -1,3 +1,4 @@
+import {runBatch} from './batch.js';
 import init, {Viewer,SphereView} from './pkg/tinybvh_demo.js';
 const ready = init();
 let scene;
@@ -10,7 +11,8 @@ onmessage = async ({data}) => {
       postMessage({nodes:scene.nodes(),pixels},[pixels.buffer]);
     }else if (data.bytes || data.minimal) {
       scene = data.minimal ? Viewer.minimal() : new Viewer(data.bytes,data.method);
-      postMessage({nodes:scene.nodes(),faces:data.minimal?8192:(data.bytes.length-84)/50,sample:data.minimal?scene.sample():null});
+      const result=data.gpu?await runBatch(scene.batch()):{sample:data.minimal?scene.sample():null};
+      postMessage({nodes:scene.nodes(),faces:data.minimal?8192:(data.bytes.length-84)/50,...result});
     } else if (data.rebuild) {
       const start=performance.now();
       scene.rebuild(data.method);

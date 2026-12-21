@@ -287,3 +287,62 @@ fn bonsai_levels_follow_links_even_when_children_precede_parents() {
         }
     }
 }
+
+#[wasm_bindgen]
+pub struct Batch {
+    gpu: tinybvh_rust::GpuBvh,
+    rays: Vec<Ray>,
+}
+#[wasm_bindgen]
+impl Viewer {
+    pub fn batch(&self) -> Batch {
+        let mut random = minimal::stream();
+        // Continue the exact input stream after the 12 draws per triangle.
+        for _ in 0..8192 * 12 {
+            random();
+        }
+        let rays = (0..1024)
+            .map(|_| Ray::new([0.5, 0.5, -1.], [0.1, random() - 0.5, 2.], FAR))
+            .collect();
+        Batch {
+            gpu: tinybvh_rust::GpuBvh::from_bvh(self.0.borrow_dependent()),
+            rays,
+        }
+    }
+}
+fn ray_words(r: Ray) -> [u32; 16] {
+    let mut data = [0; 16];
+    for (v, offset) in [(r.origin, 0), (r.direction, 4), (r.reciprocal(), 8)] {
+        data[offset..offset + 3].copy_from_slice(&v.map(f32::to_bits));
+    }
+    data[3] = r.mask as u32;
+    data[12..].copy_from_slice(&[
+        r.hit.t.to_bits(),
+        r.hit.u.to_bits(),
+        r.hit.v.to_bits(),
+        r.hit.prim,
+    ]);
+    data
+}
+#[wasm_bindgen]
+impl Batch {
+    pub fn nodes(&self) -> Vec<u8> {
+        self.gpu.node_bytes()
+    }
+    pub fn vertices(&self) -> Vec<u8> {
+        self.gpu.vertex_bytes()
+    }
+    pub fn input(&self) -> Vec<u32> {
+        self.rays.iter().copied().flat_map(ray_words).collect()
+    }
+    pub fn reference(&self) -> Vec<u32> {
+        self.rays
+            .iter()
+            .copied()
+            .flat_map(|mut r| {
+                self.gpu.intersect(&mut r);
+                ray_words(r)
+            })
+            .collect()
+    }
+}

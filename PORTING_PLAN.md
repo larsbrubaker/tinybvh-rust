@@ -10,7 +10,7 @@ Target [TinyBVH 1.9.2](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f
 | Maintenance | Indexed and unindexed refit compared field by field. SplitLeafs, FitLeafs, MergeLeafs, Compact, CollectNodes, subtree SAH and endpoint overlap compared against scalar C++. Parallel reduction uses 256 fixed slices on large trees. Optimization, verbose layout, conversion, ownership equivalents, serialization and cache compatibility pending. |
 | Instancing | BVH2 instances, transforms, 16-bit masks, closest-hit and shadow queries compared at both widths. Single-precision packed output tested with an 8-bit instance index. Other packing configurations and mixed layouts pending. |
 | Precision and platforms | Double layouts beyond BVH2, ARM and x86 specializations, stack limits and floating-point configuration matrix pending. |
-| Other layouts | MBVH4/8, BVH_GPU, BVH4_GPU, BVH4/8_CPU, BVH8_CWBVH, AMD HW layouts, DOBB and voxel paths pending. |
+| Other layouts | BVH_GPU node bytes, ordered vertices and CPU traversal checked. Upstream skips single-leaf vertex output, Rust supplies it. MBVH4/8, BVH4_GPU, BVH4/8_CPU, BVH8_CWBVH, AMD HW layouts, DOBB and voxel paths pending. |
 | Distribution | C API, kernels, tools, upstream regression tests and benchmarks pending. Keep language bindings separate from the safe core. |
 
 Before declaring completion, reconcile each overload, configuration and layout against the headers and C API. Pair every deterministic result with a byte comparison, including serialized data. Track independent invariants separately. Split progress, worker budgeting, child rebasing, 8/24 ID packing and leaf-span bounds, Bonsai pair addressing nonzero Morton neighbor differences and opacity bit addressing have conditional proofs. Permutation preservation, all callers’ preconditions, traversal progress and bounded storage remain open. A green sample corpus alone cannot close an area.
@@ -30,7 +30,7 @@ The pinned examples directory has 24 translation units. The groups below use fil
 | Geometry | foliage, voxel | Pending opacity maps and voxel traversal. |
 | Scene loading | gltf, gltf_lib | Pending shared loader and material support. |
 | Maintenance | optimizer, dobb_test | Pending tree edits and oriented bounds. |
-| GPU | minimal_gpu, gpu, gpu2, gpu_hair | Pending GPU layouts and kernel comparisons. |
+| GPU | minimal_gpu, gpu, gpu2, gpu_hair | minimal_gpu batch on WebGPU compared with the C++ host traversal. OpenCL comparison and the remaining examples are pending. |
 | Hardware-specific | minimal_amd_hwrt, amd_hwrt, amd_hwrt_bvh8 | Pending native hardware validation. Track portable shader adaptations separately. |
 
 ## Downstream experiments

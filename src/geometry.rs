@@ -145,9 +145,9 @@ impl<'a> Bvh<'a> {
 /// attributes or padding. Slice the byte buffer at the first X coordinate.
 #[derive(Clone, Copy, Debug)]
 pub struct VertexSlice<'a> {
-    bytes: &'a [u8],
+    pub(super) bytes: &'a [u8],
     count: usize,
-    stride: usize,
+    pub(super) stride: usize,
 }
 impl<'a> VertexSlice<'a> {
     /// Reject overlapping coordinates, truncation and offset overflow.

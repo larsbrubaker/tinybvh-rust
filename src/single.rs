@@ -57,3 +57,7 @@ mod hploc;
 
 #[path = "triangle.rs"]
 mod triangle;
+
+#[path = "gpu.rs"]
+mod gpu;
+pub use gpu::{GpuBvh, GpuNode};

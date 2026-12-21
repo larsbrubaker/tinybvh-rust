@@ -109,3 +109,11 @@ pub(crate) fn morton_delta(a: u64, b: u64, i: u64) -> u64 {
 pub(crate) fn map_bit(bit: u32) -> (u32, u32) {
     (bit / 32, bit % 32)
 }
+
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures r == (0x80000000u32 | ((if count>127{127u32}else{count}) << 24) | (start & 0x00ffffffu32)),
+))]
+pub(crate) fn compact_leaf(count: u32, start: u32) -> u32 {
+    let size = if count > 127 { 127 } else { count };
+    0x80000000 | (size << 24) | (start & 0xffffff)
+}

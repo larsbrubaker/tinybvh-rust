@@ -1,0 +1,142 @@
+#[path = "../demo/src/minimal.rs"]
+mod minimal;
+use std::process::Command;
+use tinybvh_rust::{BuildMethod, BuildOptions, Bvh, GpuBvh, GpuNode, Ray, VertexSlice, FAR};
+#[test]
+fn gpu_layout_and_host_traversal() {
+    assert_eq!(size_of::<GpuNode>(), 64);
+    let exe = format!("target/gpu-{}", std::process::id());
+    assert!(
+        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args([
+                "-std=c++17",
+                "-O2",
+                "-pthread",
+                "-ffp-contract=off",
+                "-Icpp-reference",
+                "tests/gpu.cpp",
+                "-o",
+                &exe
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let reference = Command::new(&exe).output().unwrap();
+    std::fs::remove_file(exe).unwrap();
+    assert!(reference.status.success());
+    let mut input = reference.stdout.as_slice();
+    let batch_mesh = minimal::triangles();
+    let batch = GpuBvh::from_bvh(&Bvh::build(&batch_mesh));
+    let mut random = minimal::stream();
+    for _ in 0..8192 * 12 {
+        random();
+    }
+    let mut rays = vec![minimal::ray(); 1024];
+    for r in &mut rays {
+        r.direction[1] = random() - 0.5;
+    }
+    let mut serial = rays.clone();
+    assert_eq!(
+        batch.occluded_batch(&rays, 0),
+        batch.occluded_batch(&rays, 1)
+    );
+    assert_eq!(
+        batch.intersect_batch(&mut rays, 0),
+        batch.intersect_batch(&mut serial, 1)
+    );
+    assert_eq!(serial, rays);
+    for (i, r) in rays.iter().enumerate() {
+        let words = [
+            r.hit.t.to_bits(),
+            r.hit.u.to_bits(),
+            r.hit.v.to_bits(),
+            r.hit.prim,
+        ];
+        for word in words {
+            assert_eq!(&input[..4], word.to_ne_bytes(), "batch ray {i}");
+            input = &input[4..];
+        }
+    }
+    let mut raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
+    let vertices = &mut raw[4..];
+    for (i, v) in vertices.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+        v[12..].copy_from_slice(&((i % 17) as f32).to_ne_bytes());
+    }
+    let count = vertices.len() / 48;
+    let faces: Vec<_> = (0..count)
+        .map(|i| std::array::from_fn(|k| (3 * count - 1 - i * 3 - k) as u32))
+        .collect();
+    for mode in 0..4 {
+        let slice = VertexSlice::new(vertices, if mode == 0 { 3 } else { count * 3 }, 16).unwrap();
+        let tree = Bvh::build_strided(
+            slice,
+            (mode == 3).then_some(&faces),
+            BuildOptions {
+                method: if mode == 1 {
+                    BuildMethod::Midpoint
+                } else {
+                    BuildMethod::Binned
+                },
+                ..Default::default()
+            },
+        );
+        let gpu = GpuBvh::from_bvh(&tree);
+        let check = |input: &mut &[u8], actual: &[u8], name: &str| {
+            let (a, b) = input.split_at(actual.len());
+            if let Some(i) = a.iter().zip(actual).position(|(x, y)| x != y) {
+                panic!(
+                    "mode {mode} {name} byte {i}: Rust {} C++ {}",
+                    actual[i], a[i]
+                );
+            }
+            *input = b;
+        };
+        check(
+            &mut input,
+            &(gpu.nodes().len() as u32).to_ne_bytes(),
+            "nodes",
+        );
+        check(&mut input, &gpu.node_bytes(), "node layout");
+        let n = if mode == 0 { 0 } else { count * 3 };
+        check(
+            &mut input,
+            &(n as u32).to_ne_bytes(),
+            "ordered vertex count",
+        );
+        if mode == 0 {
+            assert_eq!(gpu.vertices().len(), 3);
+            continue;
+        }
+        check(&mut input, &gpu.vertex_bytes(), "ordered vertex layout");
+        let root = tree.nodes()[0];
+        let mut out = Vec::new();
+        for y in 0..64 {
+            for x in 0..64 {
+                let f = [(x as f32 + 0.5) / 64., (y as f32 + 0.5) / 64., 1.25];
+                let p = std::array::from_fn(|k| root.min[k] + (root.max[k] - root.min[k]) * f[k]);
+                let mut ray = Ray::new(p, [0., -0., -1.], if x % 3 != 0 { FAR } else { 1. });
+                out.extend((gpu.is_occluded(&ray) as u32).to_ne_bytes());
+                out.extend(gpu.intersect(&mut ray).to_ne_bytes());
+                for val in [ray.hit.t, ray.hit.u, ray.hit.v] {
+                    out.extend(val.to_ne_bytes());
+                }
+                out.extend(ray.hit.prim.to_ne_bytes());
+            }
+        }
+        check(&mut input, &out, "rays");
+    }
+    assert!(input.is_empty());
+}
+
+#[test]
+fn single_leaf_is_traceable() {
+    let gpu = GpuBvh::from_bvh(&Bvh::build(&[[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]]));
+    let mut ray = Ray::new([0.25, 0.25, 2.], [0., 0., -1.], FAR);
+    assert!(gpu.is_occluded(&ray));
+    gpu.intersect(&mut ray);
+    assert_eq!(
+        (ray.hit.t, ray.hit.u, ray.hit.v, ray.hit.prim),
+        (2., 0.25, 0.25, 0)
+    );
+}

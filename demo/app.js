@@ -53,7 +53,9 @@ async function load(file){
   view.getContext('2d').clearRect(0,0,1080,720);
   $('nodes').textContent=$('faces').textContent='–';
   const id=$('model').value;
-  const minimal=id==='minimal';
+  const gpu=id==='minimal_gpu',minimal=id==='minimal'||gpu;
+  $('export').hidden=true;
+  $('export').onclick=null;
   $('sample').hidden=true;
   $('builder').disabled=true;
   w.onerror=()=>w===worker&&status('Renderer unavailable. Reload to retry.');
@@ -74,6 +76,16 @@ async function load(file){
       for(const k of ['nodes','faces'])$(k).textContent=d[k].toLocaleString();
       $('sample').hidden=!d.sample;
       $('sample').textContent=d.sample||'';
+      if(d.csv){
+        $('report').textContent=d.details;
+        $('export').hidden=false;
+        $('export').onclick=()=>{
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(new Blob([d.csv],{type:'text/csv'}));
+          link.download='tinybvh-rays.csv';link.click();
+          setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+        };
+      }
       ready=true;$('builder').disabled=minimal;render();
     }else if(d.pixels){
       const width=Math.sqrt(d.pixels.length*3/8);
@@ -90,7 +102,7 @@ async function load(file){
     }else if(d.id===serial)drawProbe(d.probe);
   };
   try{
-    if(minimal){w.postMessage({minimal:true});return}
+    if(minimal){if(gpu)status('Tracing 1,024 rays…');w.postMessage({minimal:true,gpu});return}
     const source=file||await fetch(id+'.stl');
     if(file?.size>50000084)throw Error('STL exceeds one million triangles.');
     if(!file&&!source.ok)throw Error('Mesh unavailable. Choose another model.');

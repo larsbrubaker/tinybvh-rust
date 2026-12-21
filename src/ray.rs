@@ -70,7 +70,9 @@ impl Ray {
     /// Entry parameter for the standalone TinyBVH slab test. A ray starting
     /// inside the box can return a negative entry. Misses return FAR.
     pub fn intersect_aabb(&self, lo: Vec3, hi: Vec3) -> Float {
-        let inv = self.reciprocal();
+        self.slab_distance(lo, hi, self.reciprocal())
+    }
+    pub(super) fn slab_distance(&self, lo: Vec3, hi: Vec3, inv: Vec3) -> Float {
         let slab = |i: usize| {
             let a = (lo[i] - self.origin[i]) * inv[i];
             let b = (hi[i] - self.origin[i]) * inv[i];
@@ -91,8 +93,10 @@ impl Ray {
 
     #[inline(always)]
     fn triangle(&self, [a, b, c]: Triangle, prim: Index) -> Option<Hit> {
-        let e1 = sub(b, a);
-        let e2 = sub(c, a);
+        self.triangle_edges(a, sub(b, a), sub(c, a), prim)
+    }
+    #[inline(always)]
+    pub(super) fn triangle_edges(&self, a: Vec3, e1: Vec3, e2: Vec3, prim: Index) -> Option<Hit> {
         let h = cross(self.direction, e2);
         let det = dot(e1, h);
         if det == 0. {
@@ -281,47 +285,4 @@ impl Bvh<'_> {
     }
 }
 
-impl Bvh<'_> {
-    /// Trace rays in input order. Zero selects available native CPUs, one
-    /// forces sequential work. Returns one traversal cost per ray.
-    pub fn intersect_batch(&self, rays: &mut [Ray], threads: usize) -> Vec<i32> {
-        let mut costs = vec![0; rays.len()];
-        crate::parallel::chunks(rays, &mut costs, threads, |input, out| {
-            for (r, c) in input.iter_mut().zip(out) {
-                *c = self.intersect(r);
-            }
-        });
-        costs
-    }
-    /// Occlusion flags in input order. The same worker policy as intersect_batch applies.
-    pub fn occluded_batch(&self, rays: &[Ray], threads: usize) -> Vec<bool> {
-        let mut result = vec![false; rays.len()];
-        if rays.is_empty() {
-            return result;
-        }
-        let n = if rays.len() < 512 {
-            1
-        } else {
-            crate::parallel::workers(threads).min(rays.len() / 256)
-        };
-        let process = |input: &[Ray], out: &mut [bool]| {
-            for (r, flag) in input.iter().zip(out) {
-                *flag = self.is_occluded(r)
-            }
-        };
-        if n == 1 {
-            process(rays, &mut result)
-        } else {
-            let size = rays.len().div_ceil(n);
-            std::thread::scope(|scope| {
-                let mut chunks = rays.chunks(size).zip(result.chunks_mut(size));
-                let (first, out) = chunks.next().unwrap();
-                for (x, y) in chunks {
-                    scope.spawn(move || process(x, y));
-                }
-                process(first, out);
-            });
-        }
-        result
-    }
-}
+crate::parallel::batch_queries!(Bvh<'_>);

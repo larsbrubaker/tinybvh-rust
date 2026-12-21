@@ -85,4 +85,13 @@ fn map_lookup_fits(bit:u32,words:u32)
     let (word,shift)=partition::map_bit(bit);
     assert(word<words && shift<32);
 }
+
+fn compact_round_trip(count:u32,start:u32)
+    requires count<=127,start<=0xffffff,
+{
+    let r=partition::compact_leaf(count,start);
+    assert(r >> 31 == 1 && (r >> 24) & 127 == count && r & 0xffffff == start) by(bit_vector)
+        requires count<=127,start<=0xffffff,
+                 r==(0x80000000u32 | (count << 24) | (start & 0xffffffu32));
+}
 }

@@ -1,0 +1,207 @@
+// TinyBVH BVH_GPU. Aila & Laine's two child bounds per 64-byte record.
+use super::{geometry::Geometry, ray::sub, Bvh, Node, Ray, Vec3, FAR};
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+#[repr(C)]
+pub struct GpuNode {
+    pub lmin: Vec3,
+    pub left: u32,
+    pub lmax: Vec3,
+    pub right: u32,
+    pub rmin: Vec3,
+    pub tri_count: u32,
+    pub rmax: Vec3,
+    pub first_tri: u32,
+}
+
+const LEAF: u32 = 1 << 31;
+fn leaf_ref(n: Node) -> u32 {
+    crate::partition::compact_leaf(n.tri_count, n.left_first)
+}
+
+/// Owned single-precision GPU buffers and the host traversal reference.
+/// As in TinyBVH, leaf references store at most 127 primitives and 24 bits
+/// of offset. Split large leaves before conversion to retain all hits.
+#[derive(Debug)]
+pub struct GpuBvh {
+    nodes: Vec<GpuNode>,
+    vertices: Vec<[f32; 4]>,
+}
+impl GpuBvh {
+    pub fn nodes(&self) -> &[GpuNode] {
+        &self.nodes
+    }
+    pub fn vertices(&self) -> &[[f32; 4]] {
+        &self.vertices
+    }
+    /// Convert a triangle hierarchy. XYZ-only vertices supply zero for W.
+    /// Single-leaf trees also receive usable vertex data, even though the
+    /// original converter returns before filling that buffer in this case.
+    pub fn from_bvh(tree: &Bvh<'_>) -> Self {
+        assert!(!matches!(
+            tree.geometry,
+            Geometry::Instances(_) | Geometry::Custom(_)
+        ));
+        let source = tree.nodes();
+        let root = source[0];
+        let mut nodes = Vec::with_capacity(source.len() / 2 + 1);
+        nodes.push(GpuNode::default());
+        if root.is_leaf() {
+            nodes[0] = GpuNode {
+                lmin: root.min,
+                lmax: root.max,
+                left: leaf_ref(root),
+                rmin: root.min,
+                rmax: root.min,
+                right: LEAF,
+                ..Default::default()
+            };
+        } else {
+            let mut stack = vec![(0usize, 0usize)];
+            while let Some((i, dst)) = stack.pop() {
+                let j = source[i].left_first as usize;
+                let mut pair = [j, j + 1];
+                if source[j].surface_area() <= source[j + 1].surface_area() {
+                    pair.swap(0, 1);
+                }
+                let [a, b] = pair.map(|id| source[id]);
+                let [left, right] = [a, b].map(|child| {
+                    if child.is_leaf() {
+                        leaf_ref(child)
+                    } else {
+                        let slot = nodes.len() as u32;
+                        nodes.push(GpuNode::default());
+                        slot
+                    }
+                });
+                nodes[dst] = GpuNode {
+                    lmin: a.min,
+                    lmax: a.max,
+                    left,
+                    right,
+                    rmin: b.min,
+                    rmax: b.max,
+                    ..Default::default()
+                };
+                if !b.is_leaf() {
+                    stack.push((pair[1], right as usize));
+                }
+                if !a.is_leaf() {
+                    stack.push((pair[0], left as usize));
+                }
+            }
+        }
+        let mut vertices = Vec::with_capacity(tree.indices.len() * 3);
+        for &id in tree.primitive_indices() {
+            let [a, b, c] = tree.geometry.triangle(id);
+            let [wa, wb, wc] = tree.geometry.attributes(id);
+            let pack = |[x, y, z]: Vec3, w| [x, y, z, w];
+            vertices.extend([
+                pack(a, f32::from_bits(id)),
+                pack(sub(b, a), wb),
+                pack(sub(c, a), wc - wa),
+            ]);
+        }
+        Self { nodes, vertices }
+    }
+    /// Native-endian bytes in upstream field order. No layout casts.
+    pub fn node_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.nodes.len() * 64);
+        for n in &self.nodes {
+            for (p, w) in [
+                (n.lmin, n.left),
+                (n.lmax, n.right),
+                (n.rmin, n.tri_count),
+                (n.rmax, n.first_tri),
+            ] {
+                for v in p {
+                    out.extend(v.to_ne_bytes());
+                }
+                out.extend(w.to_ne_bytes());
+            }
+        }
+        out
+    }
+    pub fn vertex_bytes(&self) -> Vec<u8> {
+        self.vertices
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect()
+    }
+    pub fn is_occluded(&self, ray: &Ray) -> bool {
+        let mut copy = *ray;
+        self.intersect(&mut copy);
+        copy.hit.t < ray.hit.t
+    }
+    pub fn intersect(&self, ray: &mut Ray) -> i32 {
+        let mut pending = [0u32; 64];
+        let mut len = 0;
+        let mut overflow = Vec::new();
+        let mut id = 0u32;
+        let mut cost = 0f32;
+        let inv = ray.reciprocal();
+        loop {
+            cost += 1.;
+            if id & LEAF != 0 {
+                let start = (id & 0xffffff) as usize * 3;
+                let n = ((id >> 24) & 127) as usize;
+                for &[a, b, c] in self.vertices[start..start + 3 * n].as_chunks::<3>().0 {
+                    let xyz = |[x, y, z, _]: [f32; 4]| [x, y, z];
+                    if let Some(hit) = ray.triangle_edges(xyz(a), xyz(b), xyz(c), a[3].to_bits()) {
+                        ray.hit = hit;
+                    }
+                    cost += 1.;
+                }
+            } else {
+                let node = self.nodes[id as usize];
+                let mut left = (ray.slab_distance(node.lmin, node.lmax, inv), node.left);
+                let mut right = (ray.slab_distance(node.rmin, node.rmax, inv), node.right);
+                if left.0 > right.0 {
+                    std::mem::swap(&mut left, &mut right);
+                }
+                if left.0 != FAR {
+                    if right.0 != FAR {
+                        if len < pending.len() {
+                            pending[len] = right.1;
+                            len += 1;
+                        } else {
+                            overflow.push(right.1);
+                        }
+                    }
+                    id = left.1;
+                    continue;
+                }
+            }
+            if let Some(next) = overflow.pop() {
+                id = next;
+            } else if len > 0 {
+                len -= 1;
+                id = pending[len];
+            } else {
+                break;
+            }
+        }
+        cost as i32
+    }
+}
+// GPU conversion preserves the fourth component when a strided record
+// contains a complete float4. XYZ-only and truncated final records use zero.
+impl Geometry<'_> {
+    pub(super) fn attributes(self, id: u32) -> [f32; 3] {
+        let Self::Strided(v, faces) = self else {
+            return [0.; 3];
+        };
+        if v.stride < 16 {
+            return [0.; 3];
+        }
+        std::array::from_fn(|k| {
+            let index = faces.map_or_else(|| id as usize * 3 + k, |f| f[id as usize][k] as usize);
+            let start = index * v.stride + 12;
+            v.bytes
+                .get(start..start + 4)
+                .map_or(0., |b| f32::from_ne_bytes(b.try_into().unwrap()))
+        })
+    }
+}
+crate::parallel::batch_queries!(GpuBvh);

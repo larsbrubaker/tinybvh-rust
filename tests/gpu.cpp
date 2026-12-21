@@ -1,0 +1,71 @@
+#define TINYBVH_IMPLEMENTATION
+#define TINYBVH_NO_SIMD
+#include "tiny_bvh.h"
+#include <vector>
+#include <cstdio>
+using namespace tinybvh;
+
+template<typename T> void emit(const T& v){
+    if(std::fwrite(&v,sizeof(T),1,stdout)!=1)std::abort();
+}
+// Input convention shared with demo/src/minimal.rs. The reference uses
+// BVH_GPU::Intersect on the host, independent of WebGPU availability.
+void batch(){
+    uint64_t state=1;
+    auto random=[&](){state=state*16807%2147483647;return float(state)/2147483647.f;};
+    std::vector<bvhvec4> vertices(8192*3);
+    for(unsigned j=0;j<8192;j++){
+        const float x=random(),y=random(),z=random();
+        for(int k=0;k<3;k++){
+            auto& v=vertices[3*j+k];
+            v.x=x+.1f*random();v.y=y+.1f*random();v.z=z+.1f*random();v.w=0.f;
+        }
+    }
+    BVH tree;
+    tree.settings.enableThreading=false;
+    tree.Build(vertices.data(),8192);
+    BVH_GPU gpu;
+    gpu.ConvertFrom(tree);
+    for(int j=0;j<1024;j++){
+        Ray r(bvhvec3(.5f,.5f,-1.f),bvhvec3(.1f,random()-.5f,2.f));
+        gpu.Intersect(r);
+        emit(r.hit.t);emit(r.hit.u);emit(r.hit.v);emit(r.hit.prim);
+    }
+}
+int main(int argc,char**){
+    batch();
+    if(argc>1)return 0;
+    static_assert(sizeof(BVH_GPU::BVHNode)==64);
+    auto file=std::fopen("cpp-reference/testdata/bunny.bin","rb");
+    uint32_t count;
+    if(!file || std::fread(&count,4,1,file)!=1)return 1;
+    std::vector<bvhvec4> vertices(3*count);
+    if(std::fread(vertices.data(),16,3*count,file)!=3*count)return 2;
+    std::fclose(file);
+    for(uint32_t i=0;i<3*count;i++)vertices[i].w=float(i%17);
+    std::vector<uint32_t> indices(3*count);
+    for(uint32_t i=0;i<3*count;i++)indices[i]=3*count-1-i;
+    for(uint32_t mode=0;mode<4;mode++){
+        BVH tree;
+        tree.settings.enableThreading=false;
+        if(mode==0)tree.Build(vertices.data(),1);
+        if(mode==1)tree.BuildQuick(vertices.data(),count);
+        if(mode==2)tree.Build(vertices.data(),count);
+        if(mode==3)tree.Build(vertices.data(),indices.data(),count);
+        BVH_GPU gpu;
+        gpu.ConvertFrom(tree);
+        emit(gpu.usedNodes);
+        for(uint32_t i=0;i<gpu.usedNodes;i++)emit(gpu.bvhNode[i]);
+        emit(gpu.orderedVerts.count);
+        for(uint32_t i=0;i<gpu.orderedVerts.count;i++)emit(gpu.orderedVerts[i]);
+        // Upstream returns before packing vertices on a single leaf.
+        if(!gpu.orderedVerts.count)continue;
+        for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+            bvhvec3 p=tree.aabbMin+(tree.aabbMax-tree.aabbMin)*bvhvec3((x+.5f)/64,(y+.5f)/64,1.25f);
+            Ray ray(p,bvhvec3(0,-0.f,-1),x%3?BVH_FAR:1.f);
+            emit(uint32_t(gpu.IsOccluded(ray)));
+            emit(gpu.Intersect(ray));
+            emit(ray.hit.t);emit(ray.hit.u);emit(ray.hit.v);emit(ray.hit.prim);
+        }
+    }
+}
