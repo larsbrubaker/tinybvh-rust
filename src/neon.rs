@@ -337,6 +337,8 @@ impl<'a> Bvh<'a> {
             saved_settings: None,
             leaf_limit: u32::from(force),
             ordered: bonsai.is_none(),
+            refittable: pieces.is_none(),
+            tri_count: if hq { count as u32 } else { root.tri_count },
             spatial: pieces.is_some(),
             geometry,
             nodes,

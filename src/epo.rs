@@ -111,6 +111,10 @@ impl Bvh<'_> {
         ));
         let ids = self.collect_nodes(root);
         let tasks = ids.len().min(256);
+        // C++ sums PrimArea(slot) for the first triCount indices. SBVH
+        // appends duplicates beyond that prefix, while presplitting counts
+        // its fragments. Compaction may discard unused presplit slots.
+        let area_count = (self.tri_count as usize).min(self.indices.len());
         let mut results = vec![[0f64; 3]; tasks];
         let score = |first: usize, rows: &mut [[f64; 3]]| {
             let mut stack = Vec::new();
@@ -126,7 +130,7 @@ impl Bvh<'_> {
                     row[0] += weight * self.epo_area(idx as usize, &mut stack) as f64;
                     row[1] += weight * n.surface_area() as f64;
                 }
-                for &p in &self.indices[range(self.indices.len())] {
+                for &p in &self.indices[range(area_count)] {
                     row[2] += area(self.geometry.triangle(p)) as f64;
                 }
             }

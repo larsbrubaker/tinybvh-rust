@@ -1,0 +1,131 @@
+"""List public methods from the pinned scalar headers, counting overloads once per template."""
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+REF = ROOT / "cpp-reference"
+# Each row gives a starting point for review, not a completeness assertion.
+AREAS = {
+    "Ray": ("ray", "parity"),
+    "BVHBase": ("geometry", "parity"),
+    "BVH": ("tree", "parity"),
+    "BVH_Verbose": ("verbose", "verbose"),
+    "MBVH": ("wide", "wide"),
+    "BVH_GPU": ("gpu", "gpu"),
+    "BVH4_GPU": ("gpu4", "gpu"),
+    "BVH4_AMD_HW": ("amd4", "gpu"),
+    "CWBVH8_AMD_HW": ("amd8", "gpu"),
+    "BVH4_CPU": ("cpu", "simd_reference"),
+    "BVH8_CPU": ("cpu", "simd_reference"),
+    "BVHTri4Leaf": ("cpu_leaf", "wide"),
+    "BVH8_CWBVH": ("cwbvh", "gpu"),
+    "DOBB_LUT": ("dobb/lut", "dobb"),
+    "BVH_DOBB": ("dobb/mod", "dobb"),
+    "BLASInstance": ("instance", "transforms"),
+    "VoxelSet": ("voxel", "custom"),
+}
+
+
+C_GROUPS = [
+    ("Errors", "result_string get_last_error set_error_callback",
+     "Open. Error callbacks and thread-local text require comparison."),
+    ("Configuration", "layout_supported get_config shutdown_thread_pool abi_ok",
+     "Open. Rust uses typed layouts and scoped workers. ABI checks apply to the C executable."),
+    ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
+     "[Ray](src/ray.rs) and [axis cases](tests/axis.rs). Check C inline initialization separately."),
+    ("Instances", "instance_init instanced_init build_tlas build_tlasd",
+     "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and C TLAS fixtures."),
+    ("Lifetime", "context_default create destroy get_layout",
+     "C context fixture. Rust ownership replaces handle lifetime. Allocator equivalence remains open."),
+    ("Settings", "build_settings_default set_build_settings get_build_settings",
+     "[BuildSettings](src/lib.rs) and [configured builds](src/settings.rs). Check default and invalid settings."),
+    ("Build", "build buildd build_custom set_custom_geometry build_aabbs",
+     "[Geometry](src/geometry.rs), [bounds](tests/bounds.rs) and C custom geometry fixtures."),
+    ("Maintenance", "refit optimize",
+     "[Dynamic CPU trees](src/dynamic.rs), [verbose tests](tests/verbose.rs) and C refit fixture."),
+    ("Traversal", "intersect intersectd is_occluded is_occludedd intersect_bundle is_occluded_bundle",
+     "[C ray and packet comparisons](tests/c_double.rs). Check unsupported layout errors."),
+    ("Inspection", "get_info get_sah_cost get_buffer",
+     "[Statistics](src/stats.rs) and C layout fixture. Raw buffer lifetimes and error paths remain open."),
+    ("Cache", "save load loadd",
+     "[Cache comparisons](tests/cache.rs) and C save/load fixture. Check all failed loads and external geometry."),
+]
+
+
+def records(node):
+    if node["kind"] in {"NamespaceDecl", "ClassTemplateDecl"}:
+        for child in node.get("inner", []):
+            yield from records(child)
+    if node["kind"] != "CXXRecordDecl" or not node.get("completeDefinition"):
+        return
+    public = node["tagUsed"] == "struct"
+    methods = Counter()
+    for child in node.get("inner", []):
+        if child["kind"] == "AccessSpecDecl":
+            public = child["access"] == "public"
+        if (public and child["kind"] in {"CXXMethodDecl", "FunctionTemplateDecl"}
+                and not child.get("isImplicit")):
+            methods[child["name"]] += 1
+    if methods and set(methods) - {"operator[]", "operator+="}:
+        yield node["name"], methods
+
+
+def inventory():
+    # The filter emits adjacent JSON documents for reopened namespaces.
+    raw = subprocess.check_output([
+        "clang++", "-std=c++17", "-DTINYBVH_NO_SIMD", "-x", "c++", "-fsyntax-only",
+        "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter=tinybvh", "tiny_bvh.h",
+    ], text=True, cwd=REF).strip()
+    decoder = json.JSONDecoder()
+    classes = {}
+    while raw:
+        node, end = decoder.raw_decode(raw)
+        classes.update(records(node))
+        raw = raw[end:].lstrip()
+    if classes.keys() != AREAS.keys():
+        raise SystemExit(f"Review changed records: {classes.keys() ^ AREAS.keys()}")
+    functions = re.findall(r"^TBVH_(?:API|INLINE) [^\n(]*?\b(tbvh_\w+)\s*\(",
+                           (REF / "tiny_bvh_c.h").read_text(), re.M)
+    if not functions:
+        raise SystemExit("No C declarations found")
+    count = sum(sum(group.values()) for group in classes.values())
+    yield f"**{count} public C++ method declarations across {len(classes)} types and {len(functions)} C functions.**"
+    yield ""
+    yield "| Upstream type | Declarations | Rust source | Test entry point | Methods and overload counts |"
+    yield "| --- | ---: | --- | --- | --- |"
+    for name, (source, test) in AREAS.items():
+        group = classes[name]
+        names = ", ".join(f"`{key}`" + (f" ×{n}" if n > 1 else "") for key, n in group.items())
+        yield (f"| `{name}` | {sum(group.values())} | [{source}](src/{source}.rs) "
+               f"| [{test}](tests/{test}.rs) | {names} |")
+    yield ""
+    yield "### C entry points"
+    yield ""
+    remaining = Counter(functions)
+    yield "| Area | Functions | Evidence and outstanding checks |"
+    yield "| --- | --- | --- |"
+    for label, suffixes, notes in C_GROUPS:
+        names = ["tbvh_" + suffix for suffix in suffixes.split()]
+        remaining.subtract(names)
+        yield f"| {label} | " + ", ".join(f"`{name}`" for name in names) + f" | {notes} |"
+    if any(remaining.values()):
+        raise SystemExit(f"Review changed C declarations: {+remaining}, {-remaining}")
+
+
+if __name__ == "__main__":
+    path = ROOT / "API_INVENTORY.md"
+    before, marker, _ = path.read_text().partition("<!-- generated -->")
+    if not marker:
+        raise SystemExit("Missing inventory marker")
+    updated = before + marker + "\n\n" + "\n".join(inventory()) + "\n"
+    if sys.argv[1:] == ["--check"]:
+        if updated != path.read_text():
+            raise SystemExit("Review upstream changes and rerun python3 tools/api_inventory.py")
+    elif not sys.argv[1:]:
+        path.write_text(updated)
+    else:
+        raise SystemExit("usage: python3 tools/api_inventory.py [--check]")

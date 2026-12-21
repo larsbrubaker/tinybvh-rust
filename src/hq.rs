@@ -65,16 +65,22 @@ fn restrict(a: Node, b: Node) -> Node {
 }
 impl Fragment {
     pub(super) fn cut(self, tri: Triangle, k: usize, pos: Float) -> [Option<Self>; 2] {
+        // Fragment::Extend puts the point first. On equal coordinates
+        // this preserves the existing bound, including its zero sign.
+        let extend = |n: &mut Node, p: Vec3| {
+            n.min = std::array::from_fn(|i| min(p[i], n.min[i]));
+            n.max = std::array::from_fn(|i| max(p[i], n.max[i]));
+        };
         let mut bounds = [Node::empty(); 2];
         for p in tri {
-            bounds[usize::from(p[k] > pos)].grow(p, p);
+            extend(&mut bounds[usize::from(p[k] > pos)], p);
         }
         for j in 0..3 {
             let (a, b) = (tri[j], tri[(j + 1) % 3]);
             if (a[k] <= pos) != (b[k] <= pos) {
                 let c = edge(a, b, k, pos);
                 for n in &mut bounds {
-                    n.grow(c, c);
+                    extend(n, c);
                 }
             }
         }
@@ -707,6 +713,8 @@ impl<'a> Bvh<'a> {
                 0
             },
             ordered: true,
+            refittable: false,
+            tri_count: geometry.count() as Index,
             spatial: true,
             watertight: false,
             opacity: None,

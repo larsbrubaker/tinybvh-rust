@@ -534,3 +534,136 @@ pub(crate) fn cw_bound_bits(q: u8) -> u32 {
 pub(crate) fn remaining_packets(bits: u8) -> u8 {
     bits & (bits - 1)
 }
+
+// Upstream partitions in place. Rejecting a primitive replaces it with the
+// last unclassified one, which must be tested again at the same cursor.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(cut =>
+    requires forall |p: F, x: T| old(ids)@.contains(x) ==> p.requires((x,)),
+    ensures cut <= final(ids)@.len(),
+        final(ids)@.len() == old(ids)@.len(),
+        final(ids)@.to_multiset() == old(ids)@.to_multiset(),
+))]
+pub(crate) fn partition_ids<T: Copy, F: FnMut(T) -> bool>(
+    ids: &mut [T],
+    mut predicate: F,
+) -> usize {
+    let (mut i, mut j) = (0, ids.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= j <= ids@.len(),
+            ids@.len() == old(ids)@.len(),
+            ids@.to_multiset() == old(ids)@.to_multiset(),
+            forall |p: F, x: T| old(ids)@.contains(x) ==> p.requires((x,)),
+        decreases j - i,
+    ))]
+    while i < j {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            broadcast use vstd::seq_lib::group_to_multiset_ensures;
+            assert(ids@.contains(ids@[i as int]));
+            assert(ids@.to_multiset().count(ids@[i as int]) > 0);
+            assert(old(ids)@.to_multiset().count(ids@[i as int]) > 0);
+            assert(old(ids)@.contains(ids@[i as int]));
+        }
+        if predicate(ids[i]) {
+            i += 1;
+        } else {
+            j -= 1;
+            swap_ids(ids, i, j);
+        }
+    }
+    i
+}
+
+// ForcedSplit instead scans forward, swapping accepted primitives into
+// the prefix. This order matters even when forced_cut halves the range.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(cut =>
+    requires forall |x: T| #[trigger] old(ids)@.contains(x) ==> predicate.requires((x,)),
+    ensures cut <= final(ids)@.len(),
+        final(ids)@.len() == old(ids)@.len(),
+        final(ids)@.to_multiset() == old(ids)@.to_multiset(),
+))]
+pub(crate) fn forced_partition_ids<T: Copy, F: Fn(T) -> bool>(
+    ids: &mut [T],
+    predicate: F,
+) -> usize {
+    let (mut left, mut i) = (0, 0);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant left <= i <= ids@.len(),
+            ids@.len() == old(ids)@.len(),
+            ids@.to_multiset() == old(ids)@.to_multiset(),
+            forall |x: T| #[trigger] old(ids)@.contains(x) ==> predicate.requires((x,)),
+        decreases ids@.len() - i,
+    ))]
+    while i < ids.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            broadcast use vstd::seq_lib::group_to_multiset_ensures;
+            assert(ids@.contains(ids@[i as int]));
+            assert(ids@.to_multiset().count(ids@[i as int]) > 0);
+            assert(old(ids)@.to_multiset().count(ids@[i as int]) > 0);
+            assert(old(ids)@.contains(ids@[i as int]));
+        }
+        if predicate(ids[i]) {
+            swap_ids(ids, left, i);
+            left += 1;
+        }
+        i += 1;
+    }
+    left
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires i <= j < old(ids)@.len(),
+    ensures final(ids)@.len() == old(ids)@.len(),
+        final(ids)@.to_multiset() == old(ids)@.to_multiset(),
+))]
+fn swap_ids<T: Copy>(ids: &mut [T], i: usize, j: usize) {
+    ids.swap(i, j);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        broadcast use vstd::seq_lib::group_to_multiset_ensures;
+        let s = old(ids)@;
+        let a = i as int;
+        let b = j as int;
+        assert(ids@ =~= s.update(a,s[b]).update(b,s[a]));
+        assert(s.contains(s[a]));
+        assert(ids@.to_multiset() =~= s.to_multiset());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn every_partition_mask_preserves_multiplicity_and_visits_each_input_once() {
+    for len in 0..=10 {
+        for mask in 0..(1 << len) {
+            let mut ids: Vec<_> = (0..len).collect();
+            let original = ids.clone();
+            let mut visits = Vec::new();
+            let left = |id: &usize| mask & (1 << id) != 0;
+            let mut forced = original.clone();
+            let count = forced_partition_ids(&mut forced, |id| left(&id));
+            let cut = partition_ids(&mut ids, |id| {
+                visits.push(id);
+                left(&id)
+            });
+            assert_eq!(count, cut);
+            assert!(forced[..count].iter().all(left));
+            assert!(forced[count..].iter().all(|id| !left(id)));
+            forced.sort_unstable();
+            assert_eq!(forced, original);
+            assert!(ids[..cut].iter().all(left));
+            assert!(ids[cut..].iter().all(|id| !left(id)));
+            ids.sort_unstable();
+            visits.sort_unstable();
+            assert_eq!(ids, original);
+            assert_eq!(visits, original);
+        }
+    }
+    let mut ids = [5, 3, 3, 2, 5, 1];
+    let cut = partition_ids(&mut ids, |id| id < 4);
+    assert_eq!(cut, 4);
+    assert_eq!(ids, [1, 3, 3, 2, 5, 5]);
+}

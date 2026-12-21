@@ -105,15 +105,7 @@ pub(super) fn split(
         return None;
     }
     let (axis, pos, left, right) = best?;
-    let (mut i, mut j) = (0, ids.len());
-    while i < j {
-        if bin(ids[i], axis) <= pos {
-            i += 1
-        } else {
-            j -= 1;
-            ids.swap(i, j)
-        }
-    }
+    let i = crate::partition::partition_ids(ids, |id| bin(id, axis) <= pos);
     Some((left, right, node.left_first + i as Index))
 }
 

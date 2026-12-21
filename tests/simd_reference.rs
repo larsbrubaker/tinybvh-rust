@@ -46,7 +46,7 @@ macro_rules! compare {
         }
         macro_rules! check {
             ($tree:ident) => {{
-                let mut hits = 0;
+                let mut hit_octants = [false; 8];
                 for j in 0..20000 {
                     let origin = std::array::from_fn(|_| $input.component() as $f);
                     let dir = std::array::from_fn(|_| $input.component() as $f);
@@ -66,7 +66,8 @@ macro_rules! compare {
                     let h = ray.hit;
                     assert_eq!(h.t.to_ne_bytes(), $input.take(), "{} distance", label());
                     if h.t < 1e30f32 as $f {
-                        hits += 1;
+                        let [x, y, z] = dir.map(|v| usize::from(v.is_sign_positive()));
+                        hit_octants[x + 2 * y + 4 * z] = true;
                         assert_eq!(h.u.to_ne_bytes(), $input.take(), "{} u", label());
                         assert_eq!(h.v.to_ne_bytes(), $input.take(), "{} v", label());
                         assert_eq!(
@@ -96,7 +97,11 @@ macro_rules! compare {
                         label()
                     );
                 }
-                assert!(hits > 0);
+                assert_eq!(
+                    hit_octants, [true; 8],
+                    "scene {} needs hits in every octant",
+                    $scene
+                );
             }};
         }
         check!(tree);

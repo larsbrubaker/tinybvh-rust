@@ -1,3 +1,5 @@
+// Only the verification harness needs macro attributes on while loops.
+#![feature(proc_macro_hygiene)]
 #[path="../demo/scene/src/opacity.rs"]
 mod scene_opacity;
 #[path="../src/partition.rs"]

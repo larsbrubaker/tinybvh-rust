@@ -555,6 +555,11 @@ pub fn run(exe: &str, watertight: bool) {
                     );
                 }
             }
+            check(tree.is_refittable() as Index, "refittable", 0);
+            check(tree.has_ordered_nodes() as Index, "ordered nodes", 0);
+            check(tree.is_over_aabbs() as Index, "over AABBs", 0);
+            check(tree.is_over_indices() as Index, "over indices", 0);
+            check(tree.has_opacity_micro_maps() as Index, "opacity maps", 0);
             check(tree.is_indexed() as Index, "is indexed", 0);
             check(tree.is_tlas() as Index, "is TLAS", 0);
             check(tree.is_blas() as Index, "is BLAS", 0);

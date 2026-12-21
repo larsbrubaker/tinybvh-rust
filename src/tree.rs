@@ -59,6 +59,10 @@ pub struct Bvh<'a> {
     pub(super) saved_settings: Option<Box<super::cache::SavedSettings>>,
     // TinyBVH leafsSplit. Zero means no known upper bound.
     pub(super) leaf_limit: Index,
+    // Full-sweep presplits can report refittable while still duplicating IDs.
+    pub(super) refittable: bool,
+    // Upstream triCount counts fragments after presplitting, original primitives for HQ.
+    pub(super) tri_count: Index,
     pub(super) spatial: bool,
     pub(super) watertight: bool,
     pub(super) opacity: Option<super::triangle::Opacity<'a>>,
@@ -229,6 +233,8 @@ impl BoundsBvh {
             costs: self.costs,
             saved_settings: None,
             leaf_limit: self.leaf_limit,
+            refittable: true,
+            tri_count: self.indices.len() as Index,
             spatial: false,
             nodes: self.nodes,
             indices: self.indices,
@@ -321,15 +327,11 @@ where
     fn forced(&self, node: Node, ids: &mut [Index]) -> (Node, Node, Index) {
         let k = longest_axis(node);
         let mid = node.min[k] + node.max[k];
-        let mut left = 0;
-        for i in 0..ids.len() {
-            let f = self.fragments[ids[i] as usize];
-            if f.min[k] + f.max[k] < mid {
-                ids.swap(i, left);
-                left += 1
-            }
-        }
-        left = partition::forced_cut(ids.len(), left);
+        let candidate = partition::forced_partition_ids(ids, |id| {
+            let f = self.fragments[id as usize];
+            f.min[k] + f.max[k] < mid
+        });
+        let left = partition::forced_cut(ids.len(), candidate);
         let bounds = |span: &[Index]| {
             let mut n = Node::empty();
             for &id in span {
@@ -387,19 +389,19 @@ where
                     0
                 };
                 let split = node.min[axis] + [x, y, z][axis] * 0.5;
-                let (mut src, mut j) = (first, end);
                 let (mut left, mut right) = (Node::empty(), Node::empty());
-                while src < j {
-                    let f = self.fragments[indices[(src - base) as usize] as usize];
-                    if (f.min[axis] + f.max[axis]) * 0.5 < split {
+                let ids = &mut indices[(first - base) as usize..(end - base) as usize];
+                let cut = partition::partition_ids(ids, |id| {
+                    let f = self.fragments[id as usize];
+                    let to_left = (f.min[axis] + f.max[axis]) * 0.5 < split;
+                    if to_left {
                         left.grow(f.min, f.max);
-                        src += 1;
                     } else {
                         right.grow(f.min, f.max);
-                        j -= 1;
-                        indices.swap((src - base) as usize, (j - base) as usize);
                     }
-                }
+                    to_left
+                });
+                let src = first + cut as Index;
                 if self.force && node.tri_count > 1 && (src == first || src == end) {
                     self.forced(
                         node,

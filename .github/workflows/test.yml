@@ -14,6 +14,7 @@ jobs:
           submodules: true
           persist-credentials: false
       - run: python3 benches/readme.py --check
+      - run: python3 tools/api_inventory.py --check
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo test --all-features

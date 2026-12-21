@@ -170,10 +170,23 @@ impl<'a> Bvh<'a> {
             nodes,
             indices,
             costs,
-            saved_settings: None,
+            saved_settings: Some(Box::new(super::super::cache::SavedSettings::from(
+                crate::BuildSettings {
+                    presplit_factor: Some(factor),
+                    simd: None,
+                    presplit_post_pass: post_pass,
+                    use_full_sweep: settings.method == BuildMethod::FullSweep,
+                    use_hploc: settings.method == BuildMethod::Hploc,
+                    keep_splitting: settings.keep_splitting,
+                    threads: settings.threads,
+                    ..Default::default()
+                },
+            ))),
             leaf_limit: Index::from(settings.keep_splitting),
             ordered: true,
             spatial: true,
+            refittable: settings.method == BuildMethod::FullSweep,
+            tri_count: frags.len() as Index,
             watertight: false,
             opacity: None,
         }

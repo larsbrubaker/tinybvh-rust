@@ -101,6 +101,10 @@ template <class F, class V, class B> void compare() {
                 },
                 I(n));
             dump(custom);
+            emit(I(custom.isOverAABBs()));
+            emit(I(custom.isOverIndices()));
+            emit(I(custom.isRefittable()));
+            emit(I(custom.hasOrderedNodes()));
             // BuildAABB retains supplied callbacks independently of the box source.
             tree.customUserdata = custom.customUserdata;
             tree.customIntersect = custom.customIntersect;

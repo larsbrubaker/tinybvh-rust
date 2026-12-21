@@ -122,6 +122,14 @@ macro_rules! compare {
                 assert_eq!(tree.primitive_indices(), custom.primitive_indices());
                 assert_eq!(tree.collect_nodes(0), custom.collect_nodes(0));
                 dump!(custom);
+                for flag in [
+                    custom.is_over_aabbs(),
+                    custom.is_over_indices(),
+                    custom.is_refittable(),
+                    custom.has_ordered_nodes(),
+                ] {
+                    bytes.extend((flag as $index).to_ne_bytes());
+                }
                 let nodes = tree.nodes().as_ptr();
                 let order = tree.primitive_indices().as_ptr();
                 let attached = tree.with_custom_geometry(&faces);

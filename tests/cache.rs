@@ -80,6 +80,8 @@ macro_rules! cases {
         let faces: Vec<[$i; 3]> = (0..19).map(|i| [3 * i + 1, 3 * i + 2, 3 * i]).collect();
         for mode in [
             "soup",
+            "presplit",
+            "presplit_sweep",
             "indexed",
             "external",
             "indexed_external",
@@ -98,6 +100,12 @@ macro_rules! cases {
             "configured_indexed",
             "split",
         ] {
+            let mut mesh = mesh.clone();
+            if mode.starts_with("presplit") {
+                for tri in &mut mesh {
+                    tri[1][0] += 0.5;
+                }
+            }
             let oracle = |op: &str| {
                 assert!(
                     Command::new(&$exe)
@@ -112,7 +120,17 @@ macro_rules! cases {
             let indexed = mode.contains("indexed");
             let embedded = !mode.contains("external");
             let bytes = fs::read(&path).unwrap();
-            let mut tree = if mode.starts_with("configured") {
+            let mut tree = if mode.starts_with("presplit") {
+                Bvh::build_presplit(
+                    &mesh,
+                    tinybvh_rust::PresplitOptions {
+                        factor: 1.5,
+                        threads: 1,
+                        full_sweep: mode == "presplit_sweep",
+                        ..Default::default()
+                    },
+                )
+            } else if mode.starts_with("configured") {
                 use tinybvh_rust::{BonsaiOptions, BonsaiTopTree, BuildSettings};
                 let settings = BuildSettings {
                     costs: tinybvh_rust::SahCosts {

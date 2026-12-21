@@ -1,5 +1,12 @@
 # TinyBVH Rust
 
+[![crates.io · unpublished](https://img.shields.io/badge/crates.io-unpublished-lightgrey.svg)](PORTING_PLAN.md)
+[![Install from GitHub](https://img.shields.io/badge/install-GitHub-24292f.svg)](#quick-start)
+[![API guide](https://img.shields.io/badge/docs-API_guide-007ec6.svg)](#api-guide)
+[![CI](https://github.com/larsbrubaker/tinybvh-rust/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/larsbrubaker/tinybvh-rust/actions/workflows/test.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Live demo](https://img.shields.io/badge/demo-ray_explorer-orange.svg)](https://larsbrubaker.github.io/tinybvh-rust/)
+
 **Build a bounding volume hierarchy, trace rays through it, and inspect the work behind each hit.**
 
 [Open the ray explorer](https://larsbrubaker.github.io/tinybvh-rust/) · [Quick start](#quick-start) · [Performance](#native-performance) · [API guide](#api-guide) · [Validation](#validation) · [Rust apps](https://github.com/larsbrubaker/rust-apps)
@@ -8,11 +15,11 @@
 
 A direct, safe Rust port of [Jacco Bikker’s TinyBVH](https://github.com/jbikker/tinybvh). The library has **zero dependencies**, forbids unsafe code, and supports single and double precision. Only the comparison tests and benchmarks need a C++ compiler.
 
-**In development.** The target is bit-identical output and competitive speed across the full [TinyBVH 1.9.2 API](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2). The crate will stay off crates.io until full parity. See the [coverage and remaining work](PORTING_PLAN.md) before adopting it.
+**In development.** The target is bit-identical output and competitive speed across the full [TinyBVH 1.9.2 API](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2). The crate will stay off crates.io until full parity. Review the [coverage plan](PORTING_PLAN.md) and [upstream API inventory](API_INVENTORY.md) before adopting it.
 
 ## Quick start
 
-Install directly from GitHub. The API can change as the port grows.
+Install the [`tinybvh-rust` crate](Cargo.toml) directly from GitHub. The API can change as the port grows.
 
 ```sh
 cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust
@@ -41,71 +48,71 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. The second table isolates single-thread performance.
 
 <!-- timings -->
-<!-- benchmark sources a6a34c91405d5a03 -->
+<!-- benchmark sources e32b663f4bf60249 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-21 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 2.63 | 2.27 | 0.86× | 4.99 | 5.52 | 1.11× |
-| Closest hit | 1.88 | 1.96 | 1.04× | 2.21 | 2.14 | 0.97× |
-| Occlusion | 1.61 | 1.72 | 1.07× | 1.88 | 1.80 | 0.96× |
-| Convert to MBVH4 | 2.70 | 1.12 | 0.41× | 1.36 | 1.01 | 0.74× |
-| Convert to MBVH8 | 1.13 | 1.29 | 1.14× | 1.38 | 1.23 | 0.89× |
-| Optimize | 4.43 | 6.58 | 1.49× | 5.36 | 7.55 | 1.41× |
-| Spatial HQ build | 7.95 | 10.91 | 1.37× | 9.26 | 11.53 | 1.25× |
-| Refit | 0.41 | 0.20 | 0.49× | 0.42 | 0.26 | 0.62× |
-| Fit leaves | 0.15 | 0.20 | 1.33× | 0.17 | 0.28 | 1.65× |
-| Compact | 2.75 | 0.31 | 0.11× | 2.83 | 0.35 | 0.12× |
-| BVH4 CPU build | 7.26 | 7.53 | 1.04× | 7.78 | 9.01 | 1.16× |
-| BVH4 CPU closest hit | 0.63 | 0.96 | 1.52× | 0.81 | 1.00 | 1.23× |
-| BVH4 CPU occlusion | 0.47 | 0.73 | 1.55× | 0.66 | 0.78 | 1.18× |
-| BVH4 CPU refit | 2.03 | 2.07 | 1.02× | 2.30 | 2.92 | 1.27× |
-| BVH4 CPU optimize | 7.84 | 8.00 | 1.02× | 12.21 | 10.13 | 0.83× |
-| BVH8 CPU build | 7.49 | 7.61 | 1.02× | 8.28 | 9.93 | 1.20× |
-| BVH8 CPU closest hit | 1.08 | 1.02 | 0.94× | 1.29 | 1.48 | 1.15× |
-| BVH8 CPU occlusion | 1.01 | 0.84 | 0.83× | 1.10 | 1.10 | 1.00× |
-| BVH8 CPU refit | 2.23 | 2.25 | 1.01× | 2.85 | 4.00 | 1.40× |
-| BVH8 CPU optimize | 8.01 | 8.31 | 1.04× | 12.17 | 11.13 | 0.91× |
-| DOBB build | 14.16 | 10.28 | 0.73× | — | — | — |
-| DOBB closest hit | 2.54 | 2.27 | 0.89× | — | — | — |
-| DOBB occlusion | 2.56 | 2.03 | 0.79× | — | — | — |
-| Bonsai HQ build | 3.82 | 4.29 | 1.12× | — | — | — |
-| Bonsai HQ closest hit | 1.83 | 1.93 | 1.05× | — | — | — |
-| Bonsai HQ occlusion | 1.58 | 1.71 | 1.08× | — | — | — |
+| Build | 2.65 | 2.34 | 0.88× | 5.26 | 5.87 | 1.12× |
+| Closest hit | 2.00 | 2.06 | 1.03× | 2.26 | 2.20 | 0.97× |
+| Occlusion | 1.64 | 1.76 | 1.07× | 1.91 | 1.85 | 0.97× |
+| Convert to MBVH4 | 2.72 | 1.20 | 0.44× | 1.35 | 1.07 | 0.79× |
+| Convert to MBVH8 | 1.17 | 1.32 | 1.13× | 1.46 | 1.26 | 0.86× |
+| Optimize | 4.65 | 6.71 | 1.44× | 5.80 | 8.43 | 1.45× |
+| Spatial HQ build | 8.12 | 11.26 | 1.39× | 8.96 | 12.45 | 1.39× |
+| Refit | 0.41 | 0.21 | 0.51× | 0.47 | 0.33 | 0.70× |
+| Fit leaves | 0.16 | 0.21 | 1.31× | 0.18 | 0.33 | 1.83× |
+| Compact | 2.70 | 0.32 | 0.12× | 2.71 | 0.39 | 0.14× |
+| BVH4 CPU build | 7.58 | 7.70 | 1.02× | 7.81 | 9.10 | 1.17× |
+| BVH4 CPU closest hit | 0.72 | 0.93 | 1.29× | 0.88 | 1.02 | 1.16× |
+| BVH4 CPU occlusion | 0.55 | 0.68 | 1.24× | 0.69 | 0.73 | 1.06× |
+| BVH4 CPU refit | 2.07 | 2.20 | 1.06× | 2.54 | 3.38 | 1.33× |
+| BVH4 CPU optimize | 8.09 | 8.31 | 1.03× | 13.41 | 11.47 | 0.86× |
+| BVH8 CPU build | 7.61 | 7.94 | 1.04× | 8.64 | 11.09 | 1.28× |
+| BVH8 CPU closest hit | 1.15 | 1.04 | 0.90× | 1.34 | 1.49 | 1.11× |
+| BVH8 CPU occlusion | 1.12 | 0.85 | 0.76× | 1.14 | 1.14 | 1.00× |
+| BVH8 CPU refit | 2.28 | 2.34 | 1.03× | 3.31 | 4.52 | 1.37× |
+| BVH8 CPU optimize | 8.64 | 8.41 | 0.97× | 13.84 | 12.43 | 0.90× |
+| DOBB build | 14.47 | 10.66 | 0.74× | — | — | — |
+| DOBB closest hit | 2.57 | 2.38 | 0.93× | — | — | — |
+| DOBB occlusion | 2.60 | 2.10 | 0.81× | — | — | — |
+| Bonsai HQ build | 3.88 | 4.41 | 1.14× | — | — | — |
+| Bonsai HQ closest hit | 1.91 | 1.93 | 1.01× | — | — | — |
+| Bonsai HQ occlusion | 1.64 | 1.72 | 1.05× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 6.52 | 8.58 | 1.32× | 17.22 | 16.69 | 0.97× |
-| Closest hit | 9.87 | 10.79 | 1.09× | 10.97 | 11.00 | 1.00× |
-| Occlusion | 8.49 | 9.47 | 1.12× | 9.68 | 9.76 | 1.01× |
-| Convert to MBVH4 | 1.27 | 0.96 | 0.76× | 1.11 | 0.98 | 0.88× |
-| Convert to MBVH8 | 1.30 | 1.13 | 0.87× | 1.38 | 1.19 | 0.86× |
-| Optimize | 13.00 | 12.25 | 0.94× | 13.60 | 12.59 | 0.93× |
-| Spatial HQ build | 26.82 | 41.04 | 1.53× | 29.59 | 42.21 | 1.43× |
-| Refit | 0.40 | 0.47 | 1.17× | 0.41 | 0.60 | 1.46× |
-| Fit leaves | 0.45 | 0.33 | 0.73× | 0.47 | 0.47 | 1.00× |
-| Compact | 0.22 | 0.26 | 1.18× | 0.23 | 0.26 | 1.13× |
-| BVH4 CPU build | 19.10 | 20.61 | 1.08× | 20.55 | 22.73 | 1.11× |
-| BVH4 CPU closest hit | 3.09 | 5.12 | 1.66× | 3.52 | 5.21 | 1.48× |
-| BVH4 CPU occlusion | 2.20 | 3.61 | 1.64× | 2.68 | 3.87 | 1.44× |
-| BVH4 CPU refit | 2.56 | 3.34 | 1.30× | 2.94 | 4.27 | 1.45× |
-| BVH4 CPU optimize | 15.67 | 16.35 | 1.04× | 17.32 | 17.94 | 1.04× |
-| BVH8 CPU build | 19.45 | 20.03 | 1.03× | 21.10 | 22.58 | 1.07× |
-| BVH8 CPU closest hit | 5.40 | 5.23 | 0.97× | 6.23 | 7.66 | 1.23× |
-| BVH8 CPU occlusion | 5.30 | 4.39 | 0.83× | 5.24 | 5.71 | 1.09× |
-| BVH8 CPU refit | 2.90 | 2.95 | 1.02× | 3.54 | 3.98 | 1.12× |
-| BVH8 CPU optimize | 15.92 | 15.89 | 1.00× | 17.96 | 17.53 | 0.98× |
-| DOBB build | 24.29 | 24.74 | 1.02× | — | — | — |
-| DOBB closest hit | 12.94 | 11.22 | 0.87× | — | — | — |
-| DOBB occlusion | 13.28 | 10.24 | 0.77× | — | — | — |
-| Bonsai HQ build | 10.30 | 13.61 | 1.32× | — | — | — |
-| Bonsai HQ closest hit | 9.67 | 10.79 | 1.12× | — | — | — |
-| Bonsai HQ occlusion | 8.56 | 9.67 | 1.13× | — | — | — |
+| Build | 6.79 | 8.77 | 1.29× | 19.31 | 17.55 | 0.91× |
+| Closest hit | 10.83 | 11.57 | 1.07× | 12.23 | 12.06 | 0.99× |
+| Occlusion | 9.31 | 10.20 | 1.10× | 10.63 | 10.74 | 1.01× |
+| Convert to MBVH4 | 1.40 | 1.04 | 0.74× | 1.21 | 1.08 | 0.89× |
+| Convert to MBVH8 | 1.35 | 1.19 | 0.88× | 1.44 | 1.30 | 0.90× |
+| Optimize | 13.77 | 12.86 | 0.93× | 15.33 | 15.05 | 0.98× |
+| Spatial HQ build | 28.52 | 42.68 | 1.50× | 32.77 | 44.91 | 1.37× |
+| Refit | 0.41 | 0.49 | 1.20× | 0.51 | 0.70 | 1.37× |
+| Fit leaves | 0.46 | 0.34 | 0.74× | 0.48 | 0.55 | 1.15× |
+| Compact | 0.23 | 0.26 | 1.13× | 0.24 | 0.29 | 1.21× |
+| BVH4 CPU build | 20.19 | 21.37 | 1.06× | 21.61 | 23.61 | 1.09× |
+| BVH4 CPU closest hit | 3.20 | 4.97 | 1.55× | 3.59 | 5.36 | 1.49× |
+| BVH4 CPU occlusion | 2.28 | 3.42 | 1.50× | 2.74 | 3.54 | 1.29× |
+| BVH4 CPU refit | 2.79 | 3.45 | 1.24× | 3.38 | 4.85 | 1.43× |
+| BVH4 CPU optimize | 16.70 | 16.90 | 1.01× | 18.98 | 20.42 | 1.08× |
+| BVH8 CPU build | 20.35 | 20.79 | 1.02× | 21.96 | 23.61 | 1.08× |
+| BVH8 CPU closest hit | 5.62 | 5.37 | 0.96× | 6.38 | 7.77 | 1.22× |
+| BVH8 CPU occlusion | 5.44 | 4.47 | 0.82× | 5.37 | 6.05 | 1.13× |
+| BVH8 CPU refit | 3.11 | 3.21 | 1.03× | 4.12 | 4.93 | 1.20× |
+| BVH8 CPU optimize | 17.08 | 16.45 | 0.96× | 19.23 | 19.72 | 1.03× |
+| DOBB build | 25.29 | 25.68 | 1.02× | — | — | — |
+| DOBB closest hit | 13.44 | 11.58 | 0.86× | — | — | — |
+| DOBB occlusion | 13.83 | 10.51 | 0.76× | — | — | — |
+| Bonsai HQ build | 10.65 | 14.15 | 1.33× | — | — | — |
+| Bonsai HQ closest hit | 10.64 | 11.14 | 1.05× | — | — | — |
+| Bonsai HQ occlusion | 9.17 | 10.07 | 1.10× | — | — | — |
 
 </details>
 
@@ -144,6 +151,17 @@ The table reports millions of primary, shadow and diffuse rays per second. Each 
 - The example reproduces the random sequences and argument order for Apple Clang on macOS and GCC with glibc on Linux. Other C runtimes may generate different diffuse rays.
 
 The parity test compiles the upstream camera and secondary-ray loops. It checks each ray, hit, traversal cost and shadow result. For single-precision triangle BVH2, `intersect_mesh_batch_with_fma` and `occluded_mesh_batch_with_fma` let you match the reference compiler’s fused or separate slab arithmetic.
+
+### Native optimizer
+
+The [optimizer](examples/optimizer.rs) measures tree quality on a representative ray set. Try a small sweep on Suzanne. It saves a tree when the mean traversal cost improves on the baseline. Once you see `Saved`, run the second command to resume from disk and test five reinsertion passes.
+
+```sh
+cargo run --release --example optimizer -- --mesh cpp-reference/testdata/suzanne.bin --scalar --rays 256 --max-bins 33 --prefix target/suzanne
+cargo run --release --example optimizer -- --mesh cpp-reference/testdata/suzanne.bin --scalar --rays 256 --iterations 5 --prefix target/suzanne
+```
+
+Use a separate `--prefix` per mesh. Add `--epo` to report endpoint overlap during the sweep and use it to select reinsertion moves. With no arguments, the example runs all 240 bin settings on Sponza with two million rays.
 
 ## Ray explorer
 
@@ -391,6 +409,8 @@ To tune construction, pass `BuildSettings` to `build_aabb_configured`, `build_cu
 <details>
 <summary>Tree maintenance and optimization</summary>
 
+`is_refittable()` reports the upstream flag. Full sweep can set this flag on presplit geometry even when several leaves reference one triangle. Rebuild presplit trees after editing their geometry. Use `has_ordered_nodes()`, `is_over_aabbs()`, `is_over_indices()` and `has_opacity_micro_maps()` to inspect the layout and attached maps.
+
 For animated meshes with unchanged triangle counts, use `refit`, `refit_indexed` or `refit_strided`. Each uses available native CPUs for large meshes. Append `_with_threads` and pass a final worker limit to control concurrency. A limit of one keeps the single reverse sweep. WebAssembly always uses this serial path.
 
 Use `fit_leaves`, `split_leaves` and `merge_leaves` to change leaf sizes. `node_count` only counts reachable nodes. Use `collect_nodes(root)` for a preorder list or `collect_nodes_into(root, &mut buffer)` to reuse storage large enough for the subtree. Use `compact` to reorder a branching tree and remove unreachable storage. A single-leaf root keeps its storage, as in TinyBVH. Repeated fits can exhaust the fixed C++ node pool. Rust grows its storage in that case. Cache exchange tests cover fits that stay within the upstream capacity.
@@ -526,7 +546,24 @@ bash verification/check.sh --install-toolchain
 
 The integration test compiles the pinned TinyBVH 1.9.2 headers with C++17 and uses C++20 for the DOBB example’s `std::popcount`. Set `CXX` to select a compiler. Identical input bytes drive both implementations. Tests compare each initialized node field, the primitive permutation, reciprocal directions, traversal costs, occlusion and hit fields bit for bit. They exclude the reserved slot, padding and pointers. Passing this corpus establishes agreement on those cases only.
 
-The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For spatial splits it checks the bin count at both depth parities and proves that axis pruning preserves at least one eligible axis when any are available. For CPU leaves with one to four primitives it proves that each lane selects an in-range entry and unused lanes repeat the last primitive. For a nonempty set of matching lanes it proves that the selected index is the highest matching lane. For quad pricing it proves that the rounded count is divisible by four and adds at most three lanes when the addition fits in u64. For leaf fitting it proves that the reserved sibling pairs leave between one and the requested maximum number of primitives in the final leaf. For compaction it checks that each translated sibling pair lies inside its worker’s output span. For ordered trees it checks that both child indices lie in the suffix visited before their parent during refit. For parallel refit it verifies that both children of a local pair are in range and follow their parent. It checks that combining visibility masks selects the union of their matches and that the ray constructor filters exactly the upper 16 bits. It proves both directions of ID packing for every split of the 32-bit word, including truncation of oversized inputs. For valid opacity map bit indices, the proof checks that the word address stays within the selected primitive’s record and the supplied slice. For Bonsai it proves that consecutive nonempty cell ranges are disjoint and their offsets and counts fit in the node fields, assuming the histogram fits the index buffer. For Bonsai HQ it proves that proportional fragment budgets fit both children, conserve the parent capacity and strictly decrease. For AVX partitioning it verifies the swap position and the left prefix bound at each step. For bundles it proves that packet and lane indices round-trip through a slot below 64. For AVX2 BVH8 it checks that sorting keys retain the lane and the upper 29 distance bits. For the wavefront camera it proves that each 24-bit pixel ID survives initialization and subsequent changes of depth and flags. The reciprocal square root and sine proofs check the interval bounds and reconstruction of their 24-bit and 23-bit input keys. For hair segments it verifies the packed segment offsets, the reciprocal table index and the four control points, including duplication of the endpoints. For CWBVH bounds it checks that the encoded mantissa recovers every quantized byte and preserves the fixed exponent. For CWBVH leaves it proves that the start slot and triangle count round-trip. Each bit in the decoded mask is set exactly when it falls inside the assigned triangle range, leaving all eight interior-child slots clear. It also checks that AMD node IDs preserve offsets and type bits. Cache proofs cover byte ranges, placement of the two cost fields and four-child permutations. For GFX12, they check that pair descriptors fit inside the record and never overlap. Voxel proofs check address bounds and coordinate recovery within a brick. DOBB proofs cover rotation lookup indices and the packed child address and rotation byte. Floating-point geometry, traversal and complete cache decoding remain outside that proof.
+### Formal checks
+
+Verus proves that the scalar midpoint, binned SAH and forced partition loops terminate, stay in bounds and preserve every primitive ID, including repeated IDs. The proof assumes valid callbacks on the original IDs. Whole-builder correctness, floating-point geometry and traversal remain open.
+
+<details>
+<summary>Additional properties checked by Verus</summary>
+
+The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For spatial splits it checks the bin count at both depth parities and proves that axis pruning preserves at least one eligible axis when any are available.
+
+For CPU leaves with one to four primitives it proves that each lane selects an in-range entry and unused lanes repeat the last primitive. For a nonempty set of matching lanes it proves that the selected index is the highest matching lane. For quad pricing it proves that the rounded count is divisible by four and adds at most three lanes when the addition fits in u64. For leaf fitting it proves that the reserved sibling pairs leave between one and the requested maximum number of primitives in the final leaf. For compaction it checks that each translated sibling pair lies inside its worker’s output span. For ordered trees it checks that both child indices lie in the suffix visited before their parent during refit. For parallel refit it verifies that both children of a local pair are in range and follow their parent. It checks that combining visibility masks selects the union of their matches and that the ray constructor filters exactly the upper 16 bits. It proves both directions of ID packing for every split of the 32-bit word, including truncation of oversized inputs. For valid opacity map bit indices, the proof checks that the word address stays within the selected primitive’s record and the supplied slice.
+
+For Bonsai it proves that consecutive nonempty cell ranges are disjoint and their offsets and counts fit in the node fields, assuming the histogram fits the index buffer. For Bonsai HQ it proves that proportional fragment budgets fit both children, conserve the parent capacity and strictly decrease. For AVX partitioning it verifies the swap position and the left prefix bound at each step. For bundles it proves that packet and lane indices round-trip through a slot below 64. For AVX2 BVH8 it checks that sorting keys retain the lane and the upper 29 distance bits.
+
+For the wavefront camera it proves that each 24-bit pixel ID survives initialization and subsequent changes of depth and flags. The reciprocal square root and sine proofs check the interval bounds and reconstruction of their 24-bit and 23-bit input keys. For hair segments it verifies the packed segment offsets, the reciprocal table index and the four control points, including duplication of the endpoints.
+
+For CWBVH bounds it checks that the encoded mantissa recovers every quantized byte and preserves the fixed exponent. For CWBVH leaves it proves that the start slot and triangle count round-trip. Each bit in the decoded mask is set exactly when it falls inside the assigned triangle range, leaving all eight interior-child slots clear. It also checks that AMD node IDs preserve offsets and type bits. Cache proofs cover byte ranges, placement of the two cost fields and four-child permutations. For GFX12, they check that pair descriptors fit inside the record and never overlap. Voxel proofs check address bounds and coordinate recovery within a brick. DOBB proofs cover rotation lookup indices and the packed child address and rotation byte. Floating-point geometry, traversal and complete cache decoding remain outside that proof.
+
+</details>
 
 ## License
 

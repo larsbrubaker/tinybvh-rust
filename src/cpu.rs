@@ -24,6 +24,12 @@ const LEAF_LINES: usize = (40 * S).div_ceil(64);
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct CacheLine(pub [u8; 64]);
 
+const DYNAMIC_OCTANT: usize = 8;
+
+fn octant(inv: Vec3) -> usize {
+    usize::from(inv[0] >= 0.) | (usize::from(inv[1] >= 0.) << 1) | (usize::from(inv[2] >= 0.) << 2)
+}
+
 fn write<const N: usize>(lines: &mut [CacheLine], pos: usize, data: [u8; N]) {
     let at = pos % 64;
     lines[pos / 64].0[at..at + N].copy_from_slice(&data);
@@ -361,23 +367,54 @@ impl<const M: usize> CpuBvh<'_, M> {
         self.trace::<true>(&mut copy, &mut Vec::with_capacity(32)) != 0
     }
     fn trace<const ANY: bool>(&self, ray: &mut Ray, stack: &mut Vec<(u32, Float)>) -> i32 {
+        let inv = ray.reciprocal();
         match self.kernel {
-            CpuKernel::Scalar => self.kernel::<ANY, false, false, false>(ray, stack),
-            CpuKernel::Neon => self.kernel::<ANY, true, false, true>(ray, stack),
-            CpuKernel::Sse42 => self.kernel::<ANY, true, true, false>(ray, stack),
-            CpuKernel::Avx2 => self.kernel::<ANY, true, true, true>(ray, stack),
+            CpuKernel::Scalar => {
+                self.kernel::<ANY, false, false, false, DYNAMIC_OCTANT>(ray, stack, inv)
+            }
+            CpuKernel::Neon => {
+                // As in upstream IntersectOctant, specialize the ARM loop so
+                // each axis can use fixed offsets for its near and far faces.
+                match octant(inv) {
+                    0 => self.kernel::<ANY, true, false, true, 0>(ray, stack, inv),
+                    1 => self.kernel::<ANY, true, false, true, 1>(ray, stack, inv),
+                    2 => self.kernel::<ANY, true, false, true, 2>(ray, stack, inv),
+                    3 => self.kernel::<ANY, true, false, true, 3>(ray, stack, inv),
+                    4 => self.kernel::<ANY, true, false, true, 4>(ray, stack, inv),
+                    5 => self.kernel::<ANY, true, false, true, 5>(ray, stack, inv),
+                    6 => self.kernel::<ANY, true, false, true, 6>(ray, stack, inv),
+                    7 => self.kernel::<ANY, true, false, true, 7>(ray, stack, inv),
+                    _ => unreachable!(),
+                }
+            }
+            CpuKernel::Sse42 => {
+                self.kernel::<ANY, true, true, false, DYNAMIC_OCTANT>(ray, stack, inv)
+            }
+            CpuKernel::Avx2 => {
+                self.kernel::<ANY, true, true, true, DYNAMIC_OCTANT>(ray, stack, inv)
+            }
         }
     }
-    fn kernel<const ANY: bool, const SIMD: bool, const X86: bool, const FUSED: bool>(
+    fn kernel<
+        const ANY: bool,
+        const SIMD: bool,
+        const X86: bool,
+        const FUSED: bool,
+        const OCT: usize,
+    >(
         &self,
         ray: &mut Ray,
         stack: &mut Vec<(u32, Float)>,
+        inv: Vec3,
     ) -> i32 {
         let mut steps = 0;
-        let inv = ray.reciprocal();
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
-        let shift =
-            2 * ((inv[0] >= 0.) as u32 + 2 * (inv[1] >= 0.) as u32 + 4 * (inv[2] >= 0.) as u32);
+        let octant = if OCT == DYNAMIC_OCTANT {
+            octant(inv)
+        } else {
+            OCT
+        };
+        let shift = 2 * octant;
         stack.clear();
         stack.push((0, 0.));
         while let Some((addr, d)) = stack.pop() {
@@ -409,7 +446,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                     })
                 };
                 let pair = (plane(0), plane(1));
-                if inv[k] >= 0. {
+                if octant & (1 << k) != 0 {
                     pair
                 } else {
                     (pair.1, pair.0)
@@ -457,6 +494,18 @@ impl<const M: usize> CpuBvh<'_, M> {
                     }
                     continue;
                 }
+            }
+            if ANY && SIMD && !X86 && M == 4 {
+                // NEON shadows visit in lane order. Compare all four slabs
+                // before pushing in reverse order to keep comparisons together.
+                let missed: [bool; 4] = std::array::from_fn(|i| near[i] > far[i]);
+                for lane in (0..4).rev() {
+                    let child = word(lane);
+                    if child & EMPTY == 0 && !missed[lane] {
+                        stack.push((child, near[lane]));
+                    }
+                }
+                continue;
             }
             let base = stack.len();
             for rank in 0..M {

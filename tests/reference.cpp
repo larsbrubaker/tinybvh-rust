@@ -207,6 +207,11 @@ void run(const std::string& mode) {
             emit(tree.EPOCost());
             if(count>1)emit(tree.EPOCost(walk[1]));
         }
+        emit(I(tree.isRefittable()));
+        emit(I(tree.hasOrderedNodes()));
+        emit(I(tree.isOverAABBs()));
+        emit(I(tree.isOverIndices()));
+        emit(I(tree.hasOpacityMicroMaps()));
         emit(I(tree.isIndexed()));
         emit(I(tree.isTLAS()));
         emit(I(tree.isBLAS()));

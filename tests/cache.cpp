@@ -17,11 +17,13 @@ int run(const std::string &mode, const char *path, bool read) {
     Tree tree(ctx);
     tree.settings.useSIMDifavailable = false;
     tree.settings.enableThreading = false;
+    const bool presplit = mode.find("presplit") == 0;
+    const bool sweep = mode == "presplit_sweep";
     std::vector<V> v;
     std::vector<I> idx;
     for (int i = 0; i < 19; i++) {
         using P = typename Tree::Vec3;
-        for (auto p : {P(i * 2, 0, -0.0), P(i * 2 + 1, 0, 0), P(i * 2, 1, 0)})
+        for (auto p : {P(i * 2, 0, -0.0), P(i * 2 + (presplit ? 1.5 : 1), 0, 0), P(i * 2, 1, 0)})
             v.emplace_back(p);
         idx.insert(idx.end(), {I(3 * i + 1), I(3 * i + 2), I(3 * i)});
     }
@@ -55,6 +57,11 @@ int run(const std::string &mode, const char *path, bool read) {
     const bool embedded = mode.find("external") == std::string::npos;
     auto faces = indexed ? idx.data() : nullptr;
     if (!read) {
+        if (presplit) {
+            tree.settings.usePresplitting = true;
+            tree.settings.presplitFactor = 1.5f;
+            tree.settings.useFullSweep = sweep;
+        }
         if(mode.find("weighted")!=std::string::npos){
             tree.c_trav=2.35f;
             tree.c_int=.7f;
@@ -110,8 +117,11 @@ int run(const std::string &mode, const char *path, bool read) {
                 tree = Tree::Load(path);
             else if (!tree.Load(path, v.data(), faces, 19))
                 return 3;
-            if (!tree.usedNodes || tree.isIndexed() != indexed || tree.triCount != 19)
+            if (!tree.usedNodes || tree.isIndexed() != indexed)
                 return 4;
+            if (presplit ? (tree.triCount <= 19 || tree.triCount != tree.idxCount ||
+                            tree.isRefittable() != sweep) : tree.triCount != 19)
+                return 12;
         }
         if constexpr (std::is_same_v<Tree, CWBVH8_AMD_HW>) {
             if (!tree.usedBlocks || !tree.bvh8Data)

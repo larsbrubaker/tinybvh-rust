@@ -135,11 +135,12 @@ impl<'a> Bvh<'a> {
         let obj = &image[..];
         let used = number(obj, USED)?;
         let slots = number(obj, INDICES)?;
+        let saved = SavedSettings::read(obj);
+        let presplit = saved.presplit_factor().is_some();
         let indexed = obj[FACES..FACES + 8].iter().any(|&x| x != 0);
         require(
             n > 0
                 && number(obj, TRIS)? == n
-                && slots >= n
                 && used >= 2
                 && used % 2 == 0
                 && used <= number(obj, ALLOC)?
@@ -173,7 +174,14 @@ impl<'a> Bvh<'a> {
         };
         let geometry = resolve(embedded)?;
         let (vertex_count, face_list) = geometry.source()?;
-        require(geometry.count() == n && face_list.is_some() == indexed)?;
+        // PrepareBuild stores the number of fragments in triCount. The
+        // geometry and remapped primitive IDs still use the original count.
+        let primitives = geometry.count();
+        require(primitives > 0 && primitives <= slots && face_list.is_some() == indexed)?;
+        // Compact can remove stale slots without reducing triCount. A
+        // verbose conversion also keeps triCount but resets build settings.
+        let fragments = !indexed && primitives < n && n <= number(obj, ALLOC)? / 2;
+        require(primitives == n || fragments)?;
         if let Some(f) = face_list {
             for i in 0..f.len() {
                 for id in f.get(i) {
@@ -181,7 +189,7 @@ impl<'a> Bvh<'a> {
                 }
             }
         } else {
-            require(vertex_count % 3 == 0)?;
+            require(vertex_count % 3 == 0 && (vertices == 0 || vertices == vertex_count))?;
         }
         let nodes: Vec<_> = raw
             .as_chunks::<{ 8 * W }>()
@@ -196,17 +204,26 @@ impl<'a> Bvh<'a> {
             .collect();
         let indices: Vec<_> = ids.as_chunks::<W>().0.iter().map(|b| word(b, 0)).collect();
         let ordered = obj[3] != 0;
-        let spatial = obj[0] == 0;
-        validate(&nodes, &indices, n, ordered, spatial)?;
+        // Indexed Save uses the original face count. Extra reference slots
+        // still reveal presplit trees after conversion drops their settings.
+        let indexed_fragments = indexed && slots > n && slots <= number(obj, ALLOC)? / 2;
+        let spatial = obj[0] == 0 || presplit || fragments || indexed_fragments;
+        validate(&nodes, &indices, primitives, ordered, spatial)?;
         Ok(Self {
             geometry,
             nodes,
             indices,
             ordered,
             costs: read_costs(obj),
-            saved_settings: Some(Box::new(SavedSettings::read(obj))),
+            saved_settings: Some(Box::new(saved)),
             leaf_limit: 0, // Load discards the untrusted leaf size hint.
             spatial,
+            refittable: obj[0] != 0,
+            tri_count: if indexed_fragments && (presplit || obj[0] != 0) {
+                slots as Index
+            } else {
+                n as Index
+            },
             watertight: false,
             opacity: None,
         })
@@ -332,19 +349,36 @@ impl Bvh<'_> {
             0
         };
         let mut obj = [0u8; OBJECT];
-        obj[0] = u8::from(!self.spatial);
+        obj[0] = u8::from(self.is_refittable());
         obj[1] = 1;
         obj[3] = u8::from(self.ordered);
         obj[5] = u8::from(faces.is_some());
         obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
         settings(&mut obj, self.costs);
         put32(&mut obj, 120, 1);
-        let capacity = n
-            .checked_mul(if self.spatial { 3 } else { 2 })
-            .ok_or_else(invalid)?;
+        let presplit = self
+            .saved_settings
+            .as_ref()
+            .and_then(|s| s.presplit_factor());
+        let capacity = if let Some(factor) = presplit {
+            let extra = (n as f32 * factor) as usize;
+            n.checked_add(extra).and_then(|total| total.checked_mul(2))
+        } else if self.tri_count as usize > n {
+            (self.tri_count as usize).checked_mul(2)
+        } else {
+            n.checked_mul(if self.spatial { 3 } else { 2 })
+        }
+        .ok_or_else(invalid)?;
         put(&mut obj, ALLOC, capacity.max(self.nodes.len()))?;
         put(&mut obj, USED, self.nodes.len())?;
-        put(&mut obj, TRIS, n)?;
+        // Upstream indexed Save reads triCount * 3 face indices even when
+        // presplitting increased triCount. Keep the actual face count there.
+        let file_count = if faces.is_some() {
+            n
+        } else {
+            self.tri_count as usize
+        };
+        put(&mut obj, TRIS, file_count)?;
         put(&mut obj, INDICES, self.indices.len())?;
         put32(&mut obj, INDICES + W + 4, 8);
         if let Some(settings) = &self.saved_settings {
@@ -360,7 +394,7 @@ impl Bvh<'_> {
         put(&mut obj, VERTS + 8 + W, stride)?;
         obj[FACES] = u8::from(faces.is_some());
         put(&mut obj, NEXT, self.nodes.len())?;
-        if self.spatial {
+        if self.spatial && presplit.is_none() && self.tri_count as usize == n {
             put(&mut obj, NEXT + W, self.indices.len())?;
         }
         out.write_all(&HEADER.to_ne_bytes())?;
@@ -454,7 +488,7 @@ impl PackedInfo {
             triangles: tree.geometry.count(),
             references: tree.indices.len(),
             indexed: tree.is_indexed(),
-            spatial: tree.spatial,
+            spatial: !tree.is_refittable(),
             ordered: tree.ordered,
         }
     }
@@ -591,6 +625,14 @@ impl From<crate::BuildSettings> for SavedSettings {
     }
 }
 impl SavedSettings {
+    // Spatial builders ignore presplitting. Full sweep and H-PLOC take
+    // precedence over the spatial flag in the Build dispatcher.
+    fn presplit_factor(&self) -> Option<f32> {
+        let b = &self.build;
+        (b[0] != 0 && (b[1] == 0 || b[16] != 0 || b[32] != 0))
+            .then(|| f32::from_ne_bytes(b[12..16].try_into().unwrap()))
+    }
+
     const BUILD: usize = 12 + W;
     const HQ: usize = INDICES + W + 4;
     fn read(obj: &[u8]) -> Self {

@@ -40,6 +40,7 @@ macro_rules! test_state {
         instances[0].mask = 1;
         instances[1].mask = 2;
         let tlas = Bvh::build_instances(&instances);
+        assert!(blas.is_over_aabbs() && tlas.is_over_aabbs());
         assert!(tlas.is_tlas() && !tlas.is_blas() && !tlas.has_custom_geometry());
         let mut ray = Ray::new([0.; 3], [0., 0., 1.], 3.);
         ray.mask = 2;

@@ -105,6 +105,28 @@ impl<'a> Bvh<'a> {
     ) -> Self {
         Self::construct(Geometry::Indexed(vertices, faces), true, threads)
     }
+    /// The upstream builder's refittable flag. Presplit full-sweep trees
+    /// can report true even with duplicate references. Rust still guards refit.
+    /// A top-level tree still requires a rebuild when its instances move.
+    pub fn is_refittable(&self) -> bool {
+        self.refittable
+    }
+    /// Whether the builder guarantees that children follow their parent.
+    pub fn has_ordered_nodes(&self) -> bool {
+        self.ordered
+    }
+    /// Whether the builder used primitive bounds instead of triangle vertices.
+    pub fn is_over_aabbs(&self) -> bool {
+        matches!(self.geometry, Geometry::Instances(_) | Geometry::Custom(_))
+    }
+    /// Whether the builder used an index buffer to look up vertices.
+    pub fn is_over_indices(&self) -> bool {
+        self.is_indexed()
+    }
+    /// A zero subdivision disables the attached opacity maps.
+    pub fn has_opacity_micro_maps(&self) -> bool {
+        self.opacity.is_some()
+    }
     /// A top-level tree stores instances of other trees.
     pub fn is_tlas(&self) -> bool {
         matches!(self.geometry, Geometry::Instances(_))

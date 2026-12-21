@@ -1,0 +1,86 @@
+#define C_INT 1.0f
+#define C_TRAV 1.2f
+#define TINYBVH_IMPLEMENTATION
+#define TINYBVH_NO_SIMD
+#include "tiny_bvh.h"
+#include <cstdio>
+#include <fstream>
+#include <thread>
+#include <vector>
+using namespace tinybvh;
+#define RRS_SIZE 256
+#define RRS_INTERIOR 1
+#define RRS_OBJECT 2
+bvhvec4 *tris = nullptr;
+int triCount = 0;
+#define CALCULATE_EPO
+#include OPTIMIZER
+int main(int argc, char **argv) {
+    if (argc != 3)
+        return 1;
+    FILE *out = fopen(argv[2], "wb");
+    if (!out)
+        return 2;
+    auto emit = [&](auto x) {
+        if (fwrite(&x, sizeof(x), 1, out) != 1)
+            abort();
+    };
+    // Constructor argument order differs between Clang and GCC.
+    uint32_t seed = 0x123456;
+    emit(tinybvh_rndvec3(seed).x);
+    volatile float a = 1.0f + 0x1p-23f, b = 1.0f - 0x1p-23f;
+    emit(uint32_t(tinybvh_fma(a, b, -1.f) != 0.f));
+    AddMesh(argv[1]);
+    for (int mode : {RRS_INTERIOR, RRS_OBJECT}) {
+        RepresentativeRays(mode);
+        for (int i = 0; i < RRS_SIZE; i++) {
+            for (int j = 0; j < 3; j++)
+                emit(rayset[i].O[j]);
+            for (int j = 0; j < 3; j++)
+                emit(rayset[i].D[j]);
+        }
+        BVH bvh;
+        bvh.settings.useSpatialSplits = true;
+        for (int bins : {0, 16, 17, 67, 255}) {
+            if (bins) {
+                bvh.settings.binnedBVH = true;
+                bvh.settings.minSpatialOverlap = 1e-3f;
+                bvh.settings.spatialSkipSmallestAxis = false;
+                bvh.hqbvhbins = bins / 2;
+                bvh.hqbvhoddeven = bins % 2;
+            }
+            bvh.Build(tris, triCount);
+            for (int stage = 1; stage <= (bins == 67 ? 2 : 1); stage++) {
+                if (stage == 2) {
+                    BVH_Verbose verbose;
+                    verbose.ConvertFrom(bvh);
+                    verbose.Optimize(1, false, true);
+                    bvh.ConvertFrom(verbose, false);
+                }
+                emit(bvh.SAHCost());
+                emit(bvhcost(bvh));
+                emit(RRSTraceCost(&bvh));
+                for (int i = 0; i < RRS_SIZE; i++) {
+                    Ray r = rayset[i];
+                    emit(int(bvh.Intersect(r)));
+                    emit(r.hit.t);
+                    emit(r.hit.u);
+                    emit(r.hit.v);
+                    emit(r.hit.prim);
+                }
+            }
+        }
+    }
+    // PrepareBuild counts every presplit fragment, unlike PrepareHQBuild.
+    for (bool sweep : {false, true}) {
+        BVH tree;
+        tree.settings.usePresplitting = true;
+        tree.settings.useFullSweep = sweep;
+        tree.Build(tris, triCount);
+        emit(tree.triCount);
+        emit(tree.EPOCost());
+    }
+    tinybvh::free64(tris);
+    delete[] rayset;
+    return fclose(out);
+}
