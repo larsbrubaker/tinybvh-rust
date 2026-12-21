@@ -14,6 +14,7 @@ fn scalar_reference() {
             .args([
                 "-std=c++17",
                 "-O2",
+                "-pthread",
                 "-ffp-contract=off",
                 "-Icpp-reference",
                 "tests/reference.cpp",

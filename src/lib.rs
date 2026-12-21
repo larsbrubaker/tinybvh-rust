@@ -20,3 +20,22 @@ mod single;
 pub use single::*;
 /// Double-precision coordinates and 64-bit primitive and node indices.
 pub mod double;
+
+/// CPU construction strategy. All three use the same binary node format.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BuildMethod {
+    Midpoint,
+    #[default]
+    Binned,
+    FullSweep,
+}
+
+/// Build-time settings shared by both precision variants.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BuildOptions {
+    pub method: BuildMethod,
+    /// Continue splitting, even when the SAH cost would favor a leaf.
+    pub keep_splitting: bool,
+    /// Zero selects the host CPU count. One selects sequential construction.
+    pub threads: usize,
+}

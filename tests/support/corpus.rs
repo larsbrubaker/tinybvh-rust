@@ -1,4 +1,5 @@
 use super::*;
+use tinybvh_rust::{BuildMethod, BuildOptions};
 pub fn run(exe: &str) {
     let mut seed = 0x19200u32;
     let mut number = || {
@@ -81,7 +82,17 @@ pub fn run(exe: &str) {
             }
         }
     }
-    for mode in ["quick", "sah", "indexed", "refit", "indexed_refit"] {
+    for mode in [
+        "quick",
+        "sah",
+        "indexed",
+        "refit",
+        "indexed_refit",
+        "quick_force",
+        "sah_force",
+        "sweep",
+        "sweep_force",
+    ] {
         let data = data.clone();
         let mut child = Command::new(exe)
             .arg(WIDTH.to_string())
@@ -110,6 +121,22 @@ pub fn run(exe: &str) {
             let build = |threads| {
                 let mut tree = match mode {
                     "quick" => Bvh::build_quick_with_threads(scene, threads),
+                    "quick_force" | "sah_force" | "sweep" | "sweep_force" => {
+                        Bvh::build_with_options(
+                            scene,
+                            BuildOptions {
+                                threads,
+                                keep_splitting: mode.contains("force"),
+                                method: if mode.starts_with("sweep") {
+                                    BuildMethod::FullSweep
+                                } else if mode.starts_with("quick") {
+                                    BuildMethod::Midpoint
+                                } else {
+                                    BuildMethod::Binned
+                                },
+                            },
+                        )
+                    }
                     "indexed" | "indexed_refit" => {
                         Bvh::build_indexed_with_threads(vertices, &faces, threads)
                     }
@@ -161,6 +188,13 @@ pub fn run(exe: &str) {
                 check(p, "primitive", i)
             }
             for (i, mut ray) in rays.iter().copied().enumerate() {
+                if i < 64 {
+                    check(
+                        tree.intersect_sphere(ray.origin, (i % 7) as Float * 0.125) as Index,
+                        "sphere",
+                        i,
+                    );
+                }
                 for x in ray.reciprocal() {
                     check(x.to_bits(), "reciprocal", i)
                 }

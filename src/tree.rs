@@ -1,6 +1,7 @@
 use super::geometry::Geometry;
 use super::{sah, Float, Index, Triangle, Vec3, FAR};
 use crate::partition;
+use crate::{BuildMethod, BuildOptions};
 // Preserve operand selection for equal values (especially signed zero).
 pub(super) fn min(a: Float, b: Float) -> Float {
     if a < b {
@@ -90,7 +91,30 @@ impl<'a> Bvh<'a> {
     pub fn build_quick_with_threads(triangles: &'a [Triangle], threads: usize) -> Self {
         Self::construct(Geometry::Soup(triangles), false, threads)
     }
+    pub fn build_with_options(triangles: &'a [Triangle], options: BuildOptions) -> Self {
+        Self::build_geometry(Geometry::Soup(triangles), options)
+    }
+
     pub(super) fn construct(geometry: Geometry<'a>, sah: bool, threads: usize) -> Self {
+        Self::build_geometry(
+            geometry,
+            BuildOptions {
+                method: if sah {
+                    BuildMethod::Binned
+                } else {
+                    BuildMethod::Midpoint
+                },
+                threads,
+                keep_splitting: false,
+            },
+        )
+    }
+    pub(super) fn build_geometry(geometry: Geometry<'a>, options: BuildOptions) -> Self {
+        let BuildOptions {
+            method,
+            threads,
+            keep_splitting,
+        } = options;
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
         let n = count as Index;
@@ -112,12 +136,24 @@ impl<'a> Bvh<'a> {
         } else {
             crate::parallel::workers(threads)
         };
-        Builder {
-            root,
-            fragments: &fragments,
-            sah,
+        if method == BuildMethod::FullSweep {
+            super::sweep::build(
+                &fragments,
+                root,
+                &mut indices,
+                &mut nodes,
+                keep_splitting,
+                workers,
+            );
+        } else {
+            Builder {
+                root,
+                fragments: &fragments,
+                sah: method == BuildMethod::Binned,
+                force: keep_splitting,
+            }
+            .run(&mut nodes, 0, &mut indices, workers, 0);
         }
-        .run(&mut nodes, 0, &mut indices, workers, 0);
         Self {
             geometry,
             nodes,
@@ -129,10 +165,48 @@ impl<'a> Bvh<'a> {
 struct Builder<'a> {
     root: Node,
     fragments: &'a [Node],
+    force: bool,
     sah: bool,
 }
 
+pub(super) fn longest_axis(n: Node) -> usize {
+    let [x, y, z]: Vec3 = std::array::from_fn(|k| (n.max[k] - n.min[k]).abs());
+    if z > x.max(y) {
+        2
+    } else if x > y {
+        0
+    } else {
+        1
+    }
+}
 impl Builder<'_> {
+    fn forced(&self, node: Node, ids: &mut [Index]) -> (Node, Node, Index) {
+        let k = longest_axis(node);
+        let mid = node.min[k] + node.max[k];
+        let mut left = 0;
+        for i in 0..ids.len() {
+            let f = self.fragments[ids[i] as usize];
+            if f.min[k] + f.max[k] < mid {
+                ids.swap(i, left);
+                left += 1
+            }
+        }
+        left = partition::forced_cut(ids.len(), left);
+        let bounds = |span: &[Index]| {
+            let mut n = Node::empty();
+            for &id in span {
+                let f = self.fragments[id as usize];
+                n.grow(f.min, f.max)
+            }
+            n
+        };
+        (
+            bounds(&ids[..left]),
+            bounds(&ids[left..]),
+            node.left_first + left as Index,
+        )
+    }
+
     fn run(
         &self,
         nodes: &mut Vec<Node>,
@@ -148,15 +222,22 @@ impl Builder<'_> {
             let first = node.left_first;
             let end = first + node.tri_count;
             let (mut left, mut right, src) = if self.sah {
-                let Some(split) = sah::split(
+                let split = sah::split(
                     node,
                     self.root,
                     self.fragments,
                     &mut indices[(first - base) as usize..(end - base) as usize],
-                ) else {
+                );
+                if let Some(plan) = split {
+                    plan
+                } else if self.force && node.tri_count > 1 {
+                    self.forced(
+                        node,
+                        &mut indices[(first - base) as usize..(end - base) as usize],
+                    )
+                } else {
                     continue;
-                };
-                split
+                }
             } else {
                 let [x, y, z]: Vec3 = std::array::from_fn(|k| node.max[k] - node.min[k]);
                 // Even a y/z tie falls back to x in BuildQuick.
@@ -181,7 +262,14 @@ impl Builder<'_> {
                         indices.swap((src - base) as usize, (j - base) as usize);
                     }
                 }
-                (left, right, src)
+                if self.force && node.tri_count > 1 && (src == first || src == end) {
+                    self.forced(
+                        node,
+                        &mut indices[(first - base) as usize..(end - base) as usize],
+                    )
+                } else {
+                    (left, right, src)
+                }
             };
             // Failed partitions still change the primitive order.
             let Some((l, r)) = partition::split_counts(first as u64, src as u64, end as u64) else {
@@ -211,21 +299,25 @@ impl Builder<'_> {
                         part
                     });
                     self.run(nodes, child, a, left_workers, deferred + 1);
-                    let mut part = task.join().unwrap();
-                    let length = part.len();
-                    for n in &mut part {
-                        if !n.is_leaf() {
-                            n.left_first =
-                                partition::child_offset(nodes.len(), n.left_first as usize, length)
-                                    as Index;
-                        }
-                    }
-                    nodes[child + 1] = part[0];
-                    nodes.extend_from_slice(&part[1..]);
+                    merge_subtree(nodes, child + 1, task.join().unwrap());
                 });
                 return;
             }
             tasks.extend([child + 1, child]);
         }
     }
+}
+
+// The private root replaces its reserved slot. Its descendants follow the
+// first subtree in exactly the order of the serial depth-first traversal.
+pub(super) fn merge_subtree(nodes: &mut Vec<Node>, slot: usize, mut part: Vec<Node>) {
+    let length = part.len();
+    for n in &mut part {
+        if !n.is_leaf() {
+            n.left_first =
+                partition::child_offset(nodes.len(), n.left_first as usize, length) as Index;
+        }
+    }
+    nodes[slot] = part[0];
+    nodes.extend_from_slice(&part[1..]);
 }

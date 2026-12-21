@@ -19,3 +19,8 @@ pub use tree::{Bvh, Node};
 #[path = "geometry.rs"]
 mod geometry;
 pub use geometry::CustomGeometry;
+
+#[path = "sphere.rs"]
+mod sphere;
+#[path = "sweep.rs"]
+mod sweep;

@@ -42,3 +42,18 @@ pub(crate) fn worker_split(workers: usize) -> (usize, usize) {
     let right = workers / 2;
     (workers - right, right)
 }
+
+// TinyBVH halves the range when no centroid split separates a cluster.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires n >= 2, candidate <= n,
+    ensures 0 < r < n,
+        0 < candidate < n ==> r == candidate,
+        candidate == 0 || candidate == n ==> r == n / 2,
+))]
+pub(crate) fn forced_cut(n: usize, candidate: usize) -> usize {
+    if candidate == 0 || candidate == n {
+        n / 2
+    } else {
+        candidate
+    }
+}

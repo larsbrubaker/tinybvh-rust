@@ -2,7 +2,7 @@
 // fields in native order, never pointer values, reserved nodes or padding.
 #define TINYBVH_IMPLEMENTATION
 #define TINYBVH_NO_SIMD
-#define NO_THREADED_BUILDS
+
 #include "tiny_bvh.h"
 #include <cstdio>
 #include <string>
@@ -36,12 +36,15 @@ void run(const std::string& mode) {
             else v=p;
         }
         Tree tree;
+        tree.settings.enableThreading=false;
+        tree.settings.keepSplitting=mode.find("force")!=std::string::npos;
+        tree.settings.useFullSweep=mode.find("sweep")!=std::string::npos;
         std::vector<I> indices;
         if (mode=="indexed" || mode=="indexed_refit") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
             tree.Build(vertices.data(),indices.data(),n);
-        } else if (mode=="quick") tree.BuildQuick(vertices.data(),n);
+        } else if (mode=="quick" || mode=="quick_force") tree.BuildQuick(vertices.data(),n);
         else tree.Build(vertices.data(),n);
         if (mode=="refit" || mode=="indexed_refit") {
             for(auto& v:vertices)v.z+=F(0.375);
@@ -60,6 +63,7 @@ void run(const std::string& mode) {
         for(unsigned i=0;i<queries;i++) {
             auto o=input<F,V>(), d=input<F,V>();
             R ray(o,d,read_value<F>());
+            if(i<64) emit(I(tree.IntersectSphere(o,F(i%7)*F(0.125))));
             xyz(ray.rD);
             emit(tinybvh_intersect_aabb(ray,tree.aabbMin,tree.aabbMax));
             auto unit=ray;

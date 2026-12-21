@@ -9,11 +9,11 @@ onmessage = async ({data}) => {
       const pixels=scene.render(data.moves||new Uint8Array());
       postMessage({nodes:scene.nodes(),pixels},[pixels.buffer]);
     }else if (data.bytes || data.minimal) {
-      scene = data.minimal ? Viewer.minimal() : new Viewer(data.bytes,data.sah);
+      scene = data.minimal ? Viewer.minimal() : new Viewer(data.bytes,data.method);
       postMessage({nodes:scene.nodes(),faces:data.minimal?8192:(data.bytes.length-84)/50,sample:data.minimal?scene.sample():null});
     } else if (data.rebuild) {
       const start=performance.now();
-      scene.rebuild(data.sah);
+      scene.rebuild(data.method);
       postMessage({rebuilt:true, nodes:scene.nodes(), ms:performance.now()-start, revision:data.revision});
     } else if (data.reset) scene.reset();
     else if (data.pick) scene.pick(...data.pick);

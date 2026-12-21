@@ -4,9 +4,9 @@ Target [TinyBVH 1.9.2](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f
 
 | Area | Evidence or remaining work |
 | --- | --- |
-| Float and double BVH2 | Default unindexed BuildQuick and scalar Build, SAH cost, counts, depth, standalone slabs, normalization, closest hit and occlusion compared by tests/parity.rs. Other settings pending. |
-| Geometry | Indexed builds and custom geometry callbacks tested at both widths. Strided input, masks, packed IDs, opacity maps, sphere collision, watertight mode and bundles pending. |
-| Construction | Full sweep, HQ spatial splits, HPLOC, Bonsai, forced splits, AABBs, presplits, upstream pool scheduling and SIMD paths pending. Safe scoped parallel construction and batch queries tested against serial results. |
+| Float and double BVH2 | BuildQuick, scalar Build, full sweep, forced splits, sphere collisions, SAH cost, counts, depth, standalone slabs, normalization, closest hit and occlusion compared by tests/parity.rs. Other settings pending. |
+| Geometry | Indexed builds and custom geometry callbacks tested at both widths. Strided input, masks, packed IDs, opacity maps, watertight mode and bundles pending. |
+| Construction | HQ spatial splits, HPLOC, Bonsai, AABBs, presplits, upstream pool scheduling and SIMD paths pending. Safe scoped parallel construction and batch queries tested against serial results. |
 | Maintenance | Indexed and unindexed refit compared field by field. Optimization, compaction, extended statistics, verbose layout, conversion, ownership equivalents, serialization and cache compatibility pending. |
 | Instancing | BLASInstance, TLAS, transformed rays and mixed layouts pending. |
 | Precision and platforms | Double layouts beyond BVH2, ARM and x86 specializations, stack limits and floating-point configuration matrix pending. |

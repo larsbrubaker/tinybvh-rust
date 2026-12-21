@@ -82,7 +82,7 @@ async function load(file){
       view.getContext('2d').drawImage(off,0,0,1080,720);
       if(rebuildInfo){
         $('nodes').textContent=rebuildInfo.nodes.toLocaleString();
-        $('report').textContent=($('builder').value==='sah'?'SAH':'Midpoint')+' rebuilt in '+Math.round(rebuildInfo.ms)+' ms';
+        $('report').textContent=['Midpoint','SAH','Full sweep'][$('builder').selectedIndex]+' rebuilt in '+Math.round(rebuildInfo.ms)+' ms';
         rebuildInfo=null;
       }
       status('');busy=false;
@@ -95,13 +95,13 @@ async function load(file){
     if(file?.size>50000084)throw Error('STL exceeds one million triangles.');
     if(!file&&!source.ok)throw Error('Mesh unavailable. Choose another model.');
     const bytes=new Uint8Array(await source.arrayBuffer());
-    if(w===worker){status('Building BVH…');w.postMessage({bytes,sah:$('builder').value==='sah'},[bytes.buffer])}
+    if(w===worker){status('Building BVH…');w.postMessage({bytes,method:$('builder').selectedIndex},[bytes.buffer])}
   }catch(e){if(w===worker)status(String(e))}
 }
 $('builder').onchange=()=>{
   stop();clear();ready=false;pending=null;rebuildInfo=null;
   status('Rebuilding and tracing…');
-  worker.postMessage({rebuild:true,sah:$('builder').value==='sah',revision:++revision});
+  worker.postMessage({rebuild:true,method:$('builder').selectedIndex,revision:++revision});
 };
 $('model').onchange=()=>load();
 $('file').onchange=e=>{

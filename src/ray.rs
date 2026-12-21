@@ -19,13 +19,13 @@ pub struct Ray {
     pub hit: Hit,
 }
 
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
     std::array::from_fn(|i| a[i] - b[i])
 }
-fn dot(a: Vec3, b: Vec3) -> Float {
+pub(super) fn dot(a: Vec3, b: Vec3) -> Float {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross([x, y, z]: Vec3, [a, b, c]: Vec3) -> Vec3 {
+pub(super) fn cross([x, y, z]: Vec3, [a, b, c]: Vec3) -> Vec3 {
     [y * c - z * b, z * a - x * c, x * b - y * a]
 }
 

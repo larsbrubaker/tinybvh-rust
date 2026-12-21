@@ -3,7 +3,7 @@ use agg_gui::{Color, Framebuffer, GfxCtx};
 use glam::Vec3;
 mod camera;
 use camera::{rotation, Camera};
-use tinybvh_rust::{Bvh, Ray, Triangle, FAR};
+use tinybvh_rust::{BuildMethod, BuildOptions, Bvh, Ray, Triangle, FAR};
 use wasm_bindgen::prelude::*;
 
 self_cell::self_cell!(
@@ -20,7 +20,7 @@ pub struct Viewer(Scene, Vec<u32>, Camera);
 #[wasm_bindgen]
 impl Viewer {
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8], sah: bool) -> Result<Viewer, JsValue> {
+    pub fn new(bytes: &[u8], method: u8) -> Result<Viewer, JsValue> {
         let invalid = "Choose a binary STL with 1 to 1,000,000 finite triangles.";
         if bytes.len() < 84 {
             return Err(invalid.into());
@@ -53,10 +53,10 @@ impl Viewer {
         for v in mesh.iter_mut().flatten() {
             *v = (((Vec3::from(*v) - lo) / size - 0.5 * ((hi - lo) / size)) * 2.).to_array();
         }
-        Ok(Self::from_mesh(mesh, sah))
+        Ok(Self::from_mesh(mesh, method))
     }
     pub fn minimal() -> Viewer {
-        Self::from_mesh(minimal::triangles(), true)
+        Self::from_mesh(minimal::triangles(), 1)
     }
     pub fn sample(&self) -> String {
         let mut ray = minimal::ray();
@@ -70,13 +70,20 @@ impl Viewer {
             format!("Example ray · miss · {cost} steps")
         }
     }
-    fn from_mesh(mesh: Vec<Triangle>, sah: bool) -> Viewer {
+    fn from_mesh(mesh: Vec<Triangle>, method: u8) -> Viewer {
         let scene = Scene::new(mesh, |m| {
-            if sah {
-                Bvh::build(m)
-            } else {
-                Bvh::build_quick(m)
-            }
+            let method = match method {
+                1 => BuildMethod::Binned,
+                2 => BuildMethod::FullSweep,
+                _ => BuildMethod::Midpoint,
+            };
+            Bvh::build_with_options(
+                m,
+                BuildOptions {
+                    method,
+                    ..BuildOptions::default()
+                },
+            )
         });
         let nodes = scene.borrow_dependent().nodes();
         let mut levels = vec![0; nodes.len()];
@@ -90,8 +97,8 @@ impl Viewer {
         let center = (Vec3::from(nodes[0].min) + Vec3::from(nodes[0].max)) * 0.5;
         Self(scene, levels, Camera::new(center))
     }
-    pub fn rebuild(&mut self, sah: bool) {
-        let mut replacement = Self::from_mesh(self.0.borrow_owner().clone(), sah);
+    pub fn rebuild(&mut self, method: u8) {
+        let mut replacement = Self::from_mesh(self.0.borrow_owner().clone(), method);
         replacement.2 = self.2;
         *self = replacement;
     }

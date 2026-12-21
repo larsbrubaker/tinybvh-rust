@@ -29,4 +29,15 @@ fn check_worker_progress(n:usize)
     assert(left+right==n);
     assert(0<left<n && 0<right<n);
 }
+
+fn forced_split_progress(n:usize, candidate:usize)
+    requires n>=2, candidate<=n,
+{
+    let cut=partition::forced_cut(n,candidate);
+    assert(0<cut<n);
+    assert(0<n-cut<n);
+    if candidate==n || candidate==0{
+        assert(n-cut==cut || n-cut==cut+1);
+    }
+}
 }
