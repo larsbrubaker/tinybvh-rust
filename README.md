@@ -6,10 +6,10 @@
 
 An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
 
-**This is an unpublished, partial port.** It implements the single-precision midpoint and eight-bin SAH builders, closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+**This is an unpublished, partial port.** It implements the single- and double-precision midpoint and eight-bin SAH builders, closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
 
 ```sh
-cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust --rev b41aa1c691b8f4a31891c11caf9964c89545e1b1
+cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust
 ```
 
 ```rust
@@ -40,7 +40,9 @@ bash verification/check.sh --install-toolchain
 
 The integration test compiles the pinned TinyBVH 1.9.2 headers with a C++17 compiler (set CXX to select one). Identical input bytes drive both implementations. Tests compare each initialized node field, the primitive permutation, reciprocal directions, traversal costs, occlusion and hit fields bit for bit. They exclude the reserved slot, padding and pointers. Passing this corpus establishes agreement on those cases only.
 
-The proof script checks a pinned Verus download against SHA-256. It verifies the production split-count function and the resulting size decrease under ordered index bounds. Floating-point geometry and traversal remain outside that proof.
+The default types use f32 coordinates and u32 indices. Import `tinybvh_rust::double::{Bvh, Ray, FAR}` for f64 and u64. The builders automatically split large meshes across available native CPUs. `build_with_threads` and `build_quick_with_threads` take an explicit worker limit. Pass 1 for serial execution or 0 for automatic scheduling. Batched closest-hit and shadow queries use `intersect_batch` and `occluded_batch` with the same limits. WebAssembly stays sequential.
+
+The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. Floating-point geometry and traversal remain outside that proof.
 
 See the [porting plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) for scope and missing features. MIT licensed. Upstream notices are retained in LICENSE.
 
@@ -52,3 +54,14 @@ Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public d
 
 
 Choose **Example 01** to trace the upstream minimal example's ray through 8,192 random triangles. The same example runs with `cargo run --example minimal` in a checkout. A fixed Park-Miller sequence replaces platform-dependent C rand() for reproducibility. Both builders receive the same generated geometry in the C++ comparison. The [example inventory and integration notes](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) track the remaining work.
+
+## Native performance comparison
+
+Run these commands with a C++17 compiler on a native machine.
+
+```sh
+RUSTFLAGS="-C target-cpu=native" cargo bench --bench compare
+NATIVE_CPP=1 RUSTFLAGS="-C target-cpu=native" cargo bench --bench compare
+```
+
+Both runs time the same upstream bunny triangle data and 65,536 orthographic rays. They report median milliseconds over five timed repetitions after warmup, including per-batch scheduling. The first run compares the scalar builder with identical fields and traversal costs required. The second enables upstream's platform builder and reports hit differences separately because the tree layouts can differ. Ratios are Rust elapsed time divided by C++ elapsed time. The measurements cover the two scalar Rust precision paths only.

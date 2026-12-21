@@ -76,3 +76,19 @@ fn inspector_observes_the_same_closest_hit_and_cost() {
     assert_eq!(probe, normal);
     assert_eq!(visited, [0, 3, 2]);
 }
+
+#[test]
+fn submillimeter_at_large_world_coordinates() {
+    use tinybvh_rust::double::{Bvh, Node, Ray, FAR};
+    assert_eq!(std::mem::size_of::<Node>(), 64);
+    let x = 1e10;
+    let mesh = [[[x, 0., 1.], [x + 0.001, 0., 1.], [x, 0.001, 1.]]];
+    let tree = Bvh::build(&mesh);
+    let mut r = Ray::new([x + 0.0001, 0.0001, 0.], [0., -0., 1.], FAR);
+    assert!(tree.is_occluded(&r));
+    tree.intersect(&mut r);
+    assert_eq!(r.hit.t, 1.);
+    assert_eq!(r.reciprocal()[1], -2f64.powi(1000));
+    assert_eq!(tree.depth(), 0);
+    assert!(tree.occluded_batch(&[], 4).is_empty());
+}

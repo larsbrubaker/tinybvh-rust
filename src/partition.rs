@@ -9,10 +9,36 @@ use vstd::prelude::*;
         r.is_some() ==> (first + r.unwrap().0 == mid &&
             mid + r.unwrap().1 == end && r.unwrap().0 > 0 && r.unwrap().1 > 0),
 ))]
-pub(crate) fn split_counts(first: u32, mid: u32, end: u32) -> Option<(u32, u32)> {
+pub(crate) fn split_counts(first: u64, mid: u64, end: u64) -> Option<(u64, u64)> {
     if first < mid && mid < end {
         Some((mid - first, end - mid))
     } else {
         None
     }
+}
+
+// The local root replaces an existing slot. Its descendants are appended at
+// 'start', so local child index 1 becomes 'start' in the combined array.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 < local, local + 1 < length,
+        0 < start, start + length - 1 <= usize::MAX,
+    ensures
+        start <= r, r + 1 < start + length - 1,
+        r == start + local - 1,
+))]
+pub(crate) fn child_offset(start: usize, local: usize, length: usize) -> usize {
+    debug_assert!(local > 0 && local + 1 < length);
+    start + (local - 1)
+}
+
+// The budget is split only when both branches can get a worker.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires workers >= 2,
+    ensures r.0 > 0, r.1 > 0, r.0 + r.1 == workers,
+            r.0 < workers, r.1 < workers,
+))]
+pub(crate) fn worker_split(workers: usize) -> (usize, usize) {
+    let right = workers / 2;
+    (workers - right, right)
 }

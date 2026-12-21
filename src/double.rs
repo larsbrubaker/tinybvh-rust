@@ -1,0 +1,21 @@
+#![allow(
+    clippy::unnecessary_cast,
+    reason = "Shared precision sources widen f32 and u32 only in the single-precision build"
+)]
+// Both precision variants compile the same builder and traversal sources.
+type Float = f64;
+type Index = u64;
+pub type Vec3 = [Float; 3];
+pub type Triangle = [Vec3; 3];
+pub const FAR: Float = 1e300;
+const RCP_LIMIT: Float = Float::from_bits(2023 << 52);
+#[path = "ray.rs"]
+mod ray;
+#[path = "sah.rs"]
+mod sah;
+#[path = "stats.rs"]
+mod stats;
+#[path = "tree.rs"]
+mod tree;
+pub use ray::{Hit, Ray};
+pub use tree::{Bvh, Node};

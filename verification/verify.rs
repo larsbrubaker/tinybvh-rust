@@ -2,7 +2,7 @@
 mod partition;
 use vstd::prelude::*;
 verus! {
-fn check_progress(start: u32, cut: u32, end: u32)
+fn check_progress(start: u64, cut: u64, end: u64)
     requires start < cut < end,
 {
     let counts = partition::split_counts(start, cut, end);
@@ -10,5 +10,23 @@ fn check_progress(start: u32, cut: u32, end: u32)
     let (l, r) = counts.unwrap();
     assert(l + r == end - start);
     assert(l < end - start && r < end - start);
+}
+
+fn check_sibling_ranges(start: usize, a: usize, b: usize, len: usize)
+    requires 0 < start, start + len - 1 <= usize::MAX,
+             0 < a, a+1 < b, b+1 < len,
+{
+    let first=partition::child_offset(start,a,len);
+    let second=partition::child_offset(start,b,len);
+    assert(first + 1 < second);
+    assert(second + 1 < start + len - 1);
+}
+
+fn check_worker_progress(n:usize)
+    requires n>=2,
+{
+    let (left,right)=partition::worker_split(n);
+    assert(left+right==n);
+    assert(0<left<n && 0<right<n);
 }
 }

@@ -1,16 +1,16 @@
 // Scalar eight-bin surface area heuristic from BVH::Build(nodeIdx, depth).
-use crate::{Node, Vec3, FAR};
+use super::{Float, Index, Node, Vec3, FAR};
 
-fn area(n: Node) -> f32 {
+pub(super) fn area(n: Node) -> Float {
     let [x, y, z]: Vec3 = std::array::from_fn(|k| n.max[k] - n.min[k]);
     x * y + y * z + z * x
 }
 
-fn weighted(n: Node) -> f32 {
+fn weighted(n: Node) -> Float {
     if n.tri_count == 0 {
         FAR
     } else {
-        area(n) * n.tri_count as f32
+        area(n) * n.tri_count as Float
     }
 }
 
@@ -23,37 +23,62 @@ pub(super) fn split(
     node: Node,
     root: Node,
     frags: &[Node],
-    ids: &mut [u32],
-) -> Option<(Node, Node, u32)> {
+    ids: &mut [Index],
+) -> Option<(Node, Node, Index)> {
     let parent = area(node);
     if node.tri_count < 2 || parent == 0. {
         return None;
     }
     let scale: Vec3 = std::array::from_fn(|a| {
         let extent = node.max[a] - node.min[a];
-        if extent > (root.max[a] - root.min[a]) * 1e-20 {
+        if extent > (root.max[a] - root.min[a]) * (1e-20_f32 as Float) {
             8. / extent
         } else {
             0.
         }
     });
-    let bin = |id: u32, a: usize| {
+    let bin = |id: Index, a: usize| {
         let f = frags[id as usize];
         let c = (f.min[a] + f.max[a]) * 0.5;
-        (((c - node.min[a]) * scale[a]) as usize).min(7)
+        (((c - node.min[a]) * scale[a]) as u8).min(7) as usize
     };
-    let mut best = None;
-    let mut cost = FAR;
-    for (axis, &s) in scale.iter().enumerate() {
-        if s == 0. {
-            continue;
+    // For two primitives all viable planes produce the same cost. The
+    // reference's strict comparison takes the first separating axis.
+    if let [a, b] = ids {
+        let x = frags[*a as usize];
+        let y = frags[*b as usize];
+        let cost = area(x) + area(y);
+        if cost >= FAR || 1. + cost / parent >= 2. {
+            return None;
         }
-        let mut bins = [Node::empty(); 8];
-        for &id in ids.iter() {
-            let f = frags[id as usize];
+        for k in 0..3 {
+            let i = bin(*a, k);
+            let j = bin(*b, k);
+            if i < j {
+                return Some((x, y, node.left_first + 1));
+            }
+            if i > j {
+                std::mem::swap(a, b);
+                return Some((y, x, node.left_first + 1));
+            }
+        }
+        return None;
+    }
+    // Process a fragment's three coordinates while its bounds are hot.
+    let mut by_axis = [[Node::empty(); 8]; 3];
+    for &id in ids.iter() {
+        let f = frags[id as usize];
+        for (axis, bins) in by_axis.iter_mut().enumerate() {
             let b = &mut bins[bin(id, axis)];
             b.grow(f.min, f.max);
             b.tri_count += 1;
+        }
+    }
+    let mut best = None;
+    let mut cost = FAR;
+    for (axis, bins) in by_axis.iter().enumerate() {
+        if scale[axis] == 0. {
+            continue;
         }
         let mut right = [Node::empty(); 7];
         let mut acc = Node::empty();
@@ -71,7 +96,7 @@ pub(super) fn split(
             }
         }
     }
-    if 1. + cost / parent >= node.tri_count as f32 {
+    if 1. + cost / parent >= node.tri_count as Float {
         return None;
     }
     let (axis, pos, left, right) = best?;
@@ -84,5 +109,5 @@ pub(super) fn split(
             ids.swap(i, j)
         }
     }
-    Some((left, right, node.left_first + i as u32))
+    Some((left, right, node.left_first + i as Index))
 }

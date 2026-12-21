@@ -1,0 +1,174 @@
+use super::*;
+pub fn run(exe: &str) {
+    let mut seed = 0x19200u32;
+    let mut number = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed as i32) as Float / 536870912.
+    };
+    let base = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    let mut scenes = vec![
+        vec![base],
+        vec![base; 7],
+        vec![[[-0., 0., 0.]; 3]],
+        vec![base, base.map(|[x, y, _]| [x, y, 1.])],
+    ];
+    for n in [2, 3, 8, 31, 128, 513] {
+        scenes.push(
+            (0..n)
+                .map(|_| std::array::from_fn(|_| std::array::from_fn(|_| number())))
+                .collect::<Vec<Triangle>>(),
+        );
+    }
+    scenes.push(
+        minimal::triangles()
+            .into_iter()
+            .map(|tri| tri.map(|v| v.map(|x| x as Float)))
+            .collect(),
+    );
+    // A real mesh from the submodule, in upstream bvhvec4 storage.
+    let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
+    let amount = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
+    assert_eq!(raw.len(), 4 + 48 * amount);
+    scenes.push(
+        raw[4..]
+            .as_chunks::<48>()
+            .0
+            .iter()
+            .map(|bytes| {
+                std::array::from_fn(|v| {
+                    std::array::from_fn(|k| {
+                        let i = 16 * v + 4 * k;
+                        f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as Float
+                    })
+                })
+            })
+            .collect(),
+    );
+    let mut rays = vec![
+        Ray::new(
+            minimal::ray().origin.map(|v| v as Float),
+            minimal::ray().direction.map(|v| v as Float),
+            FAR,
+        ),
+        Ray::new([0.25, 0.25, 2.], [0., -0., -1.], FAR),
+        Ray::new([0., 0., 1.], [-0., 0., -1.], 1.),
+        Ray::new([0., 0., 0.], [0., 1e-38, 1.], FAR),
+        Ray::new([0.5, 0.5, 2.], [0., 0., -2.], FAR),
+    ];
+    if WIDTH == 8 {
+        let x = 1e10 as Float;
+        scenes.push(vec![[[x, 0., 1.], [x + 0.001, 0., 1.], [x, 0.001, 1.]]]);
+        rays.push(Ray::new([x + 0.0001, 0.0001, 0.], [0., -0., 1.], FAR));
+        rays.push(Ray::new([1., 0., 1.], [1e-310_f64 as Float, 1., -0.], FAR));
+    }
+    for _ in 0..1024 {
+        rays.push(Ray::new(
+            std::array::from_fn(|_| number()),
+            std::array::from_fn(|_| number()),
+            FAR,
+        ));
+    }
+    let mut data = Vec::new();
+    for scene in &scenes {
+        data.extend((scene.len() as u32).to_ne_bytes());
+        data.extend((rays.len() as u32).to_ne_bytes());
+        for x in scene.iter().flatten().flatten() {
+            data.extend(x.to_ne_bytes())
+        }
+        for r in &rays {
+            for x in r.origin.into_iter().chain(r.direction).chain([r.hit.t]) {
+                data.extend(x.to_ne_bytes())
+            }
+        }
+    }
+    for sah in [false, true] {
+        let data = data.clone();
+        let mut child = Command::new(exe)
+            .arg(WIDTH.to_string())
+            .args(sah.then_some("sah"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || stdin.write_all(&data).unwrap());
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap();
+
+        assert!(out.status.success());
+        let (bytes, remainder) = out.stdout.as_chunks::<WIDTH>();
+        let mut words = bytes.iter();
+        for (s, scene) in scenes.iter().enumerate() {
+            let tree = if sah {
+                Bvh::build_with_threads(scene, 1)
+            } else {
+                Bvh::build_quick_with_threads(scene, 1)
+            };
+            // Check the parallel builder against the same raw reference output.
+            let parallel = if sah {
+                Bvh::build_with_threads(scene, 4)
+            } else {
+                Bvh::build_quick_with_threads(scene, 4)
+            };
+            assert_eq!(tree.primitive_indices(), parallel.primitive_indices());
+            assert_eq!(tree.nodes(), parallel.nodes());
+            let mut batch = rays.clone();
+            let costs = parallel.intersect_batch(&mut batch, 4);
+            let blocked = parallel.occluded_batch(&rays, 4);
+            let mut check = |got: Index, field: &str, i: usize| {
+                let expected = Index::from_ne_bytes(*words.next().unwrap());
+                assert_eq!(
+                    got, expected,
+                    "sah={sah}, scene {s}, {field} {i}: Rust {got:08x}, C++ {expected:08x}"
+                );
+            };
+            check(tree.nodes().len() as Index, "used nodes", 0);
+            check(tree.node_count(), "node count", 0);
+            check(tree.leaf_count(), "leaves", 0);
+            check(tree.primitive_count(), "primitives", 0);
+            check(tree.depth() as Index, "depth", 0);
+            check(tree.sah_cost().to_bits(), "SAH cost", 0);
+            for (i, node) in tree.nodes().iter().enumerate() {
+                if i == 1 {
+                    continue;
+                }
+                for x in node.min {
+                    check(x.to_bits(), "min", i)
+                }
+                check(node.left_first, "left_first", i);
+                for x in node.max {
+                    check(x.to_bits(), "max", i)
+                }
+                check(node.tri_count, "tri_count", i);
+            }
+            for (i, &p) in tree.primitive_indices().iter().enumerate() {
+                check(p, "primitive", i)
+            }
+            for (i, mut ray) in rays.iter().copied().enumerate() {
+                for x in ray.reciprocal() {
+                    check(x.to_bits(), "reciprocal", i)
+                }
+                let root = tree.nodes()[0];
+                check(ray.intersect_aabb(root.min, root.max).to_bits(), "aabb", i);
+                let mut unit = ray;
+                unit.normalize();
+                for x in unit.direction {
+                    check(x.to_bits(), "unit", i)
+                }
+                assert_eq!(tree.is_occluded(&ray), blocked[i]);
+                check(blocked[i] as Index, "occluded", i);
+                assert_eq!(tree.intersect(&mut ray), costs[i]);
+                check(costs[i] as Index, "cost", i);
+                assert_eq!(ray.hit.prim, batch[i].hit.prim);
+                assert_eq!(ray.hit.t.to_bits(), batch[i].hit.t.to_bits());
+                assert_eq!(ray.hit.u.to_bits(), batch[i].hit.u.to_bits());
+                assert_eq!(ray.hit.v.to_bits(), batch[i].hit.v.to_bits());
+                check(ray.hit.t.to_bits(), "t", i);
+                check(ray.hit.u.to_bits(), "u", i);
+                check(ray.hit.v.to_bits(), "v", i);
+                check(ray.hit.prim, "prim", i);
+            }
+        }
+        assert!(words.next().is_none() && remainder.is_empty());
+    }
+}

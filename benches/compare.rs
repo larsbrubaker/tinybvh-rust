@@ -1,0 +1,124 @@
+//! cargo bench --bench compare. Set NATIVE_CPP=1 to select the upstream
+//! optimized builder and report cross-layout differences separately.
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    time::Instant,
+};
+fn median(mut samples: Vec<[f64; 3]>) -> [f64; 3] {
+    assert_eq!(samples.len(), 6);
+    samples.remove(0);
+    std::array::from_fn(|i| {
+        samples.sort_by(|a, b| a[i].total_cmp(&b[i]));
+        samples[2][i]
+    })
+}
+fn cpp(input: &[u8], width: usize, threads: usize, native: bool) -> ([f64; 3], Vec<u8>) {
+    let mut child = Command::new("target/bench-cpp")
+        .arg(width.to_string())
+        .arg(threads.to_string())
+        .arg(if native { "1" } else { "0" })
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    let times = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("TIMING "))
+        .map(|line| {
+            let mut vals = line.split_whitespace();
+            std::array::from_fn(|_| vals.next().unwrap().parse().unwrap())
+        })
+        .collect();
+    (median(times), out.stdout)
+}
+macro_rules! bench {
+    ($float:ty,$module:ident,$threads:expr,$native:expr,$raw:expr)=>{{
+        use $module::{Bvh,Ray,Triangle,FAR};
+        type F=$float;
+        let mut lo=[FAR;3];let mut hi=[-FAR;3];
+        let triangles:Vec<Triangle>=$raw[4..].as_chunks::<48>().0.iter().map(|record|{
+            std::array::from_fn(|v|std::array::from_fn(|k|{
+                let i=v*16+k*4;
+                let x=f32::from_le_bytes(record[i..i+4].try_into().unwrap()) as F;
+                lo[k]=lo[k].min(x);hi[k]=hi[k].max(x);x
+            }))
+        }).collect();
+        const SIDE:usize=256;
+        let rays:Vec<_>=(0..SIDE*SIDE).map(|i|{
+            let x=lo[0]+(hi[0]-lo[0])*((i%SIDE) as F+0.5)/SIDE as F;
+            let y=lo[1]+(hi[1]-lo[1])*((i/SIDE) as F+0.5)/SIDE as F;
+            Ray::new([x,y,hi[2]+(hi[2]-lo[2])*0.5],[0.,0.,-1.],FAR)
+        }).collect();
+        let mut input=Vec::new();
+        input.extend((triangles.len() as u32).to_ne_bytes());
+        input.extend((rays.len() as u32).to_ne_bytes());
+        for x in triangles.iter().flatten().flatten(){input.extend(x.to_ne_bytes());}
+        for r in &rays{for x in r.origin.into_iter().chain(r.direction){input.extend(x.to_ne_bytes());}}
+        let width=size_of::<F>();
+        let (baseline,expected)=cpp(&input,width,$threads,$native);
+        let mut times=Vec::new();
+        let mut bytes=Vec::new();
+        for rep in 0..6{
+            let start=Instant::now();
+            let tree=Bvh::build_with_threads(&triangles,$threads);
+            let build=start.elapsed();
+            let mut out=rays.clone();
+            let start=Instant::now();
+            let costs=tree.intersect_batch(&mut out,$threads);
+            let hit=start.elapsed();
+            let start=Instant::now();
+            let shadow=tree.occluded_batch(&rays,$threads);
+            let any=start.elapsed();
+            times.push([build,hit,any].map(|d|d.as_secs_f64()*1000.));
+            if rep==5{for (i,r) in out.iter().enumerate(){
+                for x in [r.hit.t,r.hit.u,r.hit.v]{bytes.extend(x.to_ne_bytes())}
+                bytes.extend(r.hit.prim.to_ne_bytes());bytes.push(shadow[i] as u8);
+                bytes.extend(costs[i].to_ne_bytes());
+            }}
+        }
+        let result=median(times);
+        let stride=4*width+5;
+        assert_eq!(bytes.len(),expected.len());
+        let differences=bytes.chunks(stride).zip(expected.chunks(stride)).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
+        let ratio:[f64;3]=std::array::from_fn(|i|result[i]/baseline[i]);
+        println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | {differences} hit differences",stringify!($float),$threads,baseline,result,ratio);
+        if !$native {assert!(bytes==expected,"reference outputs or costs differ")}
+    }}
+}
+fn main() {
+    assert!(
+        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args([
+                "-std=c++17",
+                "-O3",
+                "-march=native",
+                "-ffp-contract=off",
+                "-Icpp-reference",
+                "benches/reference.cpp",
+                "-pthread",
+                "-o",
+                "target/bench-cpp"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let native = std::env::var_os("NATIVE_CPP").is_some();
+    let count = std::thread::available_parallelism().map_or(1, usize::from);
+    let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
+    println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion] after warmup.");
+    use tinybvh_rust::{self as single, double};
+    for n in [1, count] {
+        bench!(f32, single, n, native, raw);
+        bench!(f64, double, n, native, raw);
+        if count == 1 {
+            break;
+        }
+    }
+}

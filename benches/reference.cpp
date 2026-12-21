@@ -1,0 +1,74 @@
+// Hardware-native C++ baseline. The scalar builder retains the same
+// partition choices. Optionally test the upstream default SIMD builder.
+#define TINYBVH_IMPLEMENTATION
+#include "tiny_bvh.h"
+#include <chrono>
+#include <thread>
+#include <vector>
+#include <cstdio>
+using namespace tinybvh;
+using Clock=std::chrono::steady_clock;
+double ms(Clock::time_point t) {
+    return std::chrono::duration<double,std::milli>(Clock::now()-t).count();
+}
+template<class T> T read_word(){
+    T x;
+    if(std::fread(&x,sizeof(T),1,stdin)!=1) std::abort();
+    return x;
+}
+template<class F,class V> V xyz(){
+    F x=read_word<F>(),y=read_word<F>(),z=read_word<F>();
+    return V(x,y,z);
+}
+template<class F,class V,class Vertex,class Tree,class RayType>
+void run(unsigned threads,bool native){
+    const unsigned n=read_word<unsigned>(), m=read_word<unsigned>();
+    std::vector<Vertex> triangles(n*3);
+    for(auto &p:triangles)p=xyz<F,V>();
+    std::vector<RayType> rays(m);
+    for(auto &r:rays){
+        auto o=xyz<F,V>(),d=xyz<F,V>();
+        r=RayType(o,d);
+    }
+    auto batch=[&](auto fn){
+        std::vector<std::thread> workers;
+        const unsigned chunk=(m+threads-1)/threads;
+        auto work=[&](unsigned i){
+            for(unsigned k=i;k<m && k<i+chunk;k++)fn(k);
+        };
+        for(unsigned i=chunk;i<m;i+=chunk)workers.emplace_back(work,i);
+        work(0);
+        for(auto &t:workers)t.join();
+    };
+    for(int repeat=0;repeat<6;repeat++){
+        Tree tree;
+        tree.settings.enableThreading=threads>1;
+        tree.settings.useSIMDifavailable=native;
+        auto start=Clock::now();
+        tree.Build(triangles.data(),n);
+        double build=ms(start);
+        auto out=rays;
+        start=Clock::now();
+        std::vector<int> costs(m);
+        batch([&](unsigned i){costs[i]=tree.Intersect(out[i]);});
+        double closest=ms(start);
+        start=Clock::now();
+        std::vector<unsigned char> shadow(m);
+        batch([&](unsigned i){shadow[i]=tree.IsOccluded(rays[i]);});
+        double any=ms(start);
+        std::fprintf(stderr,"TIMING %f %f %f\n",build,closest,any);
+        if(repeat==5)for(unsigned i=0;i<m;i++){
+            auto& h=out[i].hit;
+            for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
+            std::fwrite(&h.prim,sizeof(h.prim),1,stdout);
+            std::fwrite(&shadow[i],1,1,stdout);
+            std::fwrite(&costs[i],4,1,stdout);
+        }
+    }
+}
+int main(int, char** args){
+    unsigned workers=std::atoi(args[2]);
+    bool native=std::atoi(args[3])!=0;
+    if(args[1][0]=='4')run<float,bvhvec3,bvhvec4,BVH,Ray>(workers,native);
+    else run<double,bvhdbl3,bvhdbl3,BVH_Double,RayEx>(workers,native);
+}
