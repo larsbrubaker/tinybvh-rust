@@ -38,7 +38,7 @@ fn trace<const ANY: bool>(
     done: &mut [bool; 64],
     selected: u8,
     inst: Index,
-    mask: u16,
+    mask: u32,
 ) -> i32 {
     let grouped = match tree {
         Blas::Four(b) => b.opacity.is_none(),
@@ -197,7 +197,7 @@ impl<'a> Group<'a> {
         rays: &mut [Ray; 64],
         done: &mut [bool; 64],
         inst: Index,
-        mask: u16,
+        mask: u32,
     ) -> i32 {
         let mut stack = Vec::with_capacity(32);
         stack.push((0u32, None));
@@ -262,7 +262,7 @@ impl<'a> Group<'a> {
                         };
                         for &id in &b.indices[first..first + node.tri_count as usize] {
                             let obj = &objects[id as usize];
-                            if obj.mask & mask == 0 {
+                            if !crate::partition::instance_visible(mask, obj.mask) {
                                 continue;
                             }
                             let mut local = *rays;

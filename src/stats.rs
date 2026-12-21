@@ -7,13 +7,89 @@ impl Node {
     }
 }
 
+// Both upstream BuildFromBounds and triangle Build use the same node walk.
+macro_rules! binary_stats {
+    () => {
+        /// Number of active nodes, excluding the reserved second slot.
+        pub fn node_count(&self) -> Index {
+            let mut count = 0;
+            self.preorder(0, |_, _, _| count += 1);
+            count
+        }
+        pub fn leaf_count(&self) -> Index {
+            let mut count = 0;
+            self.preorder(0, |_, n, _| count += n.is_leaf() as Index);
+            count
+        }
+        pub fn collect_nodes(&self, root: Index) -> Vec<Index> {
+            let mut ids = Vec::new();
+            self.preorder(root, |i, _, _| ids.push(i as Index));
+            ids
+        }
+        /// Write reachable node IDs in preorder into a caller-provided buffer.
+        /// Returns the number written. Like CollectNodes, panics if the buffer
+        /// is too small for the subtree.
+        pub fn collect_nodes_into(&self, root: Index, output: &mut [Index]) -> usize {
+            let mut count = 0;
+            self.preorder(root, |i, _, _| {
+                output[count] = i as Index;
+                count += 1;
+            });
+            count
+        }
+        pub fn subtree_primitive_count(&self, root: Index) -> Index {
+            let mut count = 0;
+            self.preorder(root, |_, n, _| count += n.tri_count);
+            count
+        }
+        fn preorder(&self, root: Index, mut f: impl FnMut(usize, &Node, u32)) {
+            assert_ne!(root, 1, "reserved slot");
+            let mut stack = vec![(usize::try_from(root).unwrap(), 0u32)];
+            while let Some((i, d)) = stack.pop() {
+                let n = &self.nodes()[i];
+                f(i, n, d);
+                if !n.is_leaf() {
+                    let j = n.left_first as usize;
+                    stack.extend([(j + 1, d + 1), (j, d + 1)]);
+                }
+            }
+        }
+        /// Maximum depth with a root depth of zero.
+        pub fn depth(&self) -> u32 {
+            let mut deepest = 0;
+            self.preorder(0, |_, _, d| deepest = deepest.max(d));
+            deepest
+        }
+        /// Configured traversal and intersection weights, accumulated in double
+        /// precision in the same pre-order as BVH::SAHCost.
+        pub fn sah_cost(&self) -> Float {
+            self.subtree_sah_cost(0)
+        }
+        /// TinyBVH only normalizes at the root of a nontrivial hierarchy.
+        pub fn subtree_sah_cost(&self, index: Index) -> Float {
+            assert_ne!(index, 1, "reserved slot");
+            let root = &self.nodes()[usize::try_from(index).unwrap()];
+            let area = root.surface_area();
+            if root.is_leaf() {
+                return self.costs().intersection as Float * area * root.tri_count as Float;
+            }
+            if index == 0 && area <= 0. {
+                return 0.;
+            }
+            let mut sum = 0.;
+            self.preorder(index, |_, n, _| {
+                sum += self.costs().weight(n.tri_count) * n.surface_area() as f64
+            });
+            if index == 0 {
+                (sum / area as f64) as Float
+            } else {
+                sum as Float
+            }
+        }
+    };
+}
 impl Bvh<'_> {
-    /// Number of active nodes, excluding the reserved second slot.
-    pub fn node_count(&self) -> Index {
-        let mut count = 0;
-        self.preorder(0, |_, _, _| count += 1);
-        count
-    }
+    binary_stats!();
     pub fn primitive_count(&self) -> Index {
         if self.spatial {
             return self.subtree_primitive_count(0);
@@ -24,74 +100,8 @@ impl Bvh<'_> {
             self.indices.len() as Index
         }
     }
-    pub fn leaf_count(&self) -> Index {
-        let mut count = 0;
-        self.preorder(0, |_, n, _| count += n.is_leaf() as Index);
-        count
-    }
-    pub fn collect_nodes(&self, root: Index) -> Vec<Index> {
-        let mut ids = Vec::new();
-        self.preorder(root, |i, _, _| ids.push(i as Index));
-        ids
-    }
-    /// Write reachable node IDs in preorder into a caller-provided buffer.
-    /// Returns the number written. Like CollectNodes, panics if the buffer
-    /// is too small for the subtree.
-    pub fn collect_nodes_into(&self, root: Index, output: &mut [Index]) -> usize {
-        let mut count = 0;
-        self.preorder(root, |i, _, _| {
-            output[count] = i as Index;
-            count += 1;
-        });
-        count
-    }
-    pub fn subtree_primitive_count(&self, root: Index) -> Index {
-        let mut count = 0;
-        self.preorder(root, |_, n, _| count += n.tri_count);
-        count
-    }
-    fn preorder(&self, root: Index, mut f: impl FnMut(usize, &Node, u32)) {
-        assert_ne!(root, 1, "reserved slot");
-        let mut stack = vec![(usize::try_from(root).unwrap(), 0u32)];
-        while let Some((i, d)) = stack.pop() {
-            let n = &self.nodes[i];
-            f(i, n, d);
-            if !n.is_leaf() {
-                let j = n.left_first as usize;
-                stack.extend([(j + 1, d + 1), (j, d + 1)]);
-            }
-        }
-    }
-    /// Maximum depth with a root depth of zero.
-    pub fn depth(&self) -> u32 {
-        let mut deepest = 0;
-        self.preorder(0, |_, _, d| deepest = deepest.max(d));
-        deepest
-    }
-    /// Configured traversal and intersection weights, accumulated in double
-    /// precision in the same pre-order as BVH::SAHCost.
-    pub fn sah_cost(&self) -> Float {
-        self.subtree_sah_cost(0)
-    }
-    /// TinyBVH only normalizes at the root of a nontrivial hierarchy.
-    pub fn subtree_sah_cost(&self, index: Index) -> Float {
-        assert_ne!(index, 1, "reserved slot");
-        let root = &self.nodes[usize::try_from(index).unwrap()];
-        let area = root.surface_area();
-        if root.is_leaf() {
-            return self.costs.intersection as Float * area * root.tri_count as Float;
-        }
-        if index == 0 && area <= 0. {
-            return 0.;
-        }
-        let mut sum = 0.;
-        self.preorder(index, |_, n, _| {
-            sum += self.costs.weight(n.tri_count) * n.surface_area() as f64
-        });
-        if index == 0 {
-            (sum / area as f64) as Float
-        } else {
-            sum as Float
-        }
-    }
+}
+
+impl super::BoundsBvh {
+    binary_stats!();
 }

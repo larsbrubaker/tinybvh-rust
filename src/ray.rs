@@ -21,7 +21,7 @@ pub struct Ray {
     pub direction: Vec3,
     pub hit: Hit,
     /// An instance is visible if any bit overlaps its mask.
-    pub mask: u16,
+    pub mask: u32,
 }
 
 pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -37,10 +37,15 @@ pub(super) fn cross([x, y, z]: Vec3, [a, b, c]: Vec3) -> Vec3 {
 impl Ray {
     /// Keeps direction unnormalized, as in TinyBVH 1.9.
     pub fn new(origin: Vec3, direction: Vec3, t_max: Float) -> Self {
+        Self::with_mask(origin, direction, t_max, 0xffff)
+    }
+    /// Upstream's four-argument constructor retains the low 16 bits.
+    /// Assign `ray.mask` directly to select any of the 32 visibility bits.
+    pub fn with_mask(origin: Vec3, direction: Vec3, t_max: Float, mask: u32) -> Self {
         Self {
             origin,
             direction,
-            mask: u16::MAX,
+            mask: crate::partition::constructor_mask(mask),
             hit: Hit {
                 t: t_max,
                 u: 0.,
@@ -210,7 +215,7 @@ impl Bvh<'_> {
                     } else {
                         if let Geometry::Instances(instances) = self.geometry {
                             let instance = &instances[p as usize];
-                            if ray.mask & instance.mask == 0 {
+                            if !crate::partition::instance_visible(ray.mask, instance.mask) {
                                 continue;
                             }
                             let mut local = instance.local_ray(ray);

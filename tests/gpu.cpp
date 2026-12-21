@@ -8,6 +8,39 @@ using namespace tinybvh;
 template<typename T> void emit(const T& v){
     if(std::fwrite(&v,sizeof(T),1,stdout)!=1)std::abort();
 }
+// Direct BVH_GPU builds propagate costs to BVH2. ConvertFrom instead
+// retains the target's costs even if the input has a different cost model.
+void weighted(const std::vector<bvhvec4>& verts) {
+    std::vector<uint32_t> ids(verts.size());
+    for(uint32_t i=0;i<ids.size();i++)ids[i]=uint32_t(ids.size()-1-i);
+    for(int mode=0;mode<4;mode++){
+        BVH_GPU dst;
+        dst.settings.enableThreading=false;
+        dst.settings.useSIMDifavailable=false;
+        dst.c_trav=1.75f;
+        dst.c_int=.625f;
+        BVH source;
+        source.settings.enableThreading=false;
+        source.settings.useSIMDifavailable=false;
+        if(mode==0) dst.Build(verts.data(),8192);
+        if(mode==1) dst.Build(verts.data(),ids.data(),8192);
+        if(mode==2) dst.BuildHQ(verts.data(),ids.data(),8192);
+        if(mode==3){
+            source.Build(verts.data(),8192);
+            dst.ConvertFrom(source);
+        }
+        emit(dst.usedNodes);
+        for(uint32_t i=0;i<dst.usedNodes;i++)emit(dst.bvhNode[i]);
+        emit(dst.orderedVerts.count);
+        for(uint32_t i=0;i<dst.orderedVerts.count;i++)emit(dst.orderedVerts[i]);
+        for(int i=0;i<1024;i++){
+            Ray r(bvhvec3(.5f,.5f,-1.f),bvhvec3(.1f,float(i)/1024.f-.5f,2.f),i%3?BVH_FAR:.65f);
+            emit(uint32_t(dst.IsOccluded(r)));
+            emit(dst.Intersect(r));
+            emit(r.hit.t);emit(r.hit.u);emit(r.hit.v);emit(r.hit.prim);
+        }
+    }
+}
 // Input convention shared with demo/src/minimal.rs. The reference uses
 // BVH_GPU::Intersect on the host, independent of WebGPU availability.
 void batch(bool includeAmd){
@@ -32,6 +65,7 @@ void batch(bool includeAmd){
         emit(r.hit.t);emit(r.hit.u);emit(r.hit.v);emit(r.hit.prim);
     }
     if(includeAmd){
+        weighted(vertices);
         BVH4_AMD_HW amd;
         amd.settings.enableThreading=false;
         amd.BuildHQ(vertices.data(),8192);

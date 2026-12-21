@@ -91,8 +91,8 @@ void run(const std::string& mode) {
         impl::BVH4_CPU<F,I> cpu4;
         impl::BVH8_CPU<F,I> cpu8;
         impl::BVHBase<F,I>* list[]={&blas,&cpu4,&cpu8};
-        const bool mixed=mode=="instances_mixed";
-        const bool tlas=mixed||mode=="instances";
+        const bool mixed=mode.find("instances_mixed")==0;
+        const bool tlas=mode.find("instances")==0;
         impl::BLASInstance<F,I> inst[7];
         struct Record{Vertex point; F pad[4];};
         std::vector<Record> records;
@@ -123,6 +123,16 @@ void run(const std::string& mode) {
         }else if(tlas){
             blas.settings.enableThreading=false;
             blas.settings.useSIMDifavailable=false;
+            if(mode.find("weighted")!=std::string::npos){
+                tree.c_trav=2.75f;
+                tree.c_int=0.625f;
+                tree.settings.useFullSweep=true;
+                tree.settings.useHPLOC=true;
+                tree.settings.useSpatialSplits=true;
+                tree.settings.postOptimize=true;
+                blas.c_trav=0.75f;
+                blas.c_int=1.125f;
+            }
             blas.Build(vertices.data(),n);
             if(mixed){
                 cpu4.settings.enableThreading=cpu8.settings.enableThreading=false;
@@ -141,10 +151,21 @@ void run(const std::string& mode) {
                 m[3]=F(j-3)*F(1.25);
                 m[7]=F(0.75);
                 m[11]=F(j)*F(-0.375);
-                inst[j].mask=j==4?0:1<<(j%3);
+                inst[j].mask=j==4?0:1u<<(j%3);
+                if(mode.find("weighted")!=std::string::npos && j>=3) inst[j].mask<<=29;
             }
             tree.Build(inst,n,list,mixed?3:1);
             for(auto& v:inst)for(int k=0;k<16;k++)emit(v.invTransform[k]);
+            if constexpr(sizeof(F)==4) {
+                BVH_GPU gpu;
+                gpu.settings=tree.settings;
+                gpu.c_trav=tree.c_trav;
+                gpu.c_int=tree.c_int;
+                gpu.Build(inst,n,list,mixed?3:1);
+                emit(gpu.usedNodes);
+                for(uint32_t i=0;i<gpu.usedNodes;i++)emit(gpu.bvhNode[i]);
+                for(I i=0;i<n;i++)emit(gpu.bvh.primIdx[i]);
+            }
         } else if (mode=="settings_low_axes_indexed" || mode=="indexed" || mode=="neon_indexed" || mode=="bonsai_indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
@@ -196,8 +217,14 @@ void run(const std::string& mode) {
         R bundle[TINYBVH_BUNDLE_RAYS];
         for(unsigned i=0;i<queries;i++) {
             auto o=input<F,V>(), d=input<F,V>();
-            R ray(o,d,read_value<F>());
-            if(tlas) ray.mask=i%8;
+            F limit=read_value<F>();
+            uint32_t bits=(i%8u)|((i%8u)<<29)|0x78000u;
+            R ray(o,d,limit,tlas?bits:RAY_MASK_INTERSECT_ALL);
+            if(tlas) {
+                if(mode.find("weighted")==std::string::npos)ray.mask=i%8;
+                else if(i%3!=0)ray.mask=i%3==1?bits:bits&0xffff0000u;
+                emit(I(ray.mask));
+            }
             else if(i<64) emit(I(tree.IntersectSphere(o,F(i%7)*F(0.125))));
             if (i<TINYBVH_BUNDLE_RAYS) bundle[i]=ray;
             xyz(ray.rD);

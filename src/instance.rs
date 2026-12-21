@@ -40,7 +40,8 @@ pub struct Instance<'a> {
     pub(super) bounds: Node,
     transform: [Float; 16],
     inverse: [Float; 16],
-    pub mask: u16,
+    /// Direct visibility mask. Defaults to the low 16 bits set.
+    pub mask: u32,
 }
 fn vector(m: &[Float; 16], v: Vec3, i: usize) -> Float {
     m[i] * v[0] + m[i + 1] * v[1] + m[i + 2] * v[2]
@@ -84,7 +85,7 @@ impl<'a> Instance<'a> {
             bounds,
             transform,
             inverse: invert(&transform),
-            mask: u16::MAX,
+            mask: 0xffff,
         }
     }
     pub fn transform(&self) -> &[Float; 16] {
@@ -110,7 +111,26 @@ impl<'a> Bvh<'a> {
         Self::build_instances_with_threads(instances, 0)
     }
     pub fn build_instances_with_threads(instances: &'a [Instance<'a>], threads: usize) -> Self {
-        Self::construct(Geometry::Instances(instances), true, threads)
+        Self::build_instances_configured(
+            instances,
+            crate::BuildSettings {
+                threads,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Build a scalar binned TLAS. Only the TLAS uses these costs, worker limit and
+    /// forced split flag. Each bottom-level hierarchy retains its own settings.
+    pub fn build_instances_configured(
+        instances: &'a [Instance<'a>],
+        settings: crate::BuildSettings,
+    ) -> Self {
+        Self::build_weighted(
+            Geometry::Instances(instances),
+            settings.bounds_options(),
+            settings.costs,
+        )
     }
 }
 // TinyBVH BLASInstance::InvertTransform, preserving the MESA cofactor order.

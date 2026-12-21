@@ -77,6 +77,18 @@ mod single {
         }
         Bvh::build_bonsai_with_options(scene, workers, force, options)
     }
+    fn check_instance_gpu(tree: &Bvh<'_>, check: &mut impl FnMut(u32, &str, usize)) {
+        let gpu = tree.gpu_instance_nodes();
+        check(gpu.len() as u32, "GPU TLAS nodes", 0);
+        for (i, node) in gpu.iter().enumerate() {
+            for (k, &word) in node.to_ne_bytes().as_chunks::<4>().0.iter().enumerate() {
+                check(u32::from_ne_bytes(word), "GPU TLAS word", 16 * i + k);
+            }
+        }
+        for (i, &id) in tree.primitive_indices().iter().enumerate() {
+            check(id, "GPU instance index", i);
+        }
+    }
     type Float = f32;
     type Index = u32;
     const WIDTH: usize = 4;
@@ -93,6 +105,8 @@ mod double {
     ) -> Bvh<'a> {
         unreachable!("ARM single-precision only")
     }
+    // BVH_GPU is defined only for single precision.
+    fn check_instance_gpu(_: &Bvh<'_>, _: &mut impl FnMut(u64, &str, usize)) {}
     type Float = f64;
     type Index = u64;
     const WIDTH: usize = 8;

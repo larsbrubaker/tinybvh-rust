@@ -97,3 +97,26 @@ fn fresh_hit_does_not_change_next_callbacks_instance() {
     assert_eq!(pair.0.load(Ordering::Relaxed), 2);
     assert_eq!((ray.hit.inst, ray.hit.t), (1, 1.));
 }
+
+#[test]
+fn constructor_and_direct_visibility_bits() {
+    use tinybvh_rust::{Bvh, Instance, Ray};
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    let blas = Bvh::build(&mesh);
+    let identity = std::array::from_fn(|i| if i % 5 == 0 { 1. } else { 0. });
+    let instances: [_; 32] = std::array::from_fn(|i| {
+        let mut instance = Instance::new(&blas, identity);
+        instance.mask = 1 << i;
+        instance
+    });
+    let top = Bvh::build_instances(&instances);
+    for bit in 0..32 {
+        let mask = 1u32 << bit;
+        let mut ray = Ray::with_mask([0.25, 0.25, 1.], [0., 0., -1.], 2., mask);
+        assert_eq!(top.is_occluded(&ray), bit < 16);
+        ray.mask = mask;
+        assert!(top.is_occluded(&ray));
+        top.intersect(&mut ray);
+        assert_eq!((ray.hit.inst, ray.hit.t), (bit, 1.));
+    }
+}

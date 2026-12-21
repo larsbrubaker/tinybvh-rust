@@ -1,5 +1,7 @@
 // TinyBVH BVH_GPU. Aila & Laine's two child bounds per 64-byte record.
-use super::{geometry::Geometry, ray::sub, Bvh, Node, Ray, Vec3, FAR};
+use super::{geometry::Geometry, ray::sub, Bvh, Node, Ray, Triangle, Vec3, VertexSlice, FAR};
+
+use crate::{BuildSettings, SahCosts};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[repr(C)]
@@ -24,6 +26,7 @@ fn leaf_ref(n: Node) -> u32 {
 /// of offset. Split large leaves before conversion to retain all hits.
 #[derive(Debug)]
 pub struct GpuBvh {
+    costs: SahCosts,
     nodes: Vec<GpuNode>,
     vertices: Vec<[f32; 4]>,
 }
@@ -34,10 +37,41 @@ impl GpuBvh {
     pub fn vertices(&self) -> &[[f32; 4]] {
         &self.vertices
     }
+    /// BVH_GPU::Build passes the same costs to BVH2 construction and host traversal.
+    pub fn build_configured(mesh: &[Triangle], settings: BuildSettings) -> Self {
+        Self::from_bvh_with_costs(&Bvh::build_configured(mesh, settings), settings.costs)
+    }
+    /// Build from shared vertices with original face IDs in the output buffer.
+    pub fn build_indexed_configured(
+        vertices: &[Vec3],
+        faces: &[[u32; 3]],
+        settings: BuildSettings,
+    ) -> Self {
+        Self::from_bvh_with_costs(
+            &Bvh::build_indexed_configured(vertices, faces, settings),
+            settings.costs,
+        )
+    }
+    /// Build over interleaved XYZ or XYZW records with optional indices.
+    pub fn build_strided_configured(
+        vertices: VertexSlice<'_>,
+        faces: Option<&[[u32; 3]]>,
+        settings: BuildSettings,
+    ) -> Self {
+        Self::from_bvh_with_costs(
+            &Bvh::build_strided_configured(vertices, faces, settings),
+            settings.costs,
+        )
+    }
     /// Convert a triangle hierarchy. XYZ-only vertices supply zero for W.
     /// Single-leaf trees also receive usable vertex data, even though the
     /// original converter returns before filling that buffer in this case.
     pub fn from_bvh(tree: &Bvh<'_>) -> Self {
+        Self::from_bvh_with_costs(tree, Default::default())
+    }
+    /// ConvertFrom retains the destination's costs. Changing them here leaves the
+    /// source tree and the emitted node and vertex buffers unchanged.
+    pub fn from_bvh_with_costs(tree: &Bvh<'_>, costs: SahCosts) -> Self {
         assert!(!matches!(
             tree.geometry,
             Geometry::Instances(_) | Geometry::Custom(_)
@@ -55,7 +89,11 @@ impl GpuBvh {
                 pack(sub(c, a), wc - wa),
             ]);
         }
-        Self { nodes, vertices }
+        Self {
+            costs,
+            nodes,
+            vertices,
+        }
     }
     /// Native-endian bytes in upstream field order. No layout casts.
     pub fn node_bytes(&self) -> Vec<u8> {
@@ -85,7 +123,7 @@ impl GpuBvh {
         let mut cost = 0f32;
         let inv = ray.reciprocal();
         loop {
-            cost += 1.;
+            cost += self.costs.traversal;
             if id & LEAF != 0 {
                 let start = (id & 0xffffff) as usize * 3;
                 let n = ((id >> 24) & 127) as usize;
@@ -94,7 +132,7 @@ impl GpuBvh {
                     if let Some(hit) = ray.triangle_edges(xyz(a), xyz(b), xyz(c), a[3].to_bits()) {
                         ray.hit = hit;
                     }
-                    cost += 1.;
+                    cost += self.costs.intersection;
                 }
             } else {
                 let node = self.nodes[id as usize];
@@ -166,6 +204,14 @@ impl GpuNode {
             *words.next().unwrap() = w.to_ne_bytes();
         }
         out
+    }
+}
+impl Bvh<'_> {
+    /// Export BVH_GPU nodes for a top-level tree. Leaf offsets address
+    /// `self.primitive_indices()`, which stores the original instance IDs.
+    pub fn gpu_instance_nodes(&self) -> Vec<GpuNode> {
+        assert!(self.is_tlas(), "expected an instance hierarchy");
+        convert_nodes(self.nodes())
     }
 }
 impl super::BoundsBvh {

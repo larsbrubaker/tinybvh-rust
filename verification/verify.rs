@@ -293,4 +293,20 @@ fn spatial_axis_pruning(mask:u8,smallest:u8,skip:bool)
         requires mask<8, smallest<3,
             chosen==if skip && (mask & !(1u8<<smallest))!=0 {mask & !(1u8<<smallest)} else {mask};
 }
+
+fn visibility_masks(bits:u32,instance:u32,extra:u32) {
+    let initial=partition::constructor_mask(bits);
+    let filtered=partition::instance_visible(initial,instance);
+    let low=partition::instance_visible(bits,instance & 0xffffu32);
+    let direct=partition::instance_visible(bits,instance);
+    let expanded=partition::instance_visible(bits | extra,instance);
+    let added=partition::instance_visible(extra,instance);
+    assert(filtered==low && (filtered ==> direct) && expanded==(direct || added)) by(bit_vector)
+        requires initial==(bits & 0xffffu32),
+            filtered==((initial & instance)!=0),
+            low==((bits & (instance & 0xffffu32))!=0),
+            direct==((bits & instance)!=0),
+            expanded==(((bits | extra) & instance)!=0),
+            added==((extra & instance)!=0);
+}
 }

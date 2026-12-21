@@ -165,6 +165,17 @@ impl<'a> Bvh<'a> {
         Self::build_aabb_with_threads(boxes, 0)
     }
     pub fn build_aabb_with_threads(boxes: &[[Vec3; 2]], threads: usize) -> BoundsBvh {
+        Self::build_aabb_configured(
+            boxes,
+            crate::BuildSettings {
+                threads,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// BuildAABB uses scalar binned SAH with the given costs, worker limit and forced split flag.
+    pub fn build_aabb_configured(boxes: &[[Vec3; 2]], settings: crate::BuildSettings) -> BoundsBvh {
         assert!(!boxes.is_empty() && boxes.len() <= Index::MAX as usize / 2);
         let mut root = Node {
             tri_count: boxes.len() as Index,
@@ -181,26 +192,31 @@ impl<'a> Bvh<'a> {
                 }
             })
             .collect();
-        let (nodes, indices) = build_fragments(
-            root,
-            fragments,
-            BuildOptions {
-                threads,
-                ..Default::default()
-            },
-            Default::default(),
-        );
-        BoundsBvh { nodes, indices }
+        let costs = settings.costs;
+        let (nodes, indices) = build_fragments(root, fragments, settings.bounds_options(), costs);
+        BoundsBvh {
+            nodes,
+            indices,
+            costs,
+        }
     }
 }
 
 /// A bounds-only tree has a primitive order and no built-in triangle intersections.
 #[derive(Debug)]
 pub struct BoundsBvh {
+    costs: crate::SahCosts,
     nodes: Vec<Node>,
     indices: Vec<Index>,
 }
 impl BoundsBvh {
+    pub fn costs(&self) -> crate::SahCosts {
+        self.costs
+    }
+    pub fn primitive_count(&self) -> Index {
+        self.indices.len() as Index
+    }
+
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }

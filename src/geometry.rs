@@ -124,7 +124,20 @@ impl<'a> Bvh<'a> {
         )
     }
     pub fn build_custom(primitives: &'a dyn CustomGeometry) -> Self {
-        Self::construct(Geometry::Custom(primitives), true, 0)
+        Self::build_custom_configured(primitives, Default::default())
+    }
+
+    /// Build over callback bounds using costs, worker limit and forced splits.
+    /// The upstream bounds builder ignores triangle-specific settings.
+    pub fn build_custom_configured(
+        primitives: &'a dyn CustomGeometry,
+        settings: crate::BuildSettings,
+    ) -> Self {
+        Self::build_weighted(
+            Geometry::Custom(primitives),
+            settings.bounds_options(),
+            settings.costs,
+        )
     }
 
     /// Recompute bounds bottom-up without changing primitive order or topology.

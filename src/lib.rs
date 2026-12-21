@@ -116,7 +116,8 @@ impl SahCosts {
     }
 }
 
-/// Selection and tuning for the upstream triangle `Build` overloads.
+/// Selection and tuning for the upstream `Build` overloads.
+/// Bounds-only inputs use only costs, keep_splitting and threads.
 /// `Default` follows the host's SIMD support. Use `simd: None` to request
 /// the scalar reference path on all machines. Double precision is scalar.
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +153,16 @@ pub struct BuildSettings {
     pub threads: usize,
 }
 
+impl BuildSettings {
+    // BuildFromBounds calls the scalar Build(node, depth) overload directly.
+    fn bounds_options(self) -> BuildOptions {
+        BuildOptions {
+            method: BuildMethod::Binned,
+            keep_splitting: self.keep_splitting,
+            threads: self.threads,
+        }
+    }
+}
 impl Default for BuildSettings {
     fn default() -> Self {
         Self {

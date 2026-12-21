@@ -95,7 +95,7 @@ static void builders(const Scene& scene) {
 #ifdef BVH_USEAVX2
 // Eight-ray packets. Vary octants within and across packets, the working
 // ray limits, and the initial hit fields which must survive on misses.
-template<class Tree> void bundles(const Tree& tree, int count) {
+template<class Tree> void bundles(const Tree& tree, int count, bool masked=false) {
     uint32_t seed = 0x41564732u;
     for (int batch = 0; batch < 128; ++batch) {
         Ray rays[64];
@@ -111,6 +111,7 @@ template<class Tree> void bundles(const Tree& tree, int count) {
             o.z += (batch % count) * INST_SPACING;
             const float limit = (i % 3) ? BVH_FAR : tinybvh_rndfloat(seed) * 4;
             rays[i] = Ray(o,d,limit);
+            if(masked)rays[i].mask=i?0xffffu:uint32_t(batch%16)<<28;
             rays[i].hit.prim = 1234567;
             rays[i].hit.inst = 17;
             rays[i].hit.u = 0.25f;
@@ -176,6 +177,12 @@ int main() {
         BVH top;
         top.Build(group,INSTANCES,&blas,1);
         bundles(top, INSTANCES);
+        for(int j=0;j<INSTANCES;j++)group[j].mask=1u<<(28+j);
+        BVH weighted;
+        weighted.c_trav=2.75f;
+        weighted.c_int=0.625f;
+        weighted.Build(group,INSTANCES,&blas,1);
+        bundles(weighted,INSTANCES,true);
 #endif
 #if defined(BVH_USEAVX2) || defined(BVH_USENEON)
         if (i == 2) {

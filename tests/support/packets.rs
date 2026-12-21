@@ -11,14 +11,28 @@ pub(super) fn compare(input: &mut Records<'_>, verts: &[Vec3], indices: &[u32], 
         tree.set_opacity_micro_maps(maps, 4)
     }
     tree.set_kernel(CpuKernel::Avx2);
-    check(input, None, &tree);
-    let group: [_; 4] = std::array::from_fn(|_| {
+    check(input, None, &tree, false);
+    let mut group: [_; 4] = std::array::from_fn(|_| {
         Instance::from_cpu4(&tree, std::array::from_fn(|_| input.component()))
     });
-    check(input, Some(&Bvh::build_instances(&group)), &tree);
+    check(input, Some(&Bvh::build_instances(&group)), &tree, false);
+    for (j, inst) in group.iter_mut().enumerate() {
+        inst.mask = 1u32 << (28 + j);
+    }
+    let weighted = Bvh::build_instances_configured(
+        &group,
+        tinybvh_rust::BuildSettings {
+            costs: tinybvh_rust::SahCosts {
+                traversal: 2.75,
+                intersection: 0.625,
+            },
+            ..Default::default()
+        },
+    );
+    check(input, Some(&weighted), &tree, true);
 }
 
-fn check(input: &mut Records<'_>, top: Option<&Bvh<'_>>, tree: &CpuBvh<'_, 4>) {
+fn check(input: &mut Records<'_>, top: Option<&Bvh<'_>>, tree: &CpuBvh<'_, 4>, masked: bool) {
     for batch in 0..128 {
         let mut rays = std::array::from_fn(|_| {
             let mut ray = Ray::new(
@@ -32,6 +46,9 @@ fn check(input: &mut Records<'_>, top: Option<&Bvh<'_>>, tree: &CpuBvh<'_, 4>) {
             ray.hit.v = 0.75;
             ray
         });
+        if masked {
+            rays[0].mask = (batch % 16) << 28;
+        }
         let mut flags = [false; 64];
         let (any, closest) = if let Some(t) = top {
             (

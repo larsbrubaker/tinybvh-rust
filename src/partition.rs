@@ -445,3 +445,19 @@ pub(crate) fn cost_offsets(width: usize) -> (usize, usize) {
     let traversal = 12 + width + 44;
     (traversal, traversal + 4)
 }
+
+// Ray's constructor applies RAY_MASK_INTERSECT_ALL. Assignments to the
+// public fields after construction retain the entire uint32_t word.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (bits & 0xffffu32),
+))]
+pub(crate) fn constructor_mask(bits: u32) -> u32 {
+    bits & 0xffff
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == ((ray & instance) != 0),
+))]
+pub(crate) fn instance_visible(ray: u32, instance: u32) -> bool {
+    ray & instance != 0
+}

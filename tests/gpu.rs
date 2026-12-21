@@ -66,6 +66,7 @@ fn compare(precomputed: bool) {
             input = &input[4..];
         }
     }
+    weighted(&batch_mesh, &mut input);
     let hardware = tinybvh_rust::Amd4Bvh::build_hq(&batch_mesh, 1);
     let packed = hardware.blocks();
     assert_eq!(
@@ -329,4 +330,72 @@ fn transformed_triangle_rejects_parallel_and_zero_distance_hits() {
     let flat = [[[1., 2., 3.]; 3]];
     let degenerate = tinybvh_rust::CwBvh::from_bvh_precomputed(&mut Bvh::build(&flat), 1);
     assert_eq!(degenerate.triangle_blocks(), &[[0; 4]; 4]);
+}
+
+fn weighted(mesh: &[tinybvh_rust::Triangle], input: &mut &[u8]) {
+    use tinybvh_rust::{BuildSettings, SahCosts};
+    let costs = SahCosts {
+        traversal: 1.75,
+        intersection: 0.625,
+    };
+    let v = mesh.as_flattened();
+    let faces: Vec<[u32; 3]> = (0..mesh.len())
+        .map(|i| std::array::from_fn(|k| (v.len() - 1 - 3 * i - k) as u32))
+        .collect();
+    let bytes: Vec<_> = v
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2], 0., 99.])
+        .flat_map(f32::to_ne_bytes)
+        .collect();
+    for mode in 0..4 {
+        let settings = BuildSettings {
+            costs,
+            simd: None,
+            threads: 4,
+            use_spatial_splits: mode == 2,
+            ..Default::default()
+        };
+        let gpu = match mode {
+            0 => GpuBvh::build_configured(mesh, settings),
+            1 => GpuBvh::build_indexed_configured(v, &faces, settings),
+            2 => GpuBvh::build_strided_configured(
+                VertexSlice::new(&bytes, v.len(), 20).unwrap(),
+                Some(&faces),
+                settings,
+            ),
+            _ => GpuBvh::from_bvh_with_costs(&Bvh::build(mesh), costs),
+        };
+        let mut output = Vec::new();
+        output.extend((gpu.nodes().len() as u32).to_ne_bytes());
+        output.extend(gpu.node_bytes());
+        output.extend((gpu.vertices().len() as u32).to_ne_bytes());
+        output.extend(gpu.vertex_bytes());
+        let mut rays: Vec<_> = (0..1024)
+            .map(|i| {
+                Ray::new(
+                    [0.5, 0.5, -1.],
+                    [0.1, i as f32 / 1024. - 0.5, 2.],
+                    if i % 3 == 0 { 0.65 } else { FAR },
+                )
+            })
+            .collect();
+        let shadows = gpu.occluded_batch(&rays, 4);
+        let steps = gpu.intersect_batch(&mut rays, 4);
+        for ((ray, shadow), cost) in rays.iter().zip(shadows).zip(steps) {
+            output.extend((shadow as u32).to_ne_bytes());
+            output.extend(cost.to_ne_bytes());
+            for v in [ray.hit.t, ray.hit.u, ray.hit.v] {
+                output.extend(v.to_ne_bytes());
+            }
+            output.extend(ray.hit.prim.to_ne_bytes());
+        }
+        let (expected, remaining) = input.split_at(output.len());
+        if let Some(i) = expected.iter().zip(&output).position(|(a, b)| a != b) {
+            panic!(
+                "weighted GPU mode {mode} byte {i}, C++ {} Rust {}",
+                expected[i], output[i]
+            );
+        }
+        *input = remaining;
+    }
 }

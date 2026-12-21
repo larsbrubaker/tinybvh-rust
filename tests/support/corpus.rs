@@ -150,6 +150,8 @@ pub fn run(exe: &str, watertight: bool) {
         "presplit_compact",
         "instances",
         "instances_mixed",
+        "instances_weighted",
+        "instances_mixed_weighted_force",
         "quick",
         "sah",
         "indexed",
@@ -226,9 +228,16 @@ pub fn run(exe: &str, watertight: bool) {
             let mut instances = Vec::new();
             let mut rays = rays.clone();
             if mode.starts_with("instances") {
-                blas = Bvh::build_with_threads(scene, 1);
+                blas = if mode.contains("weighted") {
+                    Bvh::build_configured(scene, tinybvh_rust::BuildSettings {
+                        simd: None,
+                        threads: 1,
+                        costs: tinybvh_rust::SahCosts { traversal: 0.75, intersection: 1.125 },
+                        ..Default::default()
+                    })
+                } else { Bvh::build_with_threads(scene, 1) };
                 blas.set_watertight(watertight);
-                let mixed = mode == "instances_mixed";
+                let mixed = mode.starts_with("instances_mixed");
                 four = mixed.then(|| CpuBvh::<4>::build(scene, 4));
                 eight = mixed.then(|| CpuBvh::<8>::build(scene, 4));
                 if let Some(cpu) = four.as_mut() {
@@ -260,10 +269,19 @@ pub fn run(exe: &str, watertight: bool) {
                         _ => Instance::new(&blas, transform),
                     };
                     inst.mask = if j == 4 { 0 } else { 1 << (j % 3) };
+                    if mode.contains("weighted") && j >= 3 { inst.mask <<= 29; }
                     instances.push(inst);
                 }
                 for (i, r) in rays.iter_mut().enumerate() {
-                    r.mask = (i % 8) as u16;
+                    let low = (i % 8) as u32;
+                    let bits = low | (low << 29) | 0x78000;
+                    if !mode.contains("weighted") {
+                        r.mask = low;
+                    } else if i % 3 == 0 {
+                        *r = Ray::with_mask(r.origin, r.direction, r.hit.t, bits);
+                    } else {
+                        r.mask = if i % 3 == 1 { bits } else { bits & 0xffff0000 };
+                    }
                 }
             }
             let build = |threads| {
@@ -407,6 +425,18 @@ pub fn run(exe: &str, watertight: bool) {
                             tree
                         }
                     }
+                    "instances_weighted" | "instances_mixed_weighted_force" => {
+                        Bvh::build_instances_configured(&instances, tinybvh_rust::BuildSettings {
+                            threads,
+                            keep_splitting: mode.ends_with("force"),
+                            costs: tinybvh_rust::SahCosts { traversal: 2.75, intersection: 0.625 },
+                            use_full_sweep: true,
+                            use_hploc: true,
+                            use_spatial_splits: true,
+                            post_optimize: Some(25),
+                            ..Default::default()
+                        })
+                    }
                     "instances" | "instances_mixed" => {
                         Bvh::build_instances_with_threads(&instances, threads)
                     }
@@ -491,6 +521,7 @@ pub fn run(exe: &str, watertight: bool) {
                     check(x.to_bits(), "inverse", j);
                 }
             }
+            if tree.is_tlas() { check_instance_gpu(&tree,&mut check); }
             let walk = tree.collect_nodes(0);
             let mut buffer = vec![Index::MAX; walk.len() + 1];
             assert_eq!(tree.collect_nodes_into(0, &mut buffer), walk.len());
@@ -547,6 +578,7 @@ pub fn run(exe: &str, watertight: bool) {
                 check(p, "primitive", i)
             }
             for (i, mut ray) in rays.iter().copied().enumerate() {
+                if mode.starts_with("instances") { check(ray.mask as Index, "mask", i); }
                 if !mode.starts_with("instances") && i < 64 {
                     check(
                         tree.intersect_sphere(ray.origin, (i % 7) as Float * 0.125) as Index,
