@@ -7,10 +7,10 @@ use super::{
 };
 
 #[derive(Clone, Copy, Default)]
-struct Fragment {
-    bounds: Node,
-    id: Index,
-    clipped: bool,
+pub(super) struct Fragment {
+    pub(super) bounds: Node,
+    pub(super) id: Index,
+    pub(super) clipped: bool,
 }
 #[derive(Clone, Copy)]
 struct Bin {
@@ -703,9 +703,9 @@ impl<'a> Bvh<'a> {
 }
 
 #[path = "presplit.rs"]
-mod presplit;
+pub(super) mod presplit;
 
-fn spatial_workers(n: usize, limit: usize) -> usize {
+pub(super) fn spatial_workers(n: usize, limit: usize) -> usize {
     if n < 5000 || (limit == 0 && n < 50000) {
         1
     } else {

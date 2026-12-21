@@ -40,11 +40,25 @@ fn split_plane(root: Node, n: Node, k: usize) -> Option<Float> {
 
 fn fragments(g: Geometry<'_>, factor: f32, threads: usize) -> (Node, Vec<Fragment>) {
     let n = g.count();
+    assert!(n > 0 && n <= Index::MAX as usize / 3);
+    let workers = super::spatial_workers(n, threads);
+    let (root, fragments) = super::prepare(g, n, workers);
+    divide(g, root, fragments, factor, workers)
+}
+
+// Both scalar and SIMD builds distribute the same budget. Keep the initial
+// fragment bounds supplied by each kernel, including signed zero.
+pub(in super::super) fn divide(
+    g: Geometry<'_>,
+    mut root: Node,
+    mut fragments: Vec<Fragment>,
+    factor: f32,
+    workers: usize,
+) -> (Node, Vec<Fragment>) {
+    let n = fragments.len();
     assert!(factor.is_finite() && factor >= 0.);
     let mut remaining = (n as f32 * factor) as usize;
     assert!(n > 0 && n.saturating_add(remaining) <= Index::MAX as usize / 3);
-    let workers = super::spatial_workers(n, threads);
-    let (mut root, mut fragments) = super::prepare(g, n, workers);
     let priorities = crate::parallel::map_chunks(&fragments, workers, |items, out| {
         for (f, p) in items.iter().zip(out) {
             *p = priority(f.bounds, g.triangle(f.id));
@@ -126,28 +140,7 @@ impl<'a> Bvh<'a> {
         };
         let (mut nodes, mut indices) =
             build_fragments(root, frags.iter().map(|f| f.bounds).collect(), settings);
-        for id in &mut indices {
-            *id = frags[*id as usize].id;
-        }
-        if options.post_pass {
-            // Upstream skips the root and advances k after replacing a duplicate.
-            // Retain the unused trailing slots to preserve all later offsets.
-            for n in nodes.iter_mut().skip(2).filter(|n| n.is_leaf()) {
-                let first = n.left_first as usize;
-                let mut j = 0;
-                while j < n.tri_count as usize {
-                    let mut k = j + 1;
-                    while k < n.tri_count as usize {
-                        if indices[first + j] == indices[first + k] {
-                            n.tri_count -= 1;
-                            indices[first + k] = indices[first + n.tri_count as usize];
-                        }
-                        k += 1;
-                    }
-                    j += 1;
-                }
-            }
-        }
+        finish(&mut nodes, &mut indices, &frags, options.post_pass);
         Self {
             geometry,
             nodes,
@@ -156,6 +149,36 @@ impl<'a> Bvh<'a> {
             spatial: true,
             watertight: false,
             opacity: None,
+        }
+    }
+}
+
+pub(in super::super) fn finish(
+    nodes: &mut [Node],
+    indices: &mut [Index],
+    frags: &[Fragment],
+    post_pass: bool,
+) {
+    for id in indices.iter_mut() {
+        *id = frags[*id as usize].id;
+    }
+    if post_pass {
+        // Upstream skips the root and advances k after replacing a duplicate.
+        // Retain the unused trailing slots to preserve all later offsets.
+        for n in nodes.iter_mut().skip(2).filter(|n| n.is_leaf()) {
+            let first = n.left_first as usize;
+            let mut j = 0;
+            while j < n.tri_count as usize {
+                let mut k = j + 1;
+                while k < n.tri_count as usize {
+                    if indices[first + j] == indices[first + k] {
+                        n.tri_count -= 1;
+                        indices[first + k] = indices[first + n.tri_count as usize];
+                    }
+                    k += 1;
+                }
+                j += 1;
+            }
         }
     }
 }

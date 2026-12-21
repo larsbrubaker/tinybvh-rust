@@ -1,0 +1,154 @@
+use super::Records;
+use tinybvh_rust::{
+    BonsaiOptions, BonsaiTopTree, Bvh, CpuKernel, SimdBuildOptions, SimdBuilder, Vec3, VertexSlice,
+};
+
+fn options(kernel: CpuKernel, mode: u8, force: bool, threads: usize) -> SimdBuildOptions {
+    let mut b = BonsaiOptions::default();
+    b.top_tree = match mode {
+        2 => BonsaiTopTree::FullSweep,
+        3 => BonsaiTopTree::Hploc,
+        4 => BonsaiTopTree::Cheapest,
+        5 => {
+            b.grid_prims = 64;
+            b.prune_factor = 0.;
+            BonsaiTopTree::Binned
+        }
+        _ => BonsaiTopTree::Binned,
+    };
+    SimdBuildOptions {
+        builder: if kernel == CpuKernel::Avx2 {
+            SimdBuilder::Avx
+        } else {
+            SimdBuilder::Neon
+        },
+        bonsai: (!matches!(mode, 0 | 6 | 7)).then_some(b),
+        presplit_factor: (mode >= 6).then_some(if mode == 8 { 1.75 } else { 0.3 }),
+        presplit_post_pass: mode % 2 == 1,
+        threads,
+        keep_splitting: force,
+    }
+}
+
+pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
+    let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
+    let triangles: Vec<_> = raw[4..]
+        .as_chunks::<48>()
+        .0
+        .iter()
+        .map(|tri| {
+            std::array::from_fn(|v| {
+                std::array::from_fn(|k| {
+                    let p = 16 * v + 4 * k;
+                    f32::from_le_bytes(tri[p..p + 4].try_into().unwrap())
+                })
+            })
+        })
+        .collect();
+    for mode in [1, 6, 7, 8, 9] {
+        let opts = options(kernel, mode, false, 4);
+        let tree = Bvh::build_simd(&triangles, opts);
+        check(input, &tree, opts, false);
+    }
+}
+
+pub(super) fn compare(input: &mut Records<'_>, kernel: CpuKernel, verts: &[Vec3], indices: &[u32]) {
+    let faces = (!indices.is_empty()).then_some(indices.as_chunks::<3>().0);
+    let mut bytes = Vec::with_capacity(verts.len() * 32);
+    for point in verts {
+        for x in point {
+            bytes.extend(x.to_ne_bytes())
+        }
+        bytes.extend([0xff; 20]);
+    }
+    for mode in 0..10 {
+        for force in [false, true] {
+            for strided in [false, true] {
+                let opts = options(kernel, mode, force, if strided { 4 } else { 1 });
+                let tree = if strided {
+                    let view = VertexSlice::new(&bytes, verts.len(), 32).unwrap();
+                    Bvh::build_simd_strided(view, faces, opts)
+                } else if let Some(f) = faces {
+                    Bvh::build_simd_indexed(verts, f, opts)
+                } else {
+                    Bvh::build_simd(verts.as_chunks::<3>().0, opts)
+                };
+                check(input, &tree, opts, strided);
+            }
+        }
+    }
+}
+
+fn check(input: &mut Records<'_>, tree: &Bvh<'_>, opts: SimdBuildOptions, strided: bool) {
+    let count = input.count();
+    assert_eq!(tree.nodes().len(), count, "{opts:?} strided {strided}");
+    for (i, n) in tree.nodes().iter().enumerate() {
+        if i == 1 {
+            continue;
+        }
+        let [a, b, c] = n.min.map(f32::to_bits);
+        let [x, y, z] = n.max.map(f32::to_bits);
+        assert_eq!(
+            [a, b, c, n.left_first, x, y, z, n.tri_count],
+            std::array::from_fn(|_| u32::from_ne_bytes(input.take())),
+            "node {i} {opts:?} strided {strided}"
+        );
+    }
+    assert_eq!(tree.primitive_indices().len(), input.count(), "{opts:?}");
+    for (i, &id) in tree.primitive_indices().iter().enumerate() {
+        assert_eq!(
+            id as usize,
+            input.count(),
+            "primitive {i} {opts:?} strided {strided}"
+        );
+    }
+}
+#[test]
+fn avx_partition_keeps_worker_order() {
+    let tris: Vec<_> = (0..8192)
+        .map(|i| {
+            let x = ((i * 2371) % 8192) as f32;
+            [[x, 0., 0.], [x, 1., 0.], [x, 0., 1.]]
+        })
+        .collect();
+    let a = Bvh::build_avx(&tris, 1, false);
+    let b = Bvh::build_avx(&tris, 4, false);
+    assert_eq!(a.nodes(), b.nodes());
+    assert_eq!(a.primitive_indices(), b.primitive_indices());
+    assert_eq!(a.primitive_indices().len(), 8192);
+}
+
+#[test]
+fn bonsai_presplit_retains_ids_and_worker_order() {
+    let tris: Vec<_> = (0..17000)
+        .map(|i| {
+            let x = ((i * 2371) % 128) as f32;
+            let y = (i / 128) as f32;
+            let width = if i % 97 == 0 { 30. } else { 0.75 };
+            [
+                [x, y, 0.],
+                [x + width, y + 0.5, 0.],
+                [x + width, y + 0.51, 0.],
+            ]
+        })
+        .collect();
+    for kernel in [SimdBuilder::Neon, SimdBuilder::Avx] {
+        let mut opts = SimdBuildOptions::new(kernel);
+        opts.presplit_factor = Some(0.3);
+        opts.threads = 1;
+        let a = Bvh::build_simd(&tris, opts);
+        opts.threads = 4;
+        let b = Bvh::build_simd(&tris, opts);
+        assert_eq!(a.nodes(), b.nodes());
+        assert_eq!(a.primitive_indices(), b.primitive_indices());
+        assert!(a.primitive_indices().len() > tris.len());
+        let mut seen = vec![false; tris.len()];
+        for leaf in a.nodes().iter().filter(|node| node.is_leaf()) {
+            let start = leaf.left_first as usize;
+            for &id in &a.primitive_indices()[start..start + leaf.tri_count as usize] {
+                seen[id as usize] = true;
+            }
+        }
+        assert!(seen.into_iter().all(|hit| hit));
+    }
+}

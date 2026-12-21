@@ -5,11 +5,77 @@ use super::{
     tree::Builder,
     BonsaiOptions, Bvh, Node, Triangle, Vec3, VertexSlice, FAR,
 };
+
+/// The two single-precision SIMD construction algorithms in TinyBVH.
+/// Both are available on every host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimdBuilder {
+    Neon,
+    Avx,
+}
+
+/// Settings for the single-precision BuildSIMD entry points.
+#[derive(Clone, Copy, Debug)]
+pub struct SimdBuildOptions {
+    pub builder: SimdBuilder,
+    /// None selects binned SAH without the Bonsai grid.
+    pub bonsai: Option<BonsaiOptions>,
+    /// Optional extra fragment budget as a fraction of the triangle count.
+    pub presplit_factor: Option<f32>,
+    /// Remove duplicate references within leaves after presplitting.
+    pub presplit_post_pass: bool,
+    pub keep_splitting: bool,
+    /// Zero uses the available CPU count. One disables worker threads.
+    pub threads: usize,
+}
+impl SimdBuildOptions {
+    /// Upstream defaults for the requested architecture, including Bonsai.
+    pub fn new(builder: SimdBuilder) -> Self {
+        Self {
+            builder,
+            bonsai: Some(BonsaiOptions::default()),
+            presplit_factor: None,
+            presplit_post_pass: true,
+            keep_splitting: false,
+            threads: 0,
+        }
+    }
+}
+
 impl<'a> Bvh<'a> {
+    /// Build a triangle soup with the requested SIMD construction settings.
+    pub fn build_simd(mesh: &'a [Triangle], options: SimdBuildOptions) -> Self {
+        Self::simd(Geometry::Soup(mesh), options)
+    }
+    /// Build a SIMD tree over shared vertices and triangle indices.
+    pub fn build_simd_indexed(
+        vertices: &'a [Vec3],
+        faces: &'a [[u32; 3]],
+        options: SimdBuildOptions,
+    ) -> Self {
+        Self::simd(Geometry::Indexed(vertices, faces), options)
+    }
+    /// Build a SIMD tree over interleaved vertex records, optionally indexed.
+    pub fn build_simd_strided(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[u32; 3]]>,
+        options: SimdBuildOptions,
+    ) -> Self {
+        Self::simd(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            options,
+        )
+    }
     /// Use the ARM builder's partition order, including exact small splits.
     /// Safe Rust on all CPUs. No target intrinsics required.
     pub fn build_neon(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
-        Self::arm_build(Geometry::Soup(mesh), threads, force, None)
+        Self::simple(
+            SimdBuilder::Neon,
+            Geometry::Soup(mesh),
+            threads,
+            force,
+            None,
+        )
     }
     /// Default ARM Bonsai grid, pruning and binned top tree.
     pub fn build_bonsai(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
@@ -21,7 +87,13 @@ impl<'a> Bvh<'a> {
         force: bool,
         options: BonsaiOptions,
     ) -> Self {
-        Self::arm_build(Geometry::Soup(mesh), threads, force, Some(options))
+        Self::simple(
+            SimdBuilder::Neon,
+            Geometry::Soup(mesh),
+            threads,
+            force,
+            Some(options),
+        )
     }
     /// ARM binned builder over shared vertices. Face order determines primitive IDs.
     pub fn build_neon_indexed(
@@ -30,7 +102,13 @@ impl<'a> Bvh<'a> {
         threads: usize,
         force: bool,
     ) -> Self {
-        Self::arm_build(Geometry::Indexed(vertices, faces), threads, force, None)
+        Self::simple(
+            SimdBuilder::Neon,
+            Geometry::Indexed(vertices, faces),
+            threads,
+            force,
+            None,
+        )
     }
     /// ARM Bonsai builder over shared vertices.
     pub fn build_bonsai_indexed(
@@ -39,7 +117,8 @@ impl<'a> Bvh<'a> {
         threads: usize,
         force: bool,
     ) -> Self {
-        Self::arm_build(
+        Self::simple(
+            SimdBuilder::Neon,
             Geometry::Indexed(vertices, faces),
             threads,
             force,
@@ -53,7 +132,8 @@ impl<'a> Bvh<'a> {
         threads: usize,
         force: bool,
     ) -> Self {
-        Self::arm_build(
+        Self::simple(
+            SimdBuilder::Neon,
             Geometry::Strided(vertices, faces.map(Faces::Native)),
             threads,
             force,
@@ -67,7 +147,8 @@ impl<'a> Bvh<'a> {
         threads: usize,
         force: bool,
     ) -> Self {
-        Self::arm_build(
+        Self::simple(
+            SimdBuilder::Neon,
             Geometry::Strided(vertices, faces.map(Faces::Native)),
             threads,
             force,
@@ -77,7 +158,7 @@ impl<'a> Bvh<'a> {
     /// AVX binned builder. Matches the serial x86 primitive order even
     /// when Rust schedules independent subtrees on separate workers.
     pub fn build_avx(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
-        Self::prepare::<false, true>(Geometry::Soup(mesh), threads, force, None)
+        Self::simple(SimdBuilder::Avx, Geometry::Soup(mesh), threads, force, None)
     }
     /// AVX binned builder over shared vertices.
     pub fn build_avx_indexed(
@@ -86,7 +167,13 @@ impl<'a> Bvh<'a> {
         threads: usize,
         force: bool,
     ) -> Self {
-        Self::prepare::<false, true>(Geometry::Indexed(vertices, faces), threads, force, None)
+        Self::simple(
+            SimdBuilder::Avx,
+            Geometry::Indexed(vertices, faces),
+            threads,
+            force,
+            None,
+        )
     }
     /// AVX binned builder over strided vertex records with optional indices.
     pub fn build_avx_strided(
@@ -95,19 +182,35 @@ impl<'a> Bvh<'a> {
         threads: usize,
         force: bool,
     ) -> Self {
-        Self::prepare::<false, true>(
+        Self::simple(
+            SimdBuilder::Avx,
             Geometry::Strided(vertices, faces.map(Faces::Native)),
             threads,
             force,
             None,
         )
     }
-    fn arm_build(
+    fn simple(
+        builder: SimdBuilder,
         geometry: Geometry<'a>,
         threads: usize,
-        force: bool,
+        keep_splitting: bool,
         bonsai: Option<BonsaiOptions>,
     ) -> Self {
+        Self::simd(
+            geometry,
+            SimdBuildOptions {
+                threads,
+                keep_splitting,
+                bonsai,
+                ..SimdBuildOptions::new(builder)
+            },
+        )
+    }
+    fn simd(geometry: Geometry<'a>, options: SimdBuildOptions) -> Self {
+        if options.builder == SimdBuilder::Avx {
+            return Self::prepare::<false, true>(geometry, options);
+        }
         // Only signed zero can distinguish total order from ordinary
         // comparisons on finite geometry. Ignore padding in strided records.
         let negative_zero = |v: &f32| v.to_bits() == (-0f32).to_bits();
@@ -118,41 +221,49 @@ impl<'a> Bvh<'a> {
             _ => unreachable!(),
         };
         if signed {
-            Self::prepare::<true, false>(geometry, threads, force, bonsai)
+            Self::prepare::<true, false>(geometry, options)
         } else {
-            Self::prepare::<false, false>(geometry, threads, force, bonsai)
+            Self::prepare::<false, false>(geometry, options)
         }
     }
     fn prepare<const SIGNED: bool, const AVX: bool>(
         geometry: Geometry<'a>,
-        threads: usize,
-        force: bool,
-        bonsai: Option<BonsaiOptions>,
+        options: SimdBuildOptions,
     ) -> Self {
+        let SimdBuildOptions {
+            threads,
+            keep_splitting: force,
+            bonsai,
+            presplit_factor,
+            presplit_post_pass,
+            ..
+        } = options;
         let count = geometry.count();
         assert!(count > 0 && count <= u32::MAX as usize / 3);
-        let mut root = Node::empty();
-        let fragments: Vec<_> = (0..count as u32)
-            .map(|i| {
-                let mut f = Node::empty();
-                for v in geometry.triangle(i) {
-                    grow::<SIGNED>(&mut f, v, v);
-                }
-                grow::<SIGNED>(&mut root, f.min, f.max);
-                f
-            })
-            .collect();
-        root.tri_count = count as u32;
-        let mut nodes = Vec::with_capacity(2 * count);
+        let workers = super::hq::spatial_workers(count, threads);
+        let (mut root, mut fragments) = prepare_bounds::<SIGNED>(geometry, count, workers);
+        let mut pieces = None;
+        if let Some(factor) = presplit_factor {
+            let source = fragments
+                .into_iter()
+                .enumerate()
+                .map(|(id, bounds)| super::hq::Fragment {
+                    bounds,
+                    id: id as u32,
+                    clipped: false,
+                })
+                .collect();
+            let (new_root, clipped) =
+                super::hq::presplit::divide(geometry, root, source, factor, workers);
+            root = new_root;
+            fragments = clipped.iter().map(|f| f.bounds).collect();
+            pieces = Some(clipped);
+        }
+        let mut nodes = Vec::with_capacity(2 * fragments.len());
         nodes.extend([root, Node::default()]);
         let mut indices: Vec<_> = (0..root.tri_count).collect();
-        let workers = if count < 5000 || (threads == 0 && count < 50000) {
-            1
-        } else {
-            crate::parallel::workers(threads)
-        };
         if !bonsai.is_some_and(|options| {
-            super::bonsai::build::<SIGNED>(
+            super::bonsai::build::<SIGNED, AVX>(
                 &fragments,
                 &mut nodes,
                 &mut indices,
@@ -172,16 +283,75 @@ impl<'a> Bvh<'a> {
             }
             .run(&mut nodes, 0, &mut indices, workers, 0);
         }
+        if let Some(pieces) = pieces.as_ref() {
+            super::hq::presplit::finish(&mut nodes, &mut indices, pieces, presplit_post_pass);
+        }
         Self {
             watertight: false,
             opacity: None,
             ordered: bonsai.is_none(),
-            spatial: false,
+            spatial: pieces.is_some(),
             geometry,
             nodes,
             indices,
         }
     }
+}
+
+// Independent fragment slices reduce in input order, preserving the last
+// operand on x86 equal extrema and the NEON signed-zero rules.
+fn prepare_bounds<const SIGNED: bool>(
+    geometry: Geometry<'_>,
+    count: usize,
+    workers: usize,
+) -> (Node, Vec<Node>) {
+    let fragment = |id: usize| {
+        if !SIGNED {
+            return geometry.fragment(id as u32);
+        }
+        let mut f = Node::empty();
+        for v in geometry.triangle(id as u32) {
+            grow::<SIGNED>(&mut f, v, v);
+        }
+        f
+    };
+    let mut root = Node::empty();
+    let tasks = workers.min(count.div_ceil(8192));
+    let fragments = if tasks == 1 {
+        (0..count)
+            .map(|i| {
+                let f = fragment(i);
+                grow::<SIGNED>(&mut root, f.min, f.max);
+                f
+            })
+            .collect()
+    } else {
+        let size = count.div_ceil(tasks);
+        let mut out = vec![Node::default(); count];
+        let fill = |part: &mut [Node], start: usize| {
+            let mut bounds = Node::empty();
+            for (index, f) in part.iter_mut().enumerate() {
+                *f = fragment(start + index);
+                grow::<SIGNED>(&mut bounds, f.min, f.max);
+            }
+            bounds
+        };
+        std::thread::scope(|scope| {
+            let mut chunks = out.chunks_mut(size).enumerate();
+            let (_, first) = chunks.next().unwrap();
+            let handles: Vec<_> = chunks
+                .map(|(i, chunk)| scope.spawn(move || fill(chunk, i * size)))
+                .collect();
+            root = fill(first, 0);
+            for h in handles {
+                let b = h.join().unwrap();
+                grow::<SIGNED>(&mut root, b.min, b.max);
+            }
+        });
+        out
+    };
+    root.tri_count = count as u32;
+    (root, fragments)
 }
 
 // NEON vmin/vmax prefer negative/positive zero respectively.

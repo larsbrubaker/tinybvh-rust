@@ -31,12 +31,20 @@ template<class RayT, class Tree> void trace(const Tree& tree, int count) {
     }
 }
 
-#ifdef BVH_USEAVX2
-static void builder(const Scene& scene, bool force, bool strided) {
+#if defined(BVH_USEAVX2) || defined(BVH_USENEON)
+static void builder(const Scene& scene, bool force, bool strided, int mode) {
     BVH tree;
     tree.settings.enableThreading = false;
     tree.settings.keepSplitting = force;
-    tree.settings.binnedBVH = true;
+    tree.settings.binnedBVH = mode == 0 || mode == 6 || mode == 7;
+    if (mode >= 1 && mode <= 4) tree.settings.bonsaiTopTree = mode - 1;
+    if (mode == 5) {
+        tree.settings.bonsaiGridPrims = 64;
+        tree.settings.bonsaiPruneFactor = 0;
+    }
+    tree.settings.usePresplitting = mode >= 6;
+    tree.settings.presplitPostPass = mode % 2 == 1;
+    if (mode == 8) tree.settings.presplitFactor = 1.75f;
     struct Record { bvhvec4 point, padding; };
     std::vector<Record> records;
     const auto* ids = scene.indices.empty() ? nullptr : scene.indices.data();
@@ -55,9 +63,18 @@ static void builder(const Scene& scene, bool force, bool strided) {
         for (int k=0;k<3;++k) emit(n.aabbMax[k]);
         emit(n.triCount);
     }
-    for (uint32_t i=0;i<scene.triCount;++i) emit(tree.primIdx[i]);
+    emit(uint32_t(tree.idxCount));
+    for (uint32_t i=0;i<tree.idxCount;++i) emit(tree.primIdx[i]);
 }
 
+static void builders(const Scene& scene) {
+    for (int mode=0; mode<10; ++mode)
+        for (bool force : {false,true})
+            for (bool strided : {false,true}) builder(scene,force,strided,mode);
+}
+#endif
+
+#ifdef BVH_USEAVX2
 // Eight-ray packets. Vary octants within and across packets, the working
 // ray limits, and the initial hit fields which must survive on misses.
 template<class Tree> void bundles(const Tree& tree, int count) {
@@ -141,6 +158,8 @@ int main() {
         BVH top;
         top.Build(group,INSTANCES,&blas,1);
         bundles(top, INSTANCES);
+#endif
+#if defined(BVH_USEAVX2) || defined(BVH_USENEON)
         if (i == 2) {
             // Symmetric SAH choices, coincident leaves, signed-zero ties.
             s = Scene{};
@@ -153,7 +172,16 @@ int main() {
             }
             for (auto v : s.verts) for (float x : {v.x,v.y,v.z}) emit(x);
         }
-        for (bool force : {false,true}) for (bool strided : {false,true}) builder(s,force,strided);
+        builders(s);
 #endif
     }
+#if defined(BVH_USEAVX2) || defined(BVH_USENEON)
+    Scene bunny;
+    auto* file = fopen("cpp-reference/testdata/bunny.bin","rb");
+    if (!file || fread(&bunny.triCount,4,1,file)!=1) std::abort();
+    bunny.verts.resize(bunny.triCount * 3);
+    if (fread(bunny.verts.data(),16,bunny.verts.size(),file)!=bunny.verts.size()) std::abort();
+    fclose(file);
+    for (int mode : {1,6,7,8,9}) builder(bunny,false,false,mode);
+#endif
 }

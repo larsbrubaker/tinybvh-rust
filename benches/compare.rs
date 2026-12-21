@@ -42,10 +42,21 @@ fn cpp<const N: usize>(
         .collect();
     (median(times), out.stdout)
 }
+fn native_builder() -> Option<tinybvh_rust::SimdBuilder> {
+    use tinybvh_rust::SimdBuilder;
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx") {
+        return Some(SimdBuilder::Avx);
+    }
+    cfg!(target_arch = "aarch64").then_some(SimdBuilder::Neon)
+}
+
 macro_rules! build {
     (single,$mesh:expr,$workers:expr,$native:expr) => {
-        if $native && cfg!(target_arch = "aarch64") {
-            Bvh::build_bonsai($mesh, $workers, false)
+        if let Some(builder) = native_builder().filter(|_| $native) {
+            let mut options = tinybvh_rust::SimdBuildOptions::new(builder);
+            options.threads = $workers;
+            Bvh::build_simd($mesh, options)
         } else {
             Bvh::build_with_threads($mesh, $workers)
         }
@@ -214,7 +225,7 @@ macro_rules! bench {
         let differences=bytes.chunks(stride).zip(expected.chunks(stride)).take(rays.len()).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
         let ratio:[f64;8]=std::array::from_fn(|i|result[i]/baseline[i]);
         println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | {differences} hit differences",stringify!($float),$threads,baseline,result,ratio);
-        if !$native || cfg!(target_arch="aarch64") {assert!(bytes==expected,"reference outputs or costs differ")}
+        assert!(bytes==expected,"reference outputs or costs differ");
         }
     }}
 }

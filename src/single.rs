@@ -47,6 +47,7 @@ mod epo;
 
 #[path = "neon.rs"]
 mod neon;
+pub use neon::{SimdBuildOptions, SimdBuilder};
 
 #[path = "bonsai.rs"]
 mod bonsai;

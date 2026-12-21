@@ -73,13 +73,14 @@ fn scatter(root: Node, dim: [usize; 3], frags: &[Node], ids: &mut [u32]) -> Vec<
     for slot in &mut hist {
         let n = *slot;
         if n > 0 {
+            let (left_first, tri_count, next) = crate::partition::cell_span(start, n, ids.len());
             cells.push(Node {
-                left_first: start as u32,
-                tri_count: n as u32,
+                left_first,
+                tri_count,
                 ..Node::empty()
             });
             *slot = start;
-            start += n;
+            start = next;
         }
     }
     for (id, k) in keys.into_iter().enumerate() {
@@ -89,7 +90,7 @@ fn scatter(root: Node, dim: [usize; 3], frags: &[Node], ids: &mut [u32]) -> Vec<
     cells
 }
 
-pub(super) fn build<const SIGNED: bool>(
+pub(super) fn build<const SIGNED: bool, const AVX: bool>(
     frags: &[Node],
     nodes: &mut Vec<Node>,
     ids: &mut [u32],
@@ -122,7 +123,7 @@ pub(super) fn build<const SIGNED: bool>(
         fragments: frags,
         force,
         sah: true,
-        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, false>(n, r, f, i, force),
+        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, AVX>(n, r, f, i, force),
     };
     let run = |(span, part): &mut (&mut [u32], Vec<Node>)| {
         for &id in span.iter() {
@@ -200,9 +201,7 @@ pub(super) fn build<const SIGNED: bool>(
                     fragments: &promoted,
                     sah: true,
                     force: true,
-                    split: |n, r, f: &[Node], i: &mut [u32]| {
-                        split::<SIGNED, false>(n, r, f, i, true)
-                    },
+                    split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, AVX>(n, r, f, i, true),
                 }
                 .run(&mut top, 0, &mut order, workers, 0);
             }

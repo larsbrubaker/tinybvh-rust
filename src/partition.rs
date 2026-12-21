@@ -348,3 +348,15 @@ pub(crate) fn avx_step(prefix: usize, k: usize, len: usize, left: bool) -> (usiz
     debug_assert!(prefix <= k && k < len);
     (prefix, if left { prefix + 1 } else { prefix })
 }
+
+// The counting sort replaces each nonempty cell count by its write cursor.
+// The cell node stores the original count and offset as 32-bit fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires count>0, start+count<=len, len<=u32::MAX,
+    ensures r.0==start, r.1==count, r.2==start+count, start<r.2<=len,
+))]
+#[inline]
+pub(crate) fn cell_span(start: usize, count: usize, len: usize) -> (u32, u32, usize) {
+    debug_assert!(count > 0 && start + count <= len && len <= u32::MAX as usize);
+    (start as u32, count as u32, start + count)
+}

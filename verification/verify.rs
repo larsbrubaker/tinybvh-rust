@@ -231,4 +231,13 @@ fn oriented_child_and_frame(base:u32,rotation:u8)
     assert((v&0xffffff)==base && (v>>24)==rotation as u32) by(bit_vector)
         requires base<0x1000000, v==(base | ((rotation as u32)<<24));
 }
+
+fn consecutive_bonsai_cells(start:usize, a:usize, b:usize, len:usize, i:usize, j:usize)
+    requires i<a, j<b, start+a+b<=len, len<=u32::MAX,
+{
+    let (p,n,next)=partition::cell_span(start,a,len);
+    let (q,m,end)=partition::cell_span(next,b,len);
+    assert(p+n==q && q+m==end && end<=len);
+    assert(p+i<q+j<len);
+}
 }

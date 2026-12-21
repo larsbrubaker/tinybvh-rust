@@ -30,6 +30,11 @@ jobs:
         run: |
           for feature in sse4_2 avx2 fma; do grep -qw "$feature" /proc/cpuinfo || exit 1; done
           cargo test --release --test wide --test simd_reference --no-fail-fast x86_packed_kernels
+      - name: Compare native AVX Bonsai and scalar timings and outputs
+        env:
+          NATIVE_CPP: "1"
+          RUSTFLAGS: "-C target-cpu=native"
+        run: cargo bench --bench compare
   proofs:
     runs-on: ubuntu-latest
     steps:
