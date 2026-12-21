@@ -434,3 +434,14 @@ pub(crate) fn hq_bins(base: u32, alternate: bool) -> [usize; 2] {
     );
     [base as usize, base as usize + if alternate { 1 } else { 0 }]
 }
+
+// c_trav and c_int immediately follow the 44-byte settings block in both
+// cache ABIs. Both f32 words precede the layout tag at byte 120.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires width == 4 || width == 8,
+    ensures r.0 == 12 + width + 44, r.0 + 4 == r.1, r.1 + 4 <= 120,
+))]
+pub(crate) fn cost_offsets(width: usize) -> (usize, usize) {
+    let traversal = 12 + width + 44;
+    (traversal, traversal + 4)
+}

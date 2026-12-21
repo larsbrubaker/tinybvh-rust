@@ -57,6 +57,8 @@ int run(const std::string &mode, const char *path, bool read) {
     if (!read) {
         if(mode.find("configured")==0){
             auto& s=tree.settings;
+            tree.c_trav=0.75f;
+            tree.c_int=2.25f;
             s.useSpatialSplits=true;
             s.binnedBVH=true;
             s.minSpatialOverlap=0.025f;

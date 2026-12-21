@@ -113,6 +113,10 @@ macro_rules! cases {
             let mut tree = if mode.starts_with("configured") {
                 use tinybvh_rust::{BonsaiOptions, BonsaiTopTree, BuildSettings};
                 let settings = BuildSettings {
+                    costs: tinybvh_rust::SahCosts {
+                        traversal: 0.75,
+                        intersection: 2.25,
+                    },
                     simd: None,
                     threads: 1,
                     use_spatial_splits: true,
@@ -175,11 +179,12 @@ macro_rules! cases {
                 assert_eq!(loaded.primitive_indices(), tree.primitive_indices());
                 assert_eq!(loaded.is_indexed(), indexed);
                 if mode.starts_with("configured") {
+                    assert_eq!(loaded.sah_cost().to_bits(), tree.sah_cost().to_bits());
                     let mut saved = Vec::new();
                     loaded.save(&mut saved, true).unwrap();
                     let start = 4 + w + 12 + w;
                     let hq = 4 + w + 120 + 5 * w + 4;
-                    for range in [start..start + 44, hq..hq + 12] {
+                    for range in [start..start + 52, hq..hq + 12] {
                         assert_eq!(saved[range.clone()], rust[range]);
                     }
                 }

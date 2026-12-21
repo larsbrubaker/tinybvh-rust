@@ -110,8 +110,15 @@ impl Bvh<'_> {
             }
             let child = node.left_first as usize;
             let weighted = |j: usize| self.nodes[j].surface_area() * counts[j] as Float;
-            let keep = node.surface_area() + (weighted(child) + weighted(child + 1));
-            if counts[i] <= limit && weighted(i) <= keep {
+            if counts[i] <= limit
+                && super::sah::prefer_merge(
+                    self.costs,
+                    node.surface_area(),
+                    counts[i],
+                    weighted(child),
+                    weighted(child + 1),
+                )
+            {
                 let mut first = child;
                 while !self.nodes[first].is_leaf() {
                     first = self.nodes[first].left_first as usize;

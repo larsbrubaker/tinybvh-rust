@@ -269,7 +269,12 @@ impl VerboseBvh<'_> {
                     let end = boundary(begin + k + 1);
                     let mut sum = 0f64;
                     for a in &nodes[base..end] {
-                        sum += a.tri_count.max(1) as f64 * a.surface_area() as f64;
+                        let weight = if a.is_leaf() {
+                            self.costs.intersection as Float * a.tri_count as Float
+                        } else {
+                            self.costs.traversal as Float
+                        };
+                        sum += weight as f64 * a.surface_area() as f64;
                     }
                     *total = sum;
                 }

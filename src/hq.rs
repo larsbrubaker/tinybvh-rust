@@ -38,10 +38,17 @@ fn area(b: Node) -> Float {
         b.surface_area()
     }
 }
-fn cost(inv: Float, l: Node, n: usize, r: Node, m: usize) -> Float {
-    let a = if n == 0 { FAR } else { area(l) };
-    let b = if m == 0 { FAR } else { area(r) };
-    1. + inv * (a * n as Float + b * m as Float)
+#[derive(Clone, Copy)]
+struct SplitCost {
+    traversal: Float,
+    scale: Float,
+}
+impl SplitCost {
+    fn score(self, l: Node, n: usize, r: Node, m: usize) -> Float {
+        let a = if n == 0 { FAR } else { area(l) };
+        let b = if m == 0 { FAR } else { area(r) };
+        self.traversal + self.scale * (a * n as Float + b * m as Float)
+    }
 }
 fn edge(a: Vec3, b: Vec3, k: usize, pos: Float) -> Vec3 {
     let t = (pos - a[k]) / (b[k] - a[k]);
@@ -168,7 +175,7 @@ fn sweep<const BINS: usize>(
     bins: &[Bin; BINS],
     count: usize,
     axis: usize,
-    inv: Float,
+    split_cost: SplitCost,
     mut accept: impl FnMut(Plan),
 ) {
     let mut right = [(Node::empty(), 0); BINS];
@@ -192,7 +199,7 @@ fn sweep<const BINS: usize>(
             nr,
             axis,
             pos,
-            score: cost(inv, l, nl, r, nr),
+            score: split_cost.score(l, nl, r, nr),
             spatial: false,
         });
     }
@@ -236,6 +243,7 @@ fn bin_slices<const N: usize, const BINS: usize>(
     bins
 }
 struct Builder<'a> {
+    costs: crate::SahCosts,
     g: Geometry<'a>,
     small: Vec3,
     root_area: Float,
@@ -245,6 +253,12 @@ struct Builder<'a> {
     leaf_prims: usize,
 }
 impl Builder<'_> {
+    fn split_cost(&self, n: Node) -> SplitCost {
+        SplitCost {
+            traversal: self.costs.traversal as Float,
+            scale: self.costs.intersection as Float * (1. / area(n)),
+        }
+    }
     fn choose<const BINS: usize>(
         &self,
         n: Node,
@@ -254,9 +268,9 @@ impl Builder<'_> {
         workers: usize,
     ) -> Option<Plan> {
         let extent: Vec3 = std::array::from_fn(|k| n.max[k] - n.min[k]);
-        let inv = 1. / area(n);
+        let split_cost = self.split_cost(n);
         let mut best = None;
-        let mut score = f.len() as Float;
+        let mut score = f.len() as Float * self.costs.intersection as Float;
         let scale = extent.map(|x| count as Float / x);
         let bins = bin_slices::<3, BINS>(f, workers, |f, bins| {
             for item in f {
@@ -274,7 +288,7 @@ impl Builder<'_> {
             if extent[k] <= self.small[k] {
                 continue;
             }
-            sweep(&bins[k], count, k, inv, |p| {
+            sweep(&bins[k], count, k, split_cost, |p| {
                 if p.score >= score {
                     return;
                 }
@@ -291,8 +305,8 @@ impl Builder<'_> {
                 min: p.right.min,
                 ..Default::default()
             };
-            let consider_spatial =
-                area(overlap) / self.root_area > self.min_overlap || score >= f.len() as Float;
+            let consider_spatial = area(overlap) / self.root_area > self.min_overlap
+                || score >= f.len() as Float * self.costs.intersection as Float;
             if !consider_spatial {
                 return best;
             }
@@ -315,7 +329,7 @@ impl Builder<'_> {
                     grid.insert(item, self.g, &mut bins[0]);
                 }
             });
-            sweep(&bins, count, k, inv, |mut p| {
+            sweep(&bins, count, k, split_cost, |mut p| {
                 if p.score < score && p.nl + p.nr < budget && p.nl > 0 && p.nr > 0 {
                     p.spatial = true;
                     p.left.max[k] = p.right.min[k];
@@ -332,8 +346,8 @@ impl Builder<'_> {
         f: &[Fragment],
         out: &mut [Fragment],
     ) -> Option<(Node, Node, usize, usize)> {
-        let mut best = f.len() as Float;
-        let inv = 1. / area(n);
+        let mut best = f.len() as Float * self.costs.intersection as Float;
+        let split_cost = self.split_cost(n);
         let mut plan = None;
         for k in 0..3 {
             if n.max[k] - n.min[k] <= self.small[k] {
@@ -358,7 +372,7 @@ impl Builder<'_> {
             let mut l = Node::empty();
             for j in 1..f.len() {
                 l = union(l, f[order[j - 1]].bounds);
-                let c = cost(inv, l, j, right[j], f.len() - j);
+                let c = split_cost.score(l, j, right[j], f.len() - j);
                 if c >= best {
                     continue;
                 }
@@ -387,10 +401,15 @@ fn bounds(f: &[Fragment]) -> Node {
 }
 
 impl Plan {
-    fn crossing(&mut self, g: Geometry<'_>, inv: Float, f: Fragment) -> [Option<Fragment>; 2] {
+    fn crossing(
+        &mut self,
+        g: Geometry<'_>,
+        split_cost: SplitCost,
+        f: Fragment,
+    ) -> [Option<Fragment>; 2] {
         if self.nr > 1 {
             let l = union(self.left, f.bounds);
-            let score = cost(inv, l, self.nl, self.right, self.nr - 1);
+            let score = split_cost.score(l, self.nl, self.right, self.nr - 1);
             if score <= self.score {
                 self.nr -= 1;
                 self.left = l;
@@ -400,7 +419,7 @@ impl Plan {
         }
         if self.nl > 1 {
             let r = union(self.right, f.bounds);
-            let score = cost(inv, self.left, self.nl - 1, r, self.nr);
+            let score = split_cost.score(self.left, self.nl - 1, r, self.nr);
             if score <= self.score {
                 self.nl -= 1;
                 self.right = r;
@@ -453,14 +472,14 @@ impl Builder<'_> {
                 }
             } else {
                 let grid = Grid::new(n, k, count);
-                let inv = 1. / area(n);
+                let split_cost = self.split_cost(n);
                 for &item in f {
                     let pair = if grid.bin(item.bounds.max) <= p.pos {
                         [Some(item), None]
                     } else if grid.bin(item.bounds.min) > p.pos {
                         [None, Some(item)]
                     } else {
-                        p.crossing(self.g, inv, item)
+                        p.crossing(self.g, split_cost, item)
                     };
                     if let Some(l) = pair[0] {
                         out[a] = l;
@@ -619,7 +638,14 @@ impl<'a> Bvh<'a> {
         geometry: Geometry<'a>,
         options: crate::HqOptions,
     ) -> Self {
-        Self::spatial_build_tuned::<EVEN, ODD>(geometry, options, 1e-3, true, [EVEN, ODD])
+        Self::spatial_build_tuned::<EVEN, ODD>(
+            geometry,
+            options,
+            1e-3,
+            true,
+            [EVEN, ODD],
+            Default::default(),
+        )
     }
     pub(super) fn spatial_build_tuned<const EVEN: usize, const ODD: usize>(
         geometry: Geometry<'a>,
@@ -627,6 +653,7 @@ impl<'a> Bvh<'a> {
         min_overlap: f32,
         skip_smallest: bool,
         bins: [usize; 2],
+        costs: crate::SahCosts,
     ) -> Self {
         const {
             assert!(EVEN >= 2 && EVEN <= 128 && ODD >= 2 && ODD <= 128);
@@ -643,6 +670,7 @@ impl<'a> Bvh<'a> {
         nodes.extend([root, Node::default()]);
         let small = std::array::from_fn(|k| (root.max[k] - root.min[k]) * 1e-7f32 as Float);
         let builder = Builder {
+            costs,
             g: geometry,
             root_area: area(root),
             min_overlap: min_overlap as Float,
@@ -671,6 +699,7 @@ impl<'a> Bvh<'a> {
             geometry,
             nodes,
             indices,
+            costs,
             saved_settings: None,
             leaf_limit: if options.keep_splitting {
                 options.leaf_prims.max(1) as Index

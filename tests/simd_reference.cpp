@@ -49,8 +49,9 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
         if (mode == 13) tree.settings.bonsaiPruneFactor = 0;
     }
     if (mode >= 14) {
-        tree.settings.useSpatialSplits = mode >= 15;
-        tree.settings.binnedBVH = mode == 16;
+        if(mode >= 18) { tree.c_trav = 1.7f; tree.c_int = 0.85f; }
+        tree.settings.useSpatialSplits = (mode >= 15 && mode <= 17) || mode == 20;
+        tree.settings.binnedBVH = mode == 16 || mode == 18;
         tree.settings.spatialSkipSmallestAxis = false;
         tree.settings.minSpatialOverlap = 0.f;
         tree.settings.postOptimize = mode == 17;
@@ -85,7 +86,7 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
 }
 
 static void builders(const Scene& scene) {
-    for (int mode=0; mode<18; ++mode)
+    for (int mode=0; mode<21; ++mode)
         for (bool force : {false,true})
             for (bool strided : {false,true}) builder(scene,force,strided,mode);
 }
@@ -211,6 +212,6 @@ int main() {
     bunny.verts.resize(bunny.triCount * 3);
     if (fread(bunny.verts.data(),16,bunny.verts.size(),file)!=bunny.verts.size()) std::abort();
     fclose(file);
-    for (int mode : {1,6,7,8,9,10,13,14,15,16,17}) builder(bunny,false,false,mode);
+    for (int mode : {1,6,7,8,9,10,13,14,15,16,17,18,19,20}) builder(bunny,false,false,mode);
 #endif
 }

@@ -223,8 +223,15 @@ impl<'a> Bvh<'a> {
         )
     }
     pub(super) fn simd(geometry: Geometry<'a>, options: SimdBuildOptions) -> Self {
+        Self::simd_weighted(geometry, options, Default::default())
+    }
+    pub(super) fn simd_weighted(
+        geometry: Geometry<'a>,
+        options: SimdBuildOptions,
+        costs: crate::SahCosts,
+    ) -> Self {
         if options.builder == SimdBuilder::Avx {
-            return Self::prepare::<false, true>(geometry, options);
+            return Self::prepare::<false, true>(geometry, options, costs);
         }
         // Only signed zero can distinguish total order from ordinary
         // comparisons on finite geometry. Ignore padding in strided records.
@@ -236,14 +243,15 @@ impl<'a> Bvh<'a> {
             _ => unreachable!(),
         };
         if signed {
-            Self::prepare::<true, false>(geometry, options)
+            Self::prepare::<true, false>(geometry, options, costs)
         } else {
-            Self::prepare::<false, false>(geometry, options)
+            Self::prepare::<false, false>(geometry, options, costs)
         }
     }
     fn prepare<const SIGNED: bool, const AVX: bool>(
         geometry: Geometry<'a>,
         options: SimdBuildOptions,
+        costs: crate::SahCosts,
     ) -> Self {
         let SimdBuildOptions {
             threads,
@@ -297,7 +305,7 @@ impl<'a> Bvh<'a> {
                 &fragments,
                 &mut nodes,
                 &mut indices,
-                force,
+                (force, costs),
                 workers,
                 options,
                 cells,
@@ -309,7 +317,7 @@ impl<'a> Bvh<'a> {
                 force,
                 sah: true,
                 split: |node, root, frags: &[Node], ids: &mut [u32]| {
-                    split::<SIGNED, AVX>(node, root, frags, ids, force)
+                    split::<SIGNED, AVX>(node, root, frags, ids, force, costs)
                 },
             }
             .run(&mut nodes, 0, &mut indices, workers, 0);
@@ -325,6 +333,7 @@ impl<'a> Bvh<'a> {
         Self {
             watertight: false,
             opacity: None,
+            costs,
             saved_settings: None,
             leaf_limit: u32::from(force),
             ordered: bonsai.is_none(),
@@ -412,6 +421,7 @@ fn tiny<const SIGNED: bool, const AVX: bool>(
     frags: &[Node],
     ids: &mut [u32],
     force: bool,
+    costs: crate::SahCosts,
 ) -> Option<(Node, Node, u32)> {
     // Enumerate only partitions with the last primitive on the right,
     // exactly in ascending mask order. Reuse the six two-element unions.
@@ -454,7 +464,11 @@ fn tiny<const SIGNED: bool, const AVX: bool>(
         score(6, bc, union(a, d));
         score(7, union(ab, c), d);
     }
-    if mask == 0 || (!force && 1. + best / node.surface_area() >= ids.len() as f32) {
+    if mask == 0
+        || (!force
+            && costs.traversal + costs.intersection * best / node.surface_area()
+                >= ids.len() as f32 * costs.intersection)
+    {
         return None;
     }
     let mut saved = [0; 4];
@@ -477,6 +491,7 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
     frags: &[Node],
     ids: &mut [u32],
     force: bool,
+    costs: crate::SahCosts,
 ) -> Option<(Node, Node, u32)> {
     let area = node.surface_area();
     if ids.len() < 2 || (area == 0. && !force) {
@@ -484,13 +499,17 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
     }
     if ids.len() == 2 {
         let (a, b) = (frags[ids[0] as usize], frags[ids[1] as usize]);
-        if !force && 1. + (1. / area) * (a.surface_area() + b.surface_area()) >= 2. {
+        if !force
+            && costs.traversal
+                + costs.intersection * (1. / area) * (a.surface_area() + b.surface_area())
+                >= 2. * costs.intersection
+        {
             return None;
         }
         return Some((a, b, node.left_first + 1));
     }
     if ids.len() <= 4 {
-        return tiny::<SIGNED, AVX>(node, frags, ids, force);
+        return tiny::<SIGNED, AVX>(node, frags, ids, force, costs);
     }
     let scale: [f32; 3] = std::array::from_fn(|k| {
         let d = node.max[k] - node.min[k];
@@ -562,7 +581,10 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
             }
         }
     }
-    if !force && 1. + (1. / area) * best >= ids.len() as f32 {
+    if !force
+        && costs.traversal + costs.intersection * (1. / area) * best
+            >= ids.len() as f32 * costs.intersection
+    {
         return None;
     }
     let (mut i, mut j) = (0, ids.len());

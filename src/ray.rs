@@ -199,13 +199,13 @@ impl Bvh<'_> {
         let mut i = 0;
         loop {
             visit(i);
-            cost += 1.;
+            cost += self.costs.traversal as Float;
             let node = &self.nodes[i];
             let first = node.left_first as usize;
             if node.is_leaf() {
                 for &p in &self.indices[first..first + node.tri_count as usize] {
                     let accepted = if PLAIN {
-                        cost += 1.;
+                        cost += self.costs.intersection as Float;
                         ray.triangle(mesh[p as usize], p)
                     } else {
                         if let Geometry::Instances(instances) = self.geometry {
@@ -230,7 +230,7 @@ impl Bvh<'_> {
                             }
                             continue;
                         }
-                        cost += 1.;
+                        cost += self.costs.intersection as Float;
                         match self.geometry {
                             Geometry::Custom(g) if ANY => {
                                 if g.is_occluded(ray, p) {

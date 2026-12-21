@@ -55,6 +55,17 @@ void run(const std::string& mode) {
         if(mode=="presplit_sweep")tree.settings.useFullSweep=true;
         if(mode=="presplit_indexed")tree.settings.presplitFactor=0.7f;
         tree.settings.useHPLOC=mode=="hploc";
+        if(mode.find("weighted")==0){
+            tree.c_trav=mode=="weighted_free"?0.f:1.7f;
+            tree.c_int=mode=="weighted_zero_sweep"?0.f:0.85f;
+            tree.settings.useSpatialSplits=mode=="weighted_hq" || mode=="weighted_post";
+            tree.settings.useFullSweep=mode.find("sweep")!=std::string::npos;
+            tree.settings.useHPLOC=mode=="weighted_hploc";
+            tree.settings.usePresplitting=mode=="weighted_presplit";
+            tree.settings.postOptimize=mode=="weighted_post";
+            tree.settings.optimizeIterations=5;
+            if(mode=="weighted_sweep")tree.c_int=1.3f;
+        }
         if(mode.find("settings_")==0){
             auto& s=tree.settings;
             s.useSpatialSplits=mode!="settings_post";
@@ -147,7 +158,7 @@ void run(const std::string& mode) {
         if(mode=="fit" || mode=="compact") tree.settings.enableThreading=true;
         if(mode=="fit") tree.FitLeafs(2);
         if(mode=="split") tree.SplitLeafs(2);
-        if(mode=="merge") tree.MergeLeafs(8);
+        if(mode=="merge" || mode=="weighted_merge_force") tree.MergeLeafs(8);
         if(mode=="compact") {tree.FitLeafs(3);tree.Compact();}
         if(mode=="presplit_compact"){tree.settings.enableThreading=true;tree.Compact();}
         // N=6 leaves all boundary indices in the second allocated word.
@@ -165,7 +176,7 @@ void run(const std::string& mode) {
             emit(tree.PrimCount(walk[j]));
             emit(tree.SAHCost(walk[j]));
         }
-        if((mode=="sah" || mode=="indexed") && n<=70000 && (n<=513||n>10000)){
+        if((mode=="sah" || mode=="indexed" || mode=="weighted") && n<=70000 && (n<=513||n>10000)){
             emit(tree.EPOCost());
             if(count>1)emit(tree.EPOCost(walk[1]));
         }

@@ -137,17 +137,28 @@ impl<'a> Bvh<'a> {
             threads: options.threads,
             keep_splitting: options.keep_splitting,
         };
-        Self::presplit_using(geometry, settings, options.factor, options.post_pass)
+        Self::presplit_using(
+            geometry,
+            settings,
+            options.factor,
+            options.post_pass,
+            Default::default(),
+        )
     }
     pub(in super::super) fn presplit_using(
         geometry: Geometry<'a>,
         settings: BuildOptions,
         factor: f32,
         post_pass: bool,
+        costs: crate::SahCosts,
     ) -> Self {
         let (root, frags) = fragments(geometry, factor, settings.threads);
-        let (mut nodes, mut indices) =
-            build_fragments(root, frags.iter().map(|f| f.bounds).collect(), settings);
+        let (mut nodes, mut indices) = build_fragments(
+            root,
+            frags.iter().map(|f| f.bounds).collect(),
+            settings,
+            costs,
+        );
         finish(
             &mut nodes,
             &mut indices,
@@ -158,6 +169,7 @@ impl<'a> Bvh<'a> {
             geometry,
             nodes,
             indices,
+            costs,
             saved_settings: None,
             leaf_limit: Index::from(settings.keep_splitting),
             ordered: true,

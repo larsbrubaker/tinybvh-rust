@@ -55,6 +55,7 @@ pub struct Bvh<'a> {
     pub(super) nodes: Vec<Node>,
     pub(super) indices: Vec<Index>,
     pub(super) ordered: bool,
+    pub(super) costs: crate::SahCosts,
     pub(super) saved_settings: Option<Box<super::cache::SavedSettings>>,
     // TinyBVH leafsSplit. Zero means no known upper bound.
     pub(super) leaf_limit: Index,
@@ -117,6 +118,19 @@ impl<'a> Bvh<'a> {
         )
     }
     pub(super) fn build_geometry(geometry: Geometry<'a>, options: BuildOptions) -> Self {
+        Self::build_weighted(geometry, options, Default::default())
+    }
+
+    /// Weights used by the builder, statistics and closest-hit traversal.
+    pub fn costs(&self) -> crate::SahCosts {
+        self.costs
+    }
+
+    pub(super) fn build_weighted(
+        geometry: Geometry<'a>,
+        options: BuildOptions,
+        costs: crate::SahCosts,
+    ) -> Self {
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
         let n = count as Index;
@@ -131,12 +145,13 @@ impl<'a> Bvh<'a> {
                 f
             })
             .collect();
-        let (nodes, indices) = build_fragments(root, fragments, options);
+        let (nodes, indices) = build_fragments(root, fragments, options, costs);
         Self {
             geometry,
             watertight: false,
             opacity: None,
             ordered: true,
+            costs,
             saved_settings: None,
             leaf_limit: Index::from(options.keep_splitting),
             spatial: false,
@@ -173,6 +188,7 @@ impl<'a> Bvh<'a> {
                 threads,
                 ..Default::default()
             },
+            Default::default(),
         );
         BoundsBvh { nodes, indices }
     }
@@ -197,6 +213,7 @@ pub(super) fn build_fragments(
     root: Node,
     fragments: Vec<Node>,
     options: BuildOptions,
+    costs: crate::SahCosts,
 ) -> (Vec<Node>, Vec<Index>) {
     let n = root.tri_count;
     let BuildOptions {
@@ -221,12 +238,15 @@ pub(super) fn build_fragments(
             &mut nodes,
             keep_splitting,
             workers,
+            costs,
         );
     } else {
         Builder {
             root,
             fragments: &fragments,
-            split: sah::split,
+            split: |node, root, frags: &[Node], ids: &mut [Index]| {
+                sah::split(node, root, frags, ids, costs)
+            },
             sah: method == BuildMethod::Binned,
             force: keep_splitting,
         }

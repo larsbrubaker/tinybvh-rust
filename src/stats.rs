@@ -68,7 +68,7 @@ impl Bvh<'_> {
         self.preorder(0, |_, _, d| deepest = deepest.max(d));
         deepest
     }
-    /// Default traversal and intersection weights, accumulated in double
+    /// Configured traversal and intersection weights, accumulated in double
     /// precision in the same pre-order as BVH::SAHCost.
     pub fn sah_cost(&self) -> Float {
         self.subtree_sah_cost(0)
@@ -79,14 +79,14 @@ impl Bvh<'_> {
         let root = &self.nodes[usize::try_from(index).unwrap()];
         let area = root.surface_area();
         if root.is_leaf() {
-            return area * root.tri_count as Float;
+            return self.costs.intersection as Float * area * root.tri_count as Float;
         }
         if index == 0 && area <= 0. {
             return 0.;
         }
         let mut sum = 0.;
         self.preorder(index, |_, n, _| {
-            sum += n.tri_count.max(1) as f64 * n.surface_area() as f64
+            sum += self.costs.weight(n.tri_count) * n.surface_area() as f64
         });
         if index == 0 {
             (sum / area as f64) as Float

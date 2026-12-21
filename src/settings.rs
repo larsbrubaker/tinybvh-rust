@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{BuildMethod, BuildOptions, BuildSettings, HqOptions, SimdBuildOptions};
 
-pub(super) type SimdBuild = for<'a> fn(Geometry<'a>, SimdBuildOptions) -> Bvh<'a>;
+pub(super) type SimdBuild = for<'a> fn(Geometry<'a>, SimdBuildOptions, crate::SahCosts) -> Bvh<'a>;
 
 impl<'a> Bvh<'a> {
     /// Select a triangle builder as in TinyBVH's Build, including optional optimization.
@@ -44,9 +44,9 @@ impl<'a> Bvh<'a> {
                 threads: s.threads,
             };
             if let Some(factor) = s.presplit_factor {
-                Self::presplit_using(g, options, factor, s.presplit_post_pass)
+                Self::presplit_using(g, options, factor, s.presplit_post_pass, s.costs)
             } else {
-                Self::build_geometry(g, options)
+                Self::build_weighted(g, options, s.costs)
             }
         };
         let mut tree = if s.use_full_sweep {
@@ -67,6 +67,7 @@ impl<'a> Bvh<'a> {
                     s.min_spatial_overlap,
                     s.spatial_skip_smallest_axis,
                     bins,
+                    s.costs,
                 )
             } else {
                 Self::spatial_build_tuned::<128, 128>(
@@ -75,6 +76,7 @@ impl<'a> Bvh<'a> {
                     s.min_spatial_overlap,
                     s.spatial_skip_smallest_axis,
                     bins,
+                    s.costs,
                 )
             }
         } else if let Some((build, builder)) = simd {
@@ -89,6 +91,7 @@ impl<'a> Bvh<'a> {
                     keep_splitting: s.keep_splitting,
                     threads: s.threads,
                 },
+                s.costs,
             )
         } else {
             scalar(BuildMethod::Binned)

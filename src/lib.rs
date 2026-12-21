@@ -91,11 +91,38 @@ impl Default for PresplitOptions {
     }
 }
 
+/// TinyBVH c_trav and c_int. Both are f32 even for double-precision trees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SahCosts {
+    pub traversal: f32,
+    pub intersection: f32,
+}
+impl Default for SahCosts {
+    fn default() -> Self {
+        Self {
+            traversal: 1.,
+            intersection: 1.,
+        }
+    }
+}
+impl SahCosts {
+    pub(crate) fn weight(self, count: impl Into<u64>) -> f64 {
+        let count = count.into();
+        if count == 0 {
+            self.traversal as f64
+        } else {
+            self.intersection as f64 * count as f64
+        }
+    }
+}
+
 /// Selection and tuning for the upstream triangle `Build` overloads.
 /// `Default` follows the host's SIMD support. Use `simd: None` to request
 /// the scalar reference path on all machines. Double precision is scalar.
 #[derive(Clone, Copy, Debug)]
 pub struct BuildSettings {
+    /// Weights for construction, SAH, EPO and ray cost accumulation.
+    pub costs: SahCosts,
     /// Full sweep takes precedence over H-PLOC and spatial splitting.
     pub use_full_sweep: bool,
     pub use_hploc: bool,
@@ -128,6 +155,7 @@ pub struct BuildSettings {
 impl Default for BuildSettings {
     fn default() -> Self {
         Self {
+            costs: SahCosts::default(),
             use_full_sweep: false,
             use_hploc: false,
             use_spatial_splits: false,

@@ -24,8 +24,13 @@ pub(super) fn split(
     root: Node,
     frags: &[Node],
     ids: &mut [Index],
+    costs: crate::SahCosts,
 ) -> Option<(Node, Node, Index)> {
     let parent = area(node);
+    let stop = |cost: Float| {
+        costs.traversal as Float + costs.intersection as Float * cost / parent
+            >= node.tri_count as Float * costs.intersection as Float
+    };
     if node.tri_count < 2 || parent == 0. {
         return None;
     }
@@ -48,7 +53,7 @@ pub(super) fn split(
         let x = frags[*a as usize];
         let y = frags[*b as usize];
         let cost = area(x) + area(y);
-        if cost >= FAR || 1. + cost / parent >= 2. {
+        if cost >= FAR || stop(cost) {
             return None;
         }
         for k in 0..3 {
@@ -96,7 +101,7 @@ pub(super) fn split(
             }
         }
     }
-    if 1. + cost / parent >= node.tri_count as Float {
+    if stop(cost) {
         return None;
     }
     let (axis, pos, left, right) = best?;
@@ -110,4 +115,18 @@ pub(super) fn split(
         }
     }
     Some((left, right, node.left_first + i as Index))
+}
+
+// MergeLeafs compares unnormalized costs, including the traversal saved
+// by replacing both children with one leaf.
+pub(super) fn prefer_merge(
+    costs: crate::SahCosts,
+    area: Float,
+    count: Index,
+    left: Float,
+    right: Float,
+) -> bool {
+    let unsplit = area * count as Float * costs.intersection as Float;
+    let keep = costs.traversal as Float * area + costs.intersection as Float * (left + right);
+    unsplit <= keep
 }

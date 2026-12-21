@@ -94,7 +94,7 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
     frags: &[Node],
     nodes: &mut Vec<Node>,
     ids: &mut [u32],
-    force: bool,
+    (force, costs): (bool, crate::SahCosts),
     workers: usize,
     options: BonsaiOptions,
     partitions: Option<Vec<Node>>,
@@ -128,7 +128,7 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
         fragments: frags,
         force,
         sah: true,
-        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, AVX>(n, r, f, i, force),
+        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, AVX>(n, r, f, i, force, costs),
     };
     let run = |(span, part): &mut (&mut [u32], Vec<Node>)| {
         for &id in span.iter() {
@@ -194,9 +194,15 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
         let mut order: Vec<_> = (0..top_root.tri_count).collect();
 
         match method {
-            BonsaiTopTree::FullSweep => {
-                super::sweep::build(&promoted, top_root, &mut order, &mut top, true, workers)
-            }
+            BonsaiTopTree::FullSweep => super::sweep::build(
+                &promoted,
+                top_root,
+                &mut order,
+                &mut top,
+                true,
+                workers,
+                Default::default(),
+            ),
             BonsaiTopTree::Hploc => {
                 super::hploc::build(promoted.clone(), top_root, &mut order, &mut top, workers)
             }
@@ -206,7 +212,9 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
                     fragments: &promoted,
                     sah: true,
                     force: true,
-                    split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, AVX>(n, r, f, i, true),
+                    split: |n, r, f: &[Node], i: &mut [u32]| {
+                        split::<SIGNED, AVX>(n, r, f, i, true, Default::default())
+                    },
                 }
                 .run(&mut top, 0, &mut order, workers, 0);
             }

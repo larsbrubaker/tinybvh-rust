@@ -56,6 +56,7 @@ pub(super) fn build(
     nodes: &mut Vec<Node>,
     force: bool,
     workers: usize,
+    costs: crate::SahCosts,
 ) {
     if ids.len() < 2 {
         return;
@@ -91,6 +92,12 @@ pub(super) fn build(
         frags,
         root,
         force,
+        // Upstream divides the two f32 fields before widening to Float.
+        ratio: if costs.intersection > 0. {
+            (costs.traversal / costs.intersection) as Float
+        } else {
+            0.
+        },
         flags: &flags,
     }
     .run(
@@ -106,6 +113,7 @@ struct Sweep<'a> {
     frags: &'a [Node],
     root: Node,
     force: bool,
+    ratio: Float,
     // Siblings use disjoint primitive IDs, even when those IDs interleave.
     // Relaxed access lets each worker reuse the same allocation without locks.
     flags: &'a [AtomicBool],
@@ -124,6 +132,7 @@ impl Sweep<'_> {
             root,
             force,
             flags,
+            ratio,
         } = *self;
         let base = nodes[start].left_first as usize;
         let mut right_cost = vec![0.; ids.len()];
@@ -146,7 +155,7 @@ impl Sweep<'_> {
             let mut best = if force {
                 FAR
             } else {
-                (n as Float - 1.) * node.surface_area()
+                (n as Float - ratio) * node.surface_area()
             };
             let mut axis = 0;
             let mut cut = 0;

@@ -404,3 +404,41 @@ fn double_precision_runtime_spatial_bins() {
         assert!(std::panic::catch_unwind(|| build(bins, alternate)).is_err());
     }
 }
+
+#[test]
+fn weights_change_the_split_and_truncate_only_after_traversal() {
+    use tinybvh_rust::{BuildSettings, SahCosts, VerboseBvh};
+    let faces = [FACE, FACE.map(|[x, y, z]| [x + 10., y, z])];
+    let build = |traversal, intersection, keep_splitting| {
+        Bvh::build_configured(
+            &faces,
+            BuildSettings {
+                simd: None,
+                keep_splitting,
+                costs: SahCosts {
+                    traversal,
+                    intersection,
+                },
+                ..Default::default()
+            },
+        )
+    };
+    let split = build(0.75, 2.25, false);
+    let leaf = build(6.25, 0.625, false);
+    assert_eq!(split.node_count(), 3);
+    assert_eq!(leaf.node_count(), 1);
+    let mut a = Ray::new([0.25, 0.25, 1.], [0., 0., -1.], FAR);
+    let mut b = a;
+    assert_eq!(split.intersect(&mut a), 3); // 2 * 0.75 + 2.25
+    assert_eq!(leaf.intersect(&mut b), 7); // 6.25 + 2 * 0.625
+    assert_eq!(a, b);
+    let mut forced = build(6.25, 0.625, true);
+    assert_eq!(forced.node_count(), 3);
+    let mut verbose = VerboseBvh::from_bvh(&forced);
+    verbose.merge_leaves(2);
+    forced.merge_leaves(2);
+    assert_eq!(forced.nodes(), leaf.nodes());
+    assert_eq!(verbose.to_bvh().nodes(), leaf.nodes());
+    assert_eq!(verbose.sah_cost(0), leaf.sah_cost());
+    assert_eq!(forced.costs(), leaf.costs());
+}

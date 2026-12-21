@@ -122,7 +122,7 @@ impl Bvh<'_> {
                 };
                 for &idx in &ids[range(ids.len())] {
                     let n = self.nodes[idx as usize];
-                    let weight = n.tri_count.max(1) as f64;
+                    let weight = self.costs.weight(n.tri_count);
                     row[0] += weight * self.epo_area(idx as usize, &mut stack) as f64;
                     row[1] += weight * n.surface_area() as f64;
                 }

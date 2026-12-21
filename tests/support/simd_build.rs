@@ -40,8 +40,16 @@ fn options(kernel: CpuKernel, mode: u8, force: bool, threads: usize) -> SimdBuil
 
 fn configured(mode: u8, opts: SimdBuildOptions) -> BuildSettings {
     let settings = BuildSettings {
-        use_spatial_splits: mode >= 15,
-        binned_bvh: mode == 16,
+        costs: if mode >= 18 {
+            tinybvh_rust::SahCosts {
+                traversal: 1.7,
+                intersection: 0.85,
+            }
+        } else {
+            Default::default()
+        },
+        use_spatial_splits: matches!(mode, 15..=17 | 20),
+        binned_bvh: matches!(mode, 16 | 18),
         min_spatial_overlap: 0.,
         spatial_skip_smallest_axis: false,
         keep_splitting: opts.keep_splitting,
@@ -85,7 +93,7 @@ pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
             })
         })
         .collect();
-    for mode in [1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17] {
+    for mode in [1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20] {
         let opts = options(kernel, mode, false, 4);
         let tree = if mode >= 14 {
             Bvh::build_configured(&triangles, configured(mode, opts))
@@ -105,7 +113,7 @@ pub(super) fn compare(input: &mut Records<'_>, kernel: CpuKernel, verts: &[Vec3]
         }
         bytes.extend([0xff; 20]);
     }
-    for mode in 0..18 {
+    for mode in 0..21 {
         for force in [false, true] {
             for strided in [false, true] {
                 let opts = options(kernel, mode, force, if strided { 4 } else { 1 });

@@ -93,6 +93,15 @@ pub fn run(exe: &str, watertight: bool) {
         "presplit_indexed",
         "hq",
         "hq_force",
+        "weighted",
+        "weighted_free",
+        "weighted_merge_force",
+        "weighted_sweep",
+        "weighted_zero_sweep",
+        "weighted_hq",
+        "weighted_hploc",
+        "weighted_presplit",
+        "weighted_post",
         "settings_axes",
         "settings_low",
         "settings_high",
@@ -279,6 +288,22 @@ pub fn run(exe: &str, watertight: bool) {
                             Bvh::build_presplit(scene, options)
                         }
                     }
+                    name if name.starts_with("weighted") => {
+                        Bvh::build_configured(scene,tinybvh_rust::BuildSettings {
+                            threads, simd:None,
+                            costs:tinybvh_rust::SahCosts {
+                                traversal: if name=="weighted_free" {0.} else {1.7},
+                                intersection: match name {"weighted_zero_sweep"=>0., "weighted_sweep"=>1.3, _=>0.85},
+                            },
+                            keep_splitting:name.ends_with("force"),
+                            use_full_sweep:name.ends_with("sweep"),
+                            use_spatial_splits:matches!(name,"weighted_hq"|"weighted_post"),
+                            use_hploc:name=="weighted_hploc",
+                            presplit_factor:(name=="weighted_presplit").then_some(0.3),
+                            post_optimize:(name=="weighted_post").then_some(5),
+                            ..Default::default()
+                        })
+                    }
                     name if name.starts_with("settings_") => {
                         let hploc = matches!(name, "settings_hploc" | "settings_sweep");
                         let settings = tinybvh_rust::BuildSettings {
@@ -410,7 +435,7 @@ pub fn run(exe: &str, watertight: bool) {
                 match mode {
                     "fit" => tree.fit_leaves_with_threads(2,threads),
                     "split" => tree.split_leaves(2),
-                    "merge" => tree.merge_leaves(8),
+                    "merge" | "weighted_merge_force" => tree.merge_leaves(8),
                     "presplit_compact"=>tree.compact_with_threads(threads),
                     "compact" => {
                         tree.fit_leaves_with_threads(3,threads);
@@ -445,7 +470,7 @@ pub fn run(exe: &str, watertight: bool) {
             let parallel = build(4);
             assert_eq!(tree.primitive_indices(), parallel.primitive_indices());
             assert_eq!(tree.nodes(), parallel.nodes());
-            if mode.ends_with("refit") || mode.ends_with("compact") || mode=="fit" || mode.starts_with("settings_") {
+            if mode.ends_with("refit") || mode.ends_with("compact") || mode=="fit" || mode.starts_with("settings_") || mode.starts_with("weighted") {
                 for (a, b) in tree.nodes().iter().zip(parallel.nodes()) {
                     assert_eq!(a.min.map(Float::to_bits), b.min.map(Float::to_bits));
                     assert_eq!(a.max.map(Float::to_bits), b.max.map(Float::to_bits));
@@ -483,7 +508,7 @@ pub fn run(exe: &str, watertight: bool) {
                     i as usize,
                 );
             }
-            if matches!(mode, "sah" | "indexed")
+            if matches!(mode, "sah" | "indexed" | "weighted")
                 && (scene.len() <= 513 || (10001..=70000).contains(&scene.len()))
             {
                 check(tree.epo_cost().to_bits(), "EPO", 0);

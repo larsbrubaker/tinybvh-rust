@@ -176,11 +176,16 @@ impl<'a> Bvh<'a> {
         let ordered = obj[3] != 0;
         let spatial = obj[0] == 0;
         validate(&nodes, &indices, n, ordered, spatial)?;
+        let (trav, intersect) = crate::partition::cost_offsets(W);
         Ok(Self {
             geometry,
             nodes,
             indices,
             ordered,
+            costs: crate::SahCosts {
+                traversal: f32::from_ne_bytes(obj[trav..trav + 4].try_into().unwrap()),
+                intersection: f32::from_ne_bytes(obj[intersect..intersect + 4].try_into().unwrap()),
+            },
             saved_settings: Some(Box::new(SavedSettings::read(obj))),
             leaf_limit: 0, // Load discards the untrusted leaf size hint.
             spatial,
@@ -314,7 +319,7 @@ impl Bvh<'_> {
         obj[3] = u8::from(self.ordered);
         obj[5] = u8::from(faces.is_some());
         obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
-        settings(&mut obj);
+        settings(&mut obj, self.costs);
         put32(&mut obj, 120, 1);
         let capacity = n
             .checked_mul(if self.spatial { 3 } else { 2 })
@@ -385,7 +390,7 @@ impl Bvh<'_> {
     }
 }
 
-fn settings(obj: &mut [u8]) {
+fn settings(obj: &mut [u8], costs: crate::SahCosts) {
     // Default scalar BVHBuildSettings. Runtime allocator, scheduler and
     // opacity map pointers are restored by C++ Load, never serialized.
     let s = 12 + W;
@@ -397,8 +402,9 @@ fn settings(obj: &mut [u8]) {
     put32(obj, s + 24, 0.1f32.to_bits());
     put32(obj, s + 36, 25);
     obj[s + 43] = 1;
-    put32(obj, s + 44, 1f32.to_bits());
-    put32(obj, s + 48, 1f32.to_bits());
+    let (trav, intersect) = crate::partition::cost_offsets(W);
+    put32(obj, trav, costs.traversal.to_bits());
+    put32(obj, intersect, costs.intersection.to_bits());
 }
 
 // Packed CPU caches embed a discarded MBVH object, followed by a block
@@ -467,7 +473,7 @@ impl PackedInfo {
         Ok((info, root, lines))
     }
     pub fn write_base(&self, obj: &mut [u8], layout: u32, root: Node) -> Result<()> {
-        settings(obj);
+        settings(obj, Default::default());
         obj[0] = u8::from(!self.spatial);
         obj[1] = 1;
         obj[3] = u8::from(self.ordered);

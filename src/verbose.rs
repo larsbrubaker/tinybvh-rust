@@ -32,6 +32,7 @@ impl VerboseNode {
 /// Verbose trees own their permutation so editing one leaves the source usable.
 #[derive(Debug)]
 pub struct VerboseBvh<'a> {
+    costs: crate::SahCosts,
     geometry: Geometry<'a>,
     indices: Vec<Index>,
     nodes: Vec<VerboseNode>,
@@ -68,6 +69,7 @@ impl<'a> VerboseBvh<'a> {
             }
         }
         Self {
+            costs: tree.costs,
             geometry: tree.geometry,
             indices: tree.indices.clone(),
             nodes,
@@ -97,9 +99,11 @@ impl<'a> VerboseBvh<'a> {
             let n = &self.nodes[i];
             let sa = n.surface_area();
             cost[i] = if n.is_leaf() {
-                sa * n.tri_count as Float
+                self.costs.intersection as Float * sa * n.tri_count as Float
             } else {
-                let total = sa + cost[n.left as usize] + cost[n.right as usize];
+                let total = self.costs.traversal as Float * sa
+                    + cost[n.left as usize]
+                    + cost[n.right as usize];
                 if i == 0 {
                     total / sa
                 } else {
@@ -131,6 +135,7 @@ impl<'a> VerboseBvh<'a> {
             nodes[dst] = out;
         }
         Bvh {
+            costs: self.costs,
             geometry: self.geometry,
             indices: self.indices.clone(),
             nodes,
@@ -273,11 +278,16 @@ impl<'a> VerboseBvh<'a> {
                 ids.extend_from_slice(&self.indices[n.span()]);
             } else {
                 let (a, b) = (n.left as usize, n.right as usize);
-                let area = n.surface_area();
-                let keep = area
-                    + (self.nodes[a].surface_area() * sizes[a] as Float
-                        + self.nodes[b].surface_area() * sizes[b] as Float);
-                if sizes[i] <= cap && area * sizes[i] as Float <= keep {
+                let weighted = |j: usize| self.nodes[j].surface_area() * sizes[j] as Float;
+                if sizes[i] <= cap
+                    && super::sah::prefer_merge(
+                        self.costs,
+                        n.surface_area(),
+                        sizes[i],
+                        weighted(a),
+                        weighted(b),
+                    )
+                {
                     for k in self.preorder(i as Index) {
                         let v = self.nodes[k];
                         if v.is_leaf() {
