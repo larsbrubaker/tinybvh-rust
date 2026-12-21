@@ -15,7 +15,7 @@ fn packets(mut bits: u8) -> impl Iterator<Item = usize> {
             return None;
         }
         let p = bits.trailing_zeros() as usize;
-        bits &= bits - 1;
+        bits = crate::partition::remaining_packets(bits);
         Some(p)
     })
 }

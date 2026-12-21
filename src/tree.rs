@@ -146,18 +146,13 @@ impl<'a> Bvh<'a> {
             })
             .collect();
         let (nodes, indices) = build_fragments(root, fragments, options, costs);
-        Self {
-            geometry,
-            watertight: false,
-            opacity: None,
-            ordered: true,
-            costs,
-            saved_settings: None,
-            leaf_limit: Index::from(options.keep_splitting),
-            spatial: false,
+        BoundsBvh {
             nodes,
             indices,
+            costs,
+            leaf_limit: Index::from(options.keep_splitting),
         }
+        .attach(geometry)
     }
 
     /// Build a hierarchy over min/max pairs without retaining the source.
@@ -198,6 +193,7 @@ impl<'a> Bvh<'a> {
             nodes,
             indices,
             costs,
+            leaf_limit: Index::from(settings.keep_splitting),
         }
     }
 }
@@ -205,11 +201,40 @@ impl<'a> Bvh<'a> {
 /// A bounds-only tree has a primitive order and no built-in triangle intersections.
 #[derive(Debug)]
 pub struct BoundsBvh {
+    leaf_limit: Index,
     costs: crate::SahCosts,
     nodes: Vec<Node>,
     indices: Vec<Index>,
 }
 impl BoundsBvh {
+    /// Attach custom intersection and occlusion callbacks without rebuilding.
+    ///
+    /// The supplied boxes must enclose the corresponding primitives in their
+    /// original order. This consumes the hierarchy and never calls
+    /// [CustomGeometry::bounds](super::CustomGeometry::bounds).
+    ///
+    /// # Panics
+    /// Panics if the number of primitives differs from the number of boxes.
+    pub fn with_custom_geometry(self, primitives: &dyn super::CustomGeometry) -> Bvh<'_> {
+        assert_eq!(primitives.primitive_count(), self.indices.len());
+        self.attach(Geometry::Custom(primitives))
+    }
+
+    fn attach(self, geometry: Geometry<'_>) -> Bvh<'_> {
+        Bvh {
+            geometry,
+            watertight: false,
+            opacity: None,
+            ordered: true,
+            costs: self.costs,
+            saved_settings: None,
+            leaf_limit: self.leaf_limit,
+            spatial: false,
+            nodes: self.nodes,
+            indices: self.indices,
+        }
+    }
+
     pub fn costs(&self) -> crate::SahCosts {
         self.costs
     }

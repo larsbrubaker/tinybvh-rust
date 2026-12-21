@@ -510,3 +510,13 @@ pub(crate) fn highest_lane(matched: [bool; 4]) -> usize {
 pub(crate) fn cw_bound_bits(q: u8) -> u32 {
     0x3f800000 | ((q as u32) << 15)
 }
+
+// WiVeC visits occupied eight-ray packets from low to high.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires bits != 0,
+    ensures r == (bits & ((bits-1u8) as u8)),
+))]
+#[inline]
+pub(crate) fn remaining_packets(bits: u8) -> u8 {
+    bits & (bits - 1)
+}

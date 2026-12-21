@@ -8,6 +8,18 @@ mod state;
 mod hair_indices;
 use vstd::prelude::*;
 verus! {
+// One iteration strictly decreases the mask and removes only the lowest
+// occupied packet. Propagate the exact bit through every larger lane.
+fn packet_progress(bits:u8, lane:u8)
+    requires bits!=0, lane<8,
+{
+    let rest=partition::remaining_packets(bits);
+    assert(rest<bits && (rest & bits)==rest &&
+        ((rest & (1u8<<lane))!=0) ==
+            ((bits & (1u8<<lane))!=0 && (bits & (((1u8<<lane)-1u8) as u8))!=0)) by(bit_vector)
+        requires bits!=0, lane<8, rest==(bits & ((bits-1u8) as u8));
+}
+
 fn reciprocal_root_interval(relative:u32) {
     let (bin,t)=state::interval(relative);
     assert(bin<1024 && t<16384 && (bin<<14 | t)==(relative & 0xffffffu32)

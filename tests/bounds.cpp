@@ -101,16 +101,22 @@ template <class F, class V, class B> void compare() {
                 },
                 I(n));
             dump(custom);
-            for (unsigned i = 0; i < 512; i++) {
-                P o(F(i % 101), F(i % 61), 64);
-                R r(o, P(0, 0, -1), i % 3 == 1 ? F(35) : F(80));
-                emit(uint8_t(custom.IsOccluded(r)));
-                emit(custom.Intersect(r));
-                emit(r.hit.t);
-                emit(r.hit.u);
-                emit(r.hit.v);
-                emit(r.hit.prim);
-                emit(r.hit.inst);
+            // BuildAABB retains supplied callbacks independently of the box source.
+            tree.customUserdata = custom.customUserdata;
+            tree.customIntersect = custom.customIntersect;
+            tree.customIsOccluded = custom.customIsOccluded;
+            for (const B *query : {&custom, &tree}) {
+                for (unsigned i = 0; i < 512; i++) {
+                    P o(F(i % 101), F(i % 61), 64);
+                    R r(o, P(0, 0, -1), i % 3 == 1 ? F(35) : F(80));
+                    emit(uint8_t(query->IsOccluded(r)));
+                    emit(query->Intersect(r));
+                    emit(r.hit.t);
+                    emit(r.hit.u);
+                    emit(r.hit.v);
+                    emit(r.hit.prim);
+                    emit(r.hit.inst);
+                }
             }
         }
 }

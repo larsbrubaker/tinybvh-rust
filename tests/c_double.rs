@@ -43,11 +43,12 @@ fn oracle(kernel: CpuKernel) -> Vec<u8> {
             .unwrap()
             .success()
     );
-    assert!(Command::new(&name)
-        .arg(&records)
-        .status()
-        .unwrap()
-        .success());
+    let mut driver = Command::new(&name);
+    driver.arg(&records);
+    if !cfg!(debug_assertions) {
+        driver.arg("threaded");
+    }
+    assert!(driver.status().unwrap().success());
     let data = std::fs::read(&records).unwrap();
     for file in [name, object, records] {
         std::fs::remove_file(file).unwrap();
@@ -62,7 +63,7 @@ fn read<const N: usize>(data: &mut &[u8]) -> [u8; N] {
 }
 
 #[test]
-fn c_api_double_instances_and_float_refit() {
+fn c_api_queries() {
     compare(CpuKernel::Scalar);
     #[cfg(target_arch = "aarch64")]
     compare(CpuKernel::Neon);
@@ -126,66 +127,9 @@ fn compare(kernel: CpuKernel) {
         }
     }
     assert_eq!(hits, [794; 4]);
-    compare_refit(&mut input, kernel, &mesh);
+    single::compare(&mut input, kernel, &mesh);
     assert!(input.is_empty());
 }
 
-fn compare_refit(input: &mut &[u8], kernel: CpuKernel, source: &[Triangle]) {
-    use tinybvh_rust::{BuildSettings, Bvh, DynamicCpuBvh, Ray, SimdBuilder, Triangle, FAR};
-    let settings = BuildSettings {
-        simd: match kernel {
-            CpuKernel::Scalar | CpuKernel::Sse42 => None,
-            CpuKernel::Avx2 => Some(SimdBuilder::Avx),
-            CpuKernel::Neon => Some(SimdBuilder::Neon),
-        },
-        ..Default::default()
-    };
-    let mesh: Vec<Triangle> = source
-        .iter()
-        .map(|tri| tri.map(|v| v.map(|x| x as f32)))
-        .collect();
-    let moved: Vec<_> = mesh
-        .iter()
-        .map(|t| t.map(|[x, y, z]| [x + 1., y, z]))
-        .collect();
-    let mut binary = Bvh::build_configured(&mesh, settings);
-    let mut four = DynamicCpuBvh::<4>::build(&mesh, settings);
-    let mut eight = DynamicCpuBvh::<8>::build(&mesh, settings);
-    four.set_kernel(kernel);
-    eight.set_kernel(kernel);
-    binary.refit(&moved);
-    four.refit(&moved);
-    eight.refit(&moved);
-    for i in 0..9000 {
-        let mut vec3 = || std::array::from_fn(|_| f32::from_ne_bytes(read(input)));
-        let mut ray = Ray::new(vec3(), vec3(), FAR);
-        let (shadow, cost) = match i {
-            0..3000 => (binary.is_occluded(&ray), binary.intersect(&mut ray)),
-            3000..6000 => (
-                four.packed().is_occluded(&ray),
-                four.packed().intersect(&mut ray),
-            ),
-            _ => (
-                eight.packed().is_occluded(&ray),
-                eight.packed().intersect(&mut ray),
-            ),
-        };
-        let h = ray.hit;
-        for (key, value) in [
-            ("shadow", shadow as u32),
-            ("cost", cost as u32),
-            ("t", h.t.to_bits()),
-            ("u", h.u.to_bits()),
-            ("v", h.v.to_bits()),
-            ("prim", h.prim),
-            ("inst", h.inst),
-        ] {
-            assert_eq!(
-                value,
-                u32::from_ne_bytes(read(input)),
-                "{kernel:?} refit ray {i} {key}"
-            );
-        }
-        assert_eq!(shadow, h.t < FAR);
-    }
-}
+#[path = "support/c_single.rs"]
+mod single;

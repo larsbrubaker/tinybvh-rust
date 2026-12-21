@@ -122,25 +122,33 @@ macro_rules! compare {
                 assert_eq!(tree.primitive_indices(), custom.primitive_indices());
                 assert_eq!(tree.collect_nodes(0), custom.collect_nodes(0));
                 dump!(custom);
-                let mut rays: Vec<_> = (0..512)
-                    .map(|i| {
-                        b::Ray::new(
-                            [(i % 101) as $float, (i % 61) as $float, 64.],
-                            [0., 0., -1.],
-                            if i % 3 == 1 { 35. } else { 80. },
-                        )
-                    })
-                    .collect();
-                let shadows = custom.occluded_batch(&rays, 4);
-                let costs = custom.intersect_batch(&mut rays, 4);
-                for ((r, shadow), cost) in rays.iter().zip(shadows).zip(costs) {
-                    bytes.push(u8::from(shadow));
-                    bytes.extend(cost.to_ne_bytes());
-                    bytes.extend(r.hit.t.to_ne_bytes());
-                    bytes.extend(r.hit.u.to_ne_bytes());
-                    bytes.extend(r.hit.v.to_ne_bytes());
-                    bytes.extend(r.hit.prim.to_ne_bytes());
-                    bytes.extend(r.hit.inst.to_ne_bytes());
+                let nodes = tree.nodes().as_ptr();
+                let order = tree.primitive_indices().as_ptr();
+                let attached = tree.with_custom_geometry(&faces);
+                assert_eq!(attached.nodes().as_ptr(), nodes);
+                assert_eq!(attached.primitive_indices().as_ptr(), order);
+                assert_eq!(attached.costs(), settings.costs);
+                for query in [&custom, &attached] {
+                    let mut rays: Vec<_> = (0..512)
+                        .map(|i| {
+                            b::Ray::new(
+                                [(i % 101) as $float, (i % 61) as $float, 64.],
+                                [0., 0., -1.],
+                                if i % 3 == 1 { 35. } else { 80. },
+                            )
+                        })
+                        .collect();
+                    let shadows = query.occluded_batch(&rays, 4);
+                    let costs = query.intersect_batch(&mut rays, 4);
+                    for ((r, shadow), cost) in rays.iter().zip(shadows).zip(costs) {
+                        bytes.push(u8::from(shadow));
+                        bytes.extend(cost.to_ne_bytes());
+                        bytes.extend(r.hit.t.to_ne_bytes());
+                        bytes.extend(r.hit.u.to_ne_bytes());
+                        bytes.extend(r.hit.v.to_ne_bytes());
+                        bytes.extend(r.hit.prim.to_ne_bytes());
+                        bytes.extend(r.hit.inst.to_ne_bytes());
+                    }
                 }
                 let (expected, rest) = $input.split_at(bytes.len());
                 if let Some(i) = expected.iter().zip(&bytes).position(|(a, b)| a != b) {
@@ -194,4 +202,38 @@ fn aabb_build() {
     );
     compare!(tinybvh_rust::double, f64, u64, input, |_, _| {});
     assert!(input.is_empty());
+}
+
+#[derive(Debug)]
+struct Preboxed(usize);
+
+impl tinybvh_rust::CustomGeometry for Preboxed {
+    fn primitive_count(&self) -> usize {
+        self.0
+    }
+    fn bounds(&self, _: u32) -> (tinybvh_rust::Vec3, tinybvh_rust::Vec3) {
+        panic!("bounds already supplied")
+    }
+    fn intersect(&self, ray: &tinybvh_rust::Ray, id: u32) -> Option<tinybvh_rust::Hit> {
+        Some(tinybvh_rust::Hit {
+            prim: id,
+            t: 1.,
+            ..ray.hit
+        })
+    }
+}
+
+#[test]
+fn reuse_supplied_boxes() {
+    use tinybvh_rust::{Bvh, Ray};
+    let tree = Bvh::build_aabb(&[[[0.; 3], [1.; 3]]]).with_custom_geometry(&Preboxed(1));
+    let mut ray = Ray::new([0.5, 0.5, 2.], [0., 0., -1.], 5.);
+    tree.intersect(&mut ray);
+    assert_eq!(ray.hit.t, 1.);
+}
+
+#[test]
+#[should_panic(expected = "left == right")]
+fn reject_mismatched_count() {
+    tinybvh_rust::Bvh::build_aabb(&[[[0.; 3], [1.; 3]]]).with_custom_geometry(&Preboxed(2));
 }
