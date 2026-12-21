@@ -1,3 +1,4 @@
+use super::geometry::Geometry;
 use super::{sah, Float, Index, Triangle, Vec3, FAR};
 use crate::partition;
 // Preserve operand selection for equal values (especially signed zero).
@@ -46,10 +47,10 @@ impl Node {
     }
 }
 
-/// Binary hierarchy borrowing an unindexed triangle mesh.
+/// Binary hierarchy borrowing its geometry.
 #[derive(Debug)]
 pub struct Bvh<'a> {
-    pub(super) triangles: &'a [Triangle],
+    pub(super) geometry: Geometry<'a>,
     pub(super) nodes: Vec<Node>,
     pub(super) indices: Vec<Index>,
 }
@@ -83,29 +84,23 @@ impl<'a> Bvh<'a> {
     /// Use up to the requested number of native workers. Zero selects the
     /// available CPU count, one forces sequential execution.
     pub fn build_with_threads(triangles: &'a [Triangle], threads: usize) -> Self {
-        Self::construct(triangles, true, threads)
+        Self::construct(Geometry::Soup(triangles), true, threads)
     }
     /// Midpoint builder with the same worker policy as build_with_threads.
     pub fn build_quick_with_threads(triangles: &'a [Triangle], threads: usize) -> Self {
-        Self::construct(triangles, false, threads)
+        Self::construct(Geometry::Soup(triangles), false, threads)
     }
-    fn construct(triangles: &'a [Triangle], sah: bool, threads: usize) -> Self {
-        assert!(!triangles.is_empty() && triangles.len() <= Index::MAX as usize / 3);
-        let n = triangles.len() as Index;
+    pub(super) fn construct(geometry: Geometry<'a>, sah: bool, threads: usize) -> Self {
+        let count = geometry.count();
+        assert!(count > 0 && count <= Index::MAX as usize / 3);
+        let n = count as Index;
         let mut root = Node {
             tri_count: n,
             ..Node::empty()
         };
-        let fragments: Vec<_> = triangles
-            .iter()
-            .map(|&[a, b, c]| {
-                let mut f = Node {
-                    min: a,
-                    max: a,
-                    ..Node::default()
-                };
-                f.grow(b, b);
-                f.grow(c, c);
+        let fragments: Vec<_> = (0..n)
+            .map(|id| {
+                let f = geometry.fragment(id);
                 root.grow(f.min, f.max);
                 f
             })
@@ -124,7 +119,7 @@ impl<'a> Bvh<'a> {
         }
         .run(&mut nodes, 0, &mut indices, workers, 0);
         Self {
-            triangles,
+            geometry,
             nodes,
             indices,
         }

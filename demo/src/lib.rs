@@ -251,3 +251,6 @@ impl Viewer {
         frame.pixels_flipped()
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+mod spheres;

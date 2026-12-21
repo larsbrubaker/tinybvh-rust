@@ -1,3 +1,4 @@
+import {selectExample} from './spheres.js';
 import {turntable} from './orbit.js';
 const $=id=>document.getElementById(id);
 const view=$('view'), overlay=$('overlay'), ctx=overlay.getContext('2d');
@@ -55,11 +56,13 @@ async function load(file){
   const minimal=id==='minimal';
   $('sample').hidden=true;
   $('builder').disabled=true;
+  w.onerror=()=>w===worker&&status('Renderer unavailable. Reload to retry.');
+  if(selectExample(id,w,status))return;
+  $('key').hidden=mode===0;
   if(minimal){$('builder').value='sah';zoom=1.55}
   $('credit').hidden=!!file||minimal;
   $('source').href='https://www.thingiverse.com/thing:'+presets[id];
   $('source').textContent='Model '+id+' · Public domain';
-  w.onerror=()=>w===worker&&status('Renderer unavailable. Reload to retry.');
   w.onmessage=({data:d})=>{
     if(w!==worker || (d.revision!==undefined && d.revision!==revision))return;
     if(d.rebuilt){

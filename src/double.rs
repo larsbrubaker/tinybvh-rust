@@ -19,3 +19,7 @@ mod stats;
 mod tree;
 pub use ray::{Hit, Ray};
 pub use tree::{Bvh, Node};
+
+#[path = "geometry.rs"]
+mod geometry;
+pub use geometry::CustomGeometry;

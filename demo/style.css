@@ -26,3 +26,4 @@ label{justify-content:start}input{accent-color:#52d6c3;margin:0}input[type=range
 @media(max-width:930px){section{display:block}aside{margin-top:12px}.bar,footer,header{flex-wrap:wrap;font-size:14px}.bar{padding:10px}nav{gap:10px}strong{font-size:20px}}
 
 #sample{position:absolute;top:10px;left:10px;background:#0c1420dd;padding:7px;font-size:13px;pointer-events:none}
+[hidden]{display:none!important}#sphereControls button{margin-bottom:6px}#sphereControls p{color:#a7bad0;line-height:1.45}

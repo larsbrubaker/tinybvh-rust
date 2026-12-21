@@ -5,6 +5,8 @@
 #define NO_THREADED_BUILDS
 #include "tiny_bvh.h"
 #include <cstdio>
+#include <string>
+#include <algorithm>
 #include <vector>
 using namespace tinybvh;
 
@@ -23,7 +25,7 @@ template<class F, class V> V input() {
 template<class V> void xyz(V v) {emit(v.x); emit(v.y); emit(v.z);}
 
 template<class F,class I,class V,class Vertex,class Tree,class R>
-void run(bool sah) {
+void run(const std::string& mode) {
     uint32_t n;
     while (fread(&n,4,1,stdin)==1) {
         auto queries=read_value<uint32_t>();
@@ -34,8 +36,18 @@ void run(bool sah) {
             else v=p;
         }
         Tree tree;
-        if (sah) tree.Build(vertices.data(),n);
-        else tree.BuildQuick(vertices.data(),n);
+        std::vector<I> indices;
+        if (mode=="indexed" || mode=="indexed_refit") {
+            // Nonidentity index order also checks primitive identifiers.
+            for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
+            tree.Build(vertices.data(),indices.data(),n);
+        } else if (mode=="quick") tree.BuildQuick(vertices.data(),n);
+        else tree.Build(vertices.data(),n);
+        if (mode=="refit" || mode=="indexed_refit") {
+            for(auto& v:vertices)v.z+=F(0.375);
+            tree.Refit();
+        }
+        emit(I(tree.isIndexed()));
         emit(I(tree.usedNodes));
         emit(I(tree.NodeCount())); emit(I(tree.LeafCount()));
         emit(I(tree.PrimCount())); emit(I(tree.Depth())); emit(tree.SAHCost());
@@ -60,6 +72,6 @@ void run(bool sah) {
     }
 }
 int main(int argc, char** argv) {
-    if (argv[1][0]=='8') run<double,uint64_t,bvhdbl3,bvhdbl3,BVH_Double,RayEx>(argc>2);
-    else run<float,uint32_t,bvhvec3,bvhvec4,BVH,Ray>(argc>2);
+    if (argv[1][0]=='8') run<double,uint64_t,bvhdbl3,bvhdbl3,BVH_Double,RayEx>(argv[2]);
+    else run<float,uint32_t,bvhvec3,bvhvec4,BVH,Ray>(argv[2]);
 }

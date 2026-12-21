@@ -1,10 +1,14 @@
-import init, {Viewer} from './pkg/tinybvh_demo.js';
+import init, {Viewer,SphereView} from './pkg/tinybvh_demo.js';
 const ready = init();
 let scene;
 onmessage = async ({data}) => {
   try {
     await ready;
-    if (data.bytes || data.minimal) {
+    if(data.spheres || data.moves){
+      if(data.spheres)scene=new SphereView(data.spheres,data.wide);
+      const pixels=scene.render(data.moves||new Uint8Array());
+      postMessage({nodes:scene.nodes(),pixels},[pixels.buffer]);
+    }else if (data.bytes || data.minimal) {
       scene = data.minimal ? Viewer.minimal() : new Viewer(data.bytes,data.sah);
       postMessage({nodes:scene.nodes(),faces:data.minimal?8192:(data.bytes.length-84)/50,sample:data.minimal?scene.sample():null});
     } else if (data.rebuild) {

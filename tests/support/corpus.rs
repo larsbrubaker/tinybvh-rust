@@ -81,11 +81,11 @@ pub fn run(exe: &str) {
             }
         }
     }
-    for sah in [false, true] {
+    for mode in ["quick", "sah", "indexed", "refit", "indexed_refit"] {
         let data = data.clone();
         let mut child = Command::new(exe)
             .arg(WIDTH.to_string())
-            .args(sah.then_some("sah"))
+            .arg(mode)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -99,17 +99,32 @@ pub fn run(exe: &str) {
         let (bytes, remainder) = out.stdout.as_chunks::<WIDTH>();
         let mut words = bytes.iter();
         for (s, scene) in scenes.iter().enumerate() {
-            let tree = if sah {
-                Bvh::build_with_threads(scene, 1)
-            } else {
-                Bvh::build_quick_with_threads(scene, 1)
+            let vertices = scene.as_flattened();
+            let faces: Vec<_> = (0..scene.len())
+                .map(|i| std::array::from_fn(|k| (vertices.len() - 1 - 3 * i - k) as Index))
+                .collect();
+            let moved: Vec<Triangle> = scene
+                .iter()
+                .map(|tri| tri.map(|[x, y, z]| [x, y, z + 0.375]))
+                .collect();
+            let build = |threads| {
+                let mut tree = match mode {
+                    "quick" => Bvh::build_quick_with_threads(scene, threads),
+                    "indexed" | "indexed_refit" => {
+                        Bvh::build_indexed_with_threads(vertices, &faces, threads)
+                    }
+                    _ => Bvh::build_with_threads(scene, threads),
+                };
+                if mode == "refit" {
+                    tree.refit(&moved)
+                }
+                if mode == "indexed_refit" {
+                    tree.refit_indexed(moved.as_flattened(), &faces)
+                }
+                tree
             };
-            // Check the parallel builder against the same raw reference output.
-            let parallel = if sah {
-                Bvh::build_with_threads(scene, 4)
-            } else {
-                Bvh::build_quick_with_threads(scene, 4)
-            };
+            let tree = build(1);
+            let parallel = build(4);
             assert_eq!(tree.primitive_indices(), parallel.primitive_indices());
             assert_eq!(tree.nodes(), parallel.nodes());
             let mut batch = rays.clone();
@@ -119,9 +134,10 @@ pub fn run(exe: &str) {
                 let expected = Index::from_ne_bytes(*words.next().unwrap());
                 assert_eq!(
                     got, expected,
-                    "sah={sah}, scene {s}, {field} {i}: Rust {got:08x}, C++ {expected:08x}"
+                    "mode={mode}, scene {s}, {field} {i}: Rust {got:08x}, C++ {expected:08x}"
                 );
             };
+            check(tree.is_indexed() as Index, "is indexed", 0);
             check(tree.nodes().len() as Index, "used nodes", 0);
             check(tree.node_count(), "node count", 0);
             check(tree.leaf_count(), "leaves", 0);

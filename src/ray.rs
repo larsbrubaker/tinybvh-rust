@@ -1,3 +1,4 @@
+use super::geometry::Geometry;
 use super::tree::{max, min};
 use super::{Bvh, Float, Index, Node, Triangle, Vec3, FAR, RCP_LIMIT};
 
@@ -170,7 +171,17 @@ impl Bvh<'_> {
             if node.is_leaf() {
                 for &p in &self.indices[first..first + node.tri_count as usize] {
                     cost += 1.;
-                    if let Some(hit) = ray.triangle(self.triangles[p as usize], p) {
+                    let accepted = match self.geometry {
+                        Geometry::Custom(g) if ANY => {
+                            if g.is_occluded(ray, p) {
+                                return (cost as i32, true);
+                            }
+                            continue;
+                        }
+                        Geometry::Custom(g) => g.intersect(ray, p),
+                        geometry => ray.triangle(geometry.triangle(p), p),
+                    };
+                    if let Some(hit) = accepted {
                         if ANY {
                             return (cost as i32, true);
                         }

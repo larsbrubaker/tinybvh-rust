@@ -1,0 +1,36 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const cp=require('node:child_process');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM});
+ try{
+ const p=await browser.newPage();
+ p.on('pageerror',console.error);
+ p.on('console',m=>console.log(m.text()));
+ await p.goto(process.argv[2]||'http://127.0.0.1:8743/');
+ const ready=()=>p.waitForFunction(()=>document.querySelector('#status').hidden,null,{timeout:45000});
+ await ready();
+ const read=()=>p.locator('#view').evaluate(c=>{
+   const bytes=c.getContext('2d').getImageData(0,0,800,600).data;
+   let text='';
+   for(let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));
+   return btoa(text);
+ });
+ for(const id of ['custom','custom_double']){
+   const exe=process.cwd()+'/target/'+id+'-web-test';
+   cp.execFileSync(process.env.CXX||'c++',['-std=c++17','-O2','-ffp-contract=off','-Icpp-reference',...(id==='custom'?[]:['-DWIDE']),'tests/custom.cpp','-o',exe]);
+   cp.execFileSync(exe,[exe+'.raw'],{cwd:'cpp-reference'});
+   const expected=fs.readFileSync(exe+'.raw');
+   for(let i=0;i<expected.length;i+=4){[expected[i],expected[i+2]]=[expected[i+2],expected[i]];expected[i+3]=255}
+   await p.selectOption('#model',id);await ready();
+   const original=await read();
+   assert.ok(expected.equals(Buffer.from(original,'base64')),id+' differs from C++');
+   console.log(id,'all 480,000 pixels match');
+   await p.click('[data-key="87"]');await ready();
+   assert.ok(original!==await read());
+   await p.click('#reset');await ready();
+   assert.ok(original===await read());
+ }
+ } finally {await browser.close()}
+})();

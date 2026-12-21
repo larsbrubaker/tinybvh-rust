@@ -1,0 +1,50 @@
+use std::process::Command;
+#[path = "../demo/src/spheres.rs"]
+mod spheres;
+#[test]
+fn custom_example_frames() {
+    let path = std::env::current_dir().unwrap().join("target");
+    std::fs::create_dir_all(&path).unwrap();
+    let program = path.join(format!("custom-{}", std::process::id()));
+    let frame = program.with_extension("raw");
+    let bytes = std::fs::read("cpp-reference/testdata/cryteksponza.bin").unwrap();
+    for wide in [false, true] {
+        assert!(
+            Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+                .args(["-std=c++17", "-O2", "-ffp-contract=off", "-Icpp-reference"])
+                .args(wide.then_some("-DWIDE"))
+                .args(["tests/custom.cpp", "-o"])
+                .arg(&program)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(Command::new(&program)
+            .current_dir("cpp-reference")
+            .arg(&frame)
+            .status()
+            .unwrap()
+            .success());
+        let cpp = std::fs::read(&frame).unwrap();
+        let (rust, _) = spheres::render(&bytes, wide, &[]);
+        assert_eq!(cpp.len(), 800 * 600 * 4);
+        assert_eq!(rust.len(), cpp.len());
+        for (i, (a, b)) in cpp
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(rust.as_chunks::<4>().0)
+            .enumerate()
+        {
+            assert_eq!(
+                u32::from_ne_bytes(*a),
+                u32::from_ne_bytes(*b),
+                "wide={wide} pixel ({},{})",
+                i % 800,
+                i / 800
+            );
+        }
+    }
+    std::fs::remove_file(program).unwrap();
+    std::fs::remove_file(frame).unwrap();
+}

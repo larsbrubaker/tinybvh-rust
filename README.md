@@ -6,7 +6,7 @@
 
 An independent, dependency-free Rust port of [TinyBVH](https://github.com/jbikker/tinybvh) by Jacco Bikker. The goal is to reproduce the full C++ library and its deterministic outputs before adding extensions.
 
-**This is an unpublished, partial port.** It implements the single- and double-precision midpoint and eight-bin SAH builders, closest-hit and occlusion queries on unindexed triangles. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
+**This is an unpublished, partial port.** It implements the single- and double-precision midpoint and eight-bin SAH builders, indexed and unindexed triangle meshes, refitting, and closest-hit and occlusion queries including custom primitives. The crate uses safe Rust and needs no C++ compiler. The API may change as coverage grows.
 
 ```sh
 cargo add tinybvh-rust --git https://github.com/larsbrubaker/tinybvh-rust
@@ -54,6 +54,10 @@ Five [Thingi10K](https://larsbrubaker.github.io/Thingi10K/) presets use public d
 
 
 Choose **Example 01** to trace the upstream minimal example's ray through 8,192 random triangles. The same example runs with `cargo run --example minimal` in a checkout. A fixed Park-Miller sequence replaces platform-dependent C rand() for reproducibility. Both builders receive the same generated geometry in the C++ comparison. The [example inventory and integration notes](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) track the remaining work.
+
+Examples 02 and 03 use the original Sponza test data from the pinned TinyBVH revision. Each triangle produces one sphere. Both the camera rays and the directional shadow rays use custom geometry callbacks. Use WASD, R/F and the arrow keys or the camera buttons. The native tests compare the first 800 × 600 frame from each precision directly with the corresponding upstream example. The demo uses discrete 50 ms steps for keyboard input.
+
+To check the demo with Playwright installed, serve demo/site on localhost port 8743 and run `node demo/redraw.cjs` and `node demo/custom-test.cjs` from the repository. Set CHROMIUM to override the browser executable.
 
 ## Native performance comparison
 
