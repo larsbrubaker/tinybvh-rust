@@ -189,7 +189,7 @@ impl Scene {
         let mut words = vec![0; 32 * tris.len()];
         let fill = |faces: &[Shading], output: &mut [u32]| {
             let samples = &samples;
-            for (face, map) in faces.iter().zip(output.chunks_exact_mut(32)) {
+            for (face, map) in faces.iter().zip(output.as_chunks_mut::<32>().0) {
                 if let Some(tex) = self.materials[face.material].color {
                     for &(u, v, word, mask) in samples {
                         if face.pixel(&self.textures[tex], u, v)[3] > 2 {

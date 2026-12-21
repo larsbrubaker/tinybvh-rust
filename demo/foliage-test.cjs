@@ -48,6 +48,7 @@ if(!process.env.REFERENCE)cp.execFileSync('python3',['demo/scene/tests/reference
       }
     }
     console.log(model,diff,'pixels differ');
+    console.log(model,'RGBA SHA256',require('node:crypto').createHash('sha256').update(actual).digest('hex'));
     failures+=diff;
     const png=await page.locator('#view').evaluate(c=>c.toDataURL());
     fs.writeFileSync('target/'+model+'.png',Buffer.from(png.split(',')[1],'base64'));
