@@ -540,7 +540,7 @@ impl<const M: usize> Mbvh<M> {
                 for &id in &tree.primitive_indices()
                     [n.first_tri as usize..(n.first_tri + n.tri_count) as usize]
                 {
-                    let f = tree.geometry.fragment(id);
+                    let f = tree.geometry.view().fragment(id);
                     bounds.grow(f.min, f.max);
                 }
             } else {

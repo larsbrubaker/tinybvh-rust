@@ -7,7 +7,7 @@ fn bytes(input: &mut &[u8], expected: &[u8]) {
     *input = rest;
 }
 
-fn snapshot(input: &mut &[u8], s: Settings) {
+pub(super) fn snapshot(input: &mut &[u8], s: Settings) {
     for word in [
         s.struct_size,
         s.flags,

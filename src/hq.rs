@@ -657,7 +657,7 @@ impl<'a> Bvh<'a> {
             indices.resize(capacity, 0);
         }
         Self {
-            geometry,
+            geometry: geometry.into(),
             nodes,
             indices,
             costs,

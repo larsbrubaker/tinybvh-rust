@@ -91,7 +91,7 @@ impl Amd4Bvh {
                 }
                 assert_eq!(c.tri_count, 1);
                 let prim = tree.primitive_indices()[c.first_tri as usize];
-                let [a, b, c] = tree.geometry.triangle(prim);
+                let [a, b, c] = tree.geometry.view().triangle(prim);
                 assert!(
                     blocks.len() < (1 << 28),
                     "AMD device offset exceeds 32 bits"

@@ -1,4 +1,4 @@
-use super::geometry::Geometry;
+use super::geometry::{Geometry, Storage};
 use super::{sah, Float, Index, Triangle, Vec3, FAR};
 use crate::partition;
 use crate::{BuildMethod, BuildOptions};
@@ -69,7 +69,7 @@ impl BuildPool {
 /// Binary hierarchy borrowing its geometry.
 #[derive(Debug)]
 pub struct Bvh<'a> {
-    pub(super) geometry: Geometry<'a>,
+    pub(super) geometry: Storage<'a>,
     pub(super) nodes: Vec<Node>,
     // None is the ordinary two-slot-per-input allocation. The logical
     // C++ pool differs from Rust Vec capacity and never exposes spare nodes.
@@ -95,7 +95,7 @@ pub struct Bvh<'a> {
 impl<'a> Bvh<'a> {
     /// Number of input primitives before spatial splits or presplitting.
     pub fn source_count(&self) -> usize {
-        self.geometry.count()
+        self.geometry.view().count()
     }
 
     /// TinyBVH node pool size, including spare slots retained by maintenance.
@@ -104,7 +104,7 @@ impl<'a> Bvh<'a> {
     pub fn allocated_nodes(&self) -> usize {
         self.pool
             .unwrap_or_else(|| {
-                crate::reload_policy::node_slots(self.geometry.count(), true)
+                crate::reload_policy::node_slots(self.geometry.view().count(), true)
                     .expect("binary pool overflow")
             })
             .max(self.nodes.len())
@@ -210,12 +210,14 @@ impl<'a> Bvh<'a> {
     }
 
     pub(super) fn build_in(
-        geometry: Geometry<'a>,
+        source: impl Into<Storage<'a>>,
         options: BuildOptions,
         costs: crate::SahCosts,
         bins: u32,
         pool: BuildPool,
     ) -> Self {
+        let source = source.into();
+        let geometry = source.view();
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
         let n = count as Index;
@@ -238,7 +240,7 @@ impl<'a> Bvh<'a> {
             costs,
             leaf_limit: Index::from(options.keep_splitting),
         }
-        .attach(geometry)
+        .attach(source)
     }
 
     /// Build a hierarchy over min/max pairs without retaining the source.
@@ -349,10 +351,11 @@ impl BoundsBvh {
         self.attach(Geometry::Custom(primitives))
     }
 
-    fn attach(self, geometry: Geometry<'_>) -> Bvh<'_> {
+    fn attach<'a>(self, source: impl Into<Storage<'a>>) -> Bvh<'a> {
+        let geometry = source.into();
         Bvh {
+            over_indices: geometry.view().indexed(),
             geometry,
-            over_indices: geometry.indexed(),
             watertight: false,
             opacity: None,
             ordered: true,

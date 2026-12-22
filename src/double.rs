@@ -67,6 +67,7 @@ pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh, Tri4Leaf};
 #[path = "cache.rs"]
 mod cache;
 pub use cache::BvhSlot;
+pub(crate) use cache::SavedSettings;
 
 #[path = "settings.rs"]
 mod settings;

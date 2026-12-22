@@ -67,6 +67,16 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
         self.packed.info.saved_settings = Some(Box::new(settings.into()));
     }
 
+    /// Wrap a native or converted cache without retaining intermediate trees.
+    /// The resulting layout supports traversal. Refit and optimize need a rebuild.
+    pub fn from_packed(packed: CpuBvh<'a, M>) -> Self {
+        Self {
+            source: None,
+            packed,
+            threads: 0,
+        }
+    }
+
     /// Take ownership of an existing triangle tree and retain its costs.
     pub fn from_bvh(mut binary: Bvh<'a>, threads: usize) -> Self {
         binary.split_leaves(4);

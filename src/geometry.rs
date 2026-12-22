@@ -48,6 +48,10 @@ pub(super) enum Geometry<'a> {
     Custom(&'a dyn CustomGeometry),
 }
 
+#[path = "geometry_storage.rs"]
+mod storage;
+pub(super) use storage::Storage;
+
 impl Geometry<'_> {
     pub(super) fn indexed(self) -> bool {
         matches!(self, Self::Indexed(..) | Self::Strided(_, Some(_)))
@@ -138,7 +142,10 @@ impl<'a> Bvh<'a> {
     }
     /// Whether the builder used primitive bounds instead of triangle vertices.
     pub fn is_over_aabbs(&self) -> bool {
-        matches!(self.geometry, Geometry::Instances(_) | Geometry::Custom(_))
+        matches!(
+            self.geometry.view(),
+            Geometry::Instances(_) | Geometry::Custom(_)
+        )
     }
     /// Whether the builder used an index buffer to look up vertices.
     pub fn is_over_indices(&self) -> bool {
@@ -150,7 +157,7 @@ impl<'a> Bvh<'a> {
     }
     /// A top-level tree stores instances of other trees.
     pub fn is_tlas(&self) -> bool {
-        matches!(self.geometry, Geometry::Instances(_))
+        matches!(self.geometry.view(), Geometry::Instances(_))
     }
     /// A bottom-level tree stores triangle or custom geometry directly.
     pub fn is_blas(&self) -> bool {
@@ -158,10 +165,10 @@ impl<'a> Bvh<'a> {
     }
     /// True when primitive queries use user-provided callbacks.
     pub fn has_custom_geometry(&self) -> bool {
-        matches!(self.geometry, Geometry::Custom(_))
+        matches!(self.geometry.view(), Geometry::Custom(_))
     }
     pub fn is_indexed(&self) -> bool {
-        self.geometry.indexed()
+        self.geometry.view().indexed()
     }
     pub fn build_custom(primitives: &'a dyn CustomGeometry) -> Self {
         Self::build_custom_configured(primitives, Default::default())
@@ -207,14 +214,16 @@ impl<'a> Bvh<'a> {
             .all(|&i| (i as u64) < vertices.len() as u64));
         self.update_bounds(Geometry::Indexed(vertices, faces), threads);
     }
-    pub(super) fn update_bounds(&mut self, geometry: Geometry<'a>, threads: usize) {
+    pub(super) fn update_bounds(&mut self, storage: impl Into<Storage<'a>>, threads: usize) {
+        let storage = storage.into();
+        let geometry = storage.view();
         assert!(
             !self.spatial,
             "rebuild spatial splits after changing geometry"
         );
         assert_eq!(geometry.count(), self.indices.len());
         assert!(!matches!(
-            self.geometry,
+            self.geometry.view(),
             Geometry::Custom(_) | Geometry::Instances(_)
         ));
         if !self.ordered {
@@ -224,7 +233,7 @@ impl<'a> Bvh<'a> {
             Geometry::Soup(triangles) => self.refit_nodes(threads, |id| triangles[id as usize]),
             _ => self.refit_nodes(threads, |id| geometry.triangle(id)),
         }
-        self.geometry = geometry;
+        self.geometry = storage;
     }
 
     fn refit_nodes(&mut self, threads: usize, triangle: impl Fn(Index) -> Triangle + Sync) {

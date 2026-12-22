@@ -142,8 +142,8 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
     }
 
     fn update(&mut self, geometry: Geometry<'a>) {
-        assert_eq!(self.binary.geometry.count(), geometry.count());
-        self.binary.geometry = geometry;
+        assert_eq!(self.binary.geometry.view().count(), geometry.count());
+        self.binary.geometry = geometry.into();
         self.wide.refit(&self.binary);
     }
 }

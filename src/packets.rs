@@ -258,7 +258,7 @@ impl<'a, const N: usize> Group<'a, N> {
                     let node = b.nodes[addr as usize];
                     let first = node.left_first as usize;
                     if leaf {
-                        let Geometry::Instances(objects) = b.geometry else {
+                        let Geometry::Instances(objects) = b.geometry.view() else {
                             unreachable!()
                         };
                         for &id in &b.indices[first..first + node.tri_count as usize] {

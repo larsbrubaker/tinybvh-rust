@@ -178,7 +178,7 @@ impl<'a> Bvh<'a> {
             post_pass && settings.method != BuildMethod::Hploc,
         );
         Self {
-            geometry,
+            geometry: geometry.into(),
             nodes,
             indices,
             costs,

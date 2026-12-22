@@ -101,7 +101,7 @@ impl<'a> VerboseBvh<'a> {
             if !node.is_leaf() {
                 child_bounds(&self.nodes, i, 0);
             } else if !skip_leaves {
-                leaf_bounds(node, self.geometry, &self.indices);
+                leaf_bounds(node, self.geometry.view(), &self.indices);
             }
         }
     }
@@ -126,7 +126,7 @@ impl<'a> VerboseBvh<'a> {
     pub fn refit_with_threads(&mut self, mesh: &'a [Triangle], threads: usize) {
         self.check_leaf_refit();
         assert_eq!(mesh.len(), self.indices.len());
-        self.geometry = Geometry::Soup(mesh);
+        self.geometry = Geometry::Soup(mesh).into();
         self.refit_nodes(0, false, threads);
     }
 
@@ -149,7 +149,7 @@ impl<'a> VerboseBvh<'a> {
         } else {
             crate::parallel::workers(threads).min(self.nodes.len() / 4096)
         };
-        let geometry = self.geometry;
+        let geometry = self.geometry.view();
         let indices = &self.indices;
         if workers == 1 {
             if let Geometry::Soup(mesh) = geometry {

@@ -297,7 +297,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         mut data: Vec<CacheLine>,
     ) -> Self {
         assert!(matches!(
-            tree.geometry,
+            tree.geometry.view(),
             Geometry::Soup(_)
                 | Geometry::Triples(..)
                 | Geometry::Indexed(..)

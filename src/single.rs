@@ -93,7 +93,7 @@ impl Bvh<'_> {
     }
 
     fn plain_mesh(&self) -> &[Triangle] {
-        let geometry::Geometry::Soup(mesh) = self.geometry else {
+        let geometry::Geometry::Soup(mesh) = self.geometry.view() else {
             panic!("expected triangle soup")
         };
         assert!(!self.watertight && self.opacity.is_none());

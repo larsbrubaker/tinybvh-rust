@@ -57,7 +57,7 @@ fn snapshot(input: &mut &[u8], tree: &DoubleHandle<'_>, mode: usize, phase: &str
     }
 }
 
-fn mesh(phase: usize) -> [Triangle; 64] {
+pub(super) fn mesh(phase: usize) -> [Triangle; 64] {
     std::array::from_fn(|i| {
         let cell = (i * (phase * 12 + 1)) % 64;
         std::array::from_fn(|j| {

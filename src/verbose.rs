@@ -33,7 +33,7 @@ impl VerboseNode {
 #[derive(Debug)]
 pub struct VerboseBvh<'a> {
     costs: crate::SahCosts,
-    geometry: Geometry<'a>,
+    geometry: super::geometry::Storage<'a>,
     indices: Vec<Index>,
     nodes: Vec<VerboseNode>,
     // Logical TinyBVH pool sizes. Never reserve unused space based on a
@@ -71,7 +71,10 @@ impl<'a> VerboseBvh<'a> {
         self.ordered
     }
     pub fn is_over_aabbs(&self) -> bool {
-        matches!(self.geometry, Geometry::Instances(_) | Geometry::Custom(_))
+        matches!(
+            self.geometry.view(),
+            Geometry::Instances(_) | Geometry::Custom(_)
+        )
     }
     pub fn is_over_indices(&self) -> bool {
         self.over_indices
@@ -80,7 +83,7 @@ impl<'a> VerboseBvh<'a> {
         self.opacity.is_some()
     }
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
-        self.opacity = Opacity::new(data, resolution, self.geometry.count());
+        self.opacity = Opacity::new(data, resolution, self.geometry.view().count());
     }
     pub fn nodes(&self) -> &[VerboseNode] {
         &self.nodes
@@ -138,7 +141,7 @@ impl<'a> VerboseBvh<'a> {
             pool,
             binary_pool: tree.bounded_pool(),
             over_indices: tree.is_over_indices(),
-            geometry: tree.geometry,
+            geometry: tree.geometry.clone(),
             indices: tree.indices.clone(),
             nodes,
             refittable: tree.refittable,
@@ -201,7 +204,7 @@ impl<'a> VerboseBvh<'a> {
             pool: Some(self.binary_pool.max(self.nodes.len())),
             reusable_pool: false,
             costs: self.costs,
-            geometry: self.geometry,
+            geometry: self.geometry.clone(),
             indices: self.indices.clone(),
             nodes,
             refittable: self.refittable,
@@ -315,7 +318,7 @@ impl<'a> VerboseBvh<'a> {
                     };
                     let mut bounds = Node::empty();
                     for &id in &self.indices[child.span()] {
-                        let f = self.geometry.fragment(id);
+                        let f = self.geometry.view().fragment(id);
                         bounds.grow(f.min, f.max);
                     }
                     child.min = bounds.min;
@@ -418,27 +421,7 @@ impl<'a> Bvh<'a> {
                 "fresh verbose conversion requires complete triangle triples",
             )
         };
-        let geometry = match source.geometry {
-            Geometry::Soup(_) | Geometry::Triples(..) => source.geometry,
-            Geometry::Indexed(vertices, faces) => {
-                if vertices.len() / 3 < faces.len() {
-                    return Err(invalid());
-                }
-                Geometry::Triples(vertices, faces.len())
-            }
-            Geometry::Strided(mut vertices, faces) => {
-                if let Some(faces) = faces {
-                    if vertices.triangles < faces.len() {
-                        return Err(invalid());
-                    }
-                    vertices.triangles = faces.len();
-                }
-                // A new receiver borrows even the file-backed source's records.
-                vertices.embedded = false;
-                Geometry::Strided(vertices, None)
-            }
-            Geometry::Instances(_) | Geometry::Custom(_) => return Err(invalid()),
-        };
+        let geometry = source.geometry.without_indices().ok_or_else(invalid)?;
         let mut result = source.to_bvh();
         result.pool = Some(if compact {
             source.nodes.len()

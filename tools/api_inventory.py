@@ -44,7 +44,7 @@ C_GROUPS = [
     ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
      "[Ray](src/ray.rs) and [axis cases](tests/axis.rs). The [C driver](tests/c_double.rs) compares both inline initializers, setters and reciprocal clamps."),
     ("Instances", "instance_init instanced_init build_tlas build_tlasd",
-     "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and C TLAS fixtures."),
+     "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and [double handle TLAS comparisons](tests/support/c_tlas_protocol.rs). Single handle coverage remains open."),
     ("Lifetime", "context_default create destroy get_layout",
      "C context fixture. Rust ownership replaces handle lifetime. Allocator equivalence remains open."),
     ("Settings", "build_settings_default set_build_settings get_build_settings",
@@ -58,7 +58,7 @@ C_GROUPS = [
     ("Inspection", "get_info get_sah_cost get_buffer",
      "[Double views](src/c_api/inspection.rs) borrow node and index slices. [Inspection tests](tests/support/c_inspect.rs) check flags, counts, bounds, buffer bytes and errors. Single layouts need equivalent coverage."),
     ("Cache", "save load loadd",
-     "[Cache comparisons](tests/cache.rs) and C save/load fixture. Check all failed loads and external geometry."),
+     "[Cache comparisons](tests/cache.rs) and [double handle file exchange](tests/support/c_cache_protocol.rs) including external geometry and failed loads. Single handle coverage remains open."),
 ]
 
 

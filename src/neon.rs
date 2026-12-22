@@ -358,7 +358,7 @@ impl<'a> Bvh<'a> {
             refittable: pieces.is_none(),
             tri_count: if hq { count as u32 } else { root.tri_count },
             spatial: pieces.is_some(),
-            geometry,
+            geometry: geometry.into(),
             nodes,
             indices,
         }

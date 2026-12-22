@@ -4,6 +4,13 @@ use crate::{
     CpuKernel,
 };
 
+#[path = "cache.rs"]
+mod cache;
+
+#[path = "tlas.rs"]
+mod tlas;
+pub use super::index_check::DoubleInstance;
+
 #[path = "inspection.rs"]
 mod inspection;
 pub use inspection::*;
@@ -147,7 +154,7 @@ impl<'a> DoubleHandle<'a> {
         quality: Quality,
     ) -> Result<(), Code> {
         self.ensure_valid("tbvh_buildd")?;
-        validate_indices(vertices.len(), faces)?;
+        validate_indices(vertices.len(), faces, "tbvh_buildd")?;
         self.construct(Input::Indexed(vertices, faces), quality)
     }
 
@@ -156,13 +163,13 @@ impl<'a> DoubleHandle<'a> {
     /// uses all complete triples. With indices, the count is required.
     pub fn build_strided(&mut self, g: DoubleGeometry<'a>, quality: Quality) -> Result<(), Code> {
         self.ensure_valid("tbvh_buildd")?;
-        let (input, _) = Self::strided_input(g)?;
+        let (input, _) = Self::strided_input(g, "tbvh_buildd")?;
         self.construct(input, quality)
     }
 
-    fn strided_input(g: DoubleGeometry<'a>) -> Result<(Input<'a>, usize), Code> {
+    fn strided_input(g: DoubleGeometry<'a>, op: &str) -> Result<(Input<'a>, usize), Code> {
         let Some(bytes) = g.vertices else {
-            return Err(fail(Code::InvalidArgument, "tbvh_buildd: no geometry"));
+            return Err(fail(Code::InvalidArgument, &format!("{op}: no geometry")));
         };
         let stride = if g.vertex_stride == 0 {
             24
@@ -172,33 +179,36 @@ impl<'a> DoubleHandle<'a> {
         if bytes.as_ptr().align_offset(8) != 0 {
             return Err(fail(
                 Code::InvalidArgument,
-                "tbvh_buildd: vertices must be 8-byte aligned",
+                &format!("{op}: vertices must be 8-byte aligned"),
             ));
         }
         if stride < 24 || !stride.is_multiple_of(8) {
             return Err(fail(
                 Code::InvalidArgument,
-                "tbvh_buildd: vertex_stride must be a multiple of 8, at least 24",
+                &format!("{op}: vertex_stride must be a multiple of 8, at least 24"),
             ));
         }
         let (count, faces) = if let Some(indices) = g.indices {
             let faces = indices.get(..g.prim_count).ok_or_else(|| {
-                fail(Code::InvalidArgument, "tbvh_buildd: index buffer too short")
+                fail(
+                    Code::InvalidArgument,
+                    &format!("{op}: index buffer too short"),
+                )
             })?;
-            validate_indices(g.vertex_count, faces)?;
+            validate_indices(g.vertex_count, faces, op)?;
             (g.vertex_count, Some(faces))
         } else {
             if g.vertex_count < 3 {
                 return Err(fail(
                     Code::InvalidArgument,
-                    "tbvh_buildd: fewer than 3 vertices",
+                    &format!("{op}: fewer than 3 vertices"),
                 ));
             }
             let n = g.vertex_count / 3;
             if g.prim_count > n {
                 return Err(fail(
                     Code::InvalidArgument,
-                    "tbvh_buildd: prim_count exceeds vertex_count / 3",
+                    &format!("{op}: prim_count exceeds vertex_count / 3"),
                 ));
             }
             (3 * if g.prim_count == 0 { n } else { g.prim_count }, None)
@@ -206,7 +216,7 @@ impl<'a> DoubleHandle<'a> {
         let vertices = VertexSlice::new(bytes, count, stride).ok_or_else(|| {
             fail(
                 Code::InvalidArgument,
-                "tbvh_buildd: vertex buffer too short",
+                &format!("{op}: vertex buffer too short"),
             )
         })?;
         Ok((
@@ -328,11 +338,11 @@ pub struct DoubleGeometry<'a> {
     pub prim_count: usize,
 }
 
-fn validate_indices(count: usize, faces: &[[u64; 3]]) -> Result<(), Code> {
+fn validate_indices(count: usize, faces: &[[u64; 3]], op: &str) -> Result<(), Code> {
     if faces.is_empty() || count == 0 {
         return Err(fail(
             Code::InvalidArgument,
-            "tbvh_buildd: indexed geometry needs prim_count and vertex_count",
+            &format!("{op}: indexed geometry needs prim_count and vertex_count"),
         ));
     }
     let ids = faces.as_flattened();
@@ -340,7 +350,7 @@ fn validate_indices(count: usize, faces: &[[u64; 3]]) -> Result<(), Code> {
     if let Some(v) = ids.get(i) {
         return Err(fail(
             Code::InvalidArgument,
-            &format!("tbvh_buildd: index {i} ({v}) out of range"),
+            &format!("{op}: index {i} ({v}) out of range"),
         ));
     }
     Ok(())

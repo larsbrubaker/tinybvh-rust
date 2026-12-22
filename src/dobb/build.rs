@@ -25,7 +25,7 @@ fn quadify(tree: &mut Bvh<'_>, threads: usize) {
         if n.tri_count <= 2 {
             continue;
         }
-        let tri = |j: usize| bounds(tree.geometry.triangle(tree.indices[j]));
+        let tri = |j: usize| bounds(tree.geometry.view().triangle(tree.indices[j]));
         let [lo, hi] = tri(first);
         let mut best = FAR;
         let mut pair = first + 1;
@@ -41,7 +41,7 @@ fn quadify(tree: &mut Bvh<'_>, threads: usize) {
         super::super::maintenance::split_at(&mut tree.nodes, i, 2);
         stack.push(tree.nodes.len() - 1);
     }
-    tree.update_bounds(tree.geometry, threads);
+    tree.update_bounds(tree.geometry.clone(), threads);
 }
 
 #[derive(Default, Clone)]

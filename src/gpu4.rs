@@ -73,8 +73,8 @@ impl Gpu4Bvh {
                 for &prim in &tree.primitive_indices()
                     [c.first_tri as usize..(c.first_tri + c.tri_count) as usize]
                 {
-                    let [a, b, c] = tree.geometry.triangle(prim);
-                    let [wa, wb, wc] = tree.geometry.attributes(prim);
+                    let [a, b, c] = tree.geometry.view().triangle(prim);
+                    let [wa, wb, wc] = tree.geometry.view().attributes(prim);
                     blocks.extend([
                         pack(a, prim),
                         pack(sub(b, a), (wb - wa).to_bits()),

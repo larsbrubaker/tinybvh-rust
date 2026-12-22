@@ -190,7 +190,7 @@ impl Bvh<'_> {
         const FUSED: bool =
             size_of::<Float>() == 4 && cfg!(any(target_arch = "aarch64", target_feature = "fma"));
         // Select the common triangle path once per query, outside the node loop.
-        if let Geometry::Soup(mesh) = self.geometry {
+        if let Geometry::Soup(mesh) = self.geometry.view() {
             if !self.watertight && self.opacity.is_none() {
                 return self.walk::<ANY, true, FUSED>(ray, visit, mesh);
             }
@@ -203,6 +203,7 @@ impl Bvh<'_> {
         mut visit: impl FnMut(usize),
         mesh: &[Triangle],
     ) -> (i32, bool) {
+        let geometry = self.geometry.view();
         let inv = ray.reciprocal();
         let offset = std::array::from_fn(|i| ray.origin[i] * inv[i]);
         let instance_id = ray.hit.inst;
@@ -222,7 +223,7 @@ impl Bvh<'_> {
                         cost += self.costs.intersection as Float;
                         ray.triangle(mesh[p as usize], p)
                     } else {
-                        if let Geometry::Instances(instances) = self.geometry {
+                        if let Geometry::Instances(instances) = geometry {
                             let instance = &instances[p as usize];
                             if !crate::partition::instance_visible(ray.mask, instance.mask) {
                                 continue;
@@ -245,7 +246,7 @@ impl Bvh<'_> {
                             continue;
                         }
                         cost += self.costs.intersection as Float;
-                        match self.geometry {
+                        match geometry {
                             Geometry::Custom(g) if ANY => {
                                 if g.is_occluded(ray, p) {
                                     return (cost as i32, true);

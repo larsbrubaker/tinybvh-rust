@@ -181,6 +181,21 @@ impl<'a> Instance<'a> {
     }
 }
 impl<'a> Bvh<'a> {
+    /// Build a top-level tree that owns its placements and borrows each
+    /// referenced bottom-level hierarchy.
+    pub fn build_owned_instances(
+        instances: Vec<Instance<'a>>,
+        settings: crate::BuildSettings,
+    ) -> Self {
+        Self::build_in(
+            super::geometry::Storage::Instances(instances.into()),
+            settings.bounds_options(),
+            settings.costs,
+            settings.bins,
+            Default::default(),
+        )
+    }
+
     /// Build a top-level acceleration structure over transformed trees.
     pub fn build_instances(instances: &'a [Instance<'a>]) -> Self {
         Self::build_instances_with_threads(instances, 0)
@@ -294,7 +309,7 @@ impl Bvh<'_> {
     /// Panics if the bundle size is outside that set.
     pub fn intersect_bundle_sized<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
         crate::partition::bundle_mask(N);
-        assert!(matches!(self.geometry, Geometry::Instances(_)));
+        assert!(matches!(self.geometry.view(), Geometry::Instances(_)));
         rays.iter_mut().map(|ray| self.intersect(ray)).sum()
     }
     /// Shadow bundle cost is one per ray, regardless of the traversal path.
@@ -310,7 +325,7 @@ impl Bvh<'_> {
         occluded: &mut [bool; N],
     ) -> i32 {
         crate::partition::bundle_mask(N);
-        assert!(matches!(self.geometry, Geometry::Instances(_)));
+        assert!(matches!(self.geometry.view(), Geometry::Instances(_)));
         for (r, out) in rays.iter().zip(occluded) {
             *out = self.is_occluded(r);
         }

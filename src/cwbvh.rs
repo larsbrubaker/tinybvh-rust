@@ -355,15 +355,15 @@ impl CwBvh {
         let triangles = if transformed {
             crate::parallel::map_chunks(&order, threads, |ids, output| {
                 for (&id, out) in ids.iter().zip(output) {
-                    *out = precompute(tree.geometry.triangle(id), id);
+                    *out = precompute(tree.geometry.view().triangle(id), id);
                 }
             })
             .into_flattened()
         } else {
             crate::parallel::map_chunks(&order, threads, |ids, output| {
                 for (&id, out) in ids.iter().zip(output) {
-                    let [a, b, c] = tree.geometry.triangle(id);
-                    let [wa, wb, wc] = tree.geometry.attributes(id);
+                    let [a, b, c] = tree.geometry.view().triangle(id);
+                    let [wa, wb, wc] = tree.geometry.view().attributes(id);
                     *out = [
                         pack(sub(c, a), (wc - wa).to_bits()),
                         pack(sub(b, a), (wb - wa).to_bits()),

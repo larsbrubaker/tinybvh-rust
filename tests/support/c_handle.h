@@ -19,6 +19,8 @@ static void protocol_status(FILE *out, int32_t status)
 }
 #include "c_inspect.h"
 #include "c_maintenance.h"
+#include "c_cache_protocol.h"
+#include "c_tlas_protocol.h"
 #include "c_discard.h"
 
 static void check_protocol(FILE *out)
@@ -106,4 +108,6 @@ static void check_protocol(FILE *out)
     check_settings(out);
     check_maintenance(out);
     check_discard(out);
+    check_cache_protocol(out);
+    check_tlas_protocol(out);
 }

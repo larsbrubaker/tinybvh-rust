@@ -60,6 +60,13 @@ impl DoubleHandle<'_> {
         let (refittable, indexed) = match &self.tree {
             Tree::Binary(slot) => {
                 let Some(tree) = slot.tree() else {
+                    if let Some((lo, hi)) = slot.cleared_bounds() {
+                        info.aabb_min = lo;
+                        info.aabb_max = hi;
+                        if !slot.is_refittable() {
+                            info.flags &= !INFO_REFITTABLE;
+                        }
+                    }
                     return Ok(info);
                 };
                 info.prim_count = tree.protocol_primitive_count();

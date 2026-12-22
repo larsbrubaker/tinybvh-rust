@@ -153,7 +153,7 @@ impl GpuBvh {
     /// its retained binary pool for noncompact allocation as in Build.
     pub fn from_bvh_with_pool(tree: &Bvh<'_>, costs: SahCosts, compact: bool) -> Self {
         assert!(!matches!(
-            tree.geometry,
+            tree.geometry.view(),
             Geometry::Instances(_) | Geometry::Custom(_)
         ));
         let mut gpu = Self {
@@ -178,8 +178,8 @@ impl GpuBvh {
         self.vertices.clear();
         self.vertices.reserve(tree.indices.len() * 3);
         for &id in tree.primitive_indices() {
-            let [a, b, c] = tree.geometry.triangle(id);
-            let [wa, wb, wc] = tree.geometry.attributes(id);
+            let [a, b, c] = tree.geometry.view().triangle(id);
+            let [wa, wb, wc] = tree.geometry.view().attributes(id);
             let pack = |[x, y, z]: Vec3, w| [x, y, z, w];
             self.vertices.extend([
                 pack(a, f32::from_bits(id)),

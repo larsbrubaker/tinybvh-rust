@@ -116,6 +116,7 @@ fn project(tree: &Bvh<'_>, nodes: &[WideNode<8>], lut: &DobbLut, threads: usize)
             );
             let tri = |i: usize| {
                 tree.geometry
+                    .view()
                     .triangle(tree.indices[n.first_tri as usize + i])
             };
             s.rotation = lut.rotation_for_basis(basis(tri(0), (n.tri_count > 1).then(|| tri(1))));
@@ -244,7 +245,7 @@ fn power(e: i32) -> f32 {
 /// Single-precision discrete oriented BVH borrowing the original mesh.
 #[derive(Debug)]
 pub struct DobbBvh<'a> {
-    geometry: Geometry<'a>,
+    geometry: super::geometry::Storage<'a>,
     opacity: Option<super::triangle::Opacity<'a>>,
     refittable: bool,
     nodes: Vec<DobbNode>,
@@ -275,7 +276,7 @@ impl<'a> DobbBvh<'a> {
     }
     pub fn is_over_indices(&self) -> bool {
         matches!(
-            self.geometry,
+            self.geometry.view(),
             Geometry::Indexed(..) | Geometry::Strided(_, Some(_))
         )
     }
@@ -284,7 +285,8 @@ impl<'a> DobbBvh<'a> {
     }
     /// Attach maps in original primitive order, or pass resolution zero to clear them.
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
-        self.opacity = super::triangle::Opacity::new(data, resolution, self.geometry.count());
+        self.opacity =
+            super::triangle::Opacity::new(data, resolution, self.geometry.view().count());
     }
     pub fn nodes(&self) -> &[DobbNode] {
         &self.nodes
@@ -398,7 +400,7 @@ impl<'a> DobbBvh<'a> {
             nodes[out] = packed;
         }
         Self {
-            geometry: tree.geometry,
+            geometry: tree.geometry.clone(),
             opacity: tree.opacity,
             refittable: tree.is_refittable(),
             nodes,
@@ -495,7 +497,7 @@ impl DobbBvh<'_> {
                 let first = (n.triangle_base + (n.meta[s] & 31) as u32) as usize;
                 let num = (n.meta[s] >> 5).count_ones() as usize;
                 for &id in &self.indices[first..first + num] {
-                    if let Some(hit) = ray.triangle(self.geometry.triangle(id), id) {
+                    if let Some(hit) = ray.triangle(self.geometry.view().triangle(id), id) {
                         if self.opacity.is_some_and(|map| !map.opaque(hit)) {
                             continue;
                         }

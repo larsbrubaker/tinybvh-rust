@@ -57,7 +57,10 @@ impl<const M: usize> CpuBvh<'_, M> {
         }
         if leaves > 0 {
             assert!(
-                !matches!(tree.geometry, Geometry::Custom(_) | Geometry::Instances(_)),
+                !matches!(
+                    tree.geometry.view(),
+                    Geometry::Custom(_) | Geometry::Instances(_)
+                ),
                 "expected triangle geometry"
             );
         }
@@ -148,6 +151,7 @@ impl<const M: usize> CpuBvh<'_, M> {
         } else {
             &node.child
         };
+        let geometry = tree.geometry.view();
         for (i, &index) in children.iter().enumerate() {
             let j = index as usize;
             let c = &nodes[j];
@@ -175,7 +179,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                         lane,
                     );
                     let p = tree.primitive_indices()[slot];
-                    let [a, b, d] = tree.geometry.triangle(p);
+                    let [a, b, d] = geometry.triangle(p);
                     leaf::store(leaf, a, sub(b, a), sub(d, a), p, lane);
                 }
                 (c.min, c.max, crate::partition::cpu_leaf(addr))

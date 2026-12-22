@@ -21,6 +21,9 @@ impl<'a> DoubleHandle<'a> {
         match &mut self.tree {
             Tree::Binary(slot) => {
                 let tree = slot.tree_mut().ok_or_else(|| empty("optimize"))?;
+                if tree.is_tlas() {
+                    return Err(fail(Code::Unsupported, "tbvh_optimize: not for a TLAS"));
+                }
                 tree.optimize_with_threads(
                     iterations,
                     8,
@@ -65,7 +68,7 @@ impl<'a> DoubleHandle<'a> {
         faces: &'a [[u64; 3]],
     ) -> Result<(), Code> {
         self.check_refit(faces.len())?;
-        validate_indices(vertices.len(), faces)?;
+        validate_indices(vertices.len(), faces, "tbvh_refit")?;
         self.update(Input::Indexed(vertices, faces));
         Ok(())
     }
@@ -73,7 +76,7 @@ impl<'a> DoubleHandle<'a> {
     /// Refit interleaved double records, optionally indexed.
     pub fn refit_strided(&mut self, g: DoubleGeometry<'a>) -> Result<(), Code> {
         self.ensure_valid("tbvh_refit")?;
-        let (input, count) = Self::strided_input(g)?;
+        let (input, count) = Self::strided_input(g, "tbvh_refit")?;
         self.check_refit(count)?;
         self.update(input);
         Ok(())
@@ -99,6 +102,12 @@ impl<'a> DoubleHandle<'a> {
         };
         if !binary.is_refittable() || binary.has_split_fragments() {
             return Err(not_refittable());
+        }
+        if binary.is_tlas() {
+            return Err(fail(
+                Code::Unsupported,
+                "tbvh_refit: rebuild a TLAS instead",
+            ));
         }
         if count != binary.primitive_indices().len() {
             return Err(fail(

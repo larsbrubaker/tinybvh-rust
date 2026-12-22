@@ -1,7 +1,7 @@
 // TinyBVH 1.9.2 BVH::Save/Load, default 64-bit threaded ABI. The C++
 // object image is NOT a wire struct. Read fields individually, ignore
 // process addresses and never cast the (possibly unaligned) file buffer.
-use super::geometry::{Faces, Geometry};
+use super::geometry::{Faces, Geometry, Storage};
 use super::{Bvh, Float, Index, Node, Triangle, Vec3, VertexSlice};
 use crate::partition::cache_span;
 use std::io::{Error, ErrorKind, Result, Write};
@@ -139,7 +139,7 @@ impl<'a> Bvh<'a> {
         bytes: &'b [u8],
         resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
     ) -> Result<Self> {
-        BinaryImage::read(bytes)?.decode(resolve)
+        BinaryImage::read(bytes)?.decode(|g| resolve(g).map(Storage::from))
     }
 }
 
@@ -221,7 +221,7 @@ impl<'b> BinaryImage<'b> {
 
     fn decode<'a>(
         self,
-        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
+        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Storage<'a>>,
     ) -> Result<Bvh<'a>> {
         require(!self.is_tlas() && self.image[4] == 0)?;
         let Self {
@@ -237,7 +237,8 @@ impl<'b> BinaryImage<'b> {
         let slots = ids.len() / W;
         let saved = SavedSettings::read(obj);
         let presplit = saved.presplit_factor().is_some();
-        let geometry = resolve(embedded)?;
+        let storage = resolve(embedded)?;
+        let geometry = storage.view();
         let (vertex_count, face_list) = geometry.source()?;
         // PrepareBuild stores the number of fragments in triCount. The
         // geometry and remapped primitive IDs still use the original count.
@@ -294,7 +295,7 @@ impl<'b> BinaryImage<'b> {
         Ok(Bvh {
             pool: Some(number(obj, ALLOC)?),
             reusable_pool: false,
-            geometry,
+            geometry: storage,
             nodes,
             indices,
             ordered,
@@ -434,8 +435,8 @@ impl Bvh<'_> {
     /// build. Pointer fields and padding are cleared. Only the indexed flag
     /// uses a nonzero pointer marker, which C++ Load replaces before use.
     pub fn save(&self, mut out: impl Write, include_geometry: bool) -> Result<()> {
-        let (vertices, faces) = self.geometry.source()?;
-        let n = self.geometry.count();
+        let (vertices, faces) = self.geometry.view().source()?;
+        let n = self.geometry.view().count();
         let count = if include_geometry {
             u32::try_from(vertices).map_err(|_| invalid())?
         } else {
@@ -479,7 +480,7 @@ impl Bvh<'_> {
         put_point(&mut obj, INDICES + W + 16, self.nodes[0].min);
         put_point(&mut obj, INDICES + 4 * W + 16, self.nodes[0].max);
         put(&mut obj, VERTS + 8, vertices)?;
-        let stride = match self.geometry {
+        let stride = match self.geometry.view() {
             Geometry::Strided(v, _) => v.stride,
             _ => VERTEX,
         };
@@ -510,7 +511,7 @@ impl Bvh<'_> {
         if include_geometry {
             for i in 0..vertices {
                 let mut b = [0; VERTEX];
-                match self.geometry {
+                match self.geometry.view() {
                     Geometry::Soup(t) => put_point(&mut b, 0, t[i / 3][i % 3]),
                     Geometry::Triples(v, _) | Geometry::Indexed(v, _) => put_point(&mut b, 0, v[i]),
                     Geometry::Strided(v, _) => {
@@ -578,7 +579,7 @@ impl PackedInfo {
         Self {
             costs,
             saved_settings: None,
-            triangles: tree.geometry.count(),
+            triangles: tree.geometry.view().count(),
             references: tree.indices.len(),
             indexed: tree.is_over_indices(),
             spatial: !tree.is_refittable(),
@@ -690,4 +691,4 @@ impl PackedInfo {
 
 #[path = "cache_settings.rs"]
 mod saved;
-pub(super) use saved::SavedSettings;
+pub(crate) use saved::SavedSettings;

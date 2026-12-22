@@ -77,7 +77,7 @@ impl Bvh<'_> {
                     continue;
                 }
                 for &p in &self.indices[first..first + node.tri_count as usize] {
-                    sum += clipped_area(self.geometry.triangle(p), bounds);
+                    sum += clipped_area(self.geometry.view().triangle(p), bounds);
                 }
             }
             loop {
@@ -106,7 +106,7 @@ impl Bvh<'_> {
     /// uses native parallelism. Slice boundaries are independent of thread count.
     pub fn subtree_epo_cost(&self, root: Index, threads: usize) -> Float {
         assert!(matches!(
-            self.geometry,
+            self.geometry.view(),
             Geometry::Soup(_)
                 | Geometry::Triples(..)
                 | Geometry::Indexed(..)
@@ -134,7 +134,7 @@ impl Bvh<'_> {
                     row[1] += weight * n.surface_area() as f64;
                 }
                 for &p in &self.indices[range(area_count)] {
-                    row[2] += area(self.geometry.triangle(p)) as f64;
+                    row[2] += area(self.geometry.view().triangle(p)) as f64;
                 }
             }
         };

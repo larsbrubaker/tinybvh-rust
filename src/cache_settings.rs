@@ -4,8 +4,8 @@ use super::{put32, INDICES, W};
 // BVH::Save. They describe the source build, never control a loaded tree.
 #[derive(Debug)]
 pub struct SavedSettings {
-    pub(super) build: [u8; 44],
-    pub(super) hq: [u8; 12],
+    pub(crate) build: [u8; 44],
+    pub(crate) hq: [u8; 12],
 }
 
 impl From<crate::BuildSettings> for SavedSettings {
@@ -46,15 +46,17 @@ impl SavedSettings {
             .then(|| f32::from_ne_bytes(b[12..16].try_into().unwrap()))
     }
 
-    const BUILD: usize = 12 + W;
-    const HQ: usize = INDICES + W + 4;
-    pub(super) fn read(obj: &[u8]) -> Self {
+    // Offsets in tbvh_build_settings flag order, excluding the separate HQ flag.
+    pub(crate) const FLAGS: [usize; 13] = [0, 1, 8, 9, 16, 17, 32, 33, 34, 40, 41, 42, 43];
+    pub(crate) const BUILD: usize = 12 + W;
+    pub(crate) const HQ: usize = INDICES + W + 4;
+    pub(crate) fn read(obj: &[u8]) -> Self {
         let mut build = [0; 44];
         let mut hq = [0; 12];
         // Never retain padding or allow invalid bool representations in
         // the C++ object image if an untrusted cache is saved again.
         let s = &obj[Self::BUILD..];
-        for k in [0, 1, 8, 9, 16, 17, 32, 33, 34, 40, 41, 42, 43] {
+        for k in Self::FLAGS {
             build[k] = u8::from(s[k] != 0);
         }
         for range in [4..8, 12..16, 20..32, 36..40] {
@@ -66,7 +68,7 @@ impl SavedSettings {
         hq[8..].copy_from_slice(&t[8..12]);
         Self { build, hq }
     }
-    pub(super) fn write(&self, obj: &mut [u8]) {
+    pub(crate) fn write(&self, obj: &mut [u8]) {
         obj[Self::BUILD..Self::BUILD + 44].copy_from_slice(&self.build);
         obj[Self::HQ..Self::HQ + 12].copy_from_slice(&self.hq);
     }

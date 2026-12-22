@@ -1,6 +1,6 @@
 // Mutable BVH::Load receivers can be empty. Keep this state separate
 // from Bvh, whose traversal and maintenance methods require a root.
-use super::super::{triangle::Opacity, BoundsBvh};
+use super::super::{geometry::Storage, triangle::Opacity, BoundsBvh};
 use super::{
     invalid, read_costs, require, BinaryImage, Bvh, Faces, Geometry, Index, Result, Triangle, Vec3,
     VertexSlice,
@@ -15,6 +15,7 @@ enum Contents<'a> {
     Loaded(Bvh<'a>),
     Inactive {
         bounds: Option<BoundsBvh>,
+        cleared: Option<(Vec3, Vec3)>,
         flags: [bool; 6],
         costs: SahCosts,
         opacity: Option<Opacity<'a>>,
@@ -41,6 +42,7 @@ impl Default for BvhSlot<'_> {
     fn default() -> Self {
         Self(Contents::Inactive {
             bounds: None,
+            cleared: None,
             flags: [true, true, false, true, false, false],
             costs: SahCosts::default(),
             opacity: None,
@@ -68,11 +70,21 @@ impl<'a> BvhSlot<'a> {
     base_flag!(is_over_aabbs, 4);
     base_flag!(is_over_indices, 5);
 
+    /// Cached root bounds retained after an incompatible index kind
+    /// or missing embedded geometry clears a binary receiver.
+    pub fn cleared_bounds(&self) -> Option<(Vec3, Vec3)> {
+        match &self.0 {
+            Contents::Inactive { cleared, .. } => *cleared,
+            _ => None,
+        }
+    }
+
     /// Whether this slot still refers to vertices embedded in a cache.
-    /// The Rust loader borrows the file bytes from the caller.
+    /// The records may be borrowed from the file or copied by [Self::reload_owned].
     pub fn has_embedded_geometry(&self) -> bool {
-        self.tree()
-            .is_some_and(|tree| matches!(tree.geometry, Geometry::Strided(v, _) if v.embedded))
+        self.tree().is_some_and(
+            |tree| matches!(tree.geometry.view(), Geometry::Strided(v, _) if v.embedded),
+        )
     }
 
     /// Presence of an attached vertex index buffer. After FreeGeometry this
@@ -131,6 +143,7 @@ impl<'a> BvhSlot<'a> {
         };
         let empty = Contents::Inactive {
             bounds: None,
+            cleared: None,
             flags: [
                 tree.is_refittable(),
                 tree.is_rebuildable(),
@@ -252,7 +265,14 @@ impl<'a> BvhSlot<'a> {
 
     /// Load nodes and borrow the geometry embedded in the file.
     pub fn reload(&mut self, bytes: &'a [u8]) -> Result<()> {
-        self.replace(bytes, None, |g| g.ok_or_else(invalid))
+        self.replace(bytes, None, |g| g.map(Storage::from).ok_or_else(invalid))
+    }
+    /// Copy embedded vertex and index records so the caller can release the
+    /// input file immediately. The same validation applies as in [Self::reload].
+    pub fn reload_owned(&mut self, bytes: &[u8]) -> Result<()> {
+        self.replace(bytes, None, |g| {
+            g.and_then(Storage::copy_records).ok_or_else(invalid)
+        })
     }
     /// Supply triangles in the original primitive order, overriding file geometry.
     pub fn reload_with_mesh(&mut self, bytes: &[u8], mesh: &'a [Triangle]) -> Result<()> {
@@ -279,7 +299,7 @@ impl<'a> BvhSlot<'a> {
     fn external(&mut self, bytes: &[u8], geometry: Geometry<'a>) -> Result<()> {
         let (_, faces) = geometry.source()?;
         self.replace(bytes, Some((geometry.count(), faces.is_some())), |_| {
-            Ok(geometry)
+            Ok(geometry.into())
         })
     }
     fn options(&self) -> (Option<Opacity<'a>>, bool) {
@@ -296,7 +316,7 @@ impl<'a> BvhSlot<'a> {
         &mut self,
         bytes: &'b [u8],
         supplied: Option<(usize, bool)>,
-        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
+        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Storage<'a>>,
     ) -> Result<()> {
         let file = BinaryImage::read(bytes)?;
         let (opacity, watertight) = self.options();
@@ -311,6 +331,10 @@ impl<'a> BvhSlot<'a> {
             Action::Clear => {
                 self.0 = Contents::Inactive {
                     bounds: None,
+                    cleared: Some((
+                        super::point(&file.image, super::INDICES + super::W + 16),
+                        super::point(&file.image, super::INDICES + 4 * super::W + 16),
+                    )),
                     flags: std::array::from_fn(|i| file.image[i] != 0),
                     costs: read_costs(&file.image),
                     opacity,
@@ -322,7 +346,7 @@ impl<'a> BvhSlot<'a> {
         }
         let mut next = file.decode(resolve)?;
         if let Some(map) = opacity {
-            require(map.covers(next.geometry.count()))?;
+            require(map.covers(next.geometry.view().count()))?;
         }
         next.watertight = watertight;
         next.opacity = opacity;

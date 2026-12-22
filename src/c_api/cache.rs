@@ -1,0 +1,168 @@
+use super::{
+    fail, BvhSlot, Code, DoubleGeometry, DoubleHandle, DynamicCpuBvh, Input, Settings, Tree,
+};
+use crate::double::CpuBvh;
+use std::path::Path;
+
+enum Source<'a, 'b> {
+    Borrowed(&'a [u8]),
+    File(&'b [u8]),
+}
+
+impl Source<'_, '_> {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::File(bytes) => bytes,
+        }
+    }
+}
+
+fn load_error(name: &str, packed: bool) -> Code {
+    let reason = if packed {
+        "is missing, or is not a file of this layout or a BVH file with geometry, for this version"
+    } else {
+        "is missing, or does not match this layout, version or geometry"
+    };
+    fail(Code::Io, &format!("tbvh_loadd: '{name}' {reason}"))
+}
+
+impl<'a> DoubleHandle<'a> {
+    /// Serialize a native cache. Binary caches include vertex and index records.
+    /// Process addresses and unused bytes in the C object image are sanitized.
+    pub fn save_bytes(&self) -> Result<Vec<u8>, Code> {
+        self.ensure_valid("tbvh_save")?;
+        let mut out = Vec::new();
+        let empty = || fail(Code::NotBuilt, "tbvh_save: not built");
+        let packed = match &self.tree {
+            Tree::Binary(slot) => {
+                let b = slot.tree().ok_or_else(empty)?;
+                if b.is_tlas() || b.has_custom_geometry() {
+                    return Err(fail(
+                        Code::Unsupported,
+                        "tbvh_save: a TLAS or custom geometry cannot be saved",
+                    ));
+                }
+                b.save(&mut out, true)
+                    .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode binary cache"))?;
+                false
+            }
+            Tree::Packed(cpu) => {
+                cpu.as_ref()
+                    .ok_or_else(empty)?
+                    .packed()
+                    .save(&mut out)
+                    .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode packed cache"))?;
+                true
+            }
+        };
+        self.settings.write_cache(&mut out, packed);
+        Ok(out)
+    }
+
+    /// Write a cache to disk, reporting a failed open or incomplete write.
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), Code> {
+        let bytes = self.save_bytes()?;
+        let path = path.as_ref();
+        std::fs::write(path, bytes).map_err(|_| {
+            fail(
+                Code::Io,
+                &format!("tbvh_save: cannot write '{}'", path.display()),
+            )
+        })
+    }
+
+    /// Load a file. Without external geometry the binary tree owns the
+    /// embedded records. Packed loads retain only traversal blocks.
+    pub fn load(
+        &mut self,
+        path: impl AsRef<Path>,
+        geometry: Option<DoubleGeometry<'a>>,
+    ) -> Result<(), Code> {
+        let supplied = self.cache_geometry(geometry)?;
+        let path = path.as_ref();
+        let name = path.to_string_lossy();
+        let data = std::fs::read(path)
+            .map_err(|_| load_error(&name, matches!(self.tree, Tree::Packed(_))))?;
+        self.load_image(&name, Source::File(&data), supplied, geometry)
+    }
+
+    /// Load an in-memory image. Binary trees can borrow embedded records
+    /// directly. The name appears only in diagnostics.
+    pub fn load_bytes(
+        &mut self,
+        name: &str,
+        bytes: &'a [u8],
+        geometry: Option<DoubleGeometry<'a>>,
+    ) -> Result<(), Code> {
+        let supplied = self.cache_geometry(geometry)?;
+        self.load_image(name, Source::Borrowed(bytes), supplied, geometry)
+    }
+
+    fn cache_geometry(
+        &self,
+        geometry: Option<DoubleGeometry<'a>>,
+    ) -> Result<Option<Input<'a>>, Code> {
+        self.ensure_valid("tbvh_loadd")?;
+        if matches!(self.tree, Tree::Binary(_)) {
+            if let Some(g) = geometry {
+                return Self::strided_input(g, "tbvh_loadd").map(|(input, _)| Some(input));
+            }
+        }
+        Ok(None)
+    }
+
+    fn load_image(
+        &mut self,
+        name: &str,
+        source: Source<'a, '_>,
+        supplied: Option<Input<'a>>,
+        geometry: Option<DoubleGeometry<'a>>,
+    ) -> Result<(), Code> {
+        let packed = matches!(self.tree, Tree::Packed(_));
+        let settings =
+            Settings::from_cache(source.bytes(), packed).ok_or_else(|| load_error(name, packed))?;
+        match &mut self.tree {
+            Tree::Binary(slot) => {
+                // Decode into a fresh slot to distinguish failures before
+                // release from failures which install an empty receiver.
+                let mut next = BvhSlot::default();
+                let result = match supplied {
+                    Some(Input::Strided(vertices, faces)) => {
+                        next.reload_strided(source.bytes(), vertices, faces)
+                    }
+                    Some(_) => unreachable!("cache geometry is a vertex slice"),
+                    None => match source {
+                        Source::Borrowed(bytes) => next.reload(bytes),
+                        Source::File(bytes) => next.reload_owned(bytes),
+                    },
+                };
+                if result.is_ok() || next.cleared_bounds().is_some() {
+                    **slot = next;
+                    self.settings = settings;
+                }
+                result.map_err(|_| load_error(name, false))
+            }
+            Tree::Packed(dest) => {
+                let mut cpu =
+                    CpuBvh::<4>::load(source.bytes()).map_err(|_| load_error(name, true))?;
+                let count = cpu.source_count();
+                if let Some(g) = geometry {
+                    let expected = if g.prim_count == 0 {
+                        g.vertex_count / 3
+                    } else {
+                        g.prim_count
+                    };
+                    if count != expected {
+                        return Err(fail(Code::Io,&format!("tbvh_loadd: '{name}' holds {count} primitives, the geometry {expected}")));
+                    }
+                }
+                cpu.set_kernel(self.kernel);
+                self.packed_prim_count = count as u64;
+                *dest = Some(Box::new(DynamicCpuBvh::from_packed(cpu)));
+                self.settings = settings;
+                Ok(())
+            }
+        }
+    }
+}

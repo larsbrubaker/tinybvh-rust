@@ -53,8 +53,9 @@ impl Bvh<'_> {
     /// Test a sphere against the triangle mesh.
     /// Panics on custom geometry, which has no triangle data.
     pub fn intersect_sphere(&self, pos: Vec3, radius: Float) -> bool {
+        let geometry = self.geometry.view();
         assert!(!matches!(
-            self.geometry,
+            geometry,
             Geometry::Custom(_) | Geometry::Instances(_)
         ));
         let min = pos.map(|p| p - radius);
@@ -68,7 +69,7 @@ impl Bvh<'_> {
                 if n.squared_distance(pos) <= rr
                     && self.indices[j..j + n.tri_count as usize]
                         .iter()
-                        .any(|&id| overlaps(self.geometry.triangle(id), pos, rr))
+                        .any(|&id| overlaps(geometry.triangle(id), pos, rr))
                 {
                     return true;
                 }

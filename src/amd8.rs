@@ -39,7 +39,7 @@ impl Record {
                 [leaf.first_tri as usize + t.min(leaf.tri_count as usize - 1)];
             self.ids[i] = prim;
             self.id_diff |= prim ^ self.ids[0];
-            for (j, point) in tree.geometry.triangle(prim).into_iter().enumerate() {
+            for (j, point) in tree.geometry.view().triangle(prim).into_iter().enumerate() {
                 let v = point.map(f32::to_bits);
                 let index = if let Some(k) = self.verts[..self.count].iter().position(|&p| p == v) {
                     k
@@ -255,7 +255,7 @@ impl Amd8Bvh {
                     let mut lo = [super::FAR; 3];
                     let mut hi = [-super::FAR; 3];
                     for &prim in &r.ids[2 * pair..2 * pair + c.tri_count as usize] {
-                        for v in tree.geometry.triangle(prim) {
+                        for v in tree.geometry.view().triangle(prim) {
                             for d in 0..3 {
                                 lo[d] = lo[d].min(v[d]);
                                 hi[d] = hi[d].max(v[d]);

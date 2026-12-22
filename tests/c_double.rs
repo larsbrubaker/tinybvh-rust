@@ -45,6 +45,7 @@ fn oracle(kernel: CpuKernel) -> Vec<u8> {
             .success()
     );
     std::fs::create_dir(&work).unwrap();
+    handle::cache_protocol::write_sources(&work, kernel);
     let mut driver = Command::new(std::fs::canonicalize(&name).unwrap());
     driver.current_dir(&work).arg("rays.bin");
     if !cfg!(debug_assertions) {

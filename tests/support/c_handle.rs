@@ -2,6 +2,8 @@ use super::{read, CpuKernel, Ray, Triangle};
 use std::sync::{Arc, Mutex};
 use tinybvh_rust::c_api::*;
 
+#[path = "c_cache_protocol.rs"]
+pub(super) mod cache_protocol;
 #[path = "c_config.rs"]
 mod config;
 #[path = "c_inspect.rs"]
@@ -10,6 +12,8 @@ mod inspect;
 mod maintenance;
 #[path = "c_settings.rs"]
 mod settings;
+#[path = "c_tlas_protocol.rs"]
+mod tlas_protocol;
 
 fn message(input: &mut &[u8], expected: &str) {
     let end = input.iter().position(|x| *x == 0).unwrap();
@@ -70,7 +74,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
         status(input, 0);
         assert_eq!(i32::from_ne_bytes(read(input)), h.layout() as i32);
         h.set_kernel(kernel);
-        inspect::check(input, &h);
+        inspect::check_fresh(input, &h);
         let mut r = Ray::new([0., 0., 2.], [0., 0., -1.], 4.);
         status(input, -(h.intersect(&mut r).unwrap_err() as i32));
         status(input, -(h.is_occluded(&r).unwrap_err() as i32));
@@ -161,6 +165,8 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     settings::check(input);
     maintenance::check(input, kernel);
     discard(input, kernel, &mesh);
+    cache_protocol::check(input, kernel);
+    tlas_protocol::check(input, kernel);
     rejected_refits(&mesh);
     checked_buffers();
 }

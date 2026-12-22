@@ -92,6 +92,6 @@ impl<'a> Bvh<'a> {
     /// One bit per microtriangle in original primitive order. Each primitive
     /// starts on a fresh word. Resolution zero disables the maps.
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
-        self.opacity = Opacity::new(data, resolution, self.geometry.count());
+        self.opacity = Opacity::new(data, resolution, self.geometry.view().count());
     }
 }
