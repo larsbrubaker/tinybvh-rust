@@ -5,6 +5,8 @@ version = "0.1.0"
 publish = false
 
 [dependencies]
+# Keep trigonometry independent of target intrinsics and the builder's C library.
+libm = { version = "=0.2.16", default-features = false, features = ["force-soft-floats"] }
 tinybvh-rust = { path = "../.." }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 image = { version = "0.25", default-features = false, features = ["png", "hdr"] }

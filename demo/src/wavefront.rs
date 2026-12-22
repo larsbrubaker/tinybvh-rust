@@ -17,13 +17,21 @@ pub struct WavefrontView {
 }
 impl WavefrontView {
     pub fn new(mesh: &[u8], noise: Vec<u8>) -> Result<Self, String> {
+        Self::with_angles(mesh, noise, tinybvh_scene::portable::blue_angles())
+    }
+    /// The separate C++ comparison harness supplies its host's sampling table.
+    pub fn with_angles(
+        mesh: &[u8],
+        noise: Vec<u8>,
+        angles: [[f32; 2]; 256],
+    ) -> Result<Self, String> {
         if mesh.len() != 4 + 262267 * 48
             || mesh[..4] != 262267u32.to_le_bytes()
             || noise.len() != 128 * 128 * 8 * 4
         {
             return Err("Invalid Sponza scene or blue noise".into());
         }
-        let mut world = scene::Scene::from_buffers(
+        let world = scene::Scene::with_sampling(
             mesh,
             noise,
             BuildSettings {
@@ -31,9 +39,9 @@ impl WavefrontView {
                 simd: None,
                 ..Default::default()
             },
+            angles,
+            tinybvh_scene::portable::angle,
         );
-        const ANGLES: [[u32; 2]; 256] = include!(concat!(env!("OUT_DIR"), "/blue_angles.rs"));
-        world.blue_angles = ANGLES.map(|pair| pair.map(f32::from_bits));
         Ok(Self {
             world,
             sum: vec![[0.; 4]; (W * H) as usize],

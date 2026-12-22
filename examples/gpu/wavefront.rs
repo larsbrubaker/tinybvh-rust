@@ -227,7 +227,7 @@ impl Scene {
             }
             if depth == 0 {
                 let r = (1. - r3 * r3).sqrt();
-                let [cos, sin] = blue.copied().unwrap_or_else(|| super::angles::angle(r2));
+                let [cos, sin] = blue.copied().unwrap_or_else(|| (self.angle)(r2));
                 d = unit(mad(normal, 1., [cos * r, sin * r, r3]));
                 pdf = dot(normal, d) * FRAC_1_PI;
                 throughput *= dot(normal, d) * brdf;

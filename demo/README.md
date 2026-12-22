@@ -31,7 +31,7 @@ bash demo/build.sh
 python3 -m http.server 8743 --bind 127.0.0.1 --directory demo/site
 ```
 
-Open [the local app](http://localhost:8743/) or [a specific scene](http://localhost:8743/?model=viewer). The app loads large upstream assets on demand. The build prepares the default foliage sky projection using the build host's math library.
+Open [the local app](http://localhost:8743/) or [a specific scene](http://localhost:8743/?model=viewer). The app loads large upstream assets on demand. The native and WebAssembly explorers use the same pinned Rust math for wavefront sampling and foliage sky coordinates, including after camera movement. Only the separate C++ comparison harness generates host-specific reference tables.
 
 The shared Rust application lives in `app/src/lib.rs`. The native and browser shells supply a device, queue, and optional initial model. The scene and traversal library lives in `src`. The deployment directory contains the canvas host, generated WASM bindings, assets and WebAssembly. The original JavaScript client lives in `reference` solely for the existing C++ comparison tests. Run `bash demo/reference/build.sh` after the production build and serve `demo/target/reference-site` for those legacy tests.
 

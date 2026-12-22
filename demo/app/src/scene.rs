@@ -74,22 +74,6 @@ impl Scene {
             "hair_curly" | "hair_straight" => Self::Hair(Box::new(HairView::new(first())?)),
             "foliage" | "foliage_raw" | "foliage_voxel" => {
                 let mut s = FoliageView::new();
-                // Host libm and Wasm can select adjacent texels at projection boundaries.
-                if let Some(compressed) = f.remove("sky-uv.bin.gz") {
-                    let mut bytes = Vec::new();
-                    flate2::read::GzDecoder::new(compressed.as_slice())
-                        .read_to_end(&mut bytes)
-                        .map_err(|e| e.to_string())?;
-                    s.projection(
-                        &bytes
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .copied()
-                            .map(u32::from_le_bytes)
-                            .collect::<Vec<_>>(),
-                    )?;
-                }
                 for &name in &TREE[1..] {
                     s.file(
                         name.trim_start_matches("mangotree/").into(),

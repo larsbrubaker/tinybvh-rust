@@ -110,7 +110,7 @@ pub fn read(name: &str) -> Result<Vec<u8>, String> {
 #[cfg(target_arch = "wasm32")]
 async fn read(name: &str) -> Result<Vec<u8>, String> {
     use wasm_bindgen_futures::JsFuture;
-    let url = if name.ends_with(".stl") || name == "suzanne.bin" || name == "sky-uv.bin.gz" {
+    let url = if name.ends_with(".stl") || name == "suzanne.bin" {
         name.to_string()
     } else {
         format!("https://raw.githubusercontent.com/jbikker/tinybvh/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2/testdata/{name}")
@@ -139,17 +139,6 @@ pub fn request(id: &str) -> Pending {
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(async move {
         let mut data = Files::new();
-        if names == TREE {
-            match read("sky-uv.bin.gz").await {
-                Ok(bytes) => {
-                    data.insert("sky-uv.bin.gz", bytes);
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                    return;
-                }
-            }
-        }
         for &name in names {
             match read(name).await {
                 Ok(bytes) => {

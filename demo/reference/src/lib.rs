@@ -233,7 +233,13 @@ pub struct WavefrontView(core_demo::wavefront::WavefrontView);
 impl WavefrontView {
     #[wasm_bindgen(constructor)]
     pub fn new(mesh: &[u8], noise: Vec<u8>) -> Result<Self, String> {
-        core_demo::wavefront::WavefrontView::new(mesh, noise).map(Self)
+        const ANGLES: [[u32; 2]; 256] = include!(concat!(env!("OUT_DIR"), "/blue_angles.rs"));
+        core_demo::wavefront::WavefrontView::with_angles(
+            mesh,
+            noise,
+            ANGLES.map(|pair| pair.map(f32::from_bits)),
+        )
+        .map(Self)
     }
     pub fn nodes(&self) -> usize {
         self.0.nodes()

@@ -55,7 +55,9 @@ impl FoliageView {
         })
         .map_err(|e| e.to_string())?;
         let built = Built::new(scene, |scene| scene.build());
-        let sky = Sky::decode(hdr).map_err(|e| e.to_string())?;
+        let sky = Sky::decode(hdr)
+            .map_err(|e| e.to_string())?
+            .with_projection(tinybvh_scene::portable::sky);
         self.volume = voxel.then(|| with_renderer(&built, &sky, |r| r.voxelize()));
         let count = built
             .borrow_dependent()

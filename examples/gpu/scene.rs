@@ -11,7 +11,8 @@ pub struct Scene {
     pub order: Vec<u32>,
     pub gpu: GpuBvh,
     pub noise: Vec<u8>,
-    pub blue_angles: [[f32; 2]; 256],
+    blue_angles: [[f32; 2]; 256],
+    angle: fn(f32) -> [f32; 2],
 }
 #[path = "camera.rs"]
 mod camera;
@@ -23,6 +24,15 @@ impl Scene {
         Self::from_buffers(&raw, noise, cfg)
     }
     pub fn from_buffers(raw: &[u8], noise: Vec<u8>, cfg: BuildSettings) -> Self {
+        Self::with_sampling(raw, noise, cfg, angles::blue_angles(), angles::angle)
+    }
+    pub fn with_sampling(
+        raw: &[u8],
+        noise: Vec<u8>,
+        cfg: BuildSettings,
+        blue_angles: [[f32; 2]; 256],
+        angle: fn(f32) -> [f32; 2],
+    ) -> Self {
         let count = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
         assert_eq!(raw.len(), 4 + count * 48);
         let mut mesh = Vec::with_capacity(48 * (count + 2));
@@ -55,7 +65,8 @@ impl Scene {
             order,
             gpu,
             noise,
-            blue_angles: angles::blue_angles(),
+            blue_angles,
+            angle,
         }
     }
     pub fn pick(&self, x: u32, y: u32) -> [u32; 7] {

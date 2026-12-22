@@ -16,9 +16,7 @@ concurrency:
 
 jobs:
   build:
-    # Use the same libm as the Apple silicon native build for the wavefront
-    # directions and foliage sky projection generated at build time.
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:

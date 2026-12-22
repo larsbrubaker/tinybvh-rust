@@ -4,7 +4,7 @@
 dev = [
     "watch", "--no-vcs-ignores", "--no-dot-ignores",
     "-w", "Cargo.toml", "-w", "src", "-w", "examples",
-    "-w", "demo/Cargo.toml", "-w", "demo/build.rs", "-w", "demo/run.rs",
+    "-w", "demo/Cargo.toml", "-w", "demo/run.rs",
     "-w", "demo/batch.wgsl", "-w", "demo/math.wgsl",
     "-w", "demo/hair.wgsl", "-w", "demo/dragon.wgsl",
     "-w", "demo/src", "-w", "demo/scene/Cargo.toml", "-w", "demo/scene/src",

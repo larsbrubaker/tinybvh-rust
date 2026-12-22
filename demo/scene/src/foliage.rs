@@ -57,7 +57,10 @@ impl Camera {
         }
     }
 }
-pub struct Sky(image::Rgb32FImage);
+pub struct Sky {
+    image: image::Rgb32FImage,
+    project: fn(V, u32, u32) -> u32,
+}
 impl Sky {
     pub fn load(data: &Path) -> Result<Self> {
         Self::decode(&std::fs::read(data.join("sky_15.hdr"))?)
@@ -69,21 +72,30 @@ impl Sky {
             let x = p.sqrt();
             *p = x * x
         }
-        Ok(Self(img))
+        Ok(Self {
+            image: img,
+            project: sky_index,
+        })
+    }
+    /// The native C++ comparison uses the platform math by default.
+    pub fn with_projection(mut self, project: fn(V, u32, u32) -> u32) -> Self {
+        self.project = project;
+        self
     }
     fn sample(&self, d: V, index: Option<u32>) -> V {
-        let (w, h) = self.0.dimensions();
-        let idx = index.unwrap_or_else(|| sky_index(d, w, h));
-        let [r, g, b] = self.0.get_pixel(idx % w, idx / w).0;
+        let (w, h) = self.image.dimensions();
+        let idx = index.unwrap_or_else(|| (self.project)(d, w, h));
+        let [r, g, b] = self.image.get_pixel(idx % w, idx / w).0;
         [b, g, r]
     }
 }
 pub fn sky_index([x, y, z]: V, w: u32, h: u32) -> u32 {
+    sky_index_from_angles(z.atan2(x), y.acos(), w, h)
+}
+pub fn sky_index_from_angles(p: f32, polar: f32, w: u32, h: u32) -> u32 {
     use std::f32::consts::{FRAC_1_PI, TAU};
-
-    let p = z.atan2(x);
     let u = (w as f32 * (p + if p < 0. { TAU } else { 0. }) * (FRAC_1_PI * 0.5) - 0.5) as u32;
-    let v = (h as f32 * y.acos() * FRAC_1_PI - 0.5) as u32;
+    let v = (h as f32 * polar * FRAC_1_PI - 0.5) as u32;
     (u + v * w).min(w * h - 1)
 }
 pub struct Surface {
@@ -176,7 +188,7 @@ impl Renderer<'_> {
         let projection = home.filter(|p| {
             p.len() == WIDTH * HEIGHT
                 && *camera == Camera::default()
-                && self.sky.0.dimensions() == (5000, 2500)
+                && self.sky.image.dimensions() == (5000, 2500)
         });
         let mut buffer = vec![0; WIDTH * HEIGHT];
         crate::chunks(
