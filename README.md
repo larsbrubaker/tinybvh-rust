@@ -301,7 +301,7 @@ The OpenCL kernel uses different floating-point operations. Select `CwKernel::Op
 
 [![Open Example 18, Sponza after four samples per pixel](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_SPONZA.png)](https://larsbrubaker.github.io/tinybvh-rust/?model=wavefront)
 
-[Open Example 18](https://larsbrubaker.github.io/tinybvh-rust/?model=wavefront) and choose **Refine** to accumulate light or **Add sample** to advance one pass. The shared camera controls restart accumulation when you move. Refresh restores the selected view. A WebAssembly worker traces the packed GPU layout on the CPU. The [browser test](demo/wavefront-test.cjs) compares all 3,686,400 displayed pixels across the first four passes with the upstream kernels running serially on the build host.
+[Open Example 18](https://larsbrubaker.github.io/tinybvh-rust/?model=wavefront) and choose **Refine** to accumulate light or **Add sample** to advance one pass. The shared camera controls restart accumulation when you move. Refresh restores the selected view. The native and WebAssembly explorers trace the packed GPU layout on the CPU. Both use the same [Rust math](demo/scene/src/portable.rs) for blue noise and subsequent random samples. The separate [browser reference test](demo/wavefront-test.cjs) uses host math to compare all 3,686,400 pixels across the first four passes with the upstream kernels running serially.
 
 The [native port of tiny_bvh_gpu.cpp](examples/gpu.rs) loads Sponza, adds the overhead light and renders progressive samples at 1280 × 720. It uses CPU workers to run the wavefront algorithm over the same GPU buffers. The [release test](tests/gpu_example.rs) compares every primary path record, accumulated color and output pixel against serial Clang execution of the upstream kernels for the first 720p frame, ten consecutive 128 × 72 samples and a nine-frame sequence with camera motion. Hardware results can differ.
 
@@ -371,7 +371,7 @@ cargo run --release --manifest-path demo/scene/Cargo.toml --bin foliage -- maske
 cargo test --release --manifest-path demo/scene/Cargo.toml
 ```
 
-The browser build uses native Rust to compute the default camera’s sky texture coordinates. This keeps samples on the same side of texel boundaries as the build host’s trigonometric functions. Pages uses the same Ubuntu 24.04 environment as the browser comparison. Its three frames match the Linux C++ output. Comparing those frames to Apple M5 C++ instead changes 11 sky pixels per frame. Moving the camera computes fresh coordinates in WebAssembly. The worker traces all rays and shades the scene in both cases.
+The native and WebAssembly explorers compute sky texture coordinates with the same [Rust math](demo/scene/src/portable.rs) for every camera position. This avoids baking the build machine’s rounding into the sky. A regression test checks all 480,000 default sky coordinates. Only the separate C++ comparison tests use host-generated coordinates.
 
 </details>
 
