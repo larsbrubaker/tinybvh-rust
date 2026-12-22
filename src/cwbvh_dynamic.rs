@@ -53,17 +53,27 @@ impl<'a> DynamicCwBvh<'a> {
 
     /// Take ownership of a triangle tree. Split oversized leaves once, then
     /// price individual primitives during each collapse, using the tree's costs.
-    pub fn from_bvh(mut binary: Bvh<'a>, threads: usize, format: CwFormat) -> Self {
+    pub fn from_bvh(binary: Bvh<'a>, threads: usize, format: CwFormat) -> Self {
+        Self::from_bvh_in(binary, threads, format, None)
+            .expect("native conversion uses a growable stack")
+    }
+    pub(crate) fn from_bvh_in(
+        mut binary: Bvh<'a>,
+        threads: usize,
+        format: CwFormat,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
+        binary.ensure_ordered(threads, ctx);
         assert!(!binary.is_tlas() && !binary.has_custom_geometry());
         let leaf_limit = CwBvh::prepare_wide(&mut binary, threads);
-        let source = DynamicMbvh::from_bvh(binary, leaf_limit, false, threads);
+        let source = DynamicMbvh::from_bvh_in(binary, leaf_limit, false, threads, ctx)?;
         let packed = Self::pack(&source, format, threads);
-        Self {
+        Ok(Self {
             source,
             packed,
             format,
             threads,
-        }
+        })
     }
 
     fn pack(source: &DynamicMbvh<'a, 8>, format: CwFormat, threads: usize) -> CwBvh {

@@ -13,7 +13,6 @@ fn area([x, y, z]: Vec3) -> f32 {
 // Pair the first triangle with the one that adds the least bounding area.
 // Preserve the first candidate on equal costs, then continue with the tail.
 fn quadify(tree: &mut Bvh<'_>, threads: usize) {
-    tree.compact();
     let mut stack = vec![0];
     while let Some(i) = stack.pop() {
         let n = tree.nodes[i];

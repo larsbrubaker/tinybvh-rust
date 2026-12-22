@@ -294,7 +294,18 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         threads: usize,
         opacity: Option<Opacity<'a>>,
         costs: SahCosts,
+        data: Vec<CacheLine>,
+    ) -> Self {
+        Self::pack_using(tree, wide, threads, opacity, costs, data, None)
+    }
+    fn pack_using(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<M>,
+        threads: usize,
+        opacity: Option<Opacity<'a>>,
+        costs: SahCosts,
         mut data: Vec<CacheLine>,
+        ctx: Option<&crate::BvhContext<'_>>,
     ) -> Self {
         assert!(matches!(
             tree.geometry.view(),
@@ -303,8 +314,16 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 | Geometry::Indexed(..)
                 | Geometry::Strided(..)
         ));
-        let layout =
-            wide.block_layout_with_threads(Self::NODE_LINES as u32, LEAF_LINES as u32, threads);
+        let tasks = crate::convert_tasks::count(
+            wide.nodes().len(),
+            threads != 1 && ctx.is_some_and(|c| c.parallel_for.is_some()),
+        );
+        let layout = match ctx {
+            Some(c) => wide.scheduled_layout(Self::NODE_LINES as u32, LEAF_LINES as u32, tasks, c),
+            None => {
+                wide.block_layout_with_threads(Self::NODE_LINES as u32, LEAF_LINES as u32, threads)
+            }
+        };
         let len = layout.blocks[0] as usize + if M == 8 { LEAF_LINES } else { 0 };
         assert!(len <= MASK as usize);
         // Reuse the allocation across edits. Workers overwrite the active fields
@@ -317,7 +336,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             data[len - LEAF_LINES..].fill(CacheLine([0; 64]));
         }
         let n = layout.order.len();
-        let workers = if n >= 4096 {
+        let workers = if ctx.is_none() && n >= 4096 {
             crate::parallel::workers(threads).min(n / 1024)
         } else {
             1
@@ -336,7 +355,33 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 );
             }
         };
-        if workers == 1 {
+        if let Some(ctx) = ctx.filter(|_| tasks > 1) {
+            // Each slice owns its cache lines, excluding the BVH8 null leaf.
+            let end = layout.blocks[0] as usize;
+            let mut remaining = &mut data[..end];
+            let mut jobs = Vec::with_capacity(tasks);
+            let mut first = 0;
+            let mut offset = 0;
+            for t in 1..=tasks {
+                let last = crate::task_slices::slice_start(n, t, tasks);
+                let limit = layout
+                    .order
+                    .get(last)
+                    .map_or(end, |&id| layout.base[id as usize] as usize);
+                let (out, tail) = remaining.split_at_mut(limit - offset);
+                jobs.push((out, &layout.order[first..last]));
+                remaining = tail;
+                first = last;
+                offset = limit;
+            }
+            crate::context::dispatch(&mut jobs, 1, Some(ctx), |batch| {
+                for (out, ids) in batch {
+                    if !ids.is_empty() {
+                        emit(out, ids);
+                    }
+                }
+            });
+        } else if workers == 1 {
             emit(&mut data, &layout.order)
         } else {
             // Block order gives each worker exclusive access to a contiguous range.

@@ -71,5 +71,60 @@ fn conversion_thresholds() {
         let tasks = count(n, true);
         assert_eq!(tasks, expected);
         assert_eq!(target(tasks), expected * 64);
+        assert_eq!(block_target(tasks as u32), expected * 16);
     }
+}
+
+// BlockLayoutParallel uses a smaller target than the binary collapse.
+// The public scratch API also accepts arbitrary u32 task counts, for which
+// the reference performs the multiplication in unsigned 32-bit arithmetic.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(roots =>
+    ensures 1 <= tasks <= 32 ==> (roots == tasks * 16 && 16 <= roots <= 512),
+))]
+pub(crate) fn block_target(tasks: u32) -> usize {
+    tasks.wrapping_mul(16) as usize
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+// At most M children per live interior node. A level below the target
+// therefore fits the C++ level buffer and the callback's u32 count.
+fn wide_frontier_capacity(nodes: usize, enabled: bool, width: usize, level: usize, children: usize)
+    requires width == 4 || width == 8, children <= width * level,
+{
+    let tasks = count(nodes, enabled);
+    if tasks > 1 {
+        let roots = block_target(tasks as u32);
+        let cap = width * roots + width;
+        if level < roots {
+            if width == 4 {
+                assert(children <= 4 * level);
+            } else {
+                assert(children <= 8 * level);
+            }
+            assert(children < cap <= 4104);
+            assert(children < 4096);
+        }
+    }
+}
+}
+
+// MBVH::ConvertFrom reserves two entries per level plus four spare
+// slots. After popping a branch, push its marker and both children.
+#[derive(Debug)]
+pub(crate) struct TooDeep;
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(fits =>
+    ensures fits == (pending + 3 <= 2 * 128 + 4),
+))]
+pub(crate) fn can_expand(pending: usize) -> bool {
+    pending <= 2 * 128 + 4 - 3
+}
+
+#[test]
+fn collapse_stack_boundary() {
+    assert!(can_expand(257));
+    assert!(!can_expand(258));
 }

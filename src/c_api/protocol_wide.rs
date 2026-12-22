@@ -3,8 +3,8 @@
 use super::{fail, not_built, Code, Input, Layout, Quality, SingleBuffer};
 use crate::{
     c_api::{Buffer, Info, INFO_BUILT, INFO_INDEXED, INFO_REFITTABLE},
-    Amd4Bvh, Amd8Bvh, BuildSettings, Bvh, CpuKernel, CwBvh, CwFormat, DynamicAmd4Bvh,
-    DynamicAmd8Bvh, DynamicCwBvh, DynamicGpu4Bvh, Gpu4Bvh, Ray,
+    Amd4Bvh, Amd8Bvh, BuildSettings, CpuKernel, CwBvh, CwFormat, DynamicAmd4Bvh, DynamicAmd8Bvh,
+    DynamicCwBvh, DynamicGpu4Bvh, Gpu4Bvh, Ray,
 };
 
 pub(super) enum Wide<'a> {
@@ -40,6 +40,7 @@ impl<'a> Wide<'a> {
         mut settings: BuildSettings,
         quality: Quality,
         kernel: CpuKernel,
+        context: Option<crate::BvhContext<'static>>,
     ) -> Result<(), Code> {
         if quality == Quality::Quick {
             return Err(fail(
@@ -51,24 +52,33 @@ impl<'a> Wide<'a> {
         // the requested HQ parameters directly to the inner binary tree.
         let layout = self.layout();
         settings.keep_splitting |= layout == Layout::Amd4;
-        let binary = match input {
-            Input::Mesh(t) => Bvh::build_configured(t, settings),
-            Input::Indexed(v, f) => Bvh::build_indexed_configured(v, f, settings),
-            Input::Strided(v, f) => Bvh::build_strided_configured(v, f, settings),
-        };
+        let binary = input.build(settings, context);
         let threads = settings.threads;
         *self = match layout {
-            Layout::Gpu4 => Self::Gpu4(DynamicGpu4Bvh::from_bvh(binary, threads)),
-            Layout::Cw => Self::Cw(DynamicCwBvh::from_bvh(
-                binary,
-                threads,
-                CwFormat {
-                    precomputed: false,
-                    avx2_order: kernel == CpuKernel::Avx2,
-                },
-            )),
-            Layout::Amd4 => Self::Amd4(DynamicAmd4Bvh::from_bvh(binary, threads)),
-            Layout::Amd8 => Self::Amd8(DynamicAmd8Bvh::from_bvh(binary, threads)),
+            Layout::Gpu4 => Self::Gpu4(
+                DynamicGpu4Bvh::from_bvh_in(binary, threads, context.as_ref())
+                    .map_err(crate::c_api::conversion_error)?,
+            ),
+            Layout::Cw => Self::Cw(
+                DynamicCwBvh::from_bvh_in(
+                    binary,
+                    threads,
+                    CwFormat {
+                        precomputed: false,
+                        avx2_order: kernel == CpuKernel::Avx2,
+                    },
+                    context.as_ref(),
+                )
+                .map_err(crate::c_api::conversion_error)?,
+            ),
+            Layout::Amd4 => Self::Amd4(
+                DynamicAmd4Bvh::from_bvh_in(binary, threads, context.as_ref())
+                    .map_err(crate::c_api::conversion_error)?,
+            ),
+            Layout::Amd8 => Self::Amd8(
+                DynamicAmd8Bvh::from_bvh_in(binary, threads, context.as_ref())
+                    .map_err(crate::c_api::conversion_error)?,
+            ),
             _ => unreachable!("not a wide GPU layout"),
         };
         Ok(())

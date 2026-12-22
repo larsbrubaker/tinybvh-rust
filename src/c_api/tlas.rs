@@ -124,7 +124,10 @@ impl<'a> Handle<'a> {
             (record.aabb_min, record.aabb_max) = instance.bounds();
             placements.push(instance);
         }
-        slot.replace_bounds(Bvh::build_owned_instances(placements, settings));
+        slot.replace_bounds(match self.context {
+            Some(ctx) => Bvh::build_owned_instances_with_context(placements, settings, &ctx),
+            None => Bvh::build_owned_instances(placements, settings),
+        });
         Ok(())
     }
 }

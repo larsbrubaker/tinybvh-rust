@@ -10,7 +10,10 @@ struct Job {
     references: usize,
 }
 
-fn frontier(nodes: &[Node], target: usize) -> (usize, Vec<Job>) {
+pub(in super::super) fn frontier(nodes: &[Node], target: usize) -> (usize, Vec<usize>) {
+    if nodes[0].is_leaf() {
+        return (1, Vec::new());
+    }
     let mut level = vec![0usize];
     let mut next = Vec::with_capacity(target * 2);
     let mut previous = 0;
@@ -29,18 +32,7 @@ fn frontier(nodes: &[Node], target: usize) -> (usize, Vec<Job>) {
             || (1 << depth >= target && next.len() <= previous)
             || depth == 24
         {
-            return (
-                depth,
-                next.into_iter()
-                    .map(|root| Job {
-                        root,
-                        node_start: 0,
-                        id_start: 0,
-                        descendants: 0,
-                        references: 0,
-                    })
-                    .collect(),
-            );
+            return (depth, next);
         }
         if 1 << depth >= target {
             previous = next.len()
@@ -64,10 +56,20 @@ pub(super) fn parallel(
     workers: usize,
     ctx: Option<&crate::BvhContext<'_>>,
 ) -> bool {
-    let (depth, mut jobs) = frontier(source, crate::convert_tasks::target(tasks));
-    if jobs.len() < 2 {
+    let (depth, roots) = frontier(source, crate::convert_tasks::target(tasks));
+    if roots.len() < 2 {
         return false;
     }
+    let mut jobs: Vec<_> = roots
+        .into_iter()
+        .map(|root| Job {
+            root,
+            node_start: 0,
+            id_start: 0,
+            descendants: 0,
+            references: 0,
+        })
+        .collect();
     crate::context::dispatch(&mut jobs, workers, ctx, |part| {
         let mut stack = Vec::with_capacity(32);
         for job in part {

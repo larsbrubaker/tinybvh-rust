@@ -46,17 +46,22 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
             };
         }
         let binary = CpuBvh::<M>::binary(g, settings);
-        Self::from_configured_binary(binary, settings)
+        Self::from_configured_binary(binary, settings, None)
+            .expect("native conversion uses a growable stack")
     }
 
     // The C protocol can configure the inner SBVH bins independently.
-    pub(crate) fn from_configured_binary(binary: Bvh<'a>, settings: BuildSettings) -> Self {
-        let mut result = Self::from_bvh(binary, settings.threads);
+    pub(crate) fn from_configured_binary(
+        binary: Bvh<'a>,
+        settings: BuildSettings,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
+        let mut result = Self::from_bvh_in(binary, settings.threads, ctx)?;
         result.set_destination_settings(settings);
         if settings.discard_intermediates {
             result.discard_source();
         }
-        result
+        Ok(result)
     }
     pub(crate) fn discard_source(&mut self) {
         self.source = None;
@@ -78,22 +83,32 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     }
 
     /// Take ownership of an existing triangle tree and retain its costs.
-    pub fn from_bvh(mut binary: Bvh<'a>, threads: usize) -> Self {
+    pub fn from_bvh(binary: Bvh<'a>, threads: usize) -> Self {
+        Self::from_bvh_in(binary, threads, None).expect("native conversion uses a growable stack")
+    }
+
+    fn from_bvh_in(
+        mut binary: Bvh<'a>,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
+        binary.ensure_ordered(threads, ctx);
         binary.split_leaves(4);
-        let source = DynamicMbvh::from_bvh(binary, 4, true, threads);
-        let packed = CpuBvh::pack_into(
+        let source = DynamicMbvh::from_bvh_in(binary, 4, true, threads, ctx)?;
+        let packed = CpuBvh::pack_using(
             source.binary(),
             source.wide(),
             threads,
             source.binary().opacity,
             source.binary().costs(),
             Vec::new(),
+            ctx,
         );
-        Self {
+        Ok(Self {
             source: Some(source),
             packed,
             threads,
-        }
+        })
     }
     /// Keep a caller-supplied wide tree for CPU refits and optimizations.
     /// Recover the updated tree with [Self::into_parts].

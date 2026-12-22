@@ -76,7 +76,7 @@ pub use cache::BvhSlot;
 #[path = "protocol_binary.rs"]
 mod protocol_binary;
 pub(crate) use cache::SavedSettings;
-pub(crate) use protocol_binary::ProtocolBinary;
+pub(crate) use protocol_binary::{ProtocolBinary, ProtocolInput};
 
 #[path = "settings.rs"]
 mod settings;

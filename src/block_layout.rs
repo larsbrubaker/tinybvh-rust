@@ -23,7 +23,8 @@ impl<const M: usize> Mbvh<M> {
         if n >= 16384 && threads != 1 {
             let workers = crate::parallel::workers(threads).min(n / 8192).min(32);
             if workers > 1 {
-                if let Some(layout) = self.parallel_layout(node_blocks, leaf_blocks, workers) {
+                if let Some(layout) = self.parallel_layout(node_blocks, leaf_blocks, workers, None)
+                {
                     return layout;
                 }
             }
@@ -39,11 +40,27 @@ impl<const M: usize> Mbvh<M> {
             .filter(|&c| !self.nodes[c as usize].is_leaf())
     }
 
+    pub(in super::super) fn scheduled_layout(
+        &self,
+        node_blocks: u32,
+        leaf_blocks: u32,
+        tasks: usize,
+        ctx: &crate::BvhContext<'_>,
+    ) -> BlockLayout {
+        if tasks > 1 {
+            if let Some(layout) = self.parallel_layout(node_blocks, leaf_blocks, tasks, Some(ctx)) {
+                return layout;
+            }
+        }
+        self.serial_layout(node_blocks, leaf_blocks)
+    }
+
     fn parallel_layout(
         &self,
         node_blocks: u32,
         leaf_blocks: u32,
         workers: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
     ) -> Option<BlockLayout> {
         let n = self.nodes.len();
         let mut layout = BlockLayout {
@@ -51,13 +68,12 @@ impl<const M: usize> Mbvh<M> {
             base: vec![0; n],
             order: vec![0; n],
         };
-        let count = self.block_layout_parallel(
+        let count = self.layout_passes(
             workers as u32,
             node_blocks,
             leaf_blocks,
-            &mut layout.blocks,
-            &mut layout.base,
-            &mut layout.order,
+            (&mut layout.blocks, &mut layout.base, &mut layout.order),
+            ctx,
         );
         if count == 0 {
             return None;
@@ -83,7 +99,18 @@ impl<const M: usize> Mbvh<M> {
         base: &mut [u32],
         order: &mut [Index],
     ) -> Index {
-        let target = tasks.wrapping_mul(16) as usize;
+        self.layout_passes(tasks, node_blocks, leaf_blocks, (blocks, base, order), None)
+    }
+
+    fn layout_passes(
+        &self,
+        tasks: u32,
+        node_blocks: u32,
+        leaf_blocks: u32,
+        (blocks, base, order): (&mut [u32], &mut [u32], &mut [Index]),
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Index {
+        let target = crate::convert_tasks::block_target(tasks);
         let mut roots = vec![0];
         let mut depth = 0;
         while roots.len() < target && depth < 16 {
@@ -119,9 +146,14 @@ impl<const M: usize> Mbvh<M> {
             }
             count
         };
-        crate::parallel::batches(
+        crate::context::dispatch(
             &mut jobs,
-            crate::parallel::workers(tasks as usize),
+            if ctx.is_some() {
+                1
+            } else {
+                crate::parallel::workers(tasks as usize)
+            },
+            ctx,
             |batch| {
                 let mut stack = Vec::new();
                 for (root, entries) in batch {
@@ -151,6 +183,7 @@ impl<const M: usize> Mbvh<M> {
         blocks[..self.nodes.len()].fill(0);
         let mut count = 0;
         let mut subtrees = jobs.into_iter();
+        let mut relocations = Vec::new();
         let mut stack = vec![Visit::Open(0, 0)];
         let mut cursor = 0;
         while let Some(task) = stack.pop() {
@@ -159,11 +192,17 @@ impl<const M: usize> Mbvh<M> {
                     let (root, entries) = subtrees.next().unwrap();
                     debug_assert_eq!(root, id);
                     let next = advance(cursor, entries[0].blocks);
-                    for e in entries {
-                        order[count] = e.id;
-                        count += 1;
-                        blocks[e.id as usize] = e.blocks;
-                        base[e.id as usize] = relocate(cursor, e.base);
+                    if ctx.is_some() {
+                        let start = count;
+                        count += entries.len();
+                        relocations.push((cursor, start, entries));
+                    } else {
+                        for e in entries {
+                            order[count] = e.id;
+                            count += 1;
+                            blocks[e.id as usize] = e.blocks;
+                            base[e.id as usize] = relocate(cursor, e.base);
+                        }
                     }
                     cursor = next;
                 }
@@ -178,6 +217,34 @@ impl<const M: usize> Mbvh<M> {
             }
         }
         debug_assert!(subtrees.next().is_none());
+        if let Some(ctx) = ctx {
+            // The upper walk assigned disjoint order ranges. Each task writes
+            // its own range and computes absolute bases in private storage.
+            let mut remaining = order;
+            let mut offset = 0;
+            let mut ranges = Vec::with_capacity(relocations.len());
+            for (cursor, start, entries) in relocations {
+                let (span, tail) = remaining[start - offset..].split_at_mut(entries.len());
+                remaining = tail;
+                offset = start + entries.len();
+                ranges.push((cursor, span, entries));
+            }
+            crate::context::dispatch(&mut ranges, 1, Some(ctx), |batch| {
+                for (cursor, span, entries) in batch {
+                    for (id, e) in span.iter_mut().zip(entries) {
+                        *id = e.id;
+                        e.base = relocate(*cursor, e.base);
+                    }
+                }
+            });
+            // Child IDs need not be contiguous. Scatter only after joining.
+            for (_, _, entries) in ranges {
+                for e in entries {
+                    blocks[e.id as usize] = e.blocks;
+                    base[e.id as usize] = e.base;
+                }
+            }
+        }
         Index::try_from(count).unwrap()
     }
 }
@@ -199,11 +266,29 @@ fn worker_offsets_match_serial_at_zero_and_near_u32_limit() {
         ] {
             let serial = wide.serial_layout(node, leaf);
             // Exercise the worker walk even below the scheduling threshold.
-            let parallel = wide.parallel_layout(node, leaf, 2).unwrap();
+            let parallel = wide.parallel_layout(node, leaf, 2, None).unwrap();
             assert_eq!(parallel.blocks[0], node * interiors + leaf * leaves);
             assert_eq!(parallel.blocks, serial.blocks);
             assert_eq!(parallel.base, serial.base);
             assert_eq!(parallel.order, serial.order);
+
+            let calls = std::sync::Mutex::new(Vec::new());
+            let reverse = |n: u32, body: &(dyn Fn(u32) + Sync)| {
+                calls.lock().unwrap().push(n);
+                (0..n).rev().for_each(body);
+            };
+            let ctx = crate::BvhContext {
+                parallel_for: Some(&reverse),
+                ..crate::BvhContext::serial()
+            };
+            let scheduled = wide.scheduled_layout(node, leaf, 2, &ctx);
+            let calls = calls.into_inner().unwrap();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0], calls[1]);
+            assert!(calls[0] >= 32);
+            assert_eq!(scheduled.blocks, serial.blocks);
+            assert_eq!(scheduled.base, serial.base);
+            assert_eq!(scheduled.order, serial.order);
         }
     }
     let mesh: Vec<_> = (0..2049)

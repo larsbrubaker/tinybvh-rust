@@ -50,6 +50,7 @@ enum Tree<'a> {
 /// their numerical preconditions. TLAS placement storage can be supplied separately.
 pub struct DoubleHandle<'a> {
     tree: Tree<'a>,
+    context: Option<crate::BvhContext<'static>>,
     settings: Settings,
     kernel: CpuKernel,
     broken: bool,
@@ -77,11 +78,21 @@ impl<'a> DoubleHandle<'a> {
         };
         Ok(Self {
             tree,
+            context: None,
             settings: Settings::default(),
             kernel: CpuKernel::native(),
             broken: false,
             packed_prim_count: 0,
         })
+    }
+
+    /// Copy the scheduler hooks at creation, as in tbvh_create. Submitted
+    /// jobs can spawn descendants, so their hooks must have static lifetimes.
+    /// The context applies to scalar binned and full-sweep construction.
+    pub fn new_with_context(raw: i32, ctx: &crate::BvhContext<'static>) -> Result<Self, Code> {
+        let mut handle = Self::new(raw)?;
+        handle.context = Some(*ctx);
+        Ok(handle)
     }
 
     fn ensure_valid(&self, operation: &str) -> Result<(), Code> {
@@ -255,19 +266,16 @@ impl<'a> DoubleHandle<'a> {
             ));
         }
         match &mut self.tree {
-            Tree::Binary(slot) => match (input, quality) {
-                (Input::Mesh(t), Quality::Quick) => slot.rebuild_quick(t, s),
-                (Input::Mesh(t), _) => slot.rebuild(t, s),
-                (Input::Strided(v, None), Quality::Quick) => slot.rebuild_quick_strided(v, s),
-                (Input::Indexed(..) | Input::Strided(_, Some(_)), Quality::Quick) => {
+            Tree::Binary(slot) => {
+                let quick = quality == Quality::Quick;
+                if quick && matches!(input, Input::Indexed(..) | Input::Strided(_, Some(_))) {
                     return Err(fail(
                         Code::Unsupported,
                         "tbvh_build: TBVH_QUALITY_QUICK does not take indices",
-                    ))
+                    ));
                 }
-                (Input::Strided(v, f), _) => slot.rebuild_strided(v, f, s),
-                (Input::Indexed(v, f), _) => slot.rebuild_indexed(v, f, s),
-            },
+                input.rebuild(slot, s, quick, self.context);
+            }
             Tree::Packed(dest) => {
                 if quality == Quality::Quick {
                     return Err(fail(
@@ -279,13 +287,14 @@ impl<'a> DoubleHandle<'a> {
                 // BVH4_CPU::Build forces the leaf limit and keepSplitting.
                 s.keep_splitting = true;
                 s.hq_leaf_prims = 4;
-                let binary = match input {
-                    Input::Strided(v, f) => crate::double::Bvh::build_strided_configured(v, f, s),
-                    Input::Mesh(t) => crate::double::Bvh::build_configured(t, s),
-                    Input::Indexed(v, f) => crate::double::Bvh::build_indexed_configured(v, f, s),
-                };
+                let binary = input.build(s, self.context);
                 self.packed_prim_count = binary.protocol_primitive_count();
-                let mut packed = DynamicCpuBvh::from_configured_binary(binary, s);
+                let mut packed =
+                    DynamicCpuBvh::from_configured_binary(binary, s, self.context.as_ref())
+                        .map_err(|e| {
+                            self.broken = true;
+                            crate::c_api::conversion_error(e)
+                        })?;
                 packed.set_kernel(self.kernel);
                 *dest = Some(Box::new(packed));
             }
@@ -360,11 +369,7 @@ fn not_built() -> Code {
     fail(Code::NotBuilt, "traversal: not built")
 }
 
-enum Input<'a> {
-    Strided(VertexSlice<'a>, Option<&'a [[u64; 3]]>),
-    Mesh(&'a [Triangle]),
-    Indexed(&'a [Vec3], &'a [[u64; 3]]),
-}
+use crate::double::ProtocolInput as Input;
 
 /// Borrowed equivalent of tbvh_geometryd. Rust checks both slice lengths
 /// before use, including when the supplied counts would overflow byte offsets.

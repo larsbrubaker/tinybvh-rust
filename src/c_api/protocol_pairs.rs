@@ -67,6 +67,7 @@ impl<'a> Pair<'a> {
         input: Input<'a>,
         settings: BuildSettings,
         quality: Quality,
+        context: Option<crate::BvhContext<'static>>,
     ) -> Result<(), Code> {
         let layout = self.layout();
         if layout == Layout::Dobb {
@@ -95,11 +96,7 @@ impl<'a> Pair<'a> {
             Self::Dobb(d) => BvhSlot::from(d.0),
             Self::Empty(_) | Self::Loaded(_) => BvhSlot::default(),
         };
-        match input {
-            Input::Mesh(t) => slot.rebuild(t, settings),
-            Input::Indexed(v, f) => slot.rebuild_indexed(v, f, settings),
-            Input::Strided(v, f) => slot.rebuild_strided(v, f, settings),
-        }
+        input.rebuild(&mut slot, settings, false, context);
         let mut source = slot.into_tree().expect("rebuilt binary source");
         *self = match layout {
             Layout::Gpu => Self::Gpu(Box::new(DynamicGpuBvh::from_bvh_with_pool(
@@ -117,7 +114,12 @@ impl<'a> Pair<'a> {
                         "BVH_DOBB::WidenSAHOptimal(), binary root is a leaf.",
                     ));
                 }
-                let oriented = DobbBvh::build_from_source(&mut source, settings.threads, false);
+                let oriented = DobbBvh::build_from_source(
+                    &mut source,
+                    settings.threads,
+                    false,
+                    context.as_ref(),
+                );
                 Self::Dobb(Box::new((source, oriented)))
             }
             _ => unreachable!("pair layout"),

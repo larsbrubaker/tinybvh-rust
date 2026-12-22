@@ -36,8 +36,9 @@ mod custom;
 
 #[path = "single_input.rs"]
 mod input;
+use crate::ProtocolInput as Input;
+use input::validate_indices;
 pub use input::SingleGeometry;
-use input::{validate_indices, Input};
 
 #[path = "single_inspection.rs"]
 mod inspection;
@@ -77,6 +78,7 @@ enum Tree<'a> {
 /// ```
 pub struct SingleHandle<'a> {
     tree: Tree<'a>,
+    context: Option<crate::BvhContext<'static>>,
     settings: Settings,
     kernel: CpuKernel,
     broken: bool,
@@ -108,11 +110,21 @@ impl<'a> SingleHandle<'a> {
         };
         Ok(Self {
             tree,
+            context: None,
             settings: Settings::default(),
             kernel: CpuKernel::native(),
             broken: false,
             packed_prim_count: 0,
         })
+    }
+
+    /// Copy the scheduler hooks at creation, as in tbvh_create. Submitted
+    /// jobs can spawn descendants, so their hooks must have static lifetimes.
+    /// The context applies to scalar binned and full-sweep construction.
+    pub fn new_with_context(raw: i32, ctx: &crate::BvhContext<'static>) -> Result<Self, Code> {
+        let mut handle = Self::new(raw)?;
+        handle.context = Some(*ctx);
+        Ok(handle)
     }
 
     fn ensure_valid(&self, operation: &str) -> Result<(), Code> {
@@ -247,42 +259,45 @@ impl<'a> SingleHandle<'a> {
         }
         match &mut self.tree {
             Tree::Pair(p) => {
-                let result = p.build(input, s, quality);
+                let result = p.build(input, s, quality, self.context);
                 self.broken = result == Err(Code::Fatal);
                 return result;
             }
             Tree::Wide(w) => {
-                let result = w.build(input, s, quality, self.kernel);
+                let result = w.build(input, s, quality, self.kernel, self.context);
                 self.broken = result == Err(Code::Fatal);
                 return result;
             }
-            Tree::Binary(slot) => match (input, quality) {
-                (Input::Mesh(t), Quality::Quick) => slot.rebuild_quick(t, s),
-                (Input::Mesh(t), _) => slot.rebuild(t, s),
-                (Input::Strided(v, None), Quality::Quick) => slot.rebuild_quick_strided(v, s),
-                (Input::Indexed(..) | Input::Strided(_, Some(_)), Quality::Quick) => {
+            Tree::Binary(slot) => {
+                let quick = quality == Quality::Quick;
+                if quick && matches!(input, Input::Indexed(..) | Input::Strided(_, Some(_))) {
                     return Err(fail(
                         Code::Unsupported,
                         "tbvh_build: TBVH_QUALITY_QUICK does not take indices",
-                    ))
+                    ));
                 }
-                (Input::Strided(v, f), _) => slot.rebuild_strided(v, f, s),
-                (Input::Indexed(v, f), _) => slot.rebuild_indexed(v, f, s),
-            },
+                input.rebuild(slot, s, quick, self.context);
+            }
             dest => {
                 // tbvh_set_build_settings also sets the inner binary's HQ bins.
                 // Both packed builders force the leaf limit and keepSplitting.
                 s.keep_splitting = true;
                 s.hq_leaf_prims = 4;
-                let binary = match input {
-                    Input::Strided(v, f) => Bvh::build_strided_configured(v, f, s),
-                    Input::Mesh(t) => Bvh::build_configured(t, s),
-                    Input::Indexed(v, f) => Bvh::build_indexed_configured(v, f, s),
-                };
+                let binary = input.build(s, self.context);
                 self.packed_prim_count = binary.protocol_primitive_count();
                 match dest {
-                    Tree::Packed(tree) => *tree = Some(pack(binary, s, self.kernel)),
-                    Tree::Packed8(tree) => *tree = Some(pack(binary, s, self.kernel)),
+                    Tree::Packed(tree) => {
+                        *tree = Some(pack(binary, s, self.kernel, self.context).map_err(|e| {
+                            self.broken = true;
+                            crate::c_api::conversion_error(e)
+                        })?)
+                    }
+                    Tree::Packed8(tree) => {
+                        *tree = Some(pack(binary, s, self.kernel, self.context).map_err(|e| {
+                            self.broken = true;
+                            crate::c_api::conversion_error(e)
+                        })?)
+                    }
                     _ => unreachable!(),
                 }
             }
@@ -416,14 +431,15 @@ fn not_built() -> Code {
     fail(Code::NotBuilt, "traversal: not built")
 }
 
-fn pack<const M: usize>(
-    binary: Bvh<'_>,
+fn pack<'a, const M: usize>(
+    binary: Bvh<'a>,
     settings: crate::BuildSettings,
     kernel: CpuKernel,
-) -> Box<DynamicCpuBvh<'_, M>> {
-    let mut tree = DynamicCpuBvh::from_configured_binary(binary, settings);
+    context: Option<crate::BvhContext<'static>>,
+) -> Result<Box<DynamicCpuBvh<'a, M>>, crate::convert_tasks::TooDeep> {
+    let mut tree = DynamicCpuBvh::from_configured_binary(binary, settings, context.as_ref())?;
     tree.set_kernel(kernel);
-    Box::new(tree)
+    Ok(Box::new(tree))
 }
 
 fn packed_cost<const M: usize>(tree: &DynamicCpuBvh<'_, M>) -> Result<f64, Code> {

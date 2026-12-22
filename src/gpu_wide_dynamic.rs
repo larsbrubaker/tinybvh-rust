@@ -45,13 +45,22 @@ macro_rules! retained {
             }
 
             /// Take ownership of the triangle hierarchy and enforce the device leaf limit.
-            pub fn from_bvh(mut binary: Bvh<'a>, threads: usize) -> Self {
+            pub fn from_bvh(binary: Bvh<'a>, threads: usize) -> Self {
+                Self::from_bvh_in(binary, threads, None)
+                    .expect("native conversion uses a growable stack")
+            }
+            pub(crate) fn from_bvh_in(
+                mut binary: Bvh<'a>,
+                threads: usize,
+                ctx: Option<&crate::BvhContext<'_>>,
+            ) -> Result<Self, crate::convert_tasks::TooDeep> {
+                binary.ensure_ordered(threads, ctx);
                 assert!(!binary.is_tlas() && !binary.has_custom_geometry());
                 let leaf_limit = $packed::prepare_wide(&mut binary, threads);
-                let source = DynamicMbvh::from_bvh(binary, leaf_limit, false, threads);
+                let source = DynamicMbvh::from_bvh_in(binary, leaf_limit, false, threads, ctx)?;
                 let mut packed = $packed::pack_wide(source.binary(), source.wide());
                 packed.cache.info.costs = source.binary().costs();
-                Self { source, packed }
+                Ok(Self { source, packed })
             }
 
             pub fn binary(&self) -> &Bvh<'a> {

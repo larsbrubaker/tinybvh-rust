@@ -81,18 +81,34 @@ impl<const M: usize> Decoder<'_, M> {
         order: &mut Vec<usize>,
         start: usize,
         workers: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
     ) {
         let end = order.len();
-        // DecodeCount. Count first so completion order cannot affect IDs.
-        let mut first = parallel::map_chunks(&order[start..], workers, |ids, counts| {
-            for (&id, count) in ids.iter().zip(counts) {
-                if id != LEAF {
-                    self.walk(id, |_| *count += 1);
+        let count = end - start;
+        let boundary = |task| crate::task_slices::slice_start(count, task, workers);
+        // DecodeCount. A supplied loop observes SliceStart's exact boundaries,
+        // even when a level contains only already-emitted leaves.
+        let mut first = vec![0; count];
+        let mut counts = first.as_mut_slice();
+        let mut jobs = Vec::with_capacity(workers);
+        for k in 0..workers {
+            let from = boundary(k);
+            let to = boundary(k + 1);
+            let (chunk, tail) = counts.split_at_mut(to - from);
+            counts = tail;
+            jobs.push((&order[start + from..start + to], chunk));
+        }
+        crate::context::dispatch(&mut jobs, workers, ctx, |batch| {
+            for (ids, counts) in batch {
+                for (&id, count) in ids.iter().zip(counts.iter_mut()) {
+                    if id != LEAF {
+                        self.walk(id, |_| *count += 1);
+                    }
                 }
             }
         });
         let next = wide_offsets(&mut first, end).expect("wide node count exceeds usize");
-        if next == end {
+        if next == end && ctx.is_none() {
             return;
         }
         assert!(next <= Index::MAX as usize);
@@ -100,37 +116,34 @@ impl<const M: usize> Decoder<'_, M> {
         order.resize(next, LEAF);
         let (parents, mut children) = nodes.split_at_mut(end);
         let (ids, mut child_ids) = order.split_at_mut(end);
-        let size = (end - start).div_ceil(workers);
+        let mut parents = &mut parents[start..];
         // DecodeWrite. The prefix sum partitions both child arrays identically.
-        std::thread::scope(|scope| {
-            let chunks = parents[start..]
-                .chunks_mut(size)
-                .zip(ids[start..].chunks(size));
-            for (k, (parents, ids)) in chunks.enumerate() {
-                let offset = k * size;
-                let base = first[offset];
-                let limit = first.get(offset + parents.len()).copied().unwrap_or(next);
-                let (out, rest) = children.split_at_mut(limit - base);
-                children = rest;
-                let (sources, rest) = child_ids.split_at_mut(limit - base);
-                child_ids = rest;
-                let mut write = move || {
-                    let mut cursor = 0;
-                    for (parent, &id) in parents.iter_mut().zip(ids) {
-                        self.emit(id, |node, source| {
-                            Self::link(parent, base + cursor);
-                            out[cursor] = node;
-                            sources[cursor] = source;
-                            cursor += 1;
-                        });
-                    }
-                    assert_eq!(cursor, out.len());
-                };
-                if offset + ids.len() == first.len() {
-                    write();
-                } else {
-                    scope.spawn(write);
+        let mut writes = Vec::with_capacity(workers);
+        for k in 0..workers {
+            let from = boundary(k);
+            let to = boundary(k + 1);
+            let base = first[from];
+            let limit = first.get(to).copied().unwrap_or(next);
+            let (part, tail) = parents.split_at_mut(to - from);
+            parents = tail;
+            let (out, rest) = children.split_at_mut(limit - base);
+            children = rest;
+            let (sources, rest) = child_ids.split_at_mut(limit - base);
+            child_ids = rest;
+            writes.push((base, part, &ids[start + from..start + to], out, sources));
+        }
+        crate::context::dispatch(&mut writes, workers, ctx, |batch| {
+            for (base, part, ids, out, sources) in batch {
+                let mut cursor = 0;
+                for (parent, &id) in part.iter_mut().zip(ids.iter()) {
+                    self.emit(id, |node, source| {
+                        Self::link(parent, *base + cursor);
+                        out[cursor] = node;
+                        sources[cursor] = source;
+                        cursor += 1;
+                    });
                 }
+                assert_eq!(cursor, out.len());
             }
         });
     }
@@ -143,6 +156,7 @@ pub(super) fn levels<const M: usize>(
     threads: usize,
     pool: Option<usize>,
     old: Option<&mut Vec<WideNode<M>>>,
+    ctx: Option<&crate::BvhContext<'_>>,
 ) -> Vec<WideNode<M>> {
     let decoder = Decoder { source, plans };
     let capacity = pool.unwrap_or_else(|| {
@@ -174,7 +188,9 @@ pub(super) fn levels<const M: usize>(
     while start < nodes.len() {
         let end = nodes.len();
         let count = end - start;
-        let workers = if threads == 1 || count < 16384 {
+        let workers = if ctx.is_some() {
+            crate::convert_tasks::count(count, true)
+        } else if threads == 1 || count < 16384 {
             1
         } else {
             let interior = order[start..].iter().filter(|&&id| id != LEAF).count();
@@ -188,7 +204,7 @@ pub(super) fn levels<const M: usize>(
             }
         };
         if workers > 1 {
-            decoder.parallel_level(&mut nodes, &mut order, start, workers);
+            decoder.parallel_level(&mut nodes, &mut order, start, workers, ctx);
         } else {
             for i in start..end {
                 decoder.emit(order[i], |node, id| {

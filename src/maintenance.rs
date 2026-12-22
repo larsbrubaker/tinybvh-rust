@@ -1,10 +1,20 @@
 use super::{Bvh, Float, Index, Node};
 #[path = "compact.rs"]
 mod compact;
+pub(super) use compact::frontier;
 #[path = "fit.rs"]
 mod fit;
 
 impl Bvh<'_> {
+    pub(super) fn ensure_ordered(&mut self, threads: usize, ctx: Option<&crate::BvhContext<'_>>) {
+        if !self.ordered {
+            match ctx {
+                Some(ctx) => self.compact_with_context(threads != 1, ctx),
+                None => self.compact_with_threads(threads),
+            }
+        }
+    }
+
     /// Divide oversized leaves into balanced groups of at most limit primitives.
     pub fn split_leaves(&mut self, limit: Index) {
         assert_ne!(limit, 0);

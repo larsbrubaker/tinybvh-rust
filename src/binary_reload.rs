@@ -223,6 +223,16 @@ impl<'a> BvhSlot<'a> {
         self.construct(Geometry::Strided(vertices, None), settings, true)
     }
     fn construct(&mut self, geometry: Geometry<'a>, settings: BuildSettings, quick: bool) {
+        self.construct_in(geometry, settings, quick, None)
+    }
+
+    pub(in super::super) fn construct_in(
+        &mut self,
+        geometry: Geometry<'a>,
+        settings: BuildSettings,
+        quick: bool,
+        context: Option<crate::BvhContext<'static>>,
+    ) {
         let (opacity, watertight) = self.options();
         if let Some(map) = opacity {
             assert!(
@@ -230,10 +240,11 @@ impl<'a> BvhSlot<'a> {
                 "opacity maps too small for rebuild"
             );
         }
-        let pool = self
+        let mut pool = self
             .release_ownership()
             .map(Bvh::into_build_pool)
             .unwrap_or_default();
+        pool.context = context;
         let prior = pool.capacity;
         let mut next = if quick {
             let mut tree = Bvh::build_in(

@@ -44,11 +44,20 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
     /// Take ownership of a triangle hierarchy and apply its SAH weights to
     /// the collapse. Zero disables leaf merging. Set quads to price groups
     /// of four triangles. These options also apply after optimization.
-    pub fn from_bvh(mut binary: Bvh<'a>, leaf_limit: Index, quads: bool, threads: usize) -> Self {
+    pub fn from_bvh(binary: Bvh<'a>, leaf_limit: Index, quads: bool, threads: usize) -> Self {
+        Self::from_bvh_in(binary, leaf_limit, quads, threads, None)
+            .expect("native conversion uses a growable stack")
+    }
+
+    pub(super) fn from_bvh_in(
+        mut binary: Bvh<'a>,
+        leaf_limit: Index,
+        quads: bool,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
         assert!(!binary.is_tlas() && !binary.has_custom_geometry());
-        if !binary.has_ordered_nodes() {
-            binary.compact_with_threads(threads);
-        }
+        binary.ensure_ordered(threads, ctx);
         let options = WideOptions {
             costs: binary.costs(),
             leaf_limit,
@@ -56,12 +65,16 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
             threads,
             probabilities: None,
         };
-        let wide = Mbvh::from_bvh_with_pool(&binary, options, true, binary.memory_settings().1);
-        Self {
+        let exact = binary.memory_settings().1;
+        let wide = match ctx {
+            Some(ctx) => Mbvh::from_bvh_scheduled(&binary, options, true, exact, ctx)?,
+            None => Mbvh::from_bvh_with_pool(&binary, options, true, exact),
+        };
+        Ok(Self {
             binary,
             wide,
             options,
-        }
+        })
     }
 
     /// Retain the embedded BVH2 geometry and permutation for later edits.

@@ -164,6 +164,10 @@ pub(crate) fn missing_callbacks() -> Code {
     )
 }
 
+fn conversion_error(_: crate::convert_tasks::TooDeep) -> Code {
+    fail(Code::Fatal, "Fatal error in cpp-reference/tiny_bvh_base.h, line 6203:\nMBVH::ConvertFrom( .. ), tree too deep.\n")
+}
+
 fn fail(code: Code, message: &str) -> Code {
     fail_parts(code, &[message.as_bytes()])
 }

@@ -2,8 +2,8 @@
 // installed afterwards. An unindexed triangle tree may temporarily use
 // callbacks for queries and return to its original triangles on clear.
 use super::{
-    geometry::{Geometry, Storage},
-    Bvh, BvhSlot, CustomGeometry,
+    geometry::{Faces, Geometry, Storage},
+    Bvh, BvhSlot, CustomGeometry, Index, Triangle, Vec3, VertexSlice,
 };
 use std::ops::{Deref, DerefMut};
 
@@ -79,5 +79,44 @@ impl<'a> ProtocolBinary<'a> {
     pub(crate) fn triangles_built(&mut self) {
         self.original = None;
         self.callbacks = None;
+    }
+}
+
+// Keep the same validated input through binary rebuilds and all conversions.
+pub(crate) enum ProtocolInput<'a> {
+    Strided(VertexSlice<'a>, Option<&'a [[Index; 3]]>),
+    Mesh(&'a [Triangle]),
+    Indexed(&'a [Vec3], &'a [[Index; 3]]),
+}
+
+impl<'a> ProtocolInput<'a> {
+    fn geometry(self) -> Geometry<'a> {
+        match self {
+            Self::Mesh(mesh) => Geometry::Soup(mesh),
+            Self::Indexed(vertices, faces) => Geometry::Indexed(vertices, faces),
+            Self::Strided(vertices, faces) => Geometry::Strided(vertices, faces.map(Faces::Native)),
+        }
+    }
+
+    pub(crate) fn rebuild(
+        self,
+        slot: &mut BvhSlot<'a>,
+        settings: crate::BuildSettings,
+        quick: bool,
+        context: Option<crate::BvhContext<'static>>,
+    ) {
+        slot.construct_in(self.geometry(), settings, quick, context);
+    }
+
+    pub(crate) fn build(
+        self,
+        settings: crate::BuildSettings,
+        context: Option<crate::BvhContext<'static>>,
+    ) -> Bvh<'a> {
+        let pool = context
+            .as_ref()
+            .map(super::tree::BuildPool::scheduled)
+            .unwrap_or_default();
+        Bvh::configured_with_pool(self.geometry(), settings, pool)
     }
 }

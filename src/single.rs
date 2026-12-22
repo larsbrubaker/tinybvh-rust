@@ -188,7 +188,7 @@ pub use cache::BvhSlot;
 #[path = "protocol_binary.rs"]
 mod protocol_binary;
 pub(crate) use cache::SavedSettings;
-pub(crate) use protocol_binary::ProtocolBinary;
+pub(crate) use protocol_binary::{ProtocolBinary, ProtocolInput};
 
 #[path = "gpu_cache.rs"]
 mod gpu_cache;
@@ -253,8 +253,12 @@ impl BoundsBvh {
     pub(crate) fn from_callback_bounds(
         source: &dyn CustomGeometry,
         settings: crate::BuildSettings,
+        context: Option<crate::BvhContext<'static>>,
     ) -> Self {
-        Self::detach(Bvh::build_custom_configured(source, settings))
+        Self::detach(match context {
+            Some(ctx) => Bvh::build_custom_with_context(source, settings, &ctx),
+            None => Bvh::build_custom_configured(source, settings),
+        })
     }
 
     pub(crate) fn unbound<'a>(self) -> Bvh<'a> {

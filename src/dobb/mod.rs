@@ -334,10 +334,19 @@ impl<'a> DobbBvh<'a> {
         Self::build_tree(tree, 0, force_internal_aabb)
     }
     fn build_tree(mut tree: Bvh<'a>, threads: usize, force: bool) -> Self {
-        Self::build_from_source(&mut tree, threads, force)
+        Self::build_from_source(&mut tree, threads, force, None)
     }
-    pub(crate) fn build_from_source(tree: &mut Bvh<'a>, threads: usize, force: bool) -> Self {
+    pub(crate) fn build_from_source(
+        tree: &mut Bvh<'a>,
+        threads: usize,
+        force: bool,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Self {
         assert!(!tree.spatial, "DOBB cannot refit spatial splits");
+        match ctx {
+            Some(ctx) => tree.compact_with_context(threads != 1, ctx),
+            None => tree.compact_with_threads(threads),
+        }
         let wide = build::widen(tree, threads);
         Self::pack(tree, &wide, threads, force)
     }

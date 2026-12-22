@@ -4,6 +4,8 @@ use super::{Bvh, Float, Index, Node, Vec3, FAR};
 mod decode;
 #[path = "wide_refit.rs"]
 mod refit;
+#[path = "wide_schedule.rs"]
+mod schedule;
 pub use decode::WideDecode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -250,6 +252,28 @@ impl<const M: usize> Mbvh<M> {
         minimize_mem_use: bool,
         old: Option<&mut Self>,
     ) -> Self {
+        Self::convert_using(tree, options, compact, minimize_mem_use, old, None)
+            .expect("native conversion uses a growable stack")
+    }
+
+    pub(super) fn from_bvh_scheduled(
+        tree: &Bvh<'_>,
+        options: WideOptions<'_>,
+        compact: bool,
+        minimize_mem_use: bool,
+        ctx: &crate::BvhContext<'_>,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
+        Self::convert_using(tree, options, compact, minimize_mem_use, None, Some(ctx))
+    }
+
+    fn convert_using(
+        tree: &Bvh<'_>,
+        options: WideOptions<'_>,
+        compact: bool,
+        minimize_mem_use: bool,
+        old: Option<&mut Self>,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
         if let Some(weights) = options.probabilities {
             assert!(tree.ordered, "compact before assigning probabilities");
             assert_eq!(
@@ -259,9 +283,9 @@ impl<const M: usize> Mbvh<M> {
             );
         }
         if options.quads {
-            Self::convert::<true>(tree, options, compact, minimize_mem_use, old)
+            Self::convert::<true>(tree, options, compact, minimize_mem_use, old, ctx)
         } else {
-            Self::convert::<false>(tree, options, compact, minimize_mem_use, old)
+            Self::convert::<false>(tree, options, compact, minimize_mem_use, old, ctx)
         }
     }
     /// Number of reserved wide node slots, including unused storage.
@@ -358,7 +382,8 @@ impl<const M: usize> Mbvh<M> {
         compact: bool,
         minimize_mem_use: bool,
         old: Option<&mut Self>,
-    ) -> Self {
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
         let WideOptions {
             leaf_limit,
             threads,
@@ -371,9 +396,19 @@ impl<const M: usize> Mbvh<M> {
         let weight = |i: usize| {
             probabilities.map_or_else(|| super::tree::max(0., source[i].surface_area()), |p| p[i])
         };
+        let scheduled = ctx.filter(|c| threads != 1 && c.parallel_for.is_some());
+        let threads = if ctx.is_some() { 1 } else { threads };
         let mut plans = vec![Plan::<M>::EMPTY; source.len()];
         let mut order = Vec::with_capacity(source.len());
-        if tree.ordered {
+        let collapsed = match scheduled {
+            Some(ctx) if tree.ordered => {
+                schedule::collapse::<M, QUADS>(source, &mut plans, options, weight, ctx)?
+            }
+            _ => false,
+        };
+        if collapsed {
+            order.push(0);
+        } else if tree.ordered {
             // Only reachable nodes have valid child links after merging.
             plans[0].contiguous = true;
             for (i, n) in source.iter().enumerate() {
@@ -521,15 +556,16 @@ impl<const M: usize> Mbvh<M> {
             threads,
             pool,
             old.map(|w| &mut w.nodes),
+            scheduled,
         );
-        Self {
+        Ok(Self {
             nodes,
             costs,
             refittable: tree.is_refittable(),
             over_aabbs: tree.is_over_aabbs(),
             indexed: tree.is_over_indices(),
             has_opacity: tree.has_opacity_micro_maps(),
-        }
+        })
     }
 
     fn visit(&self, root: Index, mut f: impl FnMut(&WideNode<M>)) {

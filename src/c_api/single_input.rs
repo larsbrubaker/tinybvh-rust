@@ -1,5 +1,6 @@
+use super::Input;
 use super::{fail, Code, SingleHandle};
-use crate::{Triangle, Vec3, VertexSlice};
+use crate::VertexSlice;
 
 impl<'a> SingleHandle<'a> {
     pub(super) fn strided_input(
@@ -71,12 +72,6 @@ impl<'a> SingleHandle<'a> {
             faces.map_or(count / 3, |f| f.len()),
         ))
     }
-}
-
-pub(super) enum Input<'a> {
-    Strided(VertexSlice<'a>, Option<&'a [[u32; 3]]>),
-    Mesh(&'a [Triangle]),
-    Indexed(&'a [Vec3], &'a [[u32; 3]]),
 }
 
 /// Borrowed equivalent of tbvh_geometry. Rust checks both slice lengths

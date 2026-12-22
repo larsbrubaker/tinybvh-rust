@@ -33,6 +33,7 @@ impl<'a> SingleHandle<'a> {
     /// construction. Install query callbacks with [Self::set_custom_geometry].
     pub fn build_custom(&mut self, source: &dyn CustomGeometry) -> Result<(), Code> {
         let settings = self.settings;
+        let context = self.context;
         let slot = self.binary_mut("tbvh_build_custom")?;
         let count = source.primitive_count();
         if count == 0 {
@@ -42,7 +43,7 @@ impl<'a> SingleHandle<'a> {
             ));
         }
         check_count(slot.callbacks, count)?;
-        let tree = BoundsBvh::from_callback_bounds(source, settings.to_build_settings()?);
+        let tree = BoundsBvh::from_callback_bounds(source, settings.to_build_settings()?, context);
         slot.replace_bounds(tree.unbound());
         Ok(())
     }
@@ -51,6 +52,7 @@ impl<'a> SingleHandle<'a> {
     /// Traversal requires [Self::set_custom_geometry].
     pub fn build_aabbs(&mut self, boxes: &[[Vec3; 2]]) -> Result<(), Code> {
         let settings = self.settings;
+        let context = self.context;
         let slot = self.binary_mut("tbvh_build_aabbs")?;
         if boxes.is_empty() {
             return Err(fail(
@@ -59,7 +61,11 @@ impl<'a> SingleHandle<'a> {
             ));
         }
         check_count(slot.callbacks, boxes.len())?;
-        let tree = Bvh::build_aabb_configured(boxes, settings.to_build_settings()?);
+        let settings = settings.to_build_settings()?;
+        let tree = match context {
+            Some(ctx) => Bvh::build_aabb_with_context(boxes, settings, &ctx),
+            None => Bvh::build_aabb_configured(boxes, settings),
+        };
         slot.replace_bounds(tree.unbound());
         Ok(())
     }
