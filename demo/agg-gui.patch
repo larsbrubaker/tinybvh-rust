@@ -1,0 +1,74 @@
+diff --git a/agg-gui/src/widgets/combo_box/popup_paint.rs b/agg-gui/src/widgets/combo_box/popup_paint.rs
+index 23c6fee0..fc33aaf9 100644
+--- a/agg-gui/src/widgets/combo_box/popup_paint.rs
++++ b/agg-gui/src/widgets/combo_box/popup_paint.rs
+@@ -179,6 +179,37 @@ fn paint_combo_popup(ctx: &mut dyn DrawCtx, request: ComboPopupRequest) {
+     }
+     drop(labels);
+
++    // Match ScrollView's edge cues on lists with a persistent gutter.
++    // Paint them over clipped rows but under the thumb and panel outline.
++    use crate::widgets::{
++        current_scroll_style, current_scroll_visibility, ScrollBarVisibility, ScrollView,
++    };
++    if has_scroll && current_scroll_visibility() == ScrollBarVisibility::AlwaysVisible {
++        let style = current_scroll_style();
++        let size = style.fade_size.min(request.popup_h * 0.5);
++        let alpha = style.fade_strength.clamp(0.0, 1.0) as f32;
++        let color = st.popup_fill.unwrap_or(v.widget_bg);
++        if size > 0.5 && alpha > 0.001 {
++            let left = request.x + 2.0;
++            let width = (text_w - 2.0).max(0.0);
++            if request.first_item > 0 || part_row {
++                ScrollView::fill_v_gradient(
++                    ctx,
++                    color,
++                    alpha,
++                    left,
++                    popup_y + request.popup_h - size,
++                    width,
++                    size,
++                    false,
++                );
++            }
++            if request.first_item + request.visible_count < request.item_count {
++                ScrollView::fill_v_gradient(ctx, color, alpha, left, popup_y, width, size, true);
++            }
++        }
++    }
++
+     if let Some(scrollbar) = request.scrollbar {
+         paint_prepared_scrollbar(ctx, scrollbar);
+     }
+diff --git a/agg-gui/src/widgets/scroll_view/widget_impl.rs b/agg-gui/src/widgets/scroll_view/widget_impl.rs
+index 7b1361a9..d6bc603b 100644
+--- a/agg-gui/src/widgets/scroll_view/widget_impl.rs
++++ b/agg-gui/src/widgets/scroll_view/widget_impl.rs
+@@ -671,7 +671,7 @@ impl ScrollView {
+     /// transparent→opaque bottom-to-top (top edge fade).
+     // Each argument is a distinct drawing/geometry input; a struct would only rename them.
+     #[allow(clippy::too_many_arguments)]
+-    fn fill_v_gradient(
++    pub(in crate::widgets) fn fill_v_gradient(
+         ctx: &mut dyn DrawCtx,
+         c: Color,
+         max_alpha: f32,
+diff --git a/agg-view3d/src/navigation/preview/icons.rs b/agg-view3d/src/navigation/preview/icons.rs
+index 02161806..168c9237 100644
+--- a/agg-view3d/src/navigation/preview/icons.rs
++++ b/agg-view3d/src/navigation/preview/icons.rs
+@@ -19,7 +19,13 @@ pub(super) fn bands(ctx: &mut dyn DrawCtx, c: Point) {
+     ctx.set_stroke_color(Color::from_rgba8(51, 51, 51, 120));
+     ctx.set_line_width(1.);
+     for group in HUD_GROUP_ARCS {
+-        let outline = ring_group_band_outline(view, group);
++        let mut outline = ring_group_band_outline(view, group);
++        // Resolve libm rounding differences before stroking the arc joins.
++        // Otherwise native and Wasm can fall on opposite subpixel boundaries.
++        for point in &mut outline {
++            point.x = (point.x * 65536.).round() / 65536.;
++            point.y = (point.y * 65536.).round() / 65536.;
++        }
+         ctx.begin_path();
+         ctx.move_to(outline[0].x, outline[0].y);
+         for p in &outline[1..] {

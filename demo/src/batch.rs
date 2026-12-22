@@ -1,18 +1,15 @@
 use super::{minimal, Viewer};
 use tinybvh_rust::{BuildSettings, CwBvh, CwFormat, GpuBvh, Ray, SahCosts, FAR};
-use wasm_bindgen::prelude::*;
 
 enum Layout {
     Binary(GpuBvh),
     Wide(CwBvh),
 }
 
-#[wasm_bindgen]
 pub struct Batch {
     gpu: Layout,
     rays: Vec<Ray>,
 }
-#[wasm_bindgen]
 impl Viewer {
     pub fn amd_nodes(&self) -> Vec<u32> {
         let hardware = tinybvh_rust::Amd4Bvh::build_hq(self.0.borrow_owner(), 1);
@@ -84,7 +81,6 @@ pub(super) fn ray_words(r: Ray) -> [u32; 16] {
     ]);
     data
 }
-#[wasm_bindgen]
 impl Batch {
     pub fn nodes(&self) -> Vec<u8> {
         match &self.gpu {

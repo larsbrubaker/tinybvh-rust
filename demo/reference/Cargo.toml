@@ -1,0 +1,12 @@
+[package]
+name = "tinybvh-browser-oracle"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tinybvh-demo = {path = ".."}
+wasm-bindgen = "=0.2.130"

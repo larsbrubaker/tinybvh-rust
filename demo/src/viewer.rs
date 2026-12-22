@@ -31,9 +31,9 @@ pub(super) fn camera_at(
         let right = unit(cross([0., 1., 0.], v));
         (right, scale(cross(v, right), 0.8))
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     let (eye, view, (right, up), ortho) = (eye, view, basis(view), false);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(test))]
     let (eye, view, (right, up), ortho) =
         if let Some(l) = crate::hud::lens_at(eye.into(), view.into(), _focus) {
             (

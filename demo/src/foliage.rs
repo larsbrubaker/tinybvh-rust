@@ -3,7 +3,6 @@ use glam::Vec3;
 use std::collections::HashMap;
 use tinybvh_rust::{Bvh, CpuBvh};
 use tinybvh_scene::{foliage::*, Scene};
-use wasm_bindgen::prelude::*;
 
 type Trees<'a> = Vec<CpuBvh<'a, 4>>;
 self_cell::self_cell!(
@@ -14,7 +13,6 @@ self_cell::self_cell!(
     }
 );
 
-#[wasm_bindgen]
 #[derive(Default)]
 pub struct FoliageView {
     files: HashMap<String, Vec<u8>>,
@@ -23,16 +21,14 @@ pub struct FoliageView {
     volume: Option<Volume>,
     projection: Vec<u32>,
 }
-#[wasm_bindgen]
 impl FoliageView {
-    #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
         Self::default()
     }
     pub fn file(&mut self, path: String, bytes: Vec<u8>) {
         self.files.insert(path, bytes);
     }
-    pub fn projection(&mut self, deltas: &[u32]) -> Result<(), JsValue> {
+    pub fn projection(&mut self, deltas: &[u32]) -> Result<(), String> {
         if deltas.len() != WIDTH * HEIGHT {
             return Err("Invalid projection size".into());
         }
@@ -47,7 +43,7 @@ impl FoliageView {
         }
         Ok(())
     }
-    pub fn build(&mut self, hdr: &[u8], masked: bool, voxel: bool) -> Result<usize, JsValue> {
+    pub fn build(&mut self, hdr: &[u8], masked: bool, voxel: bool) -> Result<usize, String> {
         let gltf = self
             .files
             .remove("scene.gltf")
@@ -70,7 +66,7 @@ impl FoliageView {
         self.sky = Some(sky);
         Ok(count)
     }
-    pub fn draw(&self) -> Result<Vec<u32>, JsValue> {
+    pub fn draw(&self) -> Result<Vec<u32>, String> {
         let camera = hud::lens_at(
             Vec3::from(EYE),
             Vec3::new(0.826, -0.438, -0.356).normalize(),
@@ -89,7 +85,14 @@ impl FoliageView {
         let mut pixels = with_renderer(
             self.built.as_ref().ok_or("Missing scene")?,
             self.sky.as_ref().ok_or("Missing sky")?,
-            |r| r.projected_view(&camera, self.volume.as_ref(), 1, Some(&self.projection)),
+            |r| {
+                r.projected_view(
+                    &camera,
+                    self.volume.as_ref(),
+                    crate::workers(),
+                    Some(&self.projection),
+                )
+            },
         );
         for p in &mut pixels {
             *p |= 0xff000000

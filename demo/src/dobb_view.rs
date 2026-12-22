@@ -41,10 +41,9 @@ pub fn render(tree: &DobbBvh<'_>, mesh: &[Triangle]) -> Vec<u8> {
     })
 }
 
-#[cfg(target_arch = "wasm32")]
-mod web {
+#[cfg(not(test))]
+pub mod view {
     use super::*;
-    use wasm_bindgen::prelude::*;
     self_cell::self_cell!(
         struct Scene {
             owner: Vec<Triangle>,
@@ -52,12 +51,9 @@ mod web {
             dependent: DobbBvh,
         }
     );
-    #[wasm_bindgen]
     pub struct DobbView(Scene);
-    #[wasm_bindgen]
     impl DobbView {
-        #[wasm_bindgen(constructor)]
-        pub fn new(bytes: &[u8]) -> Result<DobbView, JsValue> {
+        pub fn new(bytes: &[u8]) -> Result<DobbView, String> {
             if bytes.len() != 4 + 262267 * 48 {
                 return Err("Invalid Sponza mesh".into());
             }

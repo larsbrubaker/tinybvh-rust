@@ -110,7 +110,7 @@ impl Renderer<'_> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
 pub fn curve_words(curve: [[f32; 4]; 4]) -> [f32; 24] {
     Segment::new(curve).words()
 }

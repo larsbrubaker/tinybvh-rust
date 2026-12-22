@@ -222,10 +222,9 @@ pub fn reference_frames(reverse: bool) -> Vec<u8> {
     pixels
 }
 
-#[cfg(target_arch = "wasm32")]
-mod web {
+#[cfg(not(test))]
+pub mod view {
     use super::*;
-    use wasm_bindgen::prelude::*;
     self_cell::self_cell!(
         struct Scene {
             owner: Mesh,
@@ -233,7 +232,6 @@ mod web {
             dependent: Bvh,
         }
     );
-    #[wasm_bindgen]
     pub struct PathTracer {
         building: Option<Mesh>,
         scene: Option<Scene>,
@@ -241,9 +239,7 @@ mod web {
         samples: u32,
         reverse: bool,
     }
-    #[wasm_bindgen]
     impl PathTracer {
-        #[wasm_bindgen(constructor)]
         pub fn new(reverse: bool) -> Self {
             Self {
                 building: Some(Mesh::new()),
@@ -253,20 +249,26 @@ mod web {
                 reverse,
             }
         }
-        pub fn append(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        pub fn append(&mut self, bytes: &[u8]) -> Result<(), String> {
             self.building
                 .as_mut()
                 .ok_or("Scene already built")?
                 .append(bytes)?;
             Ok(())
         }
-        pub fn build(&mut self) -> Result<(), JsValue> {
+        pub fn build(&mut self) -> Result<(), String> {
             let mesh = self.building.take().ok_or("Scene already built")?;
             if mesh.next != PARTS.len() {
                 return Err("Missing scene geometry".into());
             }
             self.scene = Some(Scene::new(mesh, |m| Bvh::build(&m.tris)));
             Ok(())
+        }
+        pub fn triangles(&self) -> usize {
+            self.scene.as_ref().unwrap().borrow_owner().tris.len()
+        }
+        pub fn samples(&self) -> u32 {
+            self.samples
         }
         pub fn nodes(&self) -> usize {
             self.scene

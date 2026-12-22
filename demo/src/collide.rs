@@ -2,7 +2,7 @@
 use super::narrow::{add, camera, cross, dot, scale, sub, triangles, unit, Spheres};
 use tinybvh_rust::{Bvh, Instance, Ray, Triangle, FAR};
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(test))]
 self_cell::self_cell!(
     pub struct Room {
         owner: Vec<Triangle>,
@@ -10,7 +10,7 @@ self_cell::self_cell!(
         dependent: Bvh,
     }
 );
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(test))]
 impl Room {
     pub fn load(bytes: &[u8]) -> Self {
         Self::new(triangles(bytes).collect(), |mesh| Bvh::build(mesh))

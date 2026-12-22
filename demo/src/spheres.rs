@@ -248,7 +248,7 @@ macro_rules! sphere_renderer {
                 let data = load(bytes, bunny);
                 Trees::build(&data).frame(&data)
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(test))]
             self_cell::self_cell!(
                 pub struct Scene {
                     owner: Spheres,
@@ -256,7 +256,7 @@ macro_rules! sphere_renderer {
                     dependent: Trees,
                 }
             );
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(not(test))]
             impl Scene {
                 pub fn load(bytes: &[u8], bunny: &[u8]) -> Self {
                     Self::new(load(bytes, bunny), |data| Trees::build(data))
@@ -277,9 +277,9 @@ macro_rules! sphere_renderer {
                     let right = unit(cross([0., 1., 0.], view));
                     (right, scale(cross(view, right), 0.8))
                 };
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(test)]
                 let (eye, view, (right, up), ortho) = (eye, view, basis(view), false);
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(not(test))]
                 let (eye, view, (right, up), ortho) = {
                     let input = |v: V| glam::Vec3::from(v.map(|a| a as f32));
                     let output = |v: glam::Vec3| v.to_array().map(|a| a as F);
@@ -355,10 +355,9 @@ pub fn render(bytes: &[u8], wide: bool, bunny: &[u8]) -> (Vec<u8>, usize) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-mod web {
+#[cfg(not(test))]
+pub mod view {
     use super::{narrow, wide};
-    use wasm_bindgen::prelude::*;
     enum Precision {
         Single(narrow::Scene),
         Double(wide::Scene),
@@ -366,11 +365,8 @@ mod web {
         Viewer(super::collide::Room),
         Bundle(super::viewer::Bundle),
     }
-    #[wasm_bindgen]
     pub struct SphereView(Precision, usize);
-    #[wasm_bindgen]
     impl SphereView {
-        #[wasm_bindgen(constructor)]
         pub fn new(
             bytes: &[u8],
             double: bool,
@@ -379,7 +375,7 @@ mod web {
             wide_fabs: bool,
             viewer: bool,
             bundle: bool,
-        ) -> Result<SphereView, JsValue> {
+        ) -> Result<SphereView, String> {
             if bytes.len() != 4 + 262267 * 48 || bytes[..4] != 262267u32.to_le_bytes() {
                 return Err("Invalid Sponza data".into());
             }
@@ -434,11 +430,11 @@ pub mod pt;
 #[path = "voxel.rs"]
 pub mod voxel;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(test))]
 #[path = "dobb_view.rs"]
 pub mod dobb_view;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 #[cfg(feature = "diagnostics")]
 #[path = "dobb_view.rs"]
 pub mod dobb_view;

@@ -3,7 +3,6 @@
 use super::hud;
 use glam::Vec3;
 use tinybvh_rust::{BuildSettings, Ray, FAR};
-use wasm_bindgen::prelude::*;
 
 #[path = "../../examples/gpu/scene.rs"]
 #[allow(dead_code)]
@@ -11,16 +10,13 @@ mod scene;
 const W: u32 = 1280;
 const H: u32 = 720;
 
-#[wasm_bindgen]
 pub struct WavefrontView {
     world: scene::Scene,
     sum: Vec<[f32; 4]>,
     pose: scene::Pose,
 }
-#[wasm_bindgen]
 impl WavefrontView {
-    #[wasm_bindgen(constructor)]
-    pub fn new(mesh: &[u8], noise: Vec<u8>) -> Result<Self, JsValue> {
+    pub fn new(mesh: &[u8], noise: Vec<u8>) -> Result<Self, String> {
         if mesh.len() != 4 + 262267 * 48
             || mesh[..4] != 262267u32.to_le_bytes()
             || noise.len() != 128 * 128 * 8 * 4
@@ -43,6 +39,12 @@ impl WavefrontView {
             sum: vec![[0.; 4]; (W * H) as usize],
             pose: scene::Pose::default(),
         })
+    }
+    pub fn triangles(&self) -> usize {
+        self.world.mesh.len() / 48
+    }
+    pub fn samples(&self) -> u32 {
+        self.pose.spp
     }
     pub fn nodes(&self) -> usize {
         self.world.gpu.nodes().len()
@@ -69,8 +71,13 @@ impl WavefrontView {
             r.normalize();
             r
         };
-        self.sum
-            .iter_mut()
+        #[cfg(feature = "rayon")]
+        use rayon::prelude::*;
+        #[cfg(feature = "rayon")]
+        let pixels = self.sum.par_iter_mut();
+        #[cfg(not(feature = "rayon"))]
+        let pixels = self.sum.iter_mut();
+        pixels
             .enumerate()
             .map(|(id, sum)| {
                 let record = self.world.render(id as u32, W, H, pose, *sum, primary);

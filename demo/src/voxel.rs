@@ -52,16 +52,12 @@ pub fn render(grid: &VoxelSet) -> Vec<u8> {
         channel(0) | (channel(8) << 8) | (channel(16) << 16)
     })
 }
-#[cfg(target_arch = "wasm32")]
-mod web {
+#[cfg(not(test))]
+pub mod view {
     use super::*;
-    use wasm_bindgen::prelude::*;
-    #[wasm_bindgen]
     pub struct VoxelView(VoxelSet, usize);
-    #[wasm_bindgen]
     impl VoxelView {
-        #[wasm_bindgen(constructor)]
-        pub fn new(bytes: &[u8]) -> Result<VoxelView, JsValue> {
+        pub fn new(bytes: &[u8]) -> Result<VoxelView, String> {
             let (grid, count) = load(bytes)?;
             Ok(Self(grid, count))
         }

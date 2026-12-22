@@ -1,13 +1,12 @@
 use super::hud;
 use glam::Vec3;
-use wasm_bindgen::prelude::*;
 
 #[path = "../../examples/gpu_hair/render.rs"]
+#[allow(dead_code)]
 mod render;
 #[path = "../../examples/gpu_hair/scene.rs"]
 mod scene;
 
-#[wasm_bindgen]
 pub struct HairView(scene::Hair);
 
 fn camera() -> ([[f32; 3]; 4], Option<[f32; 3]>) {
@@ -23,10 +22,8 @@ fn camera() -> ([[f32; 3]; 4], Option<[f32; 3]>) {
     )
 }
 
-#[wasm_bindgen]
 impl HairView {
-    #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8]) -> Result<HairView, JsValue> {
+    pub fn new(bytes: &[u8]) -> Result<HairView, String> {
         Ok(Self(scene::Hair::load(bytes)?))
     }
     pub fn camera(&self) -> Vec<f32> {
@@ -75,11 +72,14 @@ impl HairView {
     pub fn reciprocal_table(&self) -> Vec<u8> {
         include_bytes!("../../examples/gpu_hair/m5-recip.bin").to_vec()
     }
-    pub fn trace(&self, width: usize) -> Result<Vec<u32>, JsValue> {
+    pub fn trace(&self, width: usize) -> Result<Vec<u32>, String> {
         if !matches!(width, 64 | 320 | 640 | 1280) {
             return Err("Unsupported hair frame size".into());
         }
         let (plane, dir) = camera();
-        Ok(render::view(&self.0, width, width * 9 / 16, 1, plane, dir).into_flattened())
+        Ok(
+            render::view(&self.0, width, width * 9 / 16, crate::workers(), plane, dir)
+                .into_flattened(),
+        )
     }
 }

@@ -174,7 +174,7 @@ pub struct Segment {
     h: f32,
 }
 impl Segment {
-    #[cfg(target_arch = "wasm32")]
+    #[allow(dead_code)]
     pub fn words(self) -> [f32; 24] {
         let mut out = [0.; 24];
         out[..16].copy_from_slice(self.curve.as_flattened());

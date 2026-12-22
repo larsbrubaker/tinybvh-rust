@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>TinyBVH Rust · Ray explorer</title><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<header><strong><svg viewBox="0 0 32 32" width="32" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 2 30 9v14l-14 7-14-7V9zM2 9l14 7 14-7M16 16v14M9 13v13M9 13l14-7"/></svg>TinyBVH <span>Rust</span></strong>
+<nav><a href="https://github.com/larsbrubaker/rust-apps">Rust apps</a><a href="https://github.com/larsbrubaker/tinybvh-rust">GitHub ↗</a></nav></header>
+<section><article>
+<div class="bar"><b>Ray explorer</b><div id="modes"><button aria-pressed="true">Shaded</button><button>Depth</button><button>Cost</button></div></div>
+<div id="stage"><canvas id="view" width="1080" height="720"></canvas><canvas id="overlay" width="1080" height="720"></canvas><canvas id="navigation" aria-label="View cube, select, orbit, pan, zoom, home, fit, projection and turntable" width="360" height="360"></canvas>
+<pre id="ascii" hidden aria-label="Sphere flake rendered as text"></pre><div id="status" role="status">Loading mesh…</div>
+<div id="sample" hidden></div><div id="key" hidden></div></div>
+<div class="bar hint"><span id="hint">Drag to orbit · Middle drag to pan · Scroll to zoom · Click to pin</span><button id="reset">Reset view</button></div>
+</article>
+<aside>
+<h2>Mesh</h2>
+<select id="model" aria-label="Mesh">
+<option value="41909">Spiral shell</option><option value="80105">Roman lion</option><option value="40261">Economic spiral</option><option value="1716279">Sullivan · Stern</option><option value="45809">Moon scan</option>
+<option value="minimal">Example 01 · Random triangles</option>
+<option value="custom">Example 02 · Spheres f32</option>
+<option value="custom_double">Example 03 · Spheres f64</option>
+<option value="instancing">Example 04 · Instances f32</option>
+<option value="instancing_double">Example 05 · Instances f64</option>
+<option value="collide">Example 06 · Collision</option>
+<option value="minimal_gpu">Example 07 · WebGPU batch</option>
+<option value="cw_edges">07a · WebGPU CWBVH edges</option>
+<option value="cw_transform">07b · WebGPU CWBVH transforms</option>
+<option value="viewer">Example 08 · Sponza heatmap</option>
+<option value="renderer">Example 09 · ASCII sphere flake</option>
+<option value="raybundle">Example 10 · Ray bundles</option>
+<option value="minimal_amd">Example 11 · AMD BOX32</option>
+<option value="pt">Example 12 · Path tracer</option>
+<option value="voxel">Example 13 · Voxel car</option>
+<option value="xray">Example 14 · Sponza leaf X-ray</option>
+<option value="gpu2">Example 15 · Dragon grid</option>
+<option value="hair_curly">Example 16 · Curly hair</option>
+<option value="hair_straight">16a · Straight hair</option>
+<option value="foliage">Example 17 · Mango tree</option>
+<option value="foliage_raw">17a · Unmasked leaves</option>
+<option value="foliage_voxel">17b · Mango voxels</option>
+<option value="wavefront">Example 18 · Sponza wavefront</option>
+<option value="optimizer">Example 19 · BVH optimizer</option>
+</select>
+<select id="builder" aria-label="Builder"><option value="quick">BuildQuick · Midpoint</option><option value="sah">Build · Binned SAH</option><option value="sweep">Build · Full sweep</option>
+<option value="hploc">Build · H-PLOC</option>
+<option value="neon">ARM · Binned SAH</option>
+<option value="bonsai">ARM · Bonsai</option>
+<option value="hq">BuildHQ · Spatial splits</option>
+<option value="optimized">BuildQuick · Optimize ×4</option>
+<option value="presplit">Build · Presplit SAH</option>
+<option value="dobb">DOBB · Oriented BVH8</option></select>
+<fieldset id="optimizer" hidden>
+<h2>Suzanne · Optimizer</h2>
+<select id="variant" aria-label="Optimizer tree">
+<option value="baseline">Baseline</option>
+<option value="bins" selected>Spatial bin sweep</option>
+<option value="proposal">One reinsertion pass</option>
+</select>
+<div class="row"><label for="bins">Bins</label><b id="binValue">33.5</b></div>
+<input type="range" id="bins" min="16" max="255" value="67">
+<small>Half steps add one bin on odd levels.</small>
+<select id="raySet" aria-label="Representative rays"><option value="object">256 object rays</option><option value="interior">256 interior rays</option></select>
+<table aria-label="Optimizer costs"><thead><tr><th>Cost</th><th>Baseline</th><th>Shown</th></tr></thead>
+<tbody><tr><th title="Surface area heuristic">SAH</th><td></td><td></td></tr>
+<tr><th title="Endpoint overlap">EPO</th><td></td><td></td></tr>
+<tr><th title="Mean traversal cost over representative rays">Ray avg.</th><td></td><td></td></tr></tbody></table>
+<small id="saving"></small>
+<button id="sweepBins">Find best of 240 settings</button>
+</fieldset>
+<label class="file">Open binary STL<input type="file" id="file" accept=".stl"></label>
+<div class="row"><span id="label">Triangles</span><b id="faces">–</b></div><div class="row"><span id="nodeLabel">BVH nodes</span><b id="nodes">–</b></div>
+<div class="row" id="rotatedRow" hidden>Rotated nodes<b id="rotated">–</b></div>
+<small id="report" role="status"></small><button hidden id="export">Download 1,024 rays</button><div id="explorer"><hr><h2>Bounding volumes</h2>
+<label><input type="checkbox" id="boxes" checked> Show hierarchy</label>
+<div class="row"><label for="level">Level</label><b id="value">2</b></div>
+<input type="range" id="level" min="0" max="8" value="2">
+<hr><h2>Ray inspector</h2>
+<label><input type="checkbox" id="probe" checked> Highlight visited boxes</label>
+<div class="row">Face<b id="face">–</b></div><div class="row">Max depth<b id="depth">–</b></div><div class="row">Nodes visited<b id="visited">–</b></div><div class="row">Triangle tests<b id="tests">–</b></div>
+<button id="unpin" hidden>Release pinned ray</button>
+</div>
+<div id="sphereControls" hidden>
+<div id="physics" hidden><hr><h2 id="timeTitle">Sphere collision</h2>
+<button id="play">Play</button> <button id="step">Step</button>
+<div class="row"><span id="timeLabel">Tick</span><b id="tick">1</b></div></div>
+<hr><a href="https://github.com/jbikker/tinybvh/tree/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2/examples">TinyBVH examples ↗</a>
+<p id="exampleInfo"></p>
+<small id="mangoCredit" hidden>Rendered from <a href="https://sketchfab.com/3d-models/mango-tree-4b186052228d43d8b3fbb63213677de8">Mango Tree</a> by <a href="https://sketchfab.com/stealth86">stealth86</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></small>
+</div></aside></section>
+<footer><span>Rust + <a href="https://larsbrubaker.github.io/agg-gui/">AGG GUI</a> · WebAssembly</span><span id="credit"><a href="https://larsbrubaker.github.io/Thingi10K/">Thingi10K</a> / <a id="source"></a></span></footer>
+</main><script type="module" src="app.js"></script></body></html>

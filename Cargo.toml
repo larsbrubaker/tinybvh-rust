@@ -19,3 +19,10 @@ diagnostics = []
 [[bench]]
 name = "compare"
 harness = false
+
+# Checkout-only entry point. The published library has no GUI dependencies.
+[[bin]]
+name = "tinybvh-rust"
+path = "demo/run.rs"
+test = false
+bench = false

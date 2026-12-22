@@ -1,12 +1,10 @@
 use super::{batch::ray_words, hud};
 use glam::Vec3;
 use tinybvh_rust::{Bvh, CwBvh, Ray, FAR};
-use wasm_bindgen::prelude::*;
 
 #[path = "../../examples/gpu2/scene.rs"]
 mod scene;
 
-#[wasm_bindgen]
 pub struct Dragons {
     dragon: CwBvh,
     tlas: Vec<u8>,
@@ -14,10 +12,8 @@ pub struct Dragons {
     records: Vec<u8>,
 }
 
-#[wasm_bindgen]
 impl Dragons {
-    #[wasm_bindgen(constructor)]
-    pub fn new(mesh: &[u8]) -> Result<Dragons, JsValue> {
+    pub fn new(mesh: &[u8]) -> Result<Dragons, String> {
         if mesh.len() != 4 + 48 * 871306 || mesh[..4] != 871306u32.to_le_bytes() {
             return Err("Invalid dragon mesh".into());
         }
@@ -127,7 +123,6 @@ impl Dragons {
 #[path = "../../examples/gpu2/finalize.rs"]
 mod finalize;
 
-#[wasm_bindgen]
-pub fn dragon_pixels(sum: &[f32], samples: u32) -> Result<Vec<u8>, JsValue> {
-    finalize::rgba(sum, samples).map_err(JsValue::from_str)
+pub fn dragon_pixels(sum: &[f32], samples: u32) -> Result<Vec<u8>, String> {
+    finalize::rgba(sum, samples).map_err(str::to_owned)
 }

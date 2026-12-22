@@ -4,3 +4,5 @@
 /Cargo.lock
 /demo/site
 /demo/Cargo.lock
+
+/demo/reference/Cargo.lock

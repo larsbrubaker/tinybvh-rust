@@ -93,7 +93,10 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.59.1
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium --only-shell
-          python3 -m http.server 8743 --bind 127.0.0.1 --directory demo/site &
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          node demo/app-test.cjs
+          bash demo/reference/build.sh
+          python3 -m http.server 8743 --bind 127.0.0.1 --directory demo/target/reference-site &
           server=$!
           trap 'kill "$server"' EXIT
           curl --silent --fail --retry 5 --retry-connrefused http://127.0.0.1:8743/ >/dev/null

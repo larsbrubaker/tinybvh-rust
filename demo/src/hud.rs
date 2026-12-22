@@ -6,18 +6,14 @@ use agg_view3d::{
     MeshViewer,
 };
 use glam::{Quat, Vec3};
-use wasm_bindgen::prelude::*;
 
 // Crop the top-right corner of a full-sized logical viewport.
 const RECT: Rect = Rect::new(-180., -70., 360., 250.);
 
-#[wasm_bindgen]
 #[derive(Default)]
 pub struct Hud(MeshViewer);
 
-#[wasm_bindgen]
 impl Hud {
-    #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -152,12 +148,14 @@ impl Hud {
         self.0.on_navigation_event(RECT, &event);
     }
     pub fn paint(&mut self) -> Vec<u8> {
+        let old_scale = agg_gui::device_scale();
         agg_gui::device_scale::set_device_scale(2.);
         let mut fb = Framebuffer::new(360, 360);
         let mut ctx = GfxCtx::new(&mut fb);
         ctx.scale(2., 2.);
         self.0.navigation.paint(&mut ctx, RECT, &self.0.camera);
         let mut pixels = fb.pixels_flipped();
+        agg_gui::device_scale::set_device_scale(old_scale);
         agg_gui::framebuffer::unpremultiply_rgba_inplace(&mut pixels);
         pixels
     }
@@ -177,7 +175,6 @@ thread_local! {
     static OVERRIDE: std::cell::Cell<Option<[f32;8]>> = const { std::cell::Cell::new(None) };
 }
 
-#[wasm_bindgen]
 pub fn example_pose(pose: &[f32]) {
     OVERRIDE.set(pose.try_into().ok());
 }
@@ -190,7 +187,6 @@ pub struct Lens {
     pub ortho: bool,
 }
 
-#[cfg(target_arch = "wasm32")]
 pub fn lens(eye: Vec3, dir: Vec3) -> Option<Lens> {
     lens_at(eye, dir, 18.)
 }

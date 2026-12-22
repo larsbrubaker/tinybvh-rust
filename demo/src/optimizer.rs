@@ -2,21 +2,19 @@
 // hierarchy. Fitting the camera leaves all builder and ray inputs unchanged.
 use super::{Camera, Hierarchy, Scene, Viewer};
 use tinybvh_rust::{BuildSettings, CpuKernel};
-use wasm_bindgen::prelude::*;
 
 #[allow(dead_code)]
 #[path = "../../examples/optimizer/scene.rs"]
 mod scene;
 
-#[wasm_bindgen]
 impl Viewer {
     /// Zero selects the baseline. Other values are twice the displayed
     /// bin count, so the low bit selects alternating levels.
-    pub fn optimizer(bytes: &[u8], bins: u32, proposal: bool) -> Result<Viewer, JsValue> {
+    pub fn optimizer(bytes: &[u8], bins: u32, proposal: bool) -> Result<Viewer, String> {
         if bins != 0 && !(16..=255).contains(&bins) {
             return Err("Invalid bin count".into());
         }
-        let mesh = scene::parse(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mesh = scene::parse(bytes).map_err(|e| e.to_string())?;
         if mesh.len() != 15488 || mesh.iter().flatten().flatten().any(|x| !x.is_finite()) {
             return Err("Expected the pinned Suzanne mesh".into());
         }
@@ -42,11 +40,11 @@ impl Viewer {
         interior: bool,
         reverse: bool,
         fused: bool,
-    ) -> Result<Vec<f32>, JsValue> {
+    ) -> Result<Vec<f32>, String> {
         let mesh = self.0.borrow_owner();
         let rays =
             scene::representative(mesh, settings(), CpuKernel::Scalar, interior, 256, reverse)
-                .map_err(JsValue::from_str)?;
+                .map_err(str::to_owned)?;
         Ok((16..=255)
             .map(|bins| {
                 let tree = scene::build(mesh, settings(), bins);
@@ -61,7 +59,7 @@ impl Viewer {
         interior: bool,
         reverse: bool,
         fused: bool,
-    ) -> Result<Vec<f32>, JsValue> {
+    ) -> Result<Vec<f32>, String> {
         let rays = scene::representative(
             self.0.borrow_owner(),
             settings(),
@@ -70,7 +68,7 @@ impl Viewer {
             256,
             reverse,
         )
-        .map_err(JsValue::from_str)?;
+        .map_err(str::to_owned)?;
         let tree = self.0.borrow_dependent().binary();
         Ok(vec![
             tree.sah_cost(),
@@ -85,4 +83,44 @@ fn settings() -> BuildSettings {
         threads: 1,
         ..Default::default()
     })
+}
+
+/// Run a bounded number of builds per repaint on both native and web.
+pub struct OptimizerSweep {
+    rays: Vec<tinybvh_rust::Ray>,
+    next: u32,
+    best: (u32, f32),
+}
+impl OptimizerSweep {
+    pub fn new(view: &Viewer, interior: bool) -> Result<Self, String> {
+        let rays = scene::representative(
+            view.0.borrow_owner(),
+            settings(),
+            CpuKernel::Scalar,
+            interior,
+            256,
+            false,
+        )
+        .map_err(str::to_owned)?;
+        Ok(Self {
+            rays,
+            next: 16,
+            best: (16, f32::INFINITY),
+        })
+    }
+    pub fn completed(&self) -> u32 {
+        self.next - 16
+    }
+    pub fn advance(&mut self, view: &Viewer) -> Option<(u32, f32)> {
+        let mesh = view.0.borrow_owner();
+        for bins in self.next..(self.next + 6).min(256) {
+            let tree = scene::build(mesh, settings(), bins);
+            let score = scene::trace(&tree, &self.rays, false).0;
+            if score < self.best.1 {
+                self.best = (bins, score);
+            }
+            self.next += 1;
+        }
+        (self.next == 256).then_some(self.best)
+    }
 }

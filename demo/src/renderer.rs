@@ -17,7 +17,7 @@ fn normalize(v: Vec3) -> Vec3 {
     ray.normalize();
     ray.direction
 }
-fn sphere(mesh: &mut Vec<Triangle>, pos: Vec3, s: f32, depth: u8) {
+pub(super) fn sphere(mesh: &mut Vec<Triangle>, pos: Vec3, s: f32, depth: u8) {
     for face in 0..6 {
         let mut p = [[0.; 3]; 64];
         for (i, v) in p.iter_mut().enumerate() {

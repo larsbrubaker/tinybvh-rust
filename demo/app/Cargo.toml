@@ -1,0 +1,36 @@
+[package]
+name = "tinybvh-explorer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tinybvh-demo = { path = ".." }
+agg-gui = { path = "../../../agg-gui/agg-gui", default-features = false, features = ["system-theme"] }
+rfd = "0.17.2"
+web-time = "1"
+flate2 = "1"
+wgpu = { version = "29", default-features = false, features = ["wgsl"] }
+bytemuck = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tinybvh-demo = { path = "..", features = ["rayon"] }
+agg-gui-shell = { path = "../../../agg-gui/agg-gui-shell" }
+rayon = "1.11"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+agg-gui-web-shell = { path = "../../../agg-gui/agg-gui-web-shell" }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Response","Location","UrlSearchParams"] }
+js-sys = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+agg-gui-wgpu = { path = "../../../agg-gui/agg-gui-wgpu", default-features = false }
+
+[features]
+frame-tests = []

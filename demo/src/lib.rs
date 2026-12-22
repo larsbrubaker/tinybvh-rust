@@ -1,16 +1,17 @@
 mod minimal;
 mod optimizer;
+pub use optimizer::OptimizerSweep;
+pub mod timing;
 use agg_gui::{Color, Framebuffer, GfxCtx};
 use glam::Vec3;
 mod camera;
-mod foliage;
+pub mod foliage;
 mod hierarchy;
-mod hud;
-mod wavefront;
+pub mod hud;
+pub mod wavefront;
 use camera::Camera;
 use hierarchy::Hierarchy;
 use tinybvh_rust::{BuildMethod, BuildOptions, Bvh, Triangle, FAR};
-use wasm_bindgen::prelude::*;
 
 fn binary_tree(m: &[Triangle], method: u8) -> Bvh<'_> {
     let method = match method {
@@ -45,46 +46,11 @@ self_cell::self_cell!(
     }
 );
 
-#[wasm_bindgen]
 pub struct Viewer(Scene, Vec<u32>, Camera);
 
-#[wasm_bindgen]
 impl Viewer {
-    #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8], method: u8) -> Result<Viewer, JsValue> {
-        let invalid = "Choose a binary STL with 1 to 1,000,000 finite triangles.";
-        if bytes.len() < 84 {
-            return Err(invalid.into());
-        }
-        let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
-        if !(1..=1_000_000).contains(&count) || bytes.len() != 84 + count * 50 {
-            return Err(invalid.into());
-        }
-        let mut mesh = Vec::<Triangle>::with_capacity(count);
-        let mut lo = Vec3::splat(f32::INFINITY);
-        let mut hi = -lo;
-        for face in bytes[84..].as_chunks::<50>().0 {
-            let mut tri = [[0.; 3]; 3];
-            for (p, xyz) in tri.iter_mut().zip(face[12..48].as_chunks::<12>().0) {
-                for (x, b) in p.iter_mut().zip(xyz.as_chunks::<4>().0) {
-                    *x = f32::from_le_bytes(*b);
-                    if !x.is_finite() {
-                        return Err(invalid.into());
-                    }
-                }
-                lo = lo.min(Vec3::from(*p));
-                hi = hi.max(Vec3::from(*p));
-            }
-            mesh.push(tri);
-        }
-        let size = (hi - lo).max_element();
-        if !size.is_normal() {
-            return Err(invalid.into());
-        }
-        for v in mesh.iter_mut().flatten() {
-            *v = (((Vec3::from(*v) - lo) / size - 0.5 * ((hi - lo) / size)) * 2.).to_array();
-        }
-        Ok(Self::from_mesh(mesh, method))
+    pub fn new(bytes: &[u8], method: u8) -> Result<Viewer, String> {
+        Self::from_stl(bytes, method).map_err(str::to_owned)
     }
     pub fn minimal() -> Viewer {
         Self::from_mesh(minimal::triangles(), 1)
@@ -192,13 +158,8 @@ impl Viewer {
         let rot = self.2.rot;
         let light = rot * Vec3::new(-0.55, 0.72, 0.55).normalize();
         let scale = h as f32 * 0.39 * zoom;
-        for (i, pixel) in frame
-            .pixels_mut()
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
+        let pixels = frame.pixels_mut().as_chunks_mut::<4>().0;
+        let shade = |(i, pixel): (usize, &mut [u8; 4])| {
             let x = (i as u32 % w) as f32 + 0.5 - w as f32 * 0.5;
             let y = (i as u32 / w) as f32 + 0.5 - h as f32 * 0.5;
             let mut ray = self.2.ray(x / scale, y / scale);
@@ -248,7 +209,14 @@ impl Viewer {
                     + Vec3::splat(grid + 8. * (1. - (x * x + y * y) / (scale * scale * 2.)).max(0.))
             };
             pixel.copy_from_slice(&[rgb.x as u8, rgb.y as u8, rgb.z as u8, 255]);
+        };
+        #[cfg(feature = "rayon")]
+        {
+            use rayon::prelude::*;
+            pixels.par_iter_mut().enumerate().for_each(shade);
         }
+        #[cfg(not(feature = "rayon"))]
+        pixels.iter_mut().enumerate().for_each(shade);
         if depth >= 0 {
             let mut ctx = GfxCtx::new(&mut frame);
             ctx.set_line_width(w as f64 / 950.);
@@ -276,8 +244,8 @@ impl Viewer {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-mod spheres;
+#[cfg(not(test))]
+pub mod spheres;
 
 #[cfg(test)]
 #[test]
@@ -300,15 +268,72 @@ fn bonsai_levels_follow_links_even_when_children_precede_parents() {
 }
 
 mod batch;
-mod dragon;
-#[cfg(target_arch = "wasm32")]
-mod hair;
+pub mod dragon;
+pub mod hair;
 pub use batch::Batch;
 
 mod renderer;
-#[wasm_bindgen]
 pub fn ascii_frame(stats: &mut [u32]) -> String {
     let (text, nodes) = renderer::render();
     stats[0] = nodes;
     text
+}
+
+impl Viewer {
+    pub fn from_stl(bytes: &[u8], method: u8) -> Result<Self, &'static str> {
+        let invalid = "Choose a binary STL with 1 to 1,000,000 finite triangles.";
+        if bytes.len() < 84 {
+            return Err(invalid);
+        }
+        let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+        if !(1..=1_000_000).contains(&count) || bytes.len() != 84 + count * 50 {
+            return Err(invalid);
+        }
+        let mut mesh = Vec::<Triangle>::with_capacity(count);
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for face in bytes[84..].as_chunks::<50>().0 {
+            let mut tri = [[0.; 3]; 3];
+            for (p, xyz) in tri.iter_mut().zip(face[12..48].as_chunks::<12>().0) {
+                for (x, b) in p.iter_mut().zip(xyz.as_chunks::<4>().0) {
+                    *x = f32::from_le_bytes(*b);
+                    if !x.is_finite() {
+                        return Err(invalid);
+                    }
+                }
+                lo = lo.min(Vec3::from(*p));
+                hi = hi.max(Vec3::from(*p));
+            }
+            mesh.push(tri);
+        }
+        let size = (hi - lo).max_element();
+        if !size.is_normal() {
+            return Err(invalid);
+        }
+        for v in mesh.iter_mut().flatten() {
+            *v = (((Vec3::from(*v) - lo) / size - 0.5 * ((hi - lo) / size)) * 2.).to_array();
+        }
+        Ok(Self::from_mesh(mesh, method))
+    }
+
+    pub fn sphere_flake(method: u8) -> Self {
+        let mut mesh = Vec::new();
+        renderer::sphere(&mut mesh, [0.; 3], 0.55, 0);
+        Self::from_mesh(mesh, method)
+    }
+
+    pub fn triangles(&self) -> usize {
+        self.0.borrow_owner().len()
+    }
+}
+
+fn workers() -> usize {
+    #[cfg(feature = "rayon")]
+    {
+        rayon::current_num_threads()
+    }
+    #[cfg(not(feature = "rayon"))]
+    {
+        1
+    }
 }
