@@ -120,9 +120,12 @@ fn ray_setup(input: &mut &[u8]) {
     }
 }
 
+#[path = "support/c_handle.rs"]
+mod handle;
 fn compare(kernel: CpuKernel) {
     let data = oracle(kernel);
     let mut input = data.as_slice();
+    handle::check(&mut input, kernel);
     ray_setup(&mut input);
     let mesh: Vec<Triangle> = (0..6000)
         .map(|_| {

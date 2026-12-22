@@ -206,10 +206,12 @@ static void ray_setup(void)
     RAY_FIELDS(d);
 }
 
+#include "support/c_handle.h"
 int main(int argc, char** argv)
 {
     if (argc < 2 || !(output = fopen(argv[1], "wb"))) return 1;
     if (!tbvh_abi_ok()) abort();
+    check_protocol(output);
     ray_setup();
     make_soup();
     make_indexed();

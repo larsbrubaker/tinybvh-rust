@@ -5,6 +5,8 @@ mod scene_opacity;
 #[path="../src/block_offsets.rs"]
 mod block_offsets;
 mod emission;
+#[path="../src/c_api/index_check.rs"]
+mod index_check;
 #[path="../src/decode_order.rs"]
 mod decode_order;
 mod decode_ranges;
