@@ -1,8 +1,11 @@
 // The C++ pool assigns physical sibling pairs at the instant of a split.
 // Keep that allocation order even when a caller defers all jobs until the
 // root barrier. Geometry stays borrowed on the host, jobs own their spans.
-use super::geometry::Geometry;
+use super::geometry::{Faces, Geometry, Storage};
+use super::tree::BuildPool;
 use super::{BoundsBvh, Bvh, Index, Node, Triangle};
+use super::{CustomGeometry, Instance, Vec3, VertexSlice};
+use crate::BuildSettings;
 use crate::{spawn_rules, BuildMethod, BuildOptions, BvhContext, SahCosts};
 use std::ops::Range;
 use std::sync::{
@@ -125,17 +128,16 @@ impl<'a> Bvh<'a> {
         enabled: bool,
         ctx: &BvhContext<'static>,
     ) -> Self {
-        Self::scheduled(
+        Self::build_in(
             Geometry::Soup(mesh),
             BuildOptions {
                 method: BuildMethod::FullSweep,
                 keep_splitting: force,
-                threads: 1,
+                threads: usize::from(!enabled),
             },
             costs,
             8,
-            enabled,
-            ctx,
+            BuildPool::scheduled(ctx),
         )
     }
 
@@ -149,49 +151,112 @@ impl<'a> Bvh<'a> {
         enabled: bool,
         ctx: &BvhContext<'static>,
     ) -> Self {
-        assert!(
-            (2..=i32::MAX as u32).contains(&bins),
-            "invalid scalar SAH bin count"
-        );
-        Self::scheduled(
+        Self::build_in(
             Geometry::Soup(mesh),
             BuildOptions {
                 method: BuildMethod::Binned,
                 keep_splitting: force,
-                threads: 1,
+                threads: usize::from(!enabled),
             },
             costs,
             bins,
-            enabled,
+            BuildPool::scheduled(ctx),
+        )
+    }
+
+    /// Use the scalar Build dispatcher with caller scheduling for binned and
+    /// full-sweep subdivision. The loop and spawn hooks run after presplitting.
+    /// Set threads to one for serial execution. Otherwise the scheduler controls
+    /// parallelism. Spatial splitting and post-optimization use native workers.
+    pub fn build_scalar_with_context(
+        mesh: &'a [Triangle],
+        settings: BuildSettings,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::scalar_in(Geometry::Soup(mesh), settings, ctx)
+    }
+
+    /// Like [Self::build_scalar_with_context] with shared vertices.
+    pub fn build_scalar_indexed_with_context(
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        settings: BuildSettings,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::scalar_in(Geometry::Indexed(vertices, faces), settings, ctx)
+    }
+
+    /// Like [Self::build_scalar_with_context] with interleaved vertex records.
+    pub fn build_scalar_strided_with_context(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        settings: BuildSettings,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::scalar_in(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            settings,
             ctx,
         )
     }
 
-    fn scheduled(
-        geometry: Geometry<'a>,
-        options: BuildOptions,
-        costs: SahCosts,
-        bins: u32,
-        enabled: bool,
+    fn scalar_in(g: Geometry<'a>, mut settings: BuildSettings, ctx: &BvhContext<'static>) -> Self {
+        settings.simd = None;
+        Self::configured_with_pool(g, settings, BuildPool::scheduled(ctx))
+    }
+
+    /// BuildAABB uses the scalar binned builder regardless of triangle flags.
+    pub fn build_aabb_with_context(
+        boxes: &[[Vec3; 2]],
+        settings: BuildSettings,
+        ctx: &BvhContext<'static>,
+    ) -> BoundsBvh {
+        Self::aabb_in(boxes, settings, BuildPool::scheduled(ctx))
+    }
+
+    /// Read custom bounds on the caller in primitive order, then schedule
+    /// scalar binned subdivision without moving the callback into a worker.
+    pub fn build_custom_with_context(
+        primitives: &'a dyn CustomGeometry,
+        settings: BuildSettings,
         ctx: &BvhContext<'static>,
     ) -> Self {
-        let n = geometry.count();
-        if !spawn_rules::threaded(n, enabled, ctx.spawn.is_some(), ctx.barrier.is_some()) {
-            return Self::build_weighted(geometry, options, costs, bins);
-        }
-        let (root, fragments) = super::tree::prepare(geometry);
-        let force = options.keep_splitting;
-        let (nodes, indices) = if options.method == BuildMethod::FullSweep {
-            super::sweep::scheduled(root, fragments, force, costs, *ctx)
-        } else {
-            super::binned_context::build(root, fragments, force, costs, bins, *ctx)
-        };
-        BoundsBvh {
-            nodes,
-            indices,
-            costs,
-            leaf_limit: Index::from(force),
-        }
-        .attach(geometry)
+        Self::bounds_in(
+            Geometry::Custom(Some(primitives), primitives.primitive_count()),
+            settings,
+            ctx,
+        )
+    }
+
+    /// Schedule TLAS construction over borrowed, precomputed placements.
+    pub fn build_instances_with_context(
+        instances: &'a [Instance<'a>],
+        settings: BuildSettings,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::bounds_in(Geometry::Instances(instances), settings, ctx)
+    }
+
+    /// Schedule TLAS construction while retaining ownership of the placements.
+    pub fn build_owned_instances_with_context(
+        instances: Vec<Instance<'a>>,
+        settings: BuildSettings,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::bounds_in(Storage::Instances(instances.into()), settings, ctx)
+    }
+
+    fn bounds_in(
+        source: impl Into<Storage<'a>>,
+        settings: BuildSettings,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::build_in(
+            source,
+            settings.bounds_options(),
+            settings.costs,
+            settings.bins,
+            BuildPool::scheduled(ctx),
+        )
     }
 }

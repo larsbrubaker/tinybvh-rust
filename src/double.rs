@@ -4,6 +4,7 @@
 )]
 // Both precision variants compile the same builder and traversal sources.
 use crate::hit_ids::set64 as set_hit_ids;
+use crate::presplit_leaf::shorten64 as shorten_leaf;
 type Float = f64;
 type Index = u64;
 pub type Vec3 = [Float; 3];

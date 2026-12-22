@@ -52,11 +52,20 @@ impl Node {
 // The logical size is independent of allocator rounding and Vec growth.
 #[derive(Default)]
 pub(super) struct BuildPool {
+    // A caller-supplied pool is scoped to construction, never retained by a tree.
+    pub(super) context: Option<crate::BvhContext<'static>>,
     pub(super) capacity: usize,
     nodes: Vec<Node>,
     indices: Vec<Index>,
 }
 impl BuildPool {
+    pub(super) fn scheduled(ctx: &crate::BvhContext<'static>) -> Self {
+        Self {
+            context: Some(*ctx),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn buffers(mut self, requested: usize) -> (Vec<Node>, Vec<Index>) {
         self.nodes.clear();
         self.indices.clear();
@@ -129,6 +138,7 @@ impl<'a> Bvh<'a> {
             return BuildPool::default();
         }
         BuildPool {
+            context: None,
             capacity: self.allocated_nodes(),
             nodes: self.nodes,
             indices: self.indices,
@@ -247,6 +257,14 @@ impl<'a> Bvh<'a> {
 
     /// BuildAABB uses scalar binned SAH with the given costs, worker limit and forced split flag.
     pub fn build_aabb_configured(boxes: &[[Vec3; 2]], settings: crate::BuildSettings) -> BoundsBvh {
+        Self::aabb_in(boxes, settings, BuildPool::default())
+    }
+
+    pub(super) fn aabb_in(
+        boxes: &[[Vec3; 2]],
+        settings: crate::BuildSettings,
+        pool: BuildPool,
+    ) -> BoundsBvh {
         assert!(!boxes.is_empty() && boxes.len() <= Index::MAX as usize / 2);
         let mut root = Node {
             tri_count: boxes.len() as Index,
@@ -270,7 +288,7 @@ impl<'a> Bvh<'a> {
             settings.bounds_options(),
             costs,
             settings.bins,
-            BuildPool::default(),
+            pool,
             2 * boxes.len(),
         );
         BoundsBvh {
@@ -393,14 +411,48 @@ pub(super) fn build_fragments(
         threads,
         keep_splitting,
     } = options;
-    let (mut nodes, mut indices) = pool.buffers(slots);
-    nodes.extend([root, Node::default()]);
-    indices.extend(0..n);
-    let workers = if n < 5000 || (threads == 0 && n < 50000) {
+    if method == BuildMethod::Binned {
+        assert!(
+            (2..=i32::MAX as u32).contains(&bins),
+            "invalid scalar SAH bin count"
+        );
+    }
+    // PrepareBuild can increase triCount. Only the final fragment count
+    // determines UseThreads, irrespective of the reserved split budget.
+    if let Some(ctx) = pool.context {
+        if crate::spawn_rules::threaded(
+            fragments.len(),
+            threads != 1,
+            ctx.spawn.is_some(),
+            ctx.barrier.is_some(),
+        ) {
+            match method {
+                BuildMethod::FullSweep => {
+                    return super::sweep::scheduled(root, fragments, keep_splitting, costs, ctx)
+                }
+                BuildMethod::Binned => {
+                    return super::binned_context::build(
+                        root,
+                        fragments,
+                        keep_splitting,
+                        costs,
+                        bins,
+                        ctx,
+                    )
+                }
+                // BuildHPLOC and BuildQuick do not submit jobs.
+                _ => {}
+            }
+        }
+    }
+    let workers = if pool.context.is_some() || n < 5000 || (threads == 0 && n < 50000) {
         1
     } else {
         crate::parallel::workers(threads)
     };
+    let (mut nodes, mut indices) = pool.buffers(slots);
+    nodes.extend([root, Node::default()]);
+    indices.extend(0..n);
     if method == BuildMethod::Hploc {
         super::hploc::build(fragments, root, &mut indices, &mut nodes, workers);
     } else if method == BuildMethod::FullSweep {
@@ -414,12 +466,6 @@ pub(super) fn build_fragments(
             costs,
         );
     } else {
-        if method == BuildMethod::Binned {
-            assert!(
-                (2..=i32::MAX as u32).contains(&bins),
-                "invalid scalar SAH bin count"
-            );
-        }
         // Each worker clones the initially empty scratch buffer once. It is
         // allocated lazily only for nondefault bin counts and reused per node.
         let mut scratch = Vec::new();

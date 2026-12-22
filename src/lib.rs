@@ -20,6 +20,7 @@ pub use build_pool::{builtin_barrier, builtin_parallel_for, builtin_spawn, shutd
 pub mod c_api;
 mod context;
 mod convert_tasks;
+mod presplit_leaf;
 mod spawn_rules;
 pub use context::BvhContext;
 mod decode_order;

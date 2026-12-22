@@ -15,8 +15,8 @@ mod decode_ranges;
 #[path="../src/error_buffer.rs"] mod error_buffer;
 #[path="../src/fit_count.rs"] mod fit_count;
 #[path="../src/spawn_rules.rs"] mod spawn_rules;
-#[path="../src/hit_ids.rs"]
-mod hit_ids;
+#[path="../src/hit_ids.rs"] mod hit_ids;
+#[path="../src/presplit_leaf.rs"] mod presplit_leaf;
 #[path="../src/move_order.rs"]
 mod move_order;
 mod move_claims;

@@ -156,7 +156,13 @@ impl<'a> Bvh<'a> {
         bins: u32,
         pool: super::super::tree::BuildPool,
     ) -> Self {
-        let (root, frags) = fragments(geometry, factor, settings.threads);
+        // The context only sees jobs after the serial C++ Presplit pass.
+        let prep_threads = if pool.context.is_some() {
+            1
+        } else {
+            settings.threads
+        };
+        let (root, frags) = fragments(geometry, factor, prep_threads);
         let slots = crate::reload_policy::fragment_slots(
             geometry.count(),
             (geometry.count() as f32 * factor) as usize,
@@ -222,18 +228,8 @@ pub(in super::super) fn finish(
         // Retain the unused trailing slots to preserve all later offsets.
         for n in nodes.iter_mut().skip(2).filter(|n| n.is_leaf()) {
             let first = n.left_first as usize;
-            let mut j = 0;
-            while j < n.tri_count as usize {
-                let mut k = j + 1;
-                while k < n.tri_count as usize {
-                    if indices[first + j] == indices[first + k] {
-                        n.tri_count -= 1;
-                        indices[first + k] = indices[first + n.tri_count as usize];
-                    }
-                    k += 1;
-                }
-                j += 1;
-            }
+            let span = &mut indices[first..first + n.tri_count as usize];
+            n.tri_count = super::super::shorten_leaf(span) as Index;
         }
     }
 }
