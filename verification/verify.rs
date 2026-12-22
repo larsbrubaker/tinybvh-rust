@@ -26,6 +26,8 @@ mod direct_octants;
 mod partition;
 #[path="../src/plane_sides.rs"]
 mod plane_sides;
+#[path="../src/pool_ranges.rs"]
+mod pool_ranges;
 mod plane_indices;
 mod split_groups;
 mod bundle_packets;

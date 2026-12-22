@@ -1,6 +1,7 @@
 use super::tree::longest_axis;
 use super::{Float, Index, Node, FAR};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 // TinyBVH radix-sorts normalized keys with three stable 11-bit passes.
 // After the second pass the low 22 bits are sorted in the source array.
@@ -50,7 +51,7 @@ fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Index>
 }
 
 pub(super) fn build(
-    frags: &[Node],
+    frags: &mut Vec<Node>,
     root: Node,
     ids: &mut [Index],
     nodes: &mut Vec<Node>,
@@ -61,30 +62,33 @@ pub(super) fn build(
     if ids.len() < 2 {
         return;
     }
-    let fresh = |k| {
-        sorted(
-            frags,
-            root,
-            k,
-            &mut (0..ids.len() as Index).collect::<Vec<_>>(),
-        )
-    };
-    let mut orders = if workers >= 3 {
-        let len = ids.len();
-        std::thread::scope(|s| {
-            let other = |k| sorted(frags, root, k, &mut (0..len as Index).collect::<Vec<_>>());
-            let y = s.spawn(move || other(1));
-            let z = s.spawn(move || other(2));
-            [
-                sorted(frags, root, 0, ids),
-                y.join().unwrap(),
-                z.join().unwrap(),
-            ]
-        })
+    let len = ids.len() as Index;
+    let fresh = move |input: &[Node], k| sorted(input, root, k, &mut (0..len).collect::<Vec<_>>());
+    // Bonsai can promote far fewer roots than the original build had fragments.
+    let mut orders = if workers > 1 && len >= 5000 {
+        // Pool jobs own their inputs. Share the allocation for the sort and
+        // return it to the caller for the subsequent Bonsai graft.
+        let shared = Arc::new(std::mem::take(frags));
+        let axis = |k| {
+            let input = Arc::clone(&shared);
+            move || fresh(&input, k)
+        };
+        // X uses the original IDs so an unsplit root retains pass two's order.
+        let x = || sorted(&shared, root, 0, ids);
+        let orders = if workers >= 3 {
+            crate::build_pool::join3(x, axis(1), axis(2))
+        } else {
+            let (x, y) = crate::build_pool::join2(x, axis(1));
+            [x, y, fresh(&shared, 2)]
+        };
+        *frags = Arc::unwrap_or_clone(shared);
+        orders
     } else {
-        let y = fresh(1);
-        let z = fresh(2);
-        [sorted(frags, root, 0, ids), y, z]
+        [
+            sorted(frags, root, 0, ids),
+            fresh(frags, 1),
+            fresh(frags, 2),
+        ]
     };
 
     let flags: Vec<_> = (0..ids.len()).map(|_| AtomicBool::new(false)).collect();

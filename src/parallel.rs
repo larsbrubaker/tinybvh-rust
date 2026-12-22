@@ -1,4 +1,4 @@
-// No global pool or external scheduler. Explicit requests are capped by the
+// Explicit requests are capped by the
 // host. WebAssembly's single-thread target always takes the serial path.
 pub(crate) fn workers(limit: usize) -> usize {
     if limit == 1 || cfg!(target_family = "wasm") {

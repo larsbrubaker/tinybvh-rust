@@ -10,7 +10,7 @@ pub fn layout_supported(raw: i32) -> bool {
 /// Configuration reported by the pinned TinyBVH C implementation.
 ///
 /// Sizes describe C records on the target, including C alignment and padding.
-/// Feature bits describe the reference build. Rust uses scoped workers and
+/// Feature bits describe the reference build. Rust uses native workers and
 /// safe types, so this record does not imply a C thread pool or Rust FFI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(C)]

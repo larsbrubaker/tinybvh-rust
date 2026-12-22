@@ -15,6 +15,8 @@
     reason = "Compile the same algorithms at the two upstream precision and index widths"
 )]
 mod block_offsets;
+mod build_pool;
+pub use build_pool::{builtin_barrier, builtin_parallel_for, builtin_spawn, shutdown_builtin_pool};
 pub mod c_api;
 mod decode_order;
 mod fit_count;
@@ -24,6 +26,7 @@ mod octant_sort;
 mod parallel;
 mod partition;
 mod plane_sides;
+mod pool_ranges;
 mod refit_order;
 mod reload_policy;
 mod single;

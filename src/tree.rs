@@ -392,7 +392,7 @@ impl BoundsBvh {
 
 pub(super) fn build_fragments(
     root: Node,
-    fragments: Vec<Node>,
+    mut fragments: Vec<Node>,
     options: BuildOptions,
     costs: crate::SahCosts,
     bins: u32,
@@ -417,7 +417,7 @@ pub(super) fn build_fragments(
         super::hploc::build(fragments, root, &mut indices, &mut nodes, workers);
     } else if method == BuildMethod::FullSweep {
         super::sweep::build(
-            &fragments,
+            &mut fragments,
             root,
             &mut indices,
             &mut nodes,

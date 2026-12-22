@@ -186,7 +186,19 @@ void run(unsigned threads,bool native){
         start=Clock::now();
         fitted.Compact();
         double compact=ms(start);
-        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact,verboseRefit,refit4,refit8);
+        Tree sweep;
+        sweep.settings.enableThreading=threads>1;
+        sweep.settings.useSIMDifavailable=false;
+        sweep.settings.useFullSweep=true;
+        start=Clock::now();
+        sweep.Build(triangles.data(),n);
+        double sweepTime=ms(start);
+        // Canonicalize schedule-dependent node addresses outside the timer.
+        if(repeat==5){
+            sweep.settings.enableThreading=false;
+            sweep.Compact();
+        }
+        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact,verboseRefit,refit4,refit8,sweepTime);
         if(repeat==5)for(unsigned i=0;i<m;i++){
             auto& h=out[i].hit;
             for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
@@ -194,7 +206,7 @@ void run(unsigned threads,bool native){
             std::fwrite(&shadow[i],1,1,stdout);
             std::fwrite(&costs[i],4,1,stdout);
         }
-        if(repeat==5)for(auto* bvh:{&quick,&spatial,&animated,&fitted}){
+        if(repeat==5)for(auto* bvh:{&quick,&spatial,&animated,&fitted,&sweep}){
             for(I i=0;i<bvh->usedNodes;i++)if(i!=1){
                 const auto& node=bvh->bvhNode[i];
                 std::fwrite(&node.aabbMin,sizeof(F),3,stdout);

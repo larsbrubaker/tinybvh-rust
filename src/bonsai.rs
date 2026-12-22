@@ -189,13 +189,13 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
         tri_count: promoted.len() as u32,
         ..root
     };
-    let make_top = |method| {
+    let mut make_top = |method| {
         let mut top = vec![top_root, Node::default()];
         let mut order: Vec<_> = (0..top_root.tri_count).collect();
 
         match method {
             BonsaiTopTree::FullSweep => super::sweep::build(
-                &promoted,
+                &mut promoted,
                 top_root,
                 &mut order,
                 &mut top,

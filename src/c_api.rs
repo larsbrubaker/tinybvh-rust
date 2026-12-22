@@ -46,6 +46,7 @@ pub(crate) mod ray_bits;
 mod settings;
 mod single;
 mod validation;
+pub use crate::shutdown_builtin_pool as shutdown_thread_pool;
 pub use config::*;
 pub use handle::*;
 pub use settings::*;
