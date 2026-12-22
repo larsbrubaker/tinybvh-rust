@@ -307,7 +307,11 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             threads: settings.threads,
             ..self.options
         };
-        let mut wide = Mbvh::from_bvh_configured(&binary, options);
+        let old = match &mut self.storage {
+            Storage::Owned { wide, .. } | Storage::External { wide, .. } => Some(wide),
+            _ => None,
+        };
+        let mut wide = Mbvh::convert_into(&binary, options, true, settings.minimize_mem_use, old);
         wide.has_opacity = wide_map;
         *self = Self {
             storage: Storage::Owned { binary, wide },

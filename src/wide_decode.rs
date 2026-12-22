@@ -141,9 +141,34 @@ pub(super) fn levels<const M: usize>(
     plans: &[Plan<M>],
     mut order: Vec<usize>,
     threads: usize,
+    pool: Option<usize>,
+    old: Option<&mut Vec<WideNode<M>>>,
 ) -> Vec<WideNode<M>> {
     let decoder = Decoder { source, plans };
-    let mut nodes = Vec::with_capacity(source.len());
+    let capacity = pool.unwrap_or_else(|| {
+        // The chosen splits are final. Count only these, reusing the
+        // source queue as a stack instead of storing M counts per plan.
+        let mut total = 1;
+        while let Some(root) = order.pop() {
+            decoder.walk(root, |i| {
+                total += 1;
+                if !plans[i].leaf {
+                    assert_ne!(i, root, "non-progressing collapse");
+                    order.push(i);
+                }
+            });
+        }
+        order.push(0);
+        total
+    });
+    // Validate options, finish planning and size the pool before taking
+    // ownership of an existing allocation.
+    let mut nodes = if let Some(old) = old.filter(|v| v.capacity() >= capacity) {
+        old.clear();
+        std::mem::take(old)
+    } else {
+        Vec::with_capacity(capacity)
+    };
     nodes.push(WideNode::branch(source[0]));
     let mut start = 0;
     while start < nodes.len() {
@@ -176,6 +201,8 @@ pub(super) fn levels<const M: usize>(
         }
         start = end;
     }
+    debug_assert!(nodes.len() <= capacity);
+    debug_assert!(pool.is_some() || nodes.len() == capacity);
     nodes
 }
 

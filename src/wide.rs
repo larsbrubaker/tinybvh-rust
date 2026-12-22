@@ -176,7 +176,15 @@ impl<const M: usize> Mbvh<M> {
         if !tree.has_ordered_nodes() {
             tree.compact_with_threads(threads);
         }
-        let wide = Self::with_threads(&tree, 0, threads);
+        let wide = Self::from_bvh_with_pool(
+            &tree,
+            WideOptions {
+                threads,
+                ..Default::default()
+            },
+            true,
+            tree.memory_settings().1,
+        );
         Ok((wide, tree))
     }
     /// Both widths use LAYOUT_MBVH (4). Static load reads a BVH2 cache.
@@ -215,6 +223,32 @@ impl<const M: usize> Mbvh<M> {
     }
     /// Convert using the destination's cost model and optional per-node probabilities.
     pub fn from_bvh_configured(tree: &Bvh<'_>, options: WideOptions<'_>) -> Self {
+        Self::from_bvh_with_pool(tree, options, true, true)
+    }
+    /// Convert using TinyBVH's destination pool policy. A compact conversion
+    /// with `minimize_mem_use` counts exactly the output nodes. Otherwise
+    /// reserve the source's used (compact) or allocated (noncompact) node
+    /// count plus two. Neither flag changes the emitted nodes.
+    ///
+    /// Noncompact conversion estimates the binary allocation from the build
+    /// settings as for BVH2 Save. It cannot recover historical spare capacity
+    /// from edits or prior builds. Untrusted cache capacity is bounded by validated counts.
+    pub fn from_bvh_with_pool(
+        tree: &Bvh<'_>,
+        options: WideOptions<'_>,
+        compact: bool,
+        minimize_mem_use: bool,
+    ) -> Self {
+        Self::convert_into(tree, options, compact, minimize_mem_use, None)
+    }
+
+    pub(super) fn convert_into(
+        tree: &Bvh<'_>,
+        options: WideOptions<'_>,
+        compact: bool,
+        minimize_mem_use: bool,
+        old: Option<&mut Self>,
+    ) -> Self {
         if let Some(weights) = options.probabilities {
             assert!(tree.ordered, "compact before assigning probabilities");
             assert_eq!(
@@ -224,10 +258,22 @@ impl<const M: usize> Mbvh<M> {
             );
         }
         if options.quads {
-            Self::convert::<true>(tree, options)
+            Self::convert::<true>(tree, options, compact, minimize_mem_use, old)
         } else {
-            Self::convert::<false>(tree, options)
+            Self::convert::<false>(tree, options, compact, minimize_mem_use, old)
         }
+    }
+    /// Number of reserved wide node slots, including unused storage.
+    pub fn allocated_nodes(&self) -> usize {
+        self.nodes.capacity()
+    }
+    pub(super) fn reconvert(
+        &mut self,
+        tree: &Bvh<'_>,
+        options: WideOptions<'_>,
+        minimize_mem_use: bool,
+    ) {
+        *self = Self::convert_into(tree, options, true, minimize_mem_use, Some(self));
     }
     pub fn costs(&self) -> crate::SahCosts {
         self.costs
@@ -276,10 +322,18 @@ impl<const M: usize> Mbvh<M> {
     /// Splitting first compacts unordered inputs and may append nodes. If
     /// supplied, probabilities must match the resulting binary node order
     /// and length. Call `tree.split_leaves(4)` before computing them.
-    pub fn for_cpu_layout_configured(tree: &mut Bvh<'_>, mut options: WideOptions<'_>) -> Self {
+    pub fn for_cpu_layout_configured(tree: &mut Bvh<'_>, options: WideOptions<'_>) -> Self {
+        Self::for_cpu_layout_with_pool(tree, options, true)
+    }
+
+    pub(super) fn for_cpu_layout_with_pool(
+        tree: &mut Bvh<'_>,
+        mut options: WideOptions<'_>,
+        minimize_mem_use: bool,
+    ) -> Self {
         tree.split_leaves(4);
         options.leaf_limit = 4;
-        Self::from_bvh_configured(tree, options)
+        Self::from_bvh_with_pool(tree, options, true, minimize_mem_use)
     }
 
     pub(super) fn for_cpu_with_costs(
@@ -297,7 +351,13 @@ impl<const M: usize> Mbvh<M> {
             },
         )
     }
-    fn convert<const QUADS: bool>(tree: &Bvh<'_>, options: WideOptions<'_>) -> Self {
+    fn convert<const QUADS: bool>(
+        tree: &Bvh<'_>,
+        options: WideOptions<'_>,
+        compact: bool,
+        minimize_mem_use: bool,
+        old: Option<&mut Self>,
+    ) -> Self {
         let WideOptions {
             leaf_limit,
             threads,
@@ -426,9 +486,45 @@ impl<const M: usize> Mbvh<M> {
                     }
                 }
             }
-            order.truncate(1);
         }
-        let nodes = decode::levels(source, &plans, order, threads);
+        // Converting an unordered source would first compact its reachable
+        // nodes in C++, retaining slot one for sibling alignment.
+        // Compact leaves the source pool untouched for a leaf-only root.
+        let used = if tree.ordered || source[0].is_leaf() {
+            source.len()
+        } else {
+            order.len() + 1
+        };
+        order.truncate(1);
+        let pool = if compact && minimize_mem_use {
+            // Collapse never expands beyond the binary slots (including
+            // the reserved slot for the extra parent above a leaf root).
+            // Skip counting if the old allocation already covers that bound.
+            old.as_ref()
+                .filter(|w| w.allocated_nodes() >= used)
+                .map(|_| used)
+        } else {
+            let allocated = if compact {
+                used
+            } else {
+                tree.binary_pool_capacity().expect("binary pool overflow")
+            };
+            let bound = crate::wide_state::pool_bound(used, allocated, compact)
+                .expect("wide pool overflow");
+            assert!(
+                Index::try_from(bound).is_ok(),
+                "wide pool exceeds index width"
+            );
+            Some(bound)
+        };
+        let nodes = decode::levels(
+            source,
+            &plans,
+            order,
+            threads,
+            pool,
+            old.map(|w| &mut w.nodes),
+        );
         Self {
             nodes,
             costs,
@@ -562,6 +658,38 @@ impl<const M: usize> Mbvh<M> {
             blocks,
             base,
             order,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconversion_reuses_larger_pool_only_after_validation() {
+        let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]; 32];
+        let tree = Bvh::build(&mesh);
+        let singleton = Bvh::build(&mesh[..1]);
+        let options = WideOptions::default();
+        let mut wide = Mbvh::<4>::from_bvh_with_pool(&tree, options, false, false);
+        let address = wide.nodes().as_ptr();
+        let capacity = wide.allocated_nodes();
+        let original = wide.nodes().to_vec();
+        let invalid = WideOptions {
+            probabilities: Some(&[]),
+            ..options
+        };
+        let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            wide.reconvert(&singleton, invalid, true);
+        }));
+        assert!(rejected.is_err());
+        assert_eq!(wide.nodes(), original);
+        for minimize in [false, true] {
+            wide.reconvert(&singleton, options, minimize);
+            assert_eq!(wide.nodes().as_ptr(), address);
+            assert_eq!(wide.allocated_nodes(), capacity);
+            assert_eq!(wide.nodes(), Mbvh::<4>::from_bvh(&singleton, 0).nodes());
         }
     }
 }

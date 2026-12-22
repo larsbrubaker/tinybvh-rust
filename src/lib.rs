@@ -174,6 +174,11 @@ pub struct BuildSettings {
     /// Set `simd: None` for scalar triangle construction. Must be in 2..=i32::MAX.
     /// Other builders, including SBVH and SIMD, have separate binning rules.
     pub bins: u32,
+    /// Release the binary and wide source after an owned CPU build.
+    /// External wide trees remain available regardless of this flag.
+    pub discard_intermediates: bool,
+    /// Count the exact compact MBVH node pool instead of reserving a binary-size bound.
+    pub minimize_mem_use: bool,
     /// Bins per axis for SBVH, from 2 through 128.
     pub hq_bins: u32,
     /// Add a bin at odd depths. The base count must then be at most 127.
@@ -212,6 +217,8 @@ impl Default for BuildSettings {
             min_spatial_overlap: 1e-3,
             spatial_skip_smallest_axis: true,
             bins: 8,
+            discard_intermediates: false,
+            minimize_mem_use: true,
             hq_bins: 8,
             hq_odd_even: false,
             hq_leaf_prims: 0,

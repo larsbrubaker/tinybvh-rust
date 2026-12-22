@@ -8,7 +8,7 @@ use crate::BuildSettings;
 /// The width M must be 4 or 8.
 #[derive(Debug)]
 pub struct DynamicMbvh<'a, const M: usize> {
-    binary: Bvh<'a>,
+    pub(super) binary: Bvh<'a>,
     wide: Mbvh<M>,
     options: WideOptions<'static>,
 }
@@ -56,7 +56,7 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
             threads,
             probabilities: None,
         };
-        let wide = Mbvh::from_bvh_configured(&binary, options);
+        let wide = Mbvh::from_bvh_with_pool(&binary, options, true, binary.memory_settings().1);
         Self {
             binary,
             wide,
@@ -99,7 +99,20 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
     pub fn optimize(&mut self, iterations: u32, mu: u32) {
         self.binary
             .optimize_with_threads(iterations, mu, 0.1, self.options.threads);
-        self.wide = Mbvh::from_bvh_configured(&self.binary, self.options);
+        self.recollapse();
+    }
+
+    fn recollapse(&mut self) {
+        self.wide
+            .reconvert(&self.binary, self.options, self.binary.memory_settings().1);
+    }
+
+    pub(super) fn prepare_cpu(&mut self, costs: crate::SahCosts) {
+        self.options.costs = costs;
+        self.options.quads = true;
+        self.options.leaf_limit = 4;
+        self.binary.split_leaves(4);
+        self.recollapse();
     }
 
     /// Refit wide nodes in place without changing topology or primitive order.

@@ -97,7 +97,24 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     }
     fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
         let mut tree = Self::binary(g, settings);
-        let mut packed = Self::pack(&mut tree, settings.threads, None, settings.costs);
+        let wide = Self::cpu_wide(
+            &mut tree,
+            settings.threads,
+            settings.costs,
+            settings.minimize_mem_use,
+        );
+        if settings.discard_intermediates {
+            tree.nodes.truncate(1);
+            tree.nodes.shrink_to_fit();
+        }
+        let mut packed = Self::pack_into(
+            &tree,
+            &wide,
+            settings.threads,
+            None,
+            settings.costs,
+            Vec::new(),
+        );
         packed.info.saved_settings = Some(Box::new(settings.into()));
         packed
     }
@@ -229,10 +246,40 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         opacity: Option<Opacity<'a>>,
         costs: SahCosts,
     ) -> Self {
-        Self::pack_into(tree, threads, opacity, costs, Vec::new())
+        let wide = Mbvh::<M>::for_cpu_with_costs(tree, threads, costs);
+        Self::pack_into(tree, &wide, threads, opacity, costs, Vec::new())
+    }
+    fn cpu_wide(tree: &mut Bvh<'_>, threads: usize, costs: SahCosts, minimize: bool) -> Mbvh<M> {
+        Mbvh::for_cpu_layout_with_pool(
+            tree,
+            super::WideOptions {
+                quads: true,
+                costs,
+                threads,
+                ..Default::default()
+            },
+            minimize,
+        )
+    }
+    /// Convert a caller-owned wide tree in place. Its binary and wide pools
+    /// stay with the caller even if the destination requests discard.
+    pub fn from_mbvh(source: &mut super::DynamicMbvh<'a, M>, settings: BuildSettings) -> Self {
+        source.prepare_cpu(settings.costs);
+        let mut packed = Self::pack_into(
+            source.binary(),
+            source.wide(),
+            settings.threads,
+            source.binary().opacity,
+            settings.costs,
+            Vec::new(),
+        );
+        packed.info.rebuildable = false;
+        packed.info.saved_settings = Some(Box::new(settings.into()));
+        packed
     }
     fn pack_into(
-        tree: &mut Bvh<'_>,
+        tree: &Bvh<'_>,
+        wide: &Mbvh<M>,
         threads: usize,
         opacity: Option<Opacity<'a>>,
         costs: SahCosts,
@@ -245,13 +292,15 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 | Geometry::Indexed(..)
                 | Geometry::Strided(..)
         ));
-        let wide = Mbvh::<M>::for_cpu_with_costs(tree, threads, costs);
         let layout =
             wide.block_layout_with_threads(Self::NODE_LINES as u32, LEAF_LINES as u32, threads);
         let len = layout.blocks[0] as usize + if M == 8 { LEAF_LINES } else { 0 };
         assert!(len <= MASK as usize);
         // Reuse the allocation across edits. Workers overwrite the active fields
         // and padding, leaving just the BVH8 null leaf outside their spans.
+        // Save records allocatedBlocks separately. Match the upstream high
+        // water mark without Vec's geometric growth when a refit needs more.
+        data.reserve_exact(len.saturating_sub(data.len()));
         data.resize(len, CacheLine([0; 64]));
         if M == 8 {
             data[len - LEAF_LINES..].fill(CacheLine([0; 64]));
@@ -302,7 +351,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             cost: wide.sah_cost(0),
             locations: Default::default(),
             spatial_counts: if tree.spatial {
-                Self::spatial_counts(&wide, &layout)
+                Self::spatial_counts(wide, &layout)
             } else {
                 Box::default()
             },
@@ -570,7 +619,8 @@ impl CpuBvh<'_, 4> {
 impl<const M: usize> CpuBvh<'_, M> {
     /// Save the self-contained BVH4_CPU or BVH8_CPU traversal blocks.
     pub fn save(&self, out: impl std::io::Write) -> std::io::Result<()> {
-        self.info.write(out, M, self.root, &self.data)
+        self.info
+            .write(out, M, self.root, &self.data, self.data.capacity())
     }
 }
 impl<'a, const M: usize> CpuBvh<'a, M> {
@@ -580,7 +630,10 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             super::cache::require(matches!(M, 4 | 8))?;
             let mut tree = Bvh::load(bytes)?;
             let threads = tree.conversion_threads();
-            let mut result = Self::pack(&mut tree, threads, None, Default::default());
+            let minimize = tree.memory_settings().1;
+            let wide = Self::cpu_wide(&mut tree, threads, Default::default(), minimize);
+            let mut result =
+                Self::pack_into(&tree, &wide, threads, None, Default::default(), Vec::new());
             result.info.saved_settings = tree.conversion_settings();
             return Ok(result);
         }

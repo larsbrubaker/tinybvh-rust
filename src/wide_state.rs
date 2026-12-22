@@ -15,3 +15,14 @@ pub(crate) fn after_rebuild(owns_binary: bool, wide_map: bool, binary_map: bool)
     let retained = owns_binary && binary_map;
     (wide_map || retained, retained)
 }
+
+// ConvertFrom reserves two spare slots unless the compact count is exact.
+// A compact source is indexed by usedNodes, a noncompact one by allocatedNodes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_none() == ((if compact {used as int} else {allocated as int}) + 2 > usize::MAX),
+        r.is_some() ==> r.unwrap() == (if compact {used as int} else {allocated as int}) + 2,
+))]
+pub(crate) fn pool_bound(used: usize, allocated: usize, compact: bool) -> Option<usize> {
+    (if compact { used } else { allocated }).checked_add(2)
+}

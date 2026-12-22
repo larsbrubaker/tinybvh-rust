@@ -80,6 +80,36 @@ fn object(bytes: &mut &[u8], layout: u32, n: usize, size: usize) -> Result<Vec<u
 }
 
 impl<'a> Bvh<'a> {
+    pub(super) fn memory_settings(&self) -> (bool, bool) {
+        self.saved_settings
+            .as_ref()
+            .map_or((false, true), |s| (s.build[42] != 0, s.build[43] != 0))
+    }
+
+    pub(super) fn binary_pool_capacity(&self) -> Option<usize> {
+        let n = self.geometry.count();
+        if let Some(pool) = self.saved_settings.as_ref().and_then(|s| s.loaded_pool) {
+            // A file's capacity and presplit factor are not allocation instructions.
+            // Bound the spare pool by the validated primitive and node counts.
+            // tri_count may include stale presplit fragments with no entries.
+            let bound = self.indices.len().saturating_mul(3);
+            return Some(pool.min(bound).max(self.nodes.len()));
+        }
+        let presplit = self
+            .saved_settings
+            .as_ref()
+            .and_then(|s| s.presplit_factor());
+        let capacity = if let Some(factor) = presplit {
+            let extra = (n as f32 * factor) as usize;
+            n.checked_add(extra).and_then(|total| total.checked_mul(2))
+        } else if self.tri_count as usize > n {
+            (self.tri_count as usize).checked_mul(2)
+        } else {
+            n.checked_mul(if self.spatial { 3 } else { 2 })
+        }?;
+        Some(capacity.max(self.nodes.len()))
+    }
+
     // Static Load copies BVHBuildSettings but keeps the destination's
     // default SAH costs and separate HQ tuning fields.
     pub(super) fn conversion_threads(&self) -> usize {
@@ -229,7 +259,8 @@ impl<'b> BinaryImage<'b> {
         } = self;
         let obj = &image[..];
         let slots = ids.len() / W;
-        let saved = SavedSettings::read(obj);
+        let mut saved = SavedSettings::read(obj);
+        saved.loaded_pool = Some(number(obj, ALLOC)?);
         let presplit = saved.presplit_factor().is_some();
         let geometry = resolve(embedded)?;
         let (vertex_count, face_list) = geometry.source()?;
@@ -453,16 +484,11 @@ impl Bvh<'_> {
             .saved_settings
             .as_ref()
             .and_then(|s| s.presplit_factor());
-        let capacity = if let Some(factor) = presplit {
-            let extra = (n as f32 * factor) as usize;
-            n.checked_add(extra).and_then(|total| total.checked_mul(2))
-        } else if self.tri_count as usize > n {
-            (self.tri_count as usize).checked_mul(2)
-        } else {
-            n.checked_mul(if self.spatial { 3 } else { 2 })
-        }
-        .ok_or_else(invalid)?;
-        put(&mut obj, ALLOC, capacity.max(self.nodes.len()))?;
+        put(
+            &mut obj,
+            ALLOC,
+            self.binary_pool_capacity().ok_or_else(invalid)?,
+        )?;
         put(&mut obj, USED, self.nodes.len())?;
         // Upstream indexed Save reads triCount * 3 face indices even when
         // presplitting increased triCount. Keep the actual face count there.
@@ -600,13 +626,18 @@ impl PackedInfo {
         lanes: usize,
         root: Node,
         lines: &[super::CacheLine],
+        allocated: usize,
     ) -> Result<()> {
         let layout = Self::layout(lanes)?;
         let mut obj = [0; CPU_SIZE];
         self.write_base(&mut obj, layout, root)?;
         obj[CPU_SIZE - 16] = u8::from(self.rebuildable);
         let count = u32::try_from(lines.len()).map_err(|_| invalid())?;
-        put32(&mut obj, CPU_SIZE - 12, count);
+        put32(
+            &mut obj,
+            CPU_SIZE - 12,
+            u32::try_from(allocated).map_err(|_| invalid())?,
+        );
         put32(&mut obj, CPU_SIZE - 8, count);
         out.write_all(&(HEADER + ((layout - 1) << 24)).to_ne_bytes())?;
         out.write_all(&obj[TRIS..TRIS + W])?;
@@ -684,73 +715,6 @@ impl PackedInfo {
     }
 }
 
-// BVHBuildSettings and the three SBVH tuning fields are persisted by
-// BVH::Save. They describe the source build, never control a loaded tree.
-#[derive(Debug)]
-pub(super) struct SavedSettings {
-    build: [u8; 44],
-    hq: [u8; 12],
-}
-
-impl From<crate::BuildSettings> for SavedSettings {
-    fn from(s: crate::BuildSettings) -> Self {
-        let mut build = [0; 44];
-        build[0] = u8::from(s.presplit_factor.is_some());
-        build[1] = u8::from(s.use_spatial_splits);
-        put32(&mut build, 4, s.min_spatial_overlap.to_bits());
-        build[8] = u8::from(s.spatial_skip_smallest_axis);
-        build[9] = u8::from(s.presplit_post_pass);
-        put32(&mut build, 12, s.presplit_factor.unwrap_or(0.3).to_bits());
-        build[16] = u8::from(s.use_full_sweep);
-        build[17] = u8::from(s.binned_bvh);
-        put32(&mut build, 20, s.bonsai.grid_prims);
-        put32(&mut build, 24, s.bonsai.prune_factor.to_bits());
-        put32(&mut build, 28, s.bonsai.top_tree as u32);
-        build[32] = u8::from(s.use_hploc);
-        build[33] = u8::from(s.keep_splitting);
-        build[34] = u8::from(s.post_optimize.is_some());
-        put32(&mut build, 36, s.post_optimize.unwrap_or(25));
-        build[40] = u8::from(s.simd.is_some());
-        build[41] = u8::from(s.threads != 1);
-        build[43] = 1;
-        let mut hq = [0; 12];
-        put32(&mut hq, 0, s.hq_bins);
-        hq[4] = u8::from(s.hq_odd_even);
-        put32(&mut hq, 8, s.hq_leaf_prims);
-        Self { build, hq }
-    }
-}
-impl SavedSettings {
-    // Spatial builders ignore presplitting. Full sweep and H-PLOC take
-    // precedence over the spatial flag in the Build dispatcher.
-    fn presplit_factor(&self) -> Option<f32> {
-        let b = &self.build;
-        (b[0] != 0 && (b[1] == 0 || b[16] != 0 || b[32] != 0))
-            .then(|| f32::from_ne_bytes(b[12..16].try_into().unwrap()))
-    }
-
-    const BUILD: usize = 12 + W;
-    const HQ: usize = INDICES + W + 4;
-    fn read(obj: &[u8]) -> Self {
-        let mut build = [0; 44];
-        let mut hq = [0; 12];
-        // Never retain padding or allow invalid bool representations in
-        // the C++ object image if an untrusted cache is saved again.
-        let s = &obj[Self::BUILD..];
-        for k in [0, 1, 8, 9, 16, 17, 32, 33, 34, 40, 41, 42, 43] {
-            build[k] = u8::from(s[k] != 0);
-        }
-        for range in [4..8, 12..16, 20..32, 36..40] {
-            build[range.clone()].copy_from_slice(&s[range]);
-        }
-        let t = &obj[Self::HQ..];
-        hq[..4].copy_from_slice(&t[..4]);
-        hq[4] = u8::from(t[4] != 0);
-        hq[8..].copy_from_slice(&t[8..12]);
-        Self { build, hq }
-    }
-    fn write(&self, obj: &mut [u8]) {
-        obj[Self::BUILD..Self::BUILD + 44].copy_from_slice(&self.build);
-        obj[Self::HQ..Self::HQ + 12].copy_from_slice(&self.hq);
-    }
-}
+#[path = "cache_settings.rs"]
+mod saved;
+pub(super) use saved::SavedSettings;
