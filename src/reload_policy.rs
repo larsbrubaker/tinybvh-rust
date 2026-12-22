@@ -193,3 +193,31 @@ fn cache_prefix_checks_all_record_bytes() {
         }
     }
 }
+
+// Map the public C identifier to its BVHBase cache tag. Precision is
+// encoded separately in the two width fields of the header.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        (r == Some(1)) == (raw == 1 || raw == 101),
+        (r == Some(3)) == (raw == 2),
+        (r == Some(5)) == (raw == 3 || raw == 102),
+        (r == Some(6)) == (raw == 4),
+        (r == Some(8)) == (raw == 5),
+        (r == Some(7)) == (raw == 6),
+        (r == Some(10)) == (raw == 7),
+        (r == Some(11)) == (raw == 8),
+        r.is_some() == ((1 <= raw && raw <= 8) || raw == 101 || raw == 102),
+))]
+pub(crate) fn cache_layout(raw: i32) -> Option<u32> {
+    match raw {
+        1 | 101 => Some(1),
+        2 => Some(3),
+        3 | 102 => Some(5),
+        4 => Some(6),
+        5 => Some(8),
+        6 => Some(7),
+        7 => Some(10),
+        8 => Some(11),
+        _ => None,
+    }
+}

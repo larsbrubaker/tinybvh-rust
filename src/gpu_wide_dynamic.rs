@@ -68,6 +68,10 @@ macro_rules! retained {
                 self.packed
             }
 
+            pub(crate) fn set_protocol_costs(&mut self, costs: crate::SahCosts) {
+                self.packed.set_protocol_costs(costs);
+            }
+
             pub fn sah_cost(&self) -> f32 {
                 self.subtree_sah_cost(0)
             }

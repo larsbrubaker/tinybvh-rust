@@ -8,6 +8,10 @@ mod cache_fields;
 pub(super) mod cache_protocol;
 #[path = "c_config.rs"]
 mod config;
+#[path = "c_gpu_cache.rs"]
+pub(super) mod gpu_cache;
+#[path = "c_gpu_layouts.rs"]
+mod gpu_layouts;
 #[path = "c_inspect.rs"]
 mod inspect;
 #[path = "c_maintenance.rs"]
@@ -187,6 +191,8 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     single_cache::check(input, kernel);
     single_tlas::check(input, kernel);
     single_custom::check(input, kernel);
+    gpu_layouts::check(input, kernel);
+    gpu_cache::check(input, kernel);
     rejected_refits(&mesh);
     checked_buffers();
 }

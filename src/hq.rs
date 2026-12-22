@@ -318,8 +318,8 @@ impl Builder<'_> {
             }
         }
         let mut axes = 0u8;
-        for k in 0..3 {
-            axes |= u8::from(extent[k] > self.small[k]) << k;
+        for (k, &width) in extent.iter().enumerate() {
+            axes |= u8::from(width > self.small[k]) << k;
         }
         let k = if extent[0] < extent[1] { 0 } else { 1 };
         let smallest = if extent[k] < extent[2] { k } else { 2 };

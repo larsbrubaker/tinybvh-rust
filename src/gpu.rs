@@ -98,14 +98,21 @@ impl GpuBvh {
 
     /// Convert a BVH2 cache with embedded geometry into owned GPU buffers.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
-        let tree = Bvh::load(bytes)?;
+        Self::from_cache_source(&Bvh::load(bytes)?)
+    }
+
+    pub(crate) fn set_traversal_costs(&mut self, costs: SahCosts) {
+        self.costs = costs;
+    }
+
+    pub(crate) fn from_cache_source(tree: &Bvh<'_>) -> std::io::Result<Self> {
         for n in tree.nodes().iter().filter(|n| n.is_leaf()) {
             super::cache::require(crate::partition::compact_leaf_fits(
                 n.tri_count,
                 n.left_first,
             ))?;
         }
-        Ok(Self::from_bvh_with_pool(&tree, Default::default(), false))
+        Ok(Self::from_bvh_with_pool(tree, Default::default(), false))
     }
     pub fn nodes(&self) -> &[GpuNode] {
         &self.nodes

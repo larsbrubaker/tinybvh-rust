@@ -57,6 +57,10 @@ fn compare(input: &mut &[u8], h: &SingleHandle<'_>, fresh: bool, native_cache: b
             SingleBuffer::Packed(lines) => {
                 packed(input, lines, h.layout());
             }
+            SingleBuffer::GpuNodes(_)
+            | SingleBuffer::DobbNodes(_)
+            | SingleBuffer::Vertices(_)
+            | SingleBuffer::Blocks(_) => panic!("unexpected device buffer in CPU tree"),
             SingleBuffer::PrimIndices(ids) => {
                 for &id in ids {
                     assert_eq!(u32::from_ne_bytes(read(input)), id);

@@ -28,6 +28,8 @@ static void protocol_status(FILE *out, int32_t status)
 #include "c_single_custom.h"
 #include "c_single_cache.h"
 #include "c_single_tlas.h"
+#include "c_gpu_layouts.h"
+#include "c_gpu_cache.h"
 
 static void check_protocol(FILE *out)
 {
@@ -122,4 +124,6 @@ static void check_protocol(FILE *out)
     check_single_cache(out);
     check_single_tlas(out);
     check_single_custom(out);
+    check_gpu_layouts(out);
+    check_gpu_cache(out);
 }

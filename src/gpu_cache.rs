@@ -456,6 +456,13 @@ macro_rules! packed_build {
                 }
                 $merge
             }
+            pub(crate) fn protocol_info(&self) -> (u64, u64, Vec3, Vec3) {
+                (self.cache.info.triangles as u64, self.cache.info.references as u64,
+                 self.cache.root.min, self.cache.root.max)
+            }
+            pub(crate) fn set_protocol_costs(&mut self, costs: SahCosts) {
+                self.cache.info.costs = costs;
+            }
             pub fn costs(&self) -> SahCosts {
                 self.cache.info.costs
             }

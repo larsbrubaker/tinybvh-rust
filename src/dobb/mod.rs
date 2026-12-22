@@ -161,7 +161,7 @@ fn project(tree: &Bvh<'_>, nodes: &[WideNode<8>], lut: &DobbLut, threads: usize)
 
 /// An 80-byte, eight-way node. Rotation 255 uses the world axes.
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DobbNode {
     pub min: Vec3,
     pub exponent: [i8; 3],
@@ -334,9 +334,12 @@ impl<'a> DobbBvh<'a> {
         Self::build_tree(tree, 0, force_internal_aabb)
     }
     fn build_tree(mut tree: Bvh<'a>, threads: usize, force: bool) -> Self {
+        Self::build_from_source(&mut tree, threads, force)
+    }
+    pub(crate) fn build_from_source(tree: &mut Bvh<'a>, threads: usize, force: bool) -> Self {
         assert!(!tree.spatial, "DOBB cannot refit spatial splits");
-        let wide = build::widen(&mut tree, threads);
-        Self::pack(&tree, &wide, threads, force)
+        let wide = build::widen(tree, threads);
+        Self::pack(tree, &wide, threads, force)
     }
     /// Convert an ordered MBVH8 of the same geometry with at most three
     /// triangles per leaf. The root must be an interior node.

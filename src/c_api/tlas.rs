@@ -69,7 +69,9 @@ impl<'a> Handle<'a> {
                     &format!("{TLAS_OP}: BLAS {i} is not a valid handle"),
                 ));
             }
-            let empty = edit_tree!(&b.tree, s => s.tree().is_none() || s.missing_callbacks(), _cpu => false, true);
+            let empty = edit_tree!(&b.tree, s => s.tree().is_none() || s.missing_callbacks(), _cpu => false, true,
+                _device => return Err(fail(Code::Unsupported,
+                    &format!("{TLAS_OP}: BLAS {i} has a layout that a TLAS cannot traverse"))));
             if empty {
                 return Err(fail(
                     Code::NotBuilt,

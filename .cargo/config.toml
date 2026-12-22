@@ -1,0 +1,16 @@
+[alias]
+# Install once with cargo install cargo-watch. Use the same launcher as cargo run.
+# Watch sources explicitly so build outputs, site assets and fixtures stay quiet.
+dev = [
+    "watch", "--no-vcs-ignores", "--no-dot-ignores",
+    "-w", "Cargo.toml", "-w", "src", "-w", "examples",
+    "-w", "demo/Cargo.toml", "-w", "demo/build.rs", "-w", "demo/run.rs",
+    "-w", "demo/batch.wgsl", "-w", "demo/math.wgsl",
+    "-w", "demo/hair.wgsl", "-w", "demo/dragon.wgsl",
+    "-w", "demo/src", "-w", "demo/scene/Cargo.toml", "-w", "demo/scene/src",
+    "-w", "demo/app/Cargo.toml", "-w", "demo/app/src",
+    "-w", "../agg-gui/agg-view3d/src", "-w", "../agg-gui/agg-gui/src",
+    "-w", "../agg-gui/agg-gui-shell/src", "-w", "../agg-gui/agg-gui-wgpu/src",
+    "-w", "../agg-rust/src",
+    "-x", "run",
+]

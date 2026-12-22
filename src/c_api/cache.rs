@@ -53,7 +53,8 @@ impl<'a> Handle<'a> {
                     .save(&mut out)
                     .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode packed cache"))?;
             },
-            return Err(empty())
+            return Err(empty()),
+            device => device.save_upload(&mut out)?
         );
         self.settings.write_cache(&mut out, self.layout());
         Ok(out)
@@ -103,6 +104,12 @@ impl<'a> Handle<'a> {
         geometry: Option<ProtocolGeometry<'a>>,
     ) -> Result<Option<Input<'a>>, Code> {
         self.ensure_valid(LOAD_OP)?;
+        if self.layout() == crate::c_api::Layout::Dobb {
+            return Err(fail(
+                Code::Unsupported,
+                "tbvh_load: this layout cannot be loaded",
+            ));
+        }
         if matches!(self.tree, Tree::Binary(_)) {
             if let Some(g) = geometry {
                 return Self::strided_input(g, LOAD_OP).map(|(input, _)| Some(input));
@@ -149,6 +156,13 @@ impl<'a> Handle<'a> {
                 self.packed_prim_count = count as u64;
                 self.settings = settings;
                 Ok(())
+            },
+            device => {
+                let next=device.load_upload(source.bytes(),self.kernel).map_err(|_|load_error(name,true))?;
+                check_count(name,next.info().prim_count as usize,geometry)?;
+                **device=next;
+                self.settings=settings;
+                Ok(())
             }
         )
     }
@@ -164,6 +178,16 @@ fn decode_packed<'a, const M: usize>(
 ) -> Result<(Box<DynamicCpuBvh<'a, M>>, usize), Code> {
     let mut cpu = CpuBvh::<M>::load(bytes).map_err(|_| load_error(name, true))?;
     let count = cpu.source_count();
+    check_count(name, count, geometry)?;
+    cpu.set_kernel(kernel);
+    Ok((Box::new(DynamicCpuBvh::from_packed(cpu)), count))
+}
+
+fn check_count(
+    name: &str,
+    count: usize,
+    geometry: Option<ProtocolGeometry<'_>>,
+) -> Result<(), Code> {
     if let Some(g) = geometry {
         let expected = if g.prim_count == 0 {
             g.vertex_count / 3
@@ -177,6 +201,5 @@ fn decode_packed<'a, const M: usize>(
             ));
         }
     }
-    cpu.set_kernel(kernel);
-    Ok((Box::new(DynamicCpuBvh::from_packed(cpu)), count))
+    Ok(())
 }

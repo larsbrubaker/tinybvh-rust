@@ -1,11 +1,20 @@
 macro_rules! edit_tree {
-    ($($tokens:tt)*) => { edit_layout!([Packed, Packed8], $($tokens)*) };
+    ($($tokens:tt)*) => { edit_layout!([Packed, Packed8], [Pair, Wide], $($tokens)*) };
 }
 use super::{fail, Code, Layout, Quality, Settings, BUILD_USE_SIMD};
 use crate::{
     Bvh, BvhSlot, CpuBvh, CpuKernel, DynamicCpuBvh, ProtocolBinary, Ray, SimdBuilder, Triangle,
     Vec3,
 };
+
+#[path = "protocol_pairs.rs"]
+mod pairs;
+#[path = "protocol_upload.rs"]
+mod upload;
+#[path = "protocol_wide.rs"]
+mod wide;
+use pairs::Pair;
+use wide::Wide;
 
 #[path = "cache.rs"]
 mod cache;
@@ -45,11 +54,13 @@ type ProtocolIndex = u32;
 
 enum Tree<'a> {
     Binary(Box<ProtocolBinary<'a>>),
+    Pair(Box<Pair<'a>>),
+    Wide(Box<Wide<'a>>),
     Packed(Option<Box<DynamicCpuBvh<'a, 4>>>),
     Packed8(Option<Box<DynamicCpuBvh<'a, 8>>>),
 }
 
-/// Single-precision triangle handle for binary, CPU4 and CPU8 layouts.
+/// Single-precision handle for the nine layouts in the C interface.
 /// The input slices remain borrowed for the lifetime of the handle.
 /// A rejected build leaves the previous tree queryable.
 ///
@@ -78,6 +89,10 @@ pub struct SingleHandle<'a> {
 impl<'a> SingleHandle<'a> {
     pub fn new(raw: i32) -> Result<Self, Code> {
         let tree = match Layout::from_raw(raw) {
+            Some(layout @ (Layout::Gpu | Layout::Dobb)) => Tree::Pair(Box::new(Pair::new(layout))),
+            Some(layout @ (Layout::Gpu4 | Layout::Cw | Layout::Amd4 | Layout::Amd8)) => {
+                Tree::Wide(Box::new(Wide::new(layout)))
+            }
             Some(Layout::Bvh) => Tree::Binary(Box::default()),
             Some(Layout::Cpu4) => Tree::Packed(None),
             Some(Layout::Cpu8) => Tree::Packed8(None),
@@ -87,7 +102,7 @@ impl<'a> SingleHandle<'a> {
                     "tbvh_build: double precision layout; use tbvh_buildd",
                 ))
             }
-            _ => {
+            None => {
                 return Err(fail(
                     Code::Unsupported,
                     &format!("tbvh_create: layout {raw} is not available"),
@@ -126,7 +141,9 @@ impl<'a> SingleHandle<'a> {
 
     /// Original layout selected at creation.
     pub fn layout(&self) -> Layout {
-        match self.tree {
+        match &self.tree {
+            Tree::Pair(p) => p.layout(),
+            Tree::Wide(w) => w.layout(),
             Tree::Binary(_) => Layout::Bvh,
             Tree::Packed(_) => Layout::Cpu4,
             Tree::Packed8(_) => Layout::Cpu8,
@@ -150,6 +167,8 @@ impl<'a> SingleHandle<'a> {
                     tree.set_protocol_costs(build.costs)
                 }
             }
+            Tree::Pair(p) => p.set_settings(build),
+            Tree::Wide(w) => w.set_settings(build),
             Tree::Packed(Some(cpu)) => cpu.set_destination_settings(build),
             Tree::Packed8(Some(cpu)) => cpu.set_destination_settings(build),
             Tree::Packed(None) | Tree::Packed8(None) => {}
@@ -223,7 +242,23 @@ impl<'a> SingleHandle<'a> {
                 "tbvh_build: alternating spatial splits require at most 127 base bins",
             ));
         }
+        if quality == Quality::Quick && !matches!(self.tree, Tree::Binary(_)) {
+            return Err(fail(
+                Code::Unsupported,
+                "tbvh_build: TBVH_QUALITY_QUICK is TBVH_LAYOUT_BVH only",
+            ));
+        }
         match &mut self.tree {
+            Tree::Pair(p) => {
+                let result = p.build(input, s, quality);
+                self.broken = result == Err(Code::Fatal);
+                return result;
+            }
+            Tree::Wide(w) => {
+                let result = w.build(input, s, quality, self.kernel);
+                self.broken = result == Err(Code::Fatal);
+                return result;
+            }
             Tree::Binary(slot) => match (input, quality) {
                 (Input::Mesh(t), Quality::Quick) => slot.rebuild_quick(t, s),
                 (Input::Mesh(t), _) => slot.rebuild(t, s),
@@ -238,12 +273,6 @@ impl<'a> SingleHandle<'a> {
                 (Input::Indexed(v, f), _) => slot.rebuild_indexed(v, f, s),
             },
             dest => {
-                if quality == Quality::Quick {
-                    return Err(fail(
-                        Code::Unsupported,
-                        "tbvh_build: TBVH_QUALITY_QUICK is TBVH_LAYOUT_BVH only",
-                    ));
-                }
                 // tbvh_set_build_settings also sets the inner binary's HQ bins.
                 // Both packed builders force the leaf limit and keepSplitting.
                 s.keep_splitting = true;
@@ -257,7 +286,7 @@ impl<'a> SingleHandle<'a> {
                 match dest {
                     Tree::Packed(tree) => *tree = Some(pack(binary, s, self.kernel)),
                     Tree::Packed8(tree) => *tree = Some(pack(binary, s, self.kernel)),
-                    Tree::Binary(_) => unreachable!(),
+                    _ => unreachable!(),
                 }
             }
         }
@@ -270,6 +299,8 @@ impl<'a> SingleHandle<'a> {
     pub fn sah_cost(&self) -> Result<f64, Code> {
         self.ensure_valid("tbvh_get_sah_cost")?;
         match &self.tree {
+            Tree::Pair(p) => return p.sah_cost(),
+            Tree::Wide(w) => return w.sah_cost(),
             Tree::Binary(slot) => slot.tree().map(|b| Ok(f64::from(b.sah_cost()))),
             Tree::Packed(tree) => tree.as_deref().map(packed_cost),
             Tree::Packed8(tree) => tree.as_deref().map(packed_cost),
@@ -319,7 +350,7 @@ impl<'a> SingleHandle<'a> {
                     ))
                 }
             }
-            Tree::Packed8(_) => Err(fail(
+            Tree::Packed8(_) | Tree::Wide(_) | Tree::Pair(_) => Err(fail(
                 Code::Unsupported,
                 &format!("{op}: BVH4_CPU or a TLAS only"),
             )),
@@ -331,13 +362,15 @@ impl<'a> SingleHandle<'a> {
             Tree::Binary(b) => Instance::new(b.tree().expect("validated binary BLAS"), transform),
             Tree::Packed(Some(c)) => Instance::from_cpu4(c.packed(), transform),
             Tree::Packed8(Some(c)) => Instance::from_cpu8(c.packed(), transform),
-            Tree::Packed(None) | Tree::Packed8(None) => unreachable!("validated packed BLAS"),
+            _ => unreachable!("validated instance layout and BLAS"),
         }
     }
 
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
         self.ensure_valid("tbvh_intersect")?;
         match &self.tree {
+            Tree::Pair(p) => return p.intersect(ray),
+            Tree::Wide(w) => return w.intersect(ray),
             Tree::Binary(slot) if slot.missing_callbacks() => return Err(custom::missing()),
             Tree::Binary(slot) => slot.tree().map(|b| b.intersect(ray)),
             Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().intersect(ray)),
@@ -349,6 +382,8 @@ impl<'a> SingleHandle<'a> {
     pub fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
         self.ensure_valid("tbvh_is_occluded")?;
         match &self.tree {
+            Tree::Pair(p) => return p.is_occluded(ray),
+            Tree::Wide(w) => return w.is_occluded(ray),
             Tree::Binary(slot) if slot.missing_callbacks() => return Err(custom::missing()),
             Tree::Binary(slot) => slot.tree().map(|b| b.is_occluded(ray)),
             Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().is_occluded(ray)),

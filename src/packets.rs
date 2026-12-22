@@ -134,8 +134,7 @@ impl<'a, const N: usize> Group<'a, N> {
             ro_max: [Float::MIN; 3],
         };
         for i in lanes(bits) {
-            for k in 0..3 {
-                let d = inv[i][k];
+            for (k, &d) in inv[i].iter().enumerate() {
                 let off = rays[i].origin[k] * d;
                 g.offset[i][k] = off;
                 g.rd_min[k] = min(g.rd_min[k], d);

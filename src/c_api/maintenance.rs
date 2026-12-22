@@ -51,7 +51,12 @@ impl<'a> Handle<'a> {
                     cpu.discard_source();
                 }
             },
-            return Err(empty("optimize"))
+            return Err(empty("optimize")),
+            device => {
+                let result = device.optimize(iterations);
+                self.broken = result == Err(Code::Fatal);
+                return result
+            }
         );
         Ok(())
     }
@@ -105,7 +110,8 @@ impl<'a> Handle<'a> {
                     "tbvh_refit: the intermediate BVH was discarded or never built over triangles",
                 ))?.binary()
             },
-            return Err(empty("refit"))
+            return Err(empty("refit")),
+            _device => return Err(fail(Code::Unsupported, "tbvh_refit: this layout cannot be refitted"))
         );
         if !binary.is_refittable() || binary.has_split_fragments() {
             return Err(not_refittable());
@@ -152,7 +158,8 @@ impl<'a> Handle<'a> {
                     b.discard_source();
                 }
             },
-            unreachable!("checked refit source")
+            unreachable!("checked refit source"),
+            _device => unreachable!("checked refit layout")
         );
     }
 }

@@ -146,24 +146,18 @@ use crate::{double::SavedSettings as Double, single::SavedSettings as Single};
 
 impl Settings {
     pub(crate) fn from_cache(bytes: &[u8], layout: Layout) -> Option<Self> {
+        let tag = crate::reload_policy::cache_layout(layout as i32)?;
         match layout {
-            Layout::Bvh => Single::protocol_read(bytes, None),
-            Layout::Cpu4 => Single::protocol_read(bytes, Some(4)),
-            Layout::Cpu8 => Single::protocol_read(bytes, Some(8)),
-            Layout::Double => Double::protocol_read(bytes, None),
-            Layout::Cpu4Double => Double::protocol_read(bytes, Some(4)),
-            _ => None,
+            Layout::Double | Layout::Cpu4Double => Double::protocol_read(bytes, tag),
+            _ => Single::protocol_read(bytes, tag),
         }
     }
 
     pub(crate) fn write_cache(&self, bytes: &mut [u8], layout: Layout) {
+        let tag = crate::reload_policy::cache_layout(layout as i32).expect("cache layout");
         match layout {
-            Layout::Bvh => Single::protocol_write(self, bytes, None),
-            Layout::Cpu4 => Single::protocol_write(self, bytes, Some(4)),
-            Layout::Cpu8 => Single::protocol_write(self, bytes, Some(8)),
-            Layout::Double => Double::protocol_write(self, bytes, None),
-            Layout::Cpu4Double => Double::protocol_write(self, bytes, Some(4)),
-            _ => unreachable!("unsupported CPU layout"),
+            Layout::Double | Layout::Cpu4Double => Double::protocol_write(self, bytes, tag),
+            _ => Single::protocol_write(self, bytes, tag),
         }
     }
 }
@@ -173,7 +167,7 @@ mod tests {
     use super::*;
     use crate::{double, Bvh, CpuBvh};
 
-    fn images() -> [(Layout, Vec<u8>); 5] {
+    fn images() -> [(Layout, Vec<u8>); 9] {
         let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
         let mut binary = Vec::new();
         let mut cpu4 = Vec::new();
@@ -181,6 +175,13 @@ mod tests {
         Bvh::build(&mesh).save(&mut binary, true).unwrap();
         CpuBvh::<4>::build(&mesh, 1).save(&mut cpu4).unwrap();
         CpuBvh::<8>::build(&mesh, 1).save(&mut cpu8).unwrap();
+        let upload = |layout: Layout| {
+            let triangles: [crate::Triangle; 16] =
+                std::array::from_fn(|i| mesh[0].map(|[x, y, z]| [x + i as f32 * 2., y, z]));
+            let mut h = crate::c_api::SingleHandle::new(layout as i32).unwrap();
+            h.build(&triangles, crate::c_api::Quality::Default).unwrap();
+            (layout, h.save_bytes().unwrap())
+        };
         let mesh = mesh.map(|t| t.map(|v| v.map(f64::from)));
         let mut dbl = Vec::new();
         let mut packed = Vec::new();
@@ -194,6 +195,10 @@ mod tests {
             (Layout::Cpu8, cpu8),
             (Layout::Double, dbl),
             (Layout::Cpu4Double, packed),
+            upload(Layout::Gpu4),
+            upload(Layout::Cw),
+            upload(Layout::Amd4),
+            upload(Layout::Amd8),
         ]
     }
 
@@ -230,7 +235,11 @@ mod tests {
                 hq_leaf_prims: defaults.hq_leaf_prims,
                 ..settings
             };
-            for (src, dst) in [(0, 1), (0, 2), (3, 4)] {
+            assert_eq!(
+                Settings::from_cache(&images[0].1, Layout::Gpu),
+                Some(converted)
+            );
+            for (src, dst) in [(0, 1), (0, 2), (3, 4), (0, 5), (0, 6), (0, 7), (0, 8)] {
                 assert_eq!(
                     Settings::from_cache(&images[src].1, images[dst].0),
                     Some(converted)
@@ -244,11 +253,11 @@ mod tests {
         let images = images();
         for (i, (layout, bytes)) in images.iter().enumerate() {
             for (j, (target, _)) in images.iter().enumerate() {
-                if i != j && !matches!((i, j), (0, 1) | (0, 2) | (3, 4)) {
+                if i != j && !matches!((i, j), (0, 1 | 2 | 5..=8) | (3, 4)) {
                     assert_eq!(Settings::from_cache(bytes, *target), None);
                 }
             }
-            let (build, hq) = if i < 3 {
+            let (build, hq) = if !matches!(layout, Layout::Double | Layout::Cpu4Double) {
                 (8 + Single::BUILD, 8 + Single::HQ)
             } else {
                 (12 + Double::BUILD, 12 + Double::HQ)
@@ -256,7 +265,11 @@ mod tests {
             for n in 0..hq + 12 {
                 assert_eq!(Settings::from_cache(&bytes[..n], *layout), None);
             }
-            let prefix = if i < 3 { 8 } else { 12 };
+            let prefix = if !matches!(layout, Layout::Double | Layout::Cpu4Double) {
+                8
+            } else {
+                12
+            };
             let mut shifted = bytes.clone();
             shifted[prefix..].copy_within(120..160, 112);
             assert_eq!(Settings::from_cache(&shifted, *layout), None);

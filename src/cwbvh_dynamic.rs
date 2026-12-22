@@ -94,6 +94,10 @@ impl<'a> DynamicCwBvh<'a> {
         self.packed
     }
 
+    pub(crate) fn set_protocol_costs(&mut self, costs: crate::SahCosts) {
+        self.packed.set_protocol_costs(costs);
+    }
+
     pub fn set_kernel(&mut self, kernel: CwKernel) {
         self.packed.set_kernel(kernel);
     }
@@ -113,6 +117,7 @@ impl<'a> DynamicCwBvh<'a> {
         self.source.optimize(iterations, mu);
         let mut next = Self::pack(&self.source, self.format, self.threads);
         next.kernel = self.packed.kernel;
+        next.cache.info.costs = self.packed.costs();
         next.cache.info.saved_settings = self.packed.cache.info.saved_settings.take();
         self.packed = next;
     }

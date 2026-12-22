@@ -14,11 +14,19 @@ pub enum SingleBuffer<'a> {
     Nodes(&'a [Node]),
     Packed(&'a [CacheLine]),
     PrimIndices(&'a [u32]),
+    GpuNodes(&'a [crate::GpuNode]),
+    DobbNodes(&'a [crate::DobbNode]),
+    Vertices(&'a [[f32; 4]]),
+    Blocks(&'a [[u32; 4]]),
 }
 
 impl SingleBuffer<'_> {
     pub fn byte_len(&self) -> usize {
         match self {
+            Self::GpuNodes(v) => size_of_val(*v),
+            Self::DobbNodes(v) => size_of_val(*v),
+            Self::Vertices(v) => size_of_val(*v),
+            Self::Blocks(v) => size_of_val(*v),
             Self::Nodes(v) => size_of_val(*v),
             Self::Packed(v) => size_of_val(*v),
             Self::PrimIndices(v) => size_of_val(*v),
@@ -54,6 +62,8 @@ impl SingleHandle<'_> {
             ..Default::default()
         };
         match &self.tree {
+            Tree::Pair(p) => return Ok(p.info()),
+            Tree::Wide(w) => return Ok(w.info()),
             Tree::Binary(slot) => {
                 if slot.callbacks.is_some() {
                     info.flags |= INFO_CUSTOM;
@@ -106,6 +116,8 @@ impl SingleHandle<'_> {
             (Tree::Packed8(Some(b)), Buffer::Nodes) => {
                 Some(SingleBuffer::Packed(b.packed().lines()))
             }
+            (Tree::Pair(p), _) => p.buffer(which),
+            (Tree::Wide(w), _) => w.buffer(which),
             _ => None,
         };
         data.filter(|v| v.byte_len() != 0).ok_or_else(|| {

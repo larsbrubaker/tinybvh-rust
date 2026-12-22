@@ -74,26 +74,31 @@ impl SavedSettings {
     }
 }
 
-use super::{number, take, u32_word, PackedInfo, CPU_SIZE, HEADER, OBJECT, TRIS};
+use super::{number, take, u32_word, CPU_SIZE, HEADER, OBJECT, TRIS};
 use crate::c_api::{Settings, BONSAI_TOP_CHEAPEST, BUILD_HQ_ODD_EVEN, BUILD_PRESPLIT};
 
 impl SavedSettings {
     // The cache layout numbers belong to BVHBase, not the C layout enum.
-    fn header(lanes: Option<usize>) -> u32 {
-        let layout = lanes.map_or(1, |n| PackedInfo::layout(n).expect("CPU width"));
+    fn header(layout: u32) -> u32 {
         HEADER + ((layout - 1) << 24)
     }
 
     // Require the pinned ABI here. Older checked-in float images have
     // different settings offsets despite sharing the same cache version.
-    pub(crate) fn protocol_read(mut bytes: &[u8], lanes: Option<usize>) -> Option<Settings> {
+    pub(crate) fn protocol_read(mut bytes: &[u8], layout: u32) -> Option<Settings> {
         let header = u32_word(&mut bytes).ok()?;
-        let native = header == Self::header(lanes);
+        let native = layout != 3 && header == Self::header(layout);
         if !native && header != HEADER {
             return None;
         }
         let count = number(take(&mut bytes, 1, W).ok()?, 0).ok()?;
-        let size = if header == HEADER { OBJECT } else { CPU_SIZE };
+        let size = if header == HEADER {
+            OBJECT
+        } else if layout == 7 {
+            848
+        } else {
+            CPU_SIZE
+        };
         let obj = take(&mut bytes, 1, size).ok()?;
         if obj[120..124] != (header >> 24).to_ne_bytes()
             || count == 0
@@ -150,8 +155,8 @@ impl SavedSettings {
 
     // Patch only initialized settings fields of a freshly saved image.
     // BuildSettings alone loses inactive payloads and host-disabled SIMD.
-    pub(crate) fn protocol_write(settings: &Settings, bytes: &mut [u8], lanes: Option<usize>) {
-        assert!(bytes.starts_with(&Self::header(lanes).to_ne_bytes()));
+    pub(crate) fn protocol_write(settings: &Settings, bytes: &mut [u8], layout: u32) {
+        assert!(bytes.starts_with(&Self::header(layout).to_ne_bytes()));
         let obj = &mut bytes[4 + W..];
         let mut saved = SavedSettings {
             build: [0; 44],

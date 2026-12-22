@@ -50,15 +50,15 @@ C_GROUPS = [
     ("Settings", "build_settings_default set_build_settings get_build_settings",
      "[BuildSettings](src/lib.rs) and [configured builds](src/settings.rs). [Protocol settings](tests/support/c_settings.rs) check defaults, invalid records and all flag combinations."),
     ("Build", "build buildd build_custom set_custom_geometry build_aabbs",
-     "[Geometry](src/geometry.rs), [bounds](tests/bounds.rs) and C custom geometry fixtures. [SingleHandle](src/c_api/single.rs) and [DoubleHandle](src/c_api/handle.rs) accept triangle, indexed and strided inputs on CPU layouts. [Custom handle comparisons](tests/support/c_single_custom.rs) cover callback changes, bounds builds and instancing."),
+     "[Geometry](src/geometry.rs), [bounds](tests/bounds.rs) and C custom geometry fixtures. [SingleHandle](src/c_api/single.rs) and [DoubleHandle](src/c_api/handle.rs) accept triangle, indexed and strided inputs across all eleven layouts. [Custom handle comparisons](tests/support/c_single_custom.rs) cover callback changes, bounds builds and instancing."),
     ("Maintenance", "refit optimize",
-     "[Single](tests/support/c_single_maintenance.rs) and [double](tests/support/c_maintenance.rs) tests compare refit and optimization with default and explicit iteration counts. The [verbose tests](tests/verbose.rs) check the intermediate edits."),
+     "[Single](tests/support/c_single_maintenance.rs) and [double](tests/support/c_maintenance.rs) tests compare refit and optimization with default and explicit iteration counts. [GPU and DOBB tests](tests/support/c_gpu_layouts.rs) check optimization and rejected edits. The [verbose tests](tests/verbose.rs) check the intermediate edits."),
     ("Traversal", "intersect intersectd is_occluded is_occludedd intersect_bundle is_occluded_bundle",
-     "[C ray and packet comparisons](tests/c_double.rs). [Double queries](tests/support/c_handle.rs) compare both double layouts, including empty handles. [Single queries](tests/support/c_single_build.rs) cover BVH2, CPU4 and CPU8. [Bundle errors](tests/support/c_single_discard.rs) include discarded and invalid trees."),
+     "[C ray and packet comparisons](tests/c_double.rs). [Double queries](tests/support/c_handle.rs) compare both double layouts, including empty handles. [Single queries](tests/support/c_single_build.rs) cover BVH2, CPU4 and CPU8. [GPU and DOBB queries](tests/support/c_gpu_layouts.rs) include AMD host traversal errors. [Bundle errors](tests/support/c_single_discard.rs) include discarded and invalid trees."),
     ("Inspection", "get_info get_sah_cost get_buffer",
-     "[Double views](src/c_api/inspection.rs) borrow node and index slices. [Inspection tests](tests/support/c_inspect.rs) check flags, counts, bounds, buffer bytes and errors. [Single views](tests/support/c_single_inspect.rs) cover the three CPU layouts. Other layouts remain open."),
+     "[Double views](src/c_api/inspection.rs) borrow node and index slices. [Inspection tests](tests/support/c_inspect.rs) check flags, counts, bounds, buffer bytes and errors. [Single views](tests/support/c_single_inspect.rs) cover the three CPU layouts. [GPU and DOBB snapshots](tests/support/c_gpu_layouts.rs) check the other six."),
     ("Cache", "save load loadd",
-     "[Cache comparisons](tests/cache.rs) and file exchange through [single](tests/support/c_single_cache.rs) and [double](tests/support/c_cache_protocol.rs) CPU handles include external geometry, conversions and failed loads. Other handle layouts remain open."),
+     "[Cache comparisons](tests/cache.rs) and file exchange through [single](tests/support/c_single_cache.rs) and [double](tests/support/c_cache_protocol.rs) CPU handles include external geometry, conversions and failed loads. [GPU file exchange](tests/support/c_gpu_cache.rs) checks five conversions from BVH2 and four native formats. [Unsupported operations](tests/support/c_gpu_layouts.rs) include DOBB save and load."),
 ]
 
 
