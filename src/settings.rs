@@ -16,6 +16,17 @@ impl<'a> Bvh<'a> {
         Self::configured(Geometry::Soup(mesh), settings)
     }
 
+    /// Configured Build with caller-supplied job hooks. Select `binned_bvh`
+    /// for SIMD binned construction. Bonsai construction still uses native
+    /// workers. Scalar spatial builds copy positions for owned jobs.
+    pub fn build_configured_with_context(
+        mesh: &'a [Triangle],
+        settings: BuildSettings,
+        ctx: &crate::BvhContext<'static>,
+    ) -> Self {
+        Self::configured_with_pool(Geometry::Soup(mesh), settings, BuildPool::scheduled(ctx))
+    }
+
     /// Configured Build with shared vertices and zero-based triangle indices.
     pub fn build_indexed_configured(
         vertices: &'a [Vec3],

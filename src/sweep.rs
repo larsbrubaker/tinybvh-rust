@@ -359,7 +359,12 @@ struct OwnedSweep {
 impl super::scheduled::Work for OwnedSweep {
     const SMALL_FIRST: bool = true;
 
-    fn split(&mut self, node: &mut Node, range: std::ops::Range<usize>) -> Option<[Node; 2]> {
+    fn split(
+        &mut self,
+        node: &mut Node,
+        range: std::ops::Range<usize>,
+        _: u32,
+    ) -> Option<[Node; 2]> {
         if self.costs.len() < range.len() {
             self.costs.resize(range.len(), 0.);
             self.entries.resize(range.len(), Entry::default());

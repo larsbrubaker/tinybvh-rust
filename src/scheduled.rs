@@ -15,7 +15,10 @@ use std::sync::{
 
 pub(super) trait Work: Send + Sized + 'static {
     const SMALL_FIRST: bool = false;
-    fn split(&mut self, node: &mut Node, range: Range<usize>) -> Option<[Node; 2]>;
+    // Scalar builders count submitted ancestors. SIMD also advances depth
+    // for the child retained by this job and for each deferred sibling.
+    const LOCAL_DEPTH: bool = false;
+    fn split(&mut self, node: &mut Node, range: Range<usize>, depth: u32) -> Option<[Node; 2]>;
     fn split_off(&mut self, cut: usize) -> Self;
     fn into_ids(self) -> Vec<Index>;
 }
@@ -37,14 +40,22 @@ pub(super) fn run(
     work: impl Work,
     ctx: BvhContext<'static>,
 ) -> (Vec<Node>, Vec<Index>) {
+    run_into(root, work, ctx, (Vec::new(), Vec::new()))
+}
+
+pub(super) fn run_into(
+    root: Node,
+    work: impl Work,
+    ctx: BvhContext<'static>,
+    (mut nodes, mut ids): (Vec<Node>, Vec<Index>),
+) -> (Vec<Node>, Vec<Index>) {
     let n = root.tri_count as usize;
+    nodes.resize(2 * n, Node::default());
+    ids.resize(n, 0);
     let group = Arc::new(Group {
         ctx,
         next: AtomicUsize::new(2),
-        output: Mutex::new(Output {
-            nodes: vec![Node::default(); 2 * n],
-            ids: vec![0; n],
-        }),
+        output: Mutex::new(Output { nodes, ids }),
         pending: AtomicUsize::new(1),
     });
     group.task(work, 0, root, 0);
@@ -62,13 +73,13 @@ pub(super) fn run(
 
 impl Group {
     fn task<W: Work>(self: &Arc<Self>, mut work: W, slot: usize, root: Node, depth: u32) {
-        let mut stack = vec![(slot, root)];
+        let mut stack = vec![(slot, root, depth)];
         let mut base = root.left_first as usize;
         let mut completed = Vec::new();
-        while let Some((slot, mut node)) = stack.pop() {
+        while let Some((slot, mut node, depth)) = stack.pop() {
             let start = node.left_first as usize - base;
             let range = start..start + node.tri_count as usize;
-            if let Some([left, right]) = work.split(&mut node, range) {
+            if let Some([left, right]) = work.split(&mut node, range, depth) {
                 // The partition has already permuted IDs when the upstream
                 // fixed-size deferred stack refuses a further child pair.
                 if stack.len() == 128 {
@@ -80,8 +91,9 @@ impl Group {
                 node.tri_count = 0;
                 let l = left.tri_count as usize;
                 let r = right.tri_count as usize;
-                let mut a = (pair, left);
-                let mut b = (pair + 1, right);
+                let next_depth = depth + u32::from(W::LOCAL_DEPTH);
+                let mut a = (pair, left, next_depth);
+                let mut b = (pair + 1, right, next_depth);
                 if let Some(spawn_left) = spawn_rules::spawn_left(l, r, depth) {
                     // A local deferred sibling means both children were already
                     // below threshold or depth-limited. Neither can spawn again.
@@ -164,10 +176,11 @@ impl<'a> Bvh<'a> {
         )
     }
 
-    /// Use the scalar Build dispatcher with caller scheduling for binned and
-    /// full-sweep subdivision. The loop and spawn hooks run after presplitting.
-    /// Set threads to one for serial execution. Otherwise the scheduler controls
-    /// parallelism. Post-optimization uses the loop hook. Spatial splitting uses native workers.
+    /// Use the scalar Build dispatcher with caller scheduling for binned,
+    /// full-sweep and spatial subdivision. Set threads to one for serial
+    /// execution. Spatial builds copy the triangle positions for owned jobs.
+    /// Final compaction and post-optimization use the loop hook independently
+    /// of the threshold for submitting subtrees.
     pub fn build_scalar_with_context(
         mesh: &'a [Triangle],
         settings: BuildSettings,

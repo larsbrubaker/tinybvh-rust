@@ -16,12 +16,12 @@ mod decode_ranges;
 #[path="../src/fit_count.rs"] mod fit_count;
 #[path="../src/spawn_rules.rs"] mod spawn_rules;
 #[path="../src/hit_ids.rs"] mod hit_ids;
+#[path="../src/hq_tasks.rs"] mod hq_tasks;
 #[path="../src/presplit_leaf.rs"] mod presplit_leaf;
 #[path="../src/move_order.rs"] mod move_order;
 #[path="../src/optimize_schedule.rs"] mod optimize_schedule;
 mod move_claims;
-#[path="../src/octant_sort.rs"]
-mod octant_sort;
+#[path="../src/octant_sort.rs"] mod octant_sort;
 mod direct_octants;
 #[path="../src/partition.rs"]
 mod partition;

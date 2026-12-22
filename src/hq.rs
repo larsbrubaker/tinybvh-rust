@@ -248,7 +248,12 @@ fn bin_slices<const N: usize, const BINS: usize>(
     });
     bins
 }
+#[path = "hq_schedule.rs"]
+mod schedule;
+
+#[derive(Clone, Copy)]
 struct Builder<'a> {
+    ctx: Option<crate::BvhContext<'static>>,
     costs: crate::SahCosts,
     g: Geometry<'a>,
     small: Vec3,
@@ -278,7 +283,7 @@ impl Builder<'_> {
         let mut best = None;
         let mut score = f.len() as Float * self.costs.intersection as Float;
         let scale = extent.map(|x| count as Float / x);
-        let bins = bin_slices::<3, BINS>(f, workers, |f, bins| {
+        let fill = |f: &[Fragment], bins: &mut [[Bin; BINS]; 3]| {
             for item in f {
                 let b = item.bounds;
                 for k in 0..3 {
@@ -289,7 +294,15 @@ impl Builder<'_> {
                     bin.bounds = union(bin.bounds, b);
                 }
             }
-        });
+        };
+        let sliced = self
+            .ctx
+            .as_ref()
+            .filter(|_| crate::hq_tasks::bins(f.len()) > 1);
+        let bins = match sliced {
+            Some(ctx) => schedule::objects(f, ctx, fill),
+            None => bin_slices(f, workers, fill),
+        };
         for k in 0..3 {
             if extent[k] <= self.small[k] {
                 continue;
@@ -325,17 +338,24 @@ impl Builder<'_> {
         let smallest = if extent[k] < extent[2] { k } else { 2 };
         axes = crate::partition::spatial_axes(axes, smallest as u8, self.skip_smallest);
         score *= 0.985f32 as Float;
+        let parallel = sliced.map(|ctx| schedule::spatial::<BINS>(f, ctx, self.g, n, count, axes));
         for k in 0..3 {
             if axes & (1 << k) == 0 {
                 continue;
             }
-            let grid = Grid::new(n, k, count);
-            let [bins] = bin_slices::<1, BINS>(f, workers, |f, bins| {
-                for &item in f {
-                    grid.insert(item, self.g, &mut bins[0]);
-                }
-            });
-            sweep(&bins, count, k, split_cost, |mut p| {
+            let local;
+            let bins = if let Some(parts) = &parallel {
+                &parts[k]
+            } else {
+                let grid = Grid::new(n, k, count);
+                local = bin_slices::<1, BINS>(f, workers, |f, bins| {
+                    for &item in f {
+                        grid.insert(item, self.g, &mut bins[0]);
+                    }
+                });
+                &local[0]
+            };
+            sweep(bins, count, k, split_cost, |mut p| {
                 if p.score < score && p.nl + p.nr < budget && p.nl > 0 && p.nr > 0 {
                     p.spatial = true;
                     p.left.max[k] = p.right.min[k];
@@ -500,98 +520,12 @@ impl Builder<'_> {
         }
         Some((bounds(&out[..a]), bounds(&out[b..]), a, b))
     }
-
-    // Ping-pong between the two scratch arrays. Each child receives half the
-    // unoccupied space, exactly as with the original absolute slice offsets.
-    fn build<const EVEN: usize, const ODD: usize>(
-        &self,
-        nodes: &mut Vec<Node>,
-        i: usize,
-        ids: &mut Vec<Index>,
-        work: Work<'_>,
-        workers: usize,
-    ) {
-        let Work {
-            src,
-            dst,
-            start,
-            bins,
-        } = work;
-        let n = nodes[i];
-        let count = n.tri_count as usize;
-        let from = n.left_first as usize - start;
-        let active = &src[from..from + count];
-        let plan = if count > self.leaf_prims.max(1) {
-            // Use exact-size arrays for compile-time builds and the active
-            // prefix of the larger buffer for runtime-selected counts.
-            let active_bins = if EVEN == 128 { bins[0] } else { EVEN };
-            self.partition::<EVEN>(n, active, dst, active_bins, workers)
-        } else {
-            None
-        };
-        let Some((mut l, mut r, a, b)) = plan else {
-            // Left-first allocation already gives the compact node order.
-            nodes[i].left_first = ids.len() as Index;
-            ids.extend(active.iter().map(|f| f.id));
-            return;
-        };
-        l.left_first = start as Index;
-        l.tri_count = a as Index;
-        r.left_first = (start + b) as Index;
-        r.tri_count = (dst.len() - b) as Index;
-        let child = nodes.len();
-        nodes[i].tri_count = 0;
-        nodes[i].left_first = child as Index;
-        nodes.extend([l, r]);
-        let mid = crate::partition::slack_cut(a, b);
-        let (sa, sb) = src.split_at_mut(mid);
-        let (da, db) = dst.split_at_mut(mid);
-
-        let left = Work {
-            src: da,
-            dst: sa,
-            bins: [bins[1], bins[0]],
-            start,
-        };
-        let right = Work {
-            src: db,
-            dst: sb,
-            bins: [bins[1], bins[0]],
-            start: start + mid,
-        };
-        if workers > 1 && count >= 5000 {
-            let (lw, rw) = crate::partition::worker_split(workers);
-            std::thread::scope(|scope| {
-                let handle = scope.spawn(move || {
-                    let mut part = vec![r];
-                    let mut refs = Vec::with_capacity(r.tri_count as usize);
-                    self.build::<ODD, EVEN>(&mut part, 0, &mut refs, right, rw);
-                    (part, refs)
-                });
-                self.build::<ODD, EVEN>(nodes, child, ids, left, lw);
-                let (mut part, refs) = handle.join().unwrap();
-                for n in &mut part {
-                    if n.is_leaf() {
-                        n.left_first += ids.len() as Index;
-                    }
-                }
-                ids.extend_from_slice(&refs);
-                merge_subtree(nodes, child + 1, part);
-            });
-        } else {
-            self.build::<ODD, EVEN>(nodes, child, ids, left, 1);
-            self.build::<ODD, EVEN>(nodes, child + 1, ids, right, 1);
-        }
-    }
 }
-struct Work<'a> {
-    src: &'a mut [Fragment],
-    dst: &'a mut [Fragment],
-    bins: [usize; 2],
-    start: usize,
-}
-#[path = "hq_api.rs"]
-mod api;
+
+#[path = "hq_build.rs"]
+mod build;
+use build::Work;
+
 impl<'a> Bvh<'a> {
     pub(super) fn spatial_build<const EVEN: usize, const ODD: usize>(
         geometry: Geometry<'a>,
@@ -623,14 +557,34 @@ impl<'a> Bvh<'a> {
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
         let capacity = count + count / 2;
-        let workers = spatial_workers(count, threads);
-        let (root, mut src) = prepare(geometry, capacity, workers);
+        let context = pool.context;
+        let workers = if context.is_some() {
+            1
+        } else {
+            spatial_workers(count, threads)
+        };
+        let threaded = context.filter(|c| {
+            crate::spawn_rules::threaded(
+                count,
+                threads != 1,
+                c.spawn.is_some(),
+                c.barrier.is_some(),
+            )
+        });
+        let (root, mut src, mut jobs) = if let Some(ctx) = &threaded {
+            let (root, src, jobs) = schedule::prepare(geometry, capacity, ctx);
+            (root, src, Some(jobs))
+        } else {
+            let (root, src) = prepare(geometry, capacity, workers);
+            (root, src, None)
+        };
         let mut dst = vec![Fragment::default(); capacity];
         let slots = crate::reload_policy::node_slots(count, false).expect("SBVH pool overflow");
         let (mut nodes, mut indices) = pool.buffers(slots);
         nodes.extend([root, Node::default()]);
         let small = std::array::from_fn(|k| (root.max[k] - root.min[k]) * 1e-7f32 as Float);
         let builder = Builder {
+            ctx: threaded,
             costs,
             g: geometry,
             root_area: area(root),
@@ -651,12 +605,21 @@ impl<'a> Bvh<'a> {
                 bins,
             },
             workers,
+            jobs.as_mut(),
         );
+        // Deferred jobs own their spans. Release both large scratch
+        // arrays before the barrier starts draining a caller's queue.
+        drop(src);
+        drop(dst);
+        if let (Some(ctx), Some(jobs)) = (threaded, jobs) {
+            ctx.barrier();
+            jobs.join(&mut nodes, &mut indices);
+        }
         // Upstream Compact returns immediately for a single root leaf.
         if nodes[0].is_leaf() {
             indices.resize(capacity, 0);
         }
-        Self {
+        let mut tree = Self {
             geometry: geometry.into(),
             nodes,
             indices,
@@ -676,7 +639,14 @@ impl<'a> Bvh<'a> {
             over_indices: geometry.indexed(),
             watertight: false,
             opacity: None,
+        };
+        // Compact uses PoolAvailable independently of build job hooks.
+        if let Some(ctx) =
+            context.filter(|c| threads != 1 && (threaded.is_some() || c.parallel_for.is_some()))
+        {
+            tree.compact_with_context(true, &ctx);
         }
+        tree
     }
 }
 
@@ -741,3 +711,6 @@ fn prepare(g: Geometry<'_>, capacity: usize, workers: usize) -> (Node, Vec<Fragm
     root.tri_count = n as Index;
     (root, src)
 }
+
+#[path = "hq_api.rs"]
+mod api;

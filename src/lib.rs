@@ -27,6 +27,7 @@ mod decode_order;
 mod error_buffer;
 mod fit_count;
 mod hit_ids;
+mod hq_tasks;
 mod move_order;
 mod octant_sort;
 mod optimize_schedule;

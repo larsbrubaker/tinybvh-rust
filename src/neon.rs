@@ -6,6 +6,9 @@ use super::{
     BonsaiOptions, Bvh, Node, Triangle, Vec3, VertexSlice, FAR,
 };
 
+#[path = "neon_context.rs"]
+mod context;
+
 /// The two single-precision SIMD construction algorithms in TinyBVH.
 /// Both are available on every host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,8 +270,24 @@ impl<'a> Bvh<'a> {
         } = options;
         let count = geometry.count();
         assert!(count > 0 && count <= u32::MAX as usize / 3);
-        let workers = super::hq::spatial_workers(count, threads);
-        let (mut root, mut fragments) = prepare_bounds::<SIGNED>(geometry, count, workers);
+        let context = pool.context.filter(|_| bonsai.is_none());
+        let workers = if context.is_some() {
+            1
+        } else {
+            super::hq::spatial_workers(count, threads)
+        };
+        // PrepareSIMDBuild decides before presplitting. The horizontal
+        // binning threshold later uses the expanded fragment count.
+        let threaded = context.filter(|c| {
+            crate::spawn_rules::threaded(
+                count,
+                threads != 1,
+                c.spawn.is_some(),
+                c.barrier.is_some(),
+            )
+        });
+        let (mut root, mut fragments) =
+            prepare_bounds::<SIGNED>(geometry, count, workers, threaded.as_ref());
         let hq = options.spatial_splits && bonsai.is_some();
         // PrepareSIMDBuild reserves the entire fragment budget, including
         // unused slots. Bonsai HQ replaces presplitting with floor(N/2).
@@ -313,29 +332,34 @@ impl<'a> Bvh<'a> {
             pieces = Some(clipped);
         }
         let (mut nodes, mut indices) = pool.buffers(capacity);
-        nodes.extend([root, Node::default()]);
-        indices.extend(0..root.tri_count);
-        if !bonsai.is_some_and(|options| {
-            super::bonsai::build::<SIGNED, AVX>(
-                &fragments,
-                &mut nodes,
-                &mut indices,
-                (force, costs),
-                workers,
-                options,
-                cells,
-            )
-        }) {
-            Builder {
-                root,
-                fragments: &fragments,
-                force,
-                sah: true,
-                split: |node, root, frags: &[Node], ids: &mut [u32]| {
-                    split::<SIGNED, AVX>(node, root, frags, ids, force, costs)
-                },
+        if let Some(ctx) = threaded {
+            (nodes, indices) =
+                context::build::<SIGNED, AVX>(root, fragments, force, costs, ctx, (nodes, indices));
+        } else {
+            nodes.extend([root, Node::default()]);
+            indices.extend(0..root.tri_count);
+            if !bonsai.is_some_and(|options| {
+                super::bonsai::build::<SIGNED, AVX>(
+                    &fragments,
+                    &mut nodes,
+                    &mut indices,
+                    (force, costs),
+                    workers,
+                    options,
+                    cells,
+                )
+            }) {
+                Builder {
+                    root,
+                    fragments: &fragments,
+                    force,
+                    sah: true,
+                    split: |node, root, frags: &[Node], ids: &mut [u32]| {
+                        split::<SIGNED, AVX>(node, root, frags, ids, force, costs)
+                    },
+                }
+                .run(&mut nodes, 0, &mut indices, workers, 0);
             }
-            .run(&mut nodes, 0, &mut indices, workers, 0);
         }
         if let Some(pieces) = pieces.as_ref() {
             super::hq::presplit::finish(
@@ -371,6 +395,7 @@ fn prepare_bounds<const SIGNED: bool>(
     geometry: Geometry<'_>,
     count: usize,
     workers: usize,
+    ctx: Option<&crate::BvhContext<'_>>,
 ) -> (Node, Vec<Node>) {
     let fragment = |id: usize| {
         if !SIGNED {
@@ -382,6 +407,9 @@ fn prepare_bounds<const SIGNED: bool>(
         }
         f
     };
+    if let Some(ctx) = ctx {
+        return context::prepare::<SIGNED>(count, fragment, ctx);
+    }
     let mut root = Node::empty();
     let tasks = workers.min(count.div_ceil(8192));
     let fragments = if tasks == 1 {
@@ -534,11 +562,39 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
     if ids.len() <= 4 {
         return tiny::<SIGNED, AVX>(node, frags, ids, force, costs);
     }
-    binned::<SIGNED, AVX>(node, root, frags, ids, force, costs, area)
+    binned::<SIGNED, AVX, false>(node, root, frags, ids, force, costs, area, None)
 }
 
+#[path = "neon_slices.rs"]
+mod slices;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn split_scheduled<const SIGNED: bool, const AVX: bool>(
+    node: Node,
+    root: Node,
+    frags: &[Node],
+    ids: &mut [u32],
+    force: bool,
+    costs: crate::SahCosts,
+    depth: u32,
+    ctx: &crate::BvhContext<'_>,
+) -> Option<(Node, Node, u32)> {
+    let count = crate::hq_tasks::simd(ids.len(), depth);
+    if count == 1 {
+        return split::<SIGNED, AVX>(node, root, frags, ids, force, costs);
+    }
+    let area = node.surface_area();
+    if area == 0. && !force {
+        return None;
+    }
+    let schedule = slices::Schedule { count, ctx };
+    binned::<SIGNED, AVX, true>(node, root, frags, ids, force, costs, area, Some(schedule))
+}
+
+// Keep the ordinary histogram and in-place partition free of hook checks.
 #[inline(never)]
-fn binned<const SIGNED: bool, const AVX: bool>(
+#[allow(clippy::too_many_arguments)]
+fn binned<const SIGNED: bool, const AVX: bool, const SLICED: bool>(
     node: Node,
     root: Node,
     frags: &[Node],
@@ -546,6 +602,7 @@ fn binned<const SIGNED: bool, const AVX: bool>(
     force: bool,
     costs: crate::SahCosts,
     area: f32,
+    schedule: Option<slices::Schedule<'_>>,
 ) -> Option<(Node, Node, u32)> {
     let scale: [f32; 3] = std::array::from_fn(|k| {
         let d = node.max[k] - node.min[k];
@@ -563,16 +620,25 @@ fn binned<const SIGNED: bool, const AVX: bool>(
     let mut bins = [[[-FAR; 8]; 8]; 3];
     let mut counts = [[0u32; 8]; 3];
     let union = |a: [f32; 8], b: [f32; 8]| -> [f32; 8] { std::array::from_fn(|i| a[i].max(b[i])) };
-    for &id in ids.iter() {
-        let f = frags[id as usize];
-        let packed = [
-            -f.min[0], -f.min[1], -f.min[2], 0., f.max[0], f.max[1], f.max[2], 0.,
-        ];
-        for (k, list) in bins.iter_mut().enumerate() {
-            let j = bin(f, k);
-            list[j] = union(list[j], packed);
-            counts[k][j] += 1;
+    let fill = |source: &[u32], bins: &mut slices::Bins, counts: &mut slices::Counts| {
+        for &id in source {
+            let f = frags[id as usize];
+            let packed = [
+                -f.min[0], -f.min[1], -f.min[2], 0., f.max[0], f.max[1], f.max[2], 0.,
+            ];
+            for (k, list) in bins.iter_mut().enumerate() {
+                let j = bin(f, k);
+                list[j] = union(list[j], packed);
+                counts[k][j] += 1;
+            }
         }
+    };
+    if SLICED {
+        schedule
+            .unwrap()
+            .histogram(ids, &mut bins, &mut counts, fill);
+    } else {
+        fill(ids, &mut bins, &mut counts);
     }
     let mut best = FAR;
     let (mut axis, mut pos) = (0, 0);
@@ -631,7 +697,11 @@ fn binned<const SIGNED: bool, const AVX: bool>(
     let (mut i, mut j) = (0, ids.len());
     let mut a = Node::empty();
     let mut b = a;
-    if AVX {
+    if AVX && SLICED {
+        (i, a, b) = schedule
+            .unwrap()
+            .partition(ids, frags, |f| bin(f, axis) <= pos);
+    } else if AVX {
         // Forward partition. Even a right-side fragment swaps with the
         // first unassigned slot, determining later leaf and tie order.
         for k in 0..ids.len() {

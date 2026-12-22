@@ -35,7 +35,7 @@ pub(super) fn build(
 }
 
 impl scheduled::Work for Binned {
-    fn split(&mut self, node: &mut Node, range: Range<usize>) -> Option<[Node; 2]> {
+    fn split(&mut self, node: &mut Node, range: Range<usize>, _: u32) -> Option<[Node; 2]> {
         if node.tri_count < 2 {
             return None;
         }
