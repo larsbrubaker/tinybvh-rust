@@ -1,7 +1,8 @@
 use super::{
-    fail, BvhSlot, Code, DoubleGeometry, DoubleHandle, DynamicCpuBvh, Input, Settings, Tree,
+    fail, BvhSlot, Code, CpuBvh, DynamicCpuBvh, Handle, Input, ProtocolGeometry, Settings, Tree,
+    LOAD_OP,
 };
-use crate::double::CpuBvh;
+use crate::CpuKernel;
 use std::path::Path;
 
 enum Source<'a, 'b> {
@@ -24,20 +25,21 @@ fn load_error(name: &str, packed: bool) -> Code {
     } else {
         "is missing, or does not match this layout, version or geometry"
     };
-    fail(Code::Io, &format!("tbvh_loadd: '{name}' {reason}"))
+    fail(Code::Io, &format!("{LOAD_OP}: '{name}' {reason}"))
 }
 
-impl<'a> DoubleHandle<'a> {
+impl<'a> Handle<'a> {
     /// Serialize a native cache. Binary caches include vertex and index records.
     /// Process addresses and unused bytes in the C object image are sanitized.
     pub fn save_bytes(&self) -> Result<Vec<u8>, Code> {
         self.ensure_valid("tbvh_save")?;
         let mut out = Vec::new();
         let empty = || fail(Code::NotBuilt, "tbvh_save: not built");
-        let packed = match &self.tree {
-            Tree::Binary(slot) => {
+        edit_tree!(
+            &self.tree,
+            slot => {
                 let b = slot.tree().ok_or_else(empty)?;
-                if b.is_tlas() || b.has_custom_geometry() {
+                if b.is_tlas() || slot.callbacks.is_some() {
                     return Err(fail(
                         Code::Unsupported,
                         "tbvh_save: a TLAS or custom geometry cannot be saved",
@@ -45,18 +47,15 @@ impl<'a> DoubleHandle<'a> {
                 }
                 b.save(&mut out, true)
                     .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode binary cache"))?;
-                false
-            }
-            Tree::Packed(cpu) => {
-                cpu.as_ref()
-                    .ok_or_else(empty)?
-                    .packed()
+            },
+            cpu => {
+                cpu.packed()
                     .save(&mut out)
                     .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode packed cache"))?;
-                true
-            }
-        };
-        self.settings.write_cache(&mut out, packed);
+            },
+            return Err(empty())
+        );
+        self.settings.write_cache(&mut out, self.layout());
         Ok(out)
     }
 
@@ -77,13 +76,13 @@ impl<'a> DoubleHandle<'a> {
     pub fn load(
         &mut self,
         path: impl AsRef<Path>,
-        geometry: Option<DoubleGeometry<'a>>,
+        geometry: Option<ProtocolGeometry<'a>>,
     ) -> Result<(), Code> {
         let supplied = self.cache_geometry(geometry)?;
         let path = path.as_ref();
         let name = path.to_string_lossy();
         let data = std::fs::read(path)
-            .map_err(|_| load_error(&name, matches!(self.tree, Tree::Packed(_))))?;
+            .map_err(|_| load_error(&name, !matches!(self.tree, Tree::Binary(_))))?;
         self.load_image(&name, Source::File(&data), supplied, geometry)
     }
 
@@ -93,7 +92,7 @@ impl<'a> DoubleHandle<'a> {
         &mut self,
         name: &str,
         bytes: &'a [u8],
-        geometry: Option<DoubleGeometry<'a>>,
+        geometry: Option<ProtocolGeometry<'a>>,
     ) -> Result<(), Code> {
         let supplied = self.cache_geometry(geometry)?;
         self.load_image(name, Source::Borrowed(bytes), supplied, geometry)
@@ -101,12 +100,12 @@ impl<'a> DoubleHandle<'a> {
 
     fn cache_geometry(
         &self,
-        geometry: Option<DoubleGeometry<'a>>,
+        geometry: Option<ProtocolGeometry<'a>>,
     ) -> Result<Option<Input<'a>>, Code> {
-        self.ensure_valid("tbvh_loadd")?;
+        self.ensure_valid(LOAD_OP)?;
         if matches!(self.tree, Tree::Binary(_)) {
             if let Some(g) = geometry {
-                return Self::strided_input(g, "tbvh_loadd").map(|(input, _)| Some(input));
+                return Self::strided_input(g, LOAD_OP).map(|(input, _)| Some(input));
             }
         }
         Ok(None)
@@ -117,13 +116,14 @@ impl<'a> DoubleHandle<'a> {
         name: &str,
         source: Source<'a, '_>,
         supplied: Option<Input<'a>>,
-        geometry: Option<DoubleGeometry<'a>>,
+        geometry: Option<ProtocolGeometry<'a>>,
     ) -> Result<(), Code> {
-        let packed = matches!(self.tree, Tree::Packed(_));
-        let settings =
-            Settings::from_cache(source.bytes(), packed).ok_or_else(|| load_error(name, packed))?;
-        match &mut self.tree {
-            Tree::Binary(slot) => {
+        let packed = !matches!(self.tree, Tree::Binary(_));
+        let settings = Settings::from_cache(source.bytes(), self.layout())
+            .ok_or_else(|| load_error(name, packed))?;
+        edit_tree!(
+            &mut self.tree,
+            slot => {
                 // Decode into a fresh slot to distinguish failures before
                 // release from failures which install an empty receiver.
                 let mut next = BvhSlot::default();
@@ -138,31 +138,45 @@ impl<'a> DoubleHandle<'a> {
                     },
                 };
                 if result.is_ok() || next.cleared_bounds().is_some() {
-                    **slot = next;
+                    slot.replace_cache(next);
                     self.settings = settings;
                 }
                 result.map_err(|_| load_error(name, false))
-            }
-            Tree::Packed(dest) => {
-                let mut cpu =
-                    CpuBvh::<4>::load(source.bytes()).map_err(|_| load_error(name, true))?;
-                let count = cpu.source_count();
-                if let Some(g) = geometry {
-                    let expected = if g.prim_count == 0 {
-                        g.vertex_count / 3
-                    } else {
-                        g.prim_count
-                    };
-                    if count != expected {
-                        return Err(fail(Code::Io,&format!("tbvh_loadd: '{name}' holds {count} primitives, the geometry {expected}")));
-                    }
-                }
-                cpu.set_kernel(self.kernel);
+            },
+            dest => {
+                let (cpu, count) = decode_packed(name, source.bytes(), geometry, self.kernel)?;
+                *dest = Some(cpu);
                 self.packed_prim_count = count as u64;
-                *dest = Some(Box::new(DynamicCpuBvh::from_packed(cpu)));
                 self.settings = settings;
                 Ok(())
             }
+        )
+    }
+}
+
+// A native packed load and a BVH2 conversion both consume the image
+// completely. The caller replaces the destination only after count validation.
+fn decode_packed<'a, const M: usize>(
+    name: &str,
+    bytes: &[u8],
+    geometry: Option<ProtocolGeometry<'_>>,
+    kernel: CpuKernel,
+) -> Result<(Box<DynamicCpuBvh<'a, M>>, usize), Code> {
+    let mut cpu = CpuBvh::<M>::load(bytes).map_err(|_| load_error(name, true))?;
+    let count = cpu.source_count();
+    if let Some(g) = geometry {
+        let expected = if g.prim_count == 0 {
+            g.vertex_count / 3
+        } else {
+            g.prim_count
+        };
+        if count != expected {
+            return Err(fail(
+                Code::Io,
+                &format!("{LOAD_OP}: '{name}' holds {count} primitives, the geometry {expected}"),
+            ));
         }
     }
+    cpu.set_kernel(kernel);
+    Ok((Box::new(DynamicCpuBvh::from_packed(cpu)), count))
 }

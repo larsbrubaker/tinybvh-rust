@@ -3,12 +3,13 @@ macro_rules! edit_tree {
 }
 use super::{fail, Code, Layout, Settings};
 use crate::{
-    double::{BvhSlot, DynamicCpuBvh, Ray, Triangle, Vec3, VertexSlice},
+    double::{BvhSlot, CpuBvh, DynamicCpuBvh, ProtocolBinary, Ray, Triangle, Vec3, VertexSlice},
     CpuKernel,
 };
 
 #[path = "cache.rs"]
 mod cache;
+const LOAD_OP: &str = "tbvh_loadd";
 
 #[path = "tlas.rs"]
 mod tlas;
@@ -39,7 +40,7 @@ pub enum Quality {
 }
 
 enum Tree<'a> {
-    Binary(Box<BvhSlot<'a>>),
+    Binary(Box<ProtocolBinary<'a>>),
     Packed(Option<Box<DynamicCpuBvh<'a, 4>>>),
 }
 
@@ -288,6 +289,9 @@ impl<'a> DoubleHandle<'a> {
                 packed.set_kernel(self.kernel);
                 *dest = Some(Box::new(packed));
             }
+        }
+        if let Tree::Binary(slot) = &mut self.tree {
+            slot.triangles_built();
         }
         Ok(())
     }

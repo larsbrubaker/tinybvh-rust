@@ -73,7 +73,7 @@ impl<'a> VerboseBvh<'a> {
     pub fn is_over_aabbs(&self) -> bool {
         matches!(
             self.geometry.view(),
-            Geometry::Instances(_) | Geometry::Custom(_)
+            Geometry::Instances(_) | Geometry::Custom(..)
         )
     }
     pub fn is_over_indices(&self) -> bool {

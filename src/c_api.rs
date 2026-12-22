@@ -21,6 +21,13 @@ use std::{
 // The single and double protocols support different sets of CPU layouts.
 macro_rules! edit_layout {
     ([$($packed:ident),+], $tree:expr, $slot:ident => $binary:expr,
+        $dest:ident => $replace:expr) => {
+        match $tree {
+            Tree::Binary($slot) => $binary,
+            $(Tree::$packed($dest) => $replace,)+
+        }
+    };
+    ([$($packed:ident),+], $tree:expr, $slot:ident => $binary:expr,
         $cpu:ident => $present:expr, $absent:expr) => {
         match $tree {
             Tree::Binary($slot) => $binary,

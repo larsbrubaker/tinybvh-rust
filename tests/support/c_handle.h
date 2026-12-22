@@ -25,6 +25,8 @@ static void protocol_status(FILE *out, int32_t status)
 #include "c_single_build.h"
 #include "c_single_invalid.h"
 #include "c_single_maintenance.h"
+#include "c_single_custom.h"
+#include "c_single_cache.h"
 #include "c_single_tlas.h"
 
 static void check_protocol(FILE *out)
@@ -117,5 +119,7 @@ static void check_protocol(FILE *out)
     check_tlas_protocol(out);
     check_single_invalid(out);
     check_single_maintenance(out);
+    check_single_cache(out);
     check_single_tlas(out);
+    check_single_custom(out);
 }

@@ -179,6 +179,10 @@ pub use amd8::Amd8Bvh;
 #[path = "cache.rs"]
 mod cache;
 pub use cache::BvhSlot;
+#[path = "protocol_binary.rs"]
+mod protocol_binary;
+pub(crate) use cache::SavedSettings;
+pub(crate) use protocol_binary::ProtocolBinary;
 
 #[path = "gpu_cache.rs"]
 mod gpu_cache;
@@ -237,4 +241,18 @@ fn configured_simd(
     pool: tree::BuildPool,
 ) -> Bvh<'_> {
     Bvh::simd_weighted(g, settings, costs, pool)
+}
+
+impl BoundsBvh {
+    pub(crate) fn from_callback_bounds(
+        source: &dyn CustomGeometry,
+        settings: crate::BuildSettings,
+    ) -> Self {
+        Self::detach(Bvh::build_custom_configured(source, settings))
+    }
+
+    pub(crate) fn unbound<'a>(self) -> Bvh<'a> {
+        let n = self.indices.len();
+        self.attach(geometry::Geometry::Custom(None, n))
+    }
 }

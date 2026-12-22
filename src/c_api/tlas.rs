@@ -69,7 +69,7 @@ impl<'a> Handle<'a> {
                     &format!("{TLAS_OP}: BLAS {i} is not a valid handle"),
                 ));
             }
-            let empty = edit_tree!(&b.tree, s => s.tree().is_none(), _cpu => false, true);
+            let empty = edit_tree!(&b.tree, s => s.tree().is_none() || s.missing_callbacks(), _cpu => false, true);
             if empty {
                 return Err(fail(
                     Code::NotBuilt,
@@ -100,7 +100,7 @@ impl<'a> Handle<'a> {
                 instance
             })
             .collect();
-        **slot = Bvh::build_owned_instances(placements, settings).into();
+        slot.replace_bounds(Bvh::build_owned_instances(placements, settings));
         Ok(())
     }
 }

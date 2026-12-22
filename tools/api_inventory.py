@@ -50,7 +50,7 @@ C_GROUPS = [
     ("Settings", "build_settings_default set_build_settings get_build_settings",
      "[BuildSettings](src/lib.rs) and [configured builds](src/settings.rs). [Protocol settings](tests/support/c_settings.rs) check defaults, invalid records and all flag combinations."),
     ("Build", "build buildd build_custom set_custom_geometry build_aabbs",
-     "[Geometry](src/geometry.rs), [bounds](tests/bounds.rs) and C custom geometry fixtures. [SingleHandle](src/c_api/single.rs) and [DoubleHandle](src/c_api/handle.rs) accept triangle, indexed and strided inputs on CPU layouts. Custom geometry and bounds through handles remain open."),
+     "[Geometry](src/geometry.rs), [bounds](tests/bounds.rs) and C custom geometry fixtures. [SingleHandle](src/c_api/single.rs) and [DoubleHandle](src/c_api/handle.rs) accept triangle, indexed and strided inputs on CPU layouts. [Custom handle comparisons](tests/support/c_single_custom.rs) cover callback changes, bounds builds and instancing."),
     ("Maintenance", "refit optimize",
      "[Single](tests/support/c_single_maintenance.rs) and [double](tests/support/c_maintenance.rs) tests compare refit and optimization with default and explicit iteration counts. The [verbose tests](tests/verbose.rs) check the intermediate edits."),
     ("Traversal", "intersect intersectd is_occluded is_occludedd intersect_bundle is_occluded_bundle",
@@ -58,7 +58,7 @@ C_GROUPS = [
     ("Inspection", "get_info get_sah_cost get_buffer",
      "[Double views](src/c_api/inspection.rs) borrow node and index slices. [Inspection tests](tests/support/c_inspect.rs) check flags, counts, bounds, buffer bytes and errors. [Single views](tests/support/c_single_inspect.rs) cover the three CPU layouts. Other layouts remain open."),
     ("Cache", "save load loadd",
-     "[Cache comparisons](tests/cache.rs) and [double handle file exchange](tests/support/c_cache_protocol.rs) including external geometry and failed loads. Single handle coverage remains open."),
+     "[Cache comparisons](tests/cache.rs) and file exchange through [single](tests/support/c_single_cache.rs) and [double](tests/support/c_cache_protocol.rs) CPU handles include external geometry, conversions and failed loads. Other handle layouts remain open."),
 ]
 
 

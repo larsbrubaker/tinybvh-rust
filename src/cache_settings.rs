@@ -73,3 +73,105 @@ impl SavedSettings {
         obj[Self::HQ..Self::HQ + 12].copy_from_slice(&self.hq);
     }
 }
+
+use super::{number, take, u32_word, PackedInfo, CPU_SIZE, HEADER, OBJECT, TRIS};
+use crate::c_api::{Settings, BONSAI_TOP_CHEAPEST, BUILD_HQ_ODD_EVEN, BUILD_PRESPLIT};
+
+impl SavedSettings {
+    // The cache layout numbers belong to BVHBase, not the C layout enum.
+    fn header(lanes: Option<usize>) -> u32 {
+        let layout = lanes.map_or(1, |n| PackedInfo::layout(n).expect("CPU width"));
+        HEADER + ((layout - 1) << 24)
+    }
+
+    // Require the pinned ABI here. Older checked-in float images have
+    // different settings offsets despite sharing the same cache version.
+    pub(crate) fn protocol_read(mut bytes: &[u8], lanes: Option<usize>) -> Option<Settings> {
+        let header = u32_word(&mut bytes).ok()?;
+        let native = header == Self::header(lanes);
+        if !native && header != HEADER {
+            return None;
+        }
+        let count = number(take(&mut bytes, 1, W).ok()?, 0).ok()?;
+        let size = if header == HEADER { OBJECT } else { CPU_SIZE };
+        let obj = take(&mut bytes, 1, size).ok()?;
+        if obj[120..124] != (header >> 24).to_ne_bytes()
+            || count == 0
+            || number(obj, TRIS).ok()? != count
+        {
+            return None;
+        }
+        if SavedSettings::FLAGS
+            .iter()
+            .any(|&k| obj[SavedSettings::BUILD + k] > 1)
+            || obj[SavedSettings::HQ + 4] > 1
+        {
+            return None;
+        }
+        let saved = SavedSettings::read(obj);
+        let mut flags = 0;
+        for (bit, k) in SavedSettings::FLAGS.into_iter().enumerate() {
+            flags |= u32::from(saved.build[k]) << bit;
+        }
+        let word = |data: &[u8], i: usize| u32::from_ne_bytes(data[i..i + 4].try_into().unwrap());
+        let mut s = Settings {
+            flags,
+            min_spatial_overlap: f32::from_bits(word(&saved.build, 4)),
+            presplit_factor: f32::from_bits(word(&saved.build, 12)),
+            bonsai_grid_prims: word(&saved.build, 20),
+            bonsai_prune_factor: f32::from_bits(word(&saved.build, 24)),
+            bonsai_top_tree: word(&saved.build, 28),
+            optimize_iterations: word(&saved.build, 36),
+            ..Settings::default()
+        };
+        // Static CPU4 and CPU8 Load copy only BVHBuildSettings from a BVH2.
+        // A native load restores the receiver's SAH and SBVH fields too.
+        if native {
+            let (trav, int) = crate::partition::cost_offsets(W);
+            s.c_trav = f32::from_bits(word(obj, trav));
+            s.c_int = f32::from_bits(word(obj, int));
+            s.hq_bins = word(&saved.hq, 0);
+            s.hq_leaf_prims = word(&saved.hq, 8);
+            if saved.hq[4] != 0 {
+                s.flags |= BUILD_HQ_ODD_EVEN;
+            }
+        }
+        // Avoid publishing a settings error or invoking a callback while
+        // probing a cache. The caller reports the load error.
+        if !(2..=128).contains(&s.hq_bins)
+            || s.bonsai_top_tree > BONSAI_TOP_CHEAPEST
+            || (s.flags & BUILD_PRESPLIT != 0
+                && (!s.presplit_factor.is_finite() || s.presplit_factor < 0.))
+        {
+            return None;
+        }
+        Some(s)
+    }
+
+    // Patch only initialized settings fields of a freshly saved image.
+    // BuildSettings alone loses inactive payloads and host-disabled SIMD.
+    pub(crate) fn protocol_write(settings: &Settings, bytes: &mut [u8], lanes: Option<usize>) {
+        assert!(bytes.starts_with(&Self::header(lanes).to_ne_bytes()));
+        let obj = &mut bytes[4 + W..];
+        let mut saved = SavedSettings {
+            build: [0; 44],
+            hq: [0; 12],
+        };
+        for (bit, k) in SavedSettings::FLAGS.into_iter().enumerate() {
+            saved.build[k] = u8::from(settings.flags & (1 << bit) != 0);
+        }
+        put32(&mut saved.build, 4, settings.min_spatial_overlap.to_bits());
+        put32(&mut saved.build, 12, settings.presplit_factor.to_bits());
+        put32(&mut saved.build, 20, settings.bonsai_grid_prims);
+        put32(&mut saved.build, 24, settings.bonsai_prune_factor.to_bits());
+        put32(&mut saved.build, 28, settings.bonsai_top_tree);
+        put32(&mut saved.build, 36, settings.optimize_iterations);
+        let (trav, int) = crate::partition::cost_offsets(W);
+        put32(obj, trav, settings.c_trav.to_bits());
+        put32(obj, int, settings.c_int.to_bits());
+        put32(&mut saved.hq, 0, settings.hq_bins);
+        saved.hq[4] = u8::from(settings.flags & BUILD_HQ_ODD_EVEN != 0);
+        put32(&mut saved.hq, 8, settings.hq_leaf_prims);
+        saved.write(obj);
+    }
+}

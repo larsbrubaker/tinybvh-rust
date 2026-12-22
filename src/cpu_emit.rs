@@ -59,7 +59,7 @@ impl<const M: usize> CpuBvh<'_, M> {
             assert!(
                 !matches!(
                     tree.geometry.view(),
-                    Geometry::Custom(_) | Geometry::Instances(_)
+                    Geometry::Custom(..) | Geometry::Instances(_)
                 ),
                 "expected triangle geometry"
             );

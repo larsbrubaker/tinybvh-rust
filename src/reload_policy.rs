@@ -155,3 +155,41 @@ pub(crate) fn records_fit(bytes: usize, count: usize, stride: usize, xyz: usize)
     };
     end <= bytes
 }
+
+// Cache files store full records, including any padding on the last one.
+// Reject overflowing products and truncated payloads before consuming bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_some() == (count * width <= bytes@.len()),
+        r.is_some() ==> r.unwrap().0@ == bytes@.take(count * width),
+        r.is_some() ==> r.unwrap().1@ == bytes@.skip(count * width),
+))]
+#[inline]
+pub(crate) fn split_records(bytes: &[u8], count: usize, width: usize) -> Option<(&[u8], &[u8])> {
+    let size = count.checked_mul(width)?;
+    if size > bytes.len() {
+        return None;
+    }
+    Some(bytes.split_at(size))
+}
+
+#[cfg(test)]
+#[test]
+fn cache_prefix_checks_all_record_bytes() {
+    let payload: [u8; 192] = std::array::from_fn(|i| i as u8);
+    for width in [4, 8, 16, 24, 32, 64] {
+        let n = payload.len() / width;
+        for available in 0..=payload.len() {
+            for count in [0, 1, n - 1, n, n + 1, usize::MAX / width + 1, usize::MAX] {
+                let bytes = &payload[..available];
+                let expected = if count > available / width {
+                    None
+                } else {
+                    let end = count * width;
+                    Some((&bytes[..end], &bytes[end..]))
+                };
+                assert_eq!(split_records(bytes, count, width), expected);
+            }
+        }
+    }
+}

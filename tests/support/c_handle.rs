@@ -2,6 +2,8 @@ use super::{read, CpuKernel, Ray, Triangle};
 use std::sync::{Arc, Mutex};
 use tinybvh_rust::c_api::*;
 
+#[path = "cache_fields.rs"]
+mod cache_fields;
 #[path = "c_cache_protocol.rs"]
 pub(super) mod cache_protocol;
 #[path = "c_config.rs"]
@@ -14,6 +16,10 @@ mod maintenance;
 mod settings;
 #[path = "c_single_build.rs"]
 mod single_build;
+#[path = "c_single_cache.rs"]
+pub(super) mod single_cache;
+#[path = "c_single_custom.rs"]
+mod single_custom;
 #[path = "c_single_invalid.rs"]
 mod single_invalid;
 #[path = "c_single_maintenance.rs"]
@@ -178,7 +184,9 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     tlas_protocol::check(input, kernel);
     single_invalid::check(input, kernel);
     single_maintenance::check(input, kernel);
+    single_cache::check(input, kernel);
     single_tlas::check(input, kernel);
+    single_custom::check(input, kernel);
     rejected_refits(&mesh);
     checked_buffers();
 }

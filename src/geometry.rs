@@ -45,7 +45,7 @@ pub(super) enum Geometry<'a> {
     Triples(&'a [Vec3], usize),
     Indexed(&'a [Vec3], &'a [[Index; 3]]),
     Instances(&'a [super::Instance<'a>]),
-    Custom(&'a dyn CustomGeometry),
+    Custom(Option<&'a dyn CustomGeometry>, usize),
 }
 
 #[path = "geometry_storage.rs"]
@@ -64,7 +64,7 @@ impl Geometry<'_> {
             Self::Soup(t) => t.len(),
             Self::Triples(_, n) => n,
             Self::Indexed(_, faces) => faces.len(),
-            Self::Custom(g) => g.primitive_count(),
+            Self::Custom(_, count) => count,
         }
     }
     #[inline]
@@ -78,14 +78,14 @@ impl Geometry<'_> {
             Self::Triples(v, _) => v.as_chunks::<3>().0[i as usize],
             Self::Indexed(v, faces) => faces[i as usize]
                 .map(|k| v[usize::try_from(k).expect("vertex index exceeds address space")]),
-            Self::Custom(_) | Self::Instances(_) => unreachable!("expected a triangle mesh"),
+            Self::Custom(..) | Self::Instances(_) => unreachable!("expected a triangle mesh"),
         }
     }
     pub(super) fn fragment(self, i: Index) -> Node {
         if let Self::Instances(v) = self {
             return v[i as usize].bounds;
         }
-        if let Self::Custom(g) = self {
+        if let Self::Custom(Some(g), _) = self {
             let (min, max) = g.bounds(i);
             return Node {
                 min,
@@ -144,7 +144,7 @@ impl<'a> Bvh<'a> {
     pub fn is_over_aabbs(&self) -> bool {
         matches!(
             self.geometry.view(),
-            Geometry::Instances(_) | Geometry::Custom(_)
+            Geometry::Instances(_) | Geometry::Custom(..)
         )
     }
     /// Whether the builder used an index buffer to look up vertices.
@@ -165,7 +165,7 @@ impl<'a> Bvh<'a> {
     }
     /// True when primitive queries use user-provided callbacks.
     pub fn has_custom_geometry(&self) -> bool {
-        matches!(self.geometry.view(), Geometry::Custom(_))
+        matches!(self.geometry.view(), Geometry::Custom(Some(_), _))
     }
     pub fn is_indexed(&self) -> bool {
         self.geometry.view().indexed()
@@ -181,7 +181,7 @@ impl<'a> Bvh<'a> {
         settings: crate::BuildSettings,
     ) -> Self {
         Self::build_weighted(
-            Geometry::Custom(primitives),
+            Geometry::Custom(Some(primitives), primitives.primitive_count()),
             settings.bounds_options(),
             settings.costs,
             settings.bins,
@@ -224,7 +224,7 @@ impl<'a> Bvh<'a> {
         assert_eq!(geometry.count(), self.indices.len());
         assert!(!matches!(
             self.geometry.view(),
-            Geometry::Custom(_) | Geometry::Instances(_)
+            Geometry::Custom(..) | Geometry::Instances(_)
         ));
         if !self.ordered {
             self.compact_with_threads(threads);

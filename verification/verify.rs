@@ -31,6 +31,7 @@ mod refit_order;
 #[path="../src/reload_policy.rs"]
 mod reload_policy;
 mod reload_triples;
+mod cache_records;
 mod node_pools;
 #[path="../src/wide_state.rs"]
 mod wide_state;

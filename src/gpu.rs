@@ -154,7 +154,7 @@ impl GpuBvh {
     pub fn from_bvh_with_pool(tree: &Bvh<'_>, costs: SahCosts, compact: bool) -> Self {
         assert!(!matches!(
             tree.geometry.view(),
-            Geometry::Instances(_) | Geometry::Custom(_)
+            Geometry::Instances(_) | Geometry::Custom(..)
         ));
         let mut gpu = Self {
             flags: GpuFlags::from_tree(tree),

@@ -41,7 +41,7 @@ impl Source {
     }
 }
 
-fn status(input: &mut &[u8], r: Result<(), Code>) {
+pub(super) fn status(input: &mut &[u8], r: Result<(), Code>) {
     assert_eq!(
         u32::from_ne_bytes(read(input)),
         r.err().unwrap_or(Code::Success) as u32,
@@ -88,15 +88,14 @@ fn snapshot(input: &mut &[u8], h: &DoubleHandle) {
     }
 }
 
-fn file<'a>(input: &mut &'a [u8]) -> &'a [u8] {
+pub(super) fn file<'a>(input: &mut &'a [u8]) -> &'a [u8] {
     let n = usize::try_from(u64::from_ne_bytes(read(input))).unwrap();
     let (image, rest) = input.split_at(n);
     *input = rest;
     image
 }
 
-#[path = "cache_fields.rs"]
-mod cache_fields;
+use super::cache_fields;
 
 // Compare the 12-byte
 // prefix and payload, skipping only the reserved second binary node.

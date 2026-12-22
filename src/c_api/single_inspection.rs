@@ -55,6 +55,9 @@ impl SingleHandle<'_> {
         };
         match &self.tree {
             Tree::Binary(slot) => {
+                if slot.callbacks.is_some() {
+                    info.flags |= INFO_CUSTOM;
+                }
                 if !slot.is_refittable() {
                     info.flags &= !INFO_REFITTABLE;
                 }
@@ -72,9 +75,6 @@ impl SingleHandle<'_> {
                 info.aabb_max = tree.nodes()[0].max.map(f64::from);
                 if tree.is_tlas() {
                     info.flags |= INFO_TLAS;
-                }
-                if tree.has_custom_geometry() {
-                    info.flags |= INFO_CUSTOM;
                 }
                 if tree.is_indexed() {
                     info.flags |= INFO_INDEXED;

@@ -247,13 +247,13 @@ impl Bvh<'_> {
                         }
                         cost += self.costs.intersection as Float;
                         match geometry {
-                            Geometry::Custom(g) if ANY => {
+                            Geometry::Custom(Some(g), _) if ANY => {
                                 if g.is_occluded(ray, p) {
                                     return (cost as i32, true);
                                 }
                                 continue;
                             }
-                            Geometry::Custom(g) => {
+                            Geometry::Custom(Some(g), _) => {
                                 // A previous callback can return a fresh Hit.
                                 // Keep its closer t while restoring the input ID.
                                 let mut probe = *ray;

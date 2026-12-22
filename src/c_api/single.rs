@@ -2,7 +2,14 @@ macro_rules! edit_tree {
     ($($tokens:tt)*) => { edit_layout!([Packed, Packed8], $($tokens)*) };
 }
 use super::{fail, Code, Layout, Quality, Settings, BUILD_USE_SIMD};
-use crate::{Bvh, BvhSlot, CpuKernel, DynamicCpuBvh, Ray, SimdBuilder, Triangle, Vec3};
+use crate::{
+    Bvh, BvhSlot, CpuBvh, CpuKernel, DynamicCpuBvh, ProtocolBinary, Ray, SimdBuilder, Triangle,
+    Vec3,
+};
+
+#[path = "cache.rs"]
+mod cache;
+const LOAD_OP: &str = "tbvh_load";
 
 #[path = "tlas.rs"]
 mod tlas;
@@ -17,6 +24,9 @@ enum BundleTree<'b, 'a> {
     Top(&'b Bvh<'a>),
     Cpu4(&'b crate::CpuBvh<'a, 4>),
 }
+
+#[path = "single_custom.rs"]
+mod custom;
 
 #[path = "single_input.rs"]
 mod input;
@@ -34,7 +44,7 @@ type ProtocolGeometry<'a> = SingleGeometry<'a>;
 type ProtocolIndex = u32;
 
 enum Tree<'a> {
-    Binary(Box<BvhSlot<'a>>),
+    Binary(Box<ProtocolBinary<'a>>),
     Packed(Option<Box<DynamicCpuBvh<'a, 4>>>),
     Packed8(Option<Box<DynamicCpuBvh<'a, 8>>>),
 }
@@ -251,6 +261,9 @@ impl<'a> SingleHandle<'a> {
                 }
             }
         }
+        if let Tree::Binary(slot) = &mut self.tree {
+            slot.triangles_built();
+        }
         Ok(())
     }
 
@@ -325,6 +338,7 @@ impl<'a> SingleHandle<'a> {
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
         self.ensure_valid("tbvh_intersect")?;
         match &self.tree {
+            Tree::Binary(slot) if slot.missing_callbacks() => return Err(custom::missing()),
             Tree::Binary(slot) => slot.tree().map(|b| b.intersect(ray)),
             Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().intersect(ray)),
             Tree::Packed8(tree) => tree.as_ref().map(|b| b.packed().intersect(ray)),
@@ -335,6 +349,7 @@ impl<'a> SingleHandle<'a> {
     pub fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
         self.ensure_valid("tbvh_is_occluded")?;
         match &self.tree {
+            Tree::Binary(slot) if slot.missing_callbacks() => return Err(custom::missing()),
             Tree::Binary(slot) => slot.tree().map(|b| b.is_occluded(ray)),
             Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().is_occluded(ray)),
             Tree::Packed8(tree) => tree.as_ref().map(|b| b.packed().is_occluded(ray)),

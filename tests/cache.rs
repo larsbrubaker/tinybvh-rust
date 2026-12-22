@@ -657,6 +657,18 @@ fn upstream_cache_files() {
             }
             _ => unreachable!(),
         };
+        // These images predate bonsaiTopTree. Their context pointer starts
+        // at 64, where the current ABI stores the intersection cost.
+        let legacy = &bytes[8..8 + old];
+        let current = &saved[8..8 + new];
+        assert_eq!(&current[60..68], &legacy[56..64], "{name} SAH costs");
+        assert_eq!(&current[44..48], &[0; 4], "{name} binned top tree");
+        assert_eq!(&current[48..51], &legacy[44..47], "{name} build flags");
+        assert_eq!(
+            &current[52..60],
+            &legacy[48..56],
+            "{name} iterations and runtime flags"
+        );
         assert!(
             bytes[8 + old..] == saved[8 + new..],
             "{name} changed payload"

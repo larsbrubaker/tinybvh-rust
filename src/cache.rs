@@ -45,9 +45,7 @@ fn point(data: &[u8], pos: usize) -> Vec3 {
     std::array::from_fn(|i| Float::from_bits(word(data, pos + i * W)))
 }
 pub(super) fn take<'a>(input: &mut &'a [u8], n: usize, size: usize) -> Result<&'a [u8]> {
-    let (head, tail) = input
-        .split_at_checked(n.checked_mul(size).ok_or_else(invalid)?)
-        .ok_or_else(invalid)?;
+    let (head, tail) = crate::reload_policy::split_records(input, n, size).ok_or_else(invalid)?;
     *input = tail;
     Ok(head)
 }
@@ -71,7 +69,11 @@ fn object(bytes: &mut &[u8], layout: u32, n: usize, size: usize) -> Result<Vec<u
     let packed = layout != 1;
     let raw = take(bytes, 1, size - if packed { 24 } else { 8 })?;
     let mut obj = vec![0; size];
-    obj[..112].copy_from_slice(&raw[..112]);
+    // Legacy BVHBuildSettings lacked bonsaiTopTree. Leave it zero
+    // (BINNED) and shift the rest of the settings and both SAH costs
+    // by one word. Skip the context and its alignment gap entirely.
+    obj[..44].copy_from_slice(&raw[..44]);
+    obj[48..68].copy_from_slice(&raw[44..64]);
     obj[120..raw.len() + 8].copy_from_slice(&raw[112..]);
     if packed {
         obj[size - 16..].copy_from_slice(&raw[raw.len() - 16..]);
@@ -405,6 +407,7 @@ fn validate(
 impl<'a> Geometry<'a> {
     fn source(self) -> Result<(usize, Option<Faces<'a>>)> {
         match self {
+            Self::Custom(None, _) => Ok((0, None)),
             Self::Soup(t) => Ok((t.len() * 3, None)),
             Self::Triples(v, _) => Ok((v.len(), None)),
             Self::Indexed(v, f) => Ok((v.len(), Some(Faces::Native(f)))),
@@ -454,6 +457,7 @@ impl Bvh<'_> {
         obj[0] = u8::from(self.is_refittable());
         obj[1] = 1;
         obj[3] = u8::from(self.ordered);
+        obj[4] = u8::from(self.is_over_aabbs());
         obj[5] = u8::from(self.is_over_indices());
         obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
         settings(&mut obj, self.costs);
@@ -482,6 +486,7 @@ impl Bvh<'_> {
         put(&mut obj, VERTS + 8, vertices)?;
         let stride = match self.geometry.view() {
             Geometry::Strided(v, _) => v.stride,
+            Geometry::Custom(None, _) => 0,
             _ => VERTEX,
         };
         put(&mut obj, VERTS + 8 + W, stride)?;

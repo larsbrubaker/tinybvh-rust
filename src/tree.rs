@@ -348,10 +348,13 @@ impl BoundsBvh {
     /// Panics if the number of primitives differs from the number of boxes.
     pub fn with_custom_geometry(self, primitives: &dyn super::CustomGeometry) -> Bvh<'_> {
         assert_eq!(primitives.primitive_count(), self.indices.len());
-        self.attach(Geometry::Custom(primitives))
+        self.attach(Geometry::Custom(
+            Some(primitives),
+            primitives.primitive_count(),
+        ))
     }
 
-    fn attach<'a>(self, source: impl Into<Storage<'a>>) -> Bvh<'a> {
+    pub(super) fn attach<'a>(self, source: impl Into<Storage<'a>>) -> Bvh<'a> {
         let geometry = source.into();
         Bvh {
             over_indices: geometry.view().indexed(),

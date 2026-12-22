@@ -56,7 +56,7 @@ impl Bvh<'_> {
         let geometry = self.geometry.view();
         assert!(!matches!(
             geometry,
-            Geometry::Custom(_) | Geometry::Instances(_)
+            Geometry::Custom(..) | Geometry::Instances(_)
         ));
         let min = pos.map(|p| p - radius);
         let max = pos.map(|p| p + radius);

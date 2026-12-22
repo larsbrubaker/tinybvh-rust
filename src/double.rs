@@ -67,7 +67,10 @@ pub use cpu::{CacheLine, CpuBvh, DynamicCpuBvh, Tri4Leaf};
 #[path = "cache.rs"]
 mod cache;
 pub use cache::BvhSlot;
+#[path = "protocol_binary.rs"]
+mod protocol_binary;
 pub(crate) use cache::SavedSettings;
+pub(crate) use protocol_binary::ProtocolBinary;
 
 #[path = "settings.rs"]
 mod settings;

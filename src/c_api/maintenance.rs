@@ -116,6 +116,12 @@ impl<'a> Handle<'a> {
                 "tbvh_refit: rebuild a TLAS instead",
             ));
         }
+        if matches!(&self.tree, Tree::Binary(slot) if !slot.has_vertices()) {
+            return Err(fail(
+                Code::NotRefittable,
+                "tbvh_refit: the intermediate BVH was discarded or never built over triangles",
+            ));
+        }
         if count != binary.primitive_indices().len() {
             return Err(fail(
                 Code::InvalidArgument,
@@ -129,13 +135,12 @@ impl<'a> Handle<'a> {
         edit_tree!(
             &mut self.tree,
             slot => {
-                let b = slot.tree_mut().expect("checked refit source");
                 let threads = usize::from(self.settings.flags & BUILD_THREADED == 0);
-                match input {
+                slot.refit_vertices(|b| match input {
                     Input::Mesh(t) => b.refit_with_threads(t, threads),
                     Input::Indexed(v, f) => b.refit_indexed_with_threads(v, f, threads),
                     Input::Strided(v, f) => b.refit_strided_with_threads(v, f, threads),
-                }
+                });
             },
             b => {
                 match input {

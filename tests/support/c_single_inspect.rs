@@ -2,14 +2,19 @@ use super::super::{message, read};
 use tinybvh_rust::c_api::*;
 
 pub fn check(input: &mut &[u8], h: &SingleHandle<'_>) {
-    compare(input, h, false);
+    compare(input, h, false, false);
 }
 
 pub fn check_fresh(input: &mut &[u8], h: &SingleHandle<'_>) {
-    compare(input, h, true);
+    compare(input, h, true, false);
 }
 
-fn compare(input: &mut &[u8], h: &SingleHandle<'_>, fresh: bool) {
+// Native loads copy existing file bytes, including any original padding.
+pub fn check_loaded(input: &mut &[u8], h: &SingleHandle<'_>) {
+    compare(input, h, false, true);
+}
+
+fn compare(input: &mut &[u8], h: &SingleHandle<'_>, fresh: bool, native_cache: bool) {
     super::super::inspect::check_info(input, h.info().unwrap(), fresh);
     let old = set_error_callback(None);
     for which in [Buffer::Nodes, Buffer::Triangles, Buffer::PrimIndices] {
@@ -44,6 +49,11 @@ fn compare(input: &mut &[u8], h: &SingleHandle<'_>, fresh: bool) {
                     }
                 }
             }
+            SingleBuffer::Packed(lines) if native_cache => {
+                for (i, line) in lines.iter().enumerate() {
+                    assert_eq!(read::<64>(input), line.0, "loaded block {i}");
+                }
+            }
             SingleBuffer::Packed(lines) => {
                 packed(input, lines, h.layout());
             }
@@ -60,7 +70,7 @@ fn compare(input: &mut &[u8], h: &SingleHandle<'_>, fresh: bool) {
 // BVHTri4Leaf::SetData writes 160 of 192 bytes. Only exclude those final
 // 32 bytes on actual leaves. Compare every child address, every interior
 // byte and the full zeroed CPU8 null leaf, even if no child points to it.
-fn packed(input: &mut &[u8], lines: &[tinybvh_rust::CacheLine], layout: Layout) {
+pub fn packed(input: &mut &[u8], lines: &[tinybvh_rust::CacheLine], layout: Layout) {
     let width = if layout == Layout::Cpu4 { 4 } else { 8 };
     let end = lines.len() - if width == 8 { 3 } else { 0 };
     let mut used = vec![false; end];
