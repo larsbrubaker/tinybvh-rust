@@ -1,6 +1,6 @@
 use super::{
-    fail, valid_placements, Bvh, Code, Handle, Placement, ProtocolIndex, Tree, FAR, TLAS_LAYOUT,
-    TLAS_OP,
+    fail, valid_placements, Bvh, Code, Handle, Instance, Placement, ProtocolIndex, Tree, FAR,
+    TLAS_LAYOUT, TLAS_OP,
 };
 
 const SIZE: usize = size_of::<Placement>();
@@ -49,6 +49,27 @@ impl<'a> Handle<'a> {
         instances: &mut [Placement],
         blases: &[&'a Handle<'a>],
     ) -> Result<(), Code> {
+        self.build_tlas_with_allocator(instances, blases, |count| {
+            let mut storage = Vec::new();
+            storage.try_reserve_exact(count).ok()?;
+            Some(storage)
+        })
+    }
+
+    /// Supply storage for the owned placement snapshot. Rust stores the BLAS
+    /// reference in each instance, so the count is the number of instances.
+    /// The allocator runs once after validation. Return a vector with capacity
+    /// for at least that many instances. Its previous contents are discarded.
+    ///
+    /// Returning `None` or insufficient capacity reports [`Code::OutOfMemory`]
+    /// without updating the instance records or replacing the previous tree.
+    /// Other allocations, including tree nodes, use the standard allocator.
+    pub fn build_tlas_with_allocator(
+        &mut self,
+        instances: &mut [Placement],
+        blases: &[&'a Handle<'a>],
+        allocate: impl FnOnce(usize) -> Option<Vec<Instance<'a>>>,
+    ) -> Result<(), Code> {
         self.ensure_valid(TLAS_OP)?;
         let Tree::Binary(slot) = &mut self.tree else {
             return Err(fail(
@@ -69,7 +90,7 @@ impl<'a> Handle<'a> {
                     &format!("{TLAS_OP}: BLAS {i} is not a valid handle"),
                 ));
             }
-            let empty = edit_tree!(&b.tree, s => s.tree().is_none() || s.missing_callbacks(), _cpu => false, true,
+            let empty = edit_tree!(&b.tree, s => s.tree().is_none(), _cpu => false, true,
                 _device => return Err(fail(Code::Unsupported,
                     &format!("{TLAS_OP}: BLAS {i} has a layout that a TLAS cannot traverse"))));
             if empty {
@@ -92,16 +113,17 @@ impl<'a> Handle<'a> {
             ));
         }
         let settings = self.settings.to_build_settings()?;
-        let placements = instances
-            .iter_mut()
-            .map(|record| {
-                let mut instance = blases[record.blas_index as usize].placement(record.transform);
-                instance.mask = record.mask;
-                record.inverse = *instance.inverse();
-                (record.aabb_min, record.aabb_max) = instance.bounds();
-                instance
-            })
-            .collect();
+        let mut placements = allocate(instances.len())
+            .filter(|v| v.capacity() >= instances.len())
+            .ok_or_else(|| fail(Code::OutOfMemory, &format!("{TLAS_OP}: out of memory")))?;
+        placements.clear();
+        for record in instances {
+            let mut instance = blases[record.blas_index as usize].placement(record.transform);
+            instance.mask = record.mask;
+            record.inverse = *instance.inverse();
+            (record.aabb_min, record.aabb_max) = instance.bounds();
+            placements.push(instance);
+        }
         slot.replace_bounds(Bvh::build_owned_instances(placements, settings));
         Ok(())
     }

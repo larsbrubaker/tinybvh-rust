@@ -47,7 +47,7 @@ enum Tree<'a> {
 /// A safe double-precision handle. Geometry must outlive the handle.
 /// Validation failures preserve the previous tree and settings. As with
 /// the typed builders, input coordinates and builder options must satisfy
-/// their numerical preconditions. No allocator callbacks are involved.
+/// their numerical preconditions. TLAS placement storage can be supplied separately.
 pub struct DoubleHandle<'a> {
     tree: Tree<'a>,
     settings: Settings,

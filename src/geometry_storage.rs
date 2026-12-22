@@ -7,7 +7,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(in super::super) enum Storage<'a> {
     Borrowed(Geometry<'a>),
-    Instances(Arc<[super::super::Instance<'a>]>),
+    // Keep the caller-supplied placement allocation when sharing a TLAS.
+    Instances(Arc<Vec<super::super::Instance<'a>>>),
     Embedded {
         vertices: Arc<[u8]>,
         faces: Option<Arc<[u8]>>,

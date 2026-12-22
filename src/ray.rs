@@ -215,6 +215,11 @@ impl Bvh<'_> {
         &self,
         ray: &mut Ray,
     ) -> Result<(i32, bool), Code> {
+        // Bounds are sufficient to build a TLAS. They require callbacks
+        // only when traversal actually dispatches to this BLAS.
+        if matches!(self.geometry.view(), Geometry::Custom(None, _)) {
+            return Err(crate::c_api::missing_callbacks());
+        }
         ray.validate_protocol(Layout::Bvh, ANY)?;
         if !self.is_tlas() {
             return Ok(self.trace::<ANY>(ray, |_| {}));

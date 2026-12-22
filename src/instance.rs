@@ -343,3 +343,21 @@ impl Bvh<'_> {
         rays.len() as i32
     }
 }
+
+#[test]
+fn owned_tlas_keeps_placement_allocation() {
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    let part = Bvh::build_quick(&mesh);
+    let mut placements = Vec::with_capacity(8);
+    placements.push(Instance::new(
+        &part,
+        std::array::from_fn(|i| if i % 5 == 0 { 1. } else { 0. }),
+    ));
+    let buffer = placements.as_ptr();
+    let top = Bvh::build_owned_instances(placements, Default::default());
+    let Geometry::Instances(instances) = top.geometry.view() else {
+        panic!("expected TLAS")
+    };
+    assert_eq!(buffer, instances.as_ptr());
+    assert_eq!(instances.len(), 1);
+}

@@ -40,6 +40,8 @@ mod single_invalid;
 mod single_maintenance;
 #[path = "c_single_tlas.rs"]
 mod single_tlas;
+#[path = "c_tlas_alloc.rs"]
+mod tlas_alloc;
 #[path = "c_tlas_protocol.rs"]
 mod tlas_protocol;
 
@@ -192,6 +194,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     single_build::check(input, kernel, status);
     assert!(set_error_callback(None).is_some());
     error_bytes::check(input);
+    tlas_alloc::check(input);
     settings::check(input);
     maintenance::check(input, kernel);
     discard(input, kernel, &mesh);

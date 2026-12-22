@@ -157,6 +157,13 @@ pub fn set_error_callback(callback: Option<ErrorCallback>) -> Option<ErrorCallba
     std::mem::replace(&mut *CALLBACK.write().unwrap(), callback)
 }
 
+pub(crate) fn missing_callbacks() -> Code {
+    fail(
+        Code::InvalidArgument,
+        "traversal: bounds require custom geometry callbacks",
+    )
+}
+
 fn fail(code: Code, message: &str) -> Code {
     fail_parts(code, &[message.as_bytes()])
 }

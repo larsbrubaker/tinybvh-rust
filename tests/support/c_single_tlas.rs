@@ -12,6 +12,46 @@ fn fields(input: &mut &[u8], item: &SingleInstance) {
     assert_eq!(read::<160>(input), item.to_ne_bytes()[..160]);
 }
 
+fn bounds_tlas(input: &mut &[u8], regular: &SingleHandle<'_>, kernel: CpuKernel) {
+    let mut boxes = SingleHandle::new(1).unwrap();
+    boxes.set_kernel(kernel);
+    boxes
+        .build_aabbs(&[[[-1., -2., -1.], [2., 2., 1.]]])
+        .unwrap();
+    let mut top = SingleHandle::new(1).unwrap();
+    top.set_kernel(kernel);
+    let mut items = [SingleInstance::new(0), SingleInstance::new(1)];
+    items[0].mask = 1;
+    items[1].mask = 2;
+    items[1].transform[0] = -2.;
+    items[1].transform[1] = 0.25;
+    items[1].transform[11] = 3.;
+    for count in 1..=2 {
+        top.build_tlas(&mut items[..count], &[regular, &boxes])
+            .unwrap();
+        for item in &items[..count] {
+            fields(input, item);
+        }
+        inspect::check(input, &top);
+        assert_eq!(
+            u64::from_ne_bytes(read(input)),
+            top.sah_cost().unwrap().to_bits()
+        );
+        let mut ray = Ray::new([0.125, 0.125, 7.], [0., 0., -1.], 8.);
+        ray.mask = 1;
+        assert_eq!(
+            i32::from_ne_bytes(read(input)),
+            i32::from(top.is_occluded(&ray).unwrap())
+        );
+        assert_eq!(
+            i32::from_ne_bytes(read(input)),
+            top.intersect(&mut ray).unwrap()
+        );
+        assert_eq!(ray.hit.t, 7.);
+        check_hit(input, ray, 1, count);
+    }
+}
+
 pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     let meshes = [mesh(0), mesh(1), mesh(2)];
     let mut a = SingleHandle::new(1).unwrap();
@@ -22,6 +62,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
         h.set_kernel(kernel);
         h.build(mesh, Quality::Default).unwrap();
     }
+    bounds_tlas(input, &a, kernel);
     let blases = [&a, &b, &c];
     let mut bad = SingleHandle::new(3).unwrap();
     let mut top = SingleHandle::new(1).unwrap();

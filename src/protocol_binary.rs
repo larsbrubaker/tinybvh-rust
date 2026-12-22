@@ -45,13 +45,6 @@ impl<'a> ProtocolBinary<'a> {
         self.original.is_some() || self.tree().is_some_and(|tree| !tree.is_over_aabbs())
     }
 
-    pub(crate) fn missing_callbacks(&self) -> bool {
-        self.callbacks.is_none()
-            && self
-                .tree()
-                .is_some_and(|tree| tree.is_over_aabbs() && !tree.is_tlas())
-    }
-
     fn restore(&mut self) {
         if let Some(storage) = self.original.take() {
             self.slot.tree_mut().expect("bound triangle tree").geometry = storage;

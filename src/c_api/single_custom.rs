@@ -1,13 +1,6 @@
 use super::{fail, Code, ProtocolBinary, SingleHandle, Tree};
 use crate::{BoundsBvh, Bvh, CustomGeometry, Vec3};
 
-pub(super) fn missing() -> Code {
-    fail(
-        Code::InvalidArgument,
-        "traversal: bounds require custom geometry callbacks",
-    )
-}
-
 impl<'a> SingleHandle<'a> {
     fn binary_mut(&mut self, op: &str) -> Result<&mut ProtocolBinary<'a>, Code> {
         self.ensure_valid(op)?;

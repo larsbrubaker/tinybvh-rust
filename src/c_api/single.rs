@@ -366,7 +366,6 @@ impl<'a> SingleHandle<'a> {
         match &self.tree {
             Tree::Pair(p) => p.intersect(ray),
             Tree::Wide(w) => w.intersect(ray),
-            Tree::Binary(slot) if slot.missing_callbacks() => Err(custom::missing()),
             Tree::Binary(slot) => slot
                 .tree()
                 .ok_or_else(not_built)?
@@ -392,7 +391,6 @@ impl<'a> SingleHandle<'a> {
         match &self.tree {
             Tree::Pair(p) => p.is_occluded(ray),
             Tree::Wide(w) => w.is_occluded(ray),
-            Tree::Binary(slot) if slot.missing_callbacks() => Err(custom::missing()),
             Tree::Binary(slot) => slot
                 .tree()
                 .ok_or_else(not_built)?

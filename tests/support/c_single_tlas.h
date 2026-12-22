@@ -9,6 +9,43 @@ static void single_instance_fields(FILE *out, const tbvh_instance *item)
     fwrite(&item->mask, 4, 1, out);
 }
 
+// BuildTLAS requires a built BLAS, even if no instance references it.
+// Bounds alone suffice for updates. Never dispatch a ray to the unbound BLAS.
+static void check_bounds_tlas(FILE *out, tbvh_bvh *regular)
+{
+    _Alignas(16) float bounds[8] = {-1,-2,-1,0, 2,2,1,0};
+    tbvh_bvh *boxes, *top;
+    if (tbvh_create(TBVH_LAYOUT_BVH, NULL, &boxes) ||
+        tbvh_build_aabbs(boxes, bounds, 1) ||
+        tbvh_create(TBVH_LAYOUT_BVH, NULL, &top)) abort();
+    tbvh_bvh *blases[] = {regular, boxes};
+    tbvh_instance items[2];
+    tbvh_instance_init(items, 0);
+    tbvh_instance_init(items + 1, 1);
+    items[0].mask = 1;
+    items[1].mask = 2;
+    items[1].transform[0] = -2;
+    items[1].transform[1] = .25f;
+    items[1].transform[11] = 3;
+    for (uint32_t count = 1; count <= 2; ++count) {
+        if (tbvh_build_tlas(top, items, count, blases, 2)) abort();
+        for (uint32_t i = 0; i < count; ++i) single_instance_fields(out, items + i);
+        check_inspect_quiet(out, top);
+        double cost;
+        if (tbvh_get_sah_cost(top, &cost)) abort();
+        fwrite(&cost, sizeof cost, 1, out);
+        tbvh_ray ray;
+        tbvh_ray_init(&ray, .125f, .125f, 7, 0, 0, -1, 8);
+        ray.mask = 1;
+        int32_t shadow = tbvh_is_occluded(top, &ray);
+        int32_t steps = tbvh_intersect(top, &ray);
+        if (shadow != 1 || steps < 0 || ray.hit.t != 7) abort();
+        EMIT_RESULT(&ray, shadow, steps);
+    }
+    tbvh_destroy(top);
+    tbvh_destroy(boxes);
+}
+
 static void check_single_tlas(FILE *out)
 {
     _Alignas(16) float mesh[3][192 * 4] = {0};
@@ -22,6 +59,7 @@ static void check_single_tlas(FILE *out)
         if (tbvh_create((tbvh_layout)(1 + i * 2), NULL, &blas[i]) ||
             tbvh_build(blas[i], &g, TBVH_QUALITY_DEFAULT)) abort();
     }
+    check_bounds_tlas(out, blas[0]);
     tbvh_instance items[12];
     for (int i = 0; i < 12; ++i) {
         tbvh_instance_init(items+i, i / 4);
