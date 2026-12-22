@@ -91,3 +91,38 @@ fn scoped_loop(n: u32, body: &(dyn Fn(u32) + Sync)) {
         crate::pool_ranges::range(n, parts, 0).for_each(body);
     });
 }
+
+// Lend each independent job exactly once to a caller-supplied schedule.
+// Take the borrow out of its slot before running the job. No user code
+// executes with a lock held, even if the scheduler reenters the library.
+pub(crate) fn dispatch<T: Send>(
+    items: &mut [T],
+    workers: usize,
+    ctx: Option<&BvhContext<'_>>,
+    body: impl Fn(&mut [T]) + Sync,
+) {
+    let Some(ctx) = ctx else {
+        return crate::parallel::batches(items, workers, body);
+    };
+    if items.len() < 2 || ctx.parallel_for.is_none() {
+        return body(items);
+    }
+    let slots: Vec<_> = items
+        .iter_mut()
+        .map(|item| std::sync::Mutex::new(Some(item)))
+        .collect();
+    ctx.parallel_for(u32::try_from(slots.len()).unwrap(), |i| {
+        let item = slots[i as usize]
+            .lock()
+            .unwrap()
+            .take()
+            .expect("duplicate task");
+        body(std::slice::from_mut(item));
+    });
+    assert!(
+        slots
+            .into_iter()
+            .all(|slot| slot.into_inner().unwrap().is_none()),
+        "missing task"
+    );
+}

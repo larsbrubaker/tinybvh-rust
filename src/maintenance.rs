@@ -15,9 +15,12 @@ impl Bvh<'_> {
     }
     // A presplit post-pass can leave gaps between adjacent leaves. Collapsing
     // their ranges by count is only valid after removing those gaps.
+    fn needs_compact(&self) -> bool {
+        !self.ordered || (self.spatial && self.primitive_count() as usize != self.indices.len())
+    }
+
     fn prepare_collapse(&mut self, threads: usize) {
-        if !self.ordered || (self.spatial && self.primitive_count() as usize != self.indices.len())
-        {
+        if self.needs_compact() {
             self.compact_with_threads(threads);
         }
     }
@@ -35,6 +38,23 @@ impl Bvh<'_> {
         fit::run(&mut self.nodes, limit, threads);
         self.leaf_limit = limit;
     }
+
+    /// Fit leaves with TinyBVH's slice counts and a caller-supplied scheduler.
+    /// Disabled threading or a missing loop runs the operation serially.
+    pub fn fit_leaves_with_context(
+        &mut self,
+        limit: Index,
+        enabled: bool,
+        ctx: &crate::BvhContext<'_>,
+    ) {
+        assert_ne!(limit, 0);
+        if self.needs_compact() {
+            self.compact_with_context(enabled, ctx);
+        }
+        fit::run_with_context(&mut self.nodes, limit, enabled, ctx);
+        self.leaf_limit = limit;
+    }
+
     /// Merge subtrees when the unsplit SAH cost is no greater, up to limit.
     pub fn merge_leaves(&mut self, limit: Index) {
         self.prepare_collapse(0);
@@ -51,8 +71,21 @@ impl Bvh<'_> {
     pub fn compact_with_threads(&mut self, threads: usize) {
         self.ordered = true;
         if !self.nodes[0].is_leaf() {
-            reorder(&mut self.nodes, &mut self.indices, threads);
+            reorder(&mut self.nodes, &mut self.indices, threads, None);
         }
+    }
+    /// Compact using the supplied parallel loop for both subtree passes.
+    /// Disabled threading or a missing loop uses a serial walk.
+    pub fn compact_with_context(&mut self, enabled: bool, ctx: &crate::BvhContext<'_>) {
+        if !self.nodes[0].is_leaf() {
+            reorder(
+                &mut self.nodes,
+                &mut self.indices,
+                1,
+                enabled.then_some(ctx),
+            );
+        }
+        self.ordered = true;
     }
 }
 
@@ -76,6 +109,19 @@ impl super::BoundsBvh {
         self.leaf_limit = limit;
     }
 
+    /// Fit leaves with TinyBVH's slice counts and a caller-supplied scheduler.
+    /// Disabled threading or a missing loop runs the operation serially.
+    pub fn fit_leaves_with_context(
+        &mut self,
+        limit: Index,
+        enabled: bool,
+        ctx: &crate::BvhContext<'_>,
+    ) {
+        assert_ne!(limit, 0);
+        fit::run_with_context(&mut self.nodes, limit, enabled, ctx);
+        self.leaf_limit = limit;
+    }
+
     /// Merge subtrees up to the given size when their SAH cost does not increase.
     pub fn merge_leaves(&mut self, limit: Index) {
         merge_leaves(&mut self.nodes, &mut self.indices, self.costs, limit);
@@ -91,7 +137,19 @@ impl super::BoundsBvh {
     /// Compact using at most the requested workers. Zero selects available CPUs.
     pub fn compact_with_threads(&mut self, threads: usize) {
         if !self.nodes[0].is_leaf() {
-            reorder(&mut self.nodes, &mut self.indices, threads);
+            reorder(&mut self.nodes, &mut self.indices, threads, None);
+        }
+    }
+    /// Compact using the supplied parallel loop for both subtree passes.
+    /// Disabled threading or a missing loop uses a serial walk.
+    pub fn compact_with_context(&mut self, enabled: bool, ctx: &crate::BvhContext<'_>) {
+        if !self.nodes[0].is_leaf() {
+            reorder(
+                &mut self.nodes,
+                &mut self.indices,
+                1,
+                enabled.then_some(ctx),
+            );
         }
     }
 }
@@ -194,13 +252,21 @@ fn merge_leaves(
             work.extend([child + 1, child]);
         }
     }
-    reorder(nodes, indices, 0);
+    reorder(nodes, indices, 0, None);
 }
 
-fn reorder(source: &mut Vec<Node>, indices: &mut Vec<Index>, threads: usize) {
-    if source.len() >= 8192 && !source[0].is_leaf() {
-        let workers = crate::parallel::workers(threads);
-        if workers > 1 && compact::parallel(source, indices, workers) {
+fn reorder(
+    source: &mut Vec<Node>,
+    indices: &mut Vec<Index>,
+    threads: usize,
+    ctx: Option<&crate::BvhContext<'_>>,
+) {
+    let enabled = ctx.map_or(threads != 1, |c| c.parallel_for.is_some());
+    let tasks = crate::convert_tasks::count(source.len(), enabled);
+    if tasks > 1 && !source[0].is_leaf() {
+        let workers = crate::parallel::workers(threads).min(tasks);
+        if (ctx.is_some() || workers > 1) && compact::parallel(source, indices, tasks, workers, ctx)
+        {
             return;
         }
     }

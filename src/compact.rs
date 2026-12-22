@@ -57,14 +57,18 @@ struct Output<'a> {
     id_start: usize,
 }
 
-pub(super) fn parallel(source: &mut Vec<Node>, indices: &mut Vec<Index>, workers: usize) -> bool {
-    let tasks = (source.len() / 4096).min(32);
-    let (depth, mut jobs) = frontier(source, tasks * 64);
+pub(super) fn parallel(
+    source: &mut Vec<Node>,
+    indices: &mut Vec<Index>,
+    tasks: usize,
+    workers: usize,
+    ctx: Option<&crate::BvhContext<'_>>,
+) -> bool {
+    let (depth, mut jobs) = frontier(source, crate::convert_tasks::target(tasks));
     if jobs.len() < 2 {
         return false;
     }
-    let workers = workers.min(tasks);
-    crate::parallel::batches(&mut jobs, workers, |part| {
+    crate::context::dispatch(&mut jobs, workers, ctx, |part| {
         let mut stack = Vec::with_capacity(32);
         for job in part {
             stack.push(job.root);
@@ -133,7 +137,7 @@ pub(super) fn parallel(source: &mut Vec<Node>, indices: &mut Vec<Index>, workers
             id_start: j.id_start,
         });
     }
-    crate::parallel::batches(&mut outputs, workers, |part| {
+    crate::context::dispatch(&mut outputs, workers, ctx, |part| {
         let mut stack = Vec::with_capacity(32);
         for out in part {
             stack.extend([1usize, 0]);

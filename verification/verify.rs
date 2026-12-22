@@ -2,8 +2,8 @@
 #![feature(proc_macro_hygiene)]
 #[path="../demo/scene/src/opacity.rs"]
 mod scene_opacity;
-#[path="../src/block_offsets.rs"]
-mod block_offsets;
+#[path="../src/block_offsets.rs"] mod block_offsets;
+#[path="../src/convert_tasks.rs"] mod convert_tasks;
 mod emission;
 #[path="../src/c_api/index_check.rs"]
 mod index_check;

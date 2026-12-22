@@ -19,6 +19,7 @@ mod build_pool;
 pub use build_pool::{builtin_barrier, builtin_parallel_for, builtin_spawn, shutdown_builtin_pool};
 pub mod c_api;
 mod context;
+mod convert_tasks;
 pub use context::BvhContext;
 mod decode_order;
 mod error_buffer;

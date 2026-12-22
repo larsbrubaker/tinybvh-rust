@@ -67,25 +67,57 @@ fn split(node: &mut Node, children: &mut [Node], base: usize, limit: Index) -> u
 }
 
 pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
-    let n = nodes.len();
-    let tasks = if n < 8192 || threads == 1 {
-        1
-    } else {
-        (n / 4096).min(32)
-    };
+    let tasks = crate::convert_tasks::count(nodes.len(), threads != 1);
     let workers = if tasks == 1 {
         1
     } else {
         crate::parallel::workers(threads).min(tasks)
     };
-    let width = n.div_ceil(if workers == 1 { 1 } else { tasks });
+    execute(
+        nodes,
+        limit,
+        if workers == 1 { 1 } else { tasks },
+        workers,
+        None,
+    );
+}
+
+pub(super) fn run_with_context(
+    nodes: &mut Vec<Node>,
+    limit: Index,
+    enabled: bool,
+    ctx: &crate::BvhContext<'_>,
+) {
+    let tasks = crate::convert_tasks::count(nodes.len(), enabled && ctx.parallel_for.is_some());
+    execute(nodes, limit, tasks, 1, (tasks > 1).then_some(ctx));
+}
+
+// Both passes use BVHBase::SliceStart, including uneven slice boundaries.
+fn slices<T>(mut data: &mut [T], tasks: usize) -> impl Iterator<Item = &mut [T]> {
+    let n = data.len();
+    (1..=tasks).map(move |s| {
+        let end = crate::task_slices::slice_start(n, s, tasks);
+        let start = n - data.len();
+        let (slice, tail) = std::mem::take(&mut data).split_at_mut(end - start);
+        data = tail;
+        slice
+    })
+}
+
+fn execute(
+    nodes: &mut Vec<Node>,
+    limit: Index,
+    tasks: usize,
+    workers: usize,
+    ctx: Option<&crate::BvhContext<'_>>,
+) {
+    let n = nodes.len();
     let mut deferred = vec![false; n];
-    let mut jobs: Vec<_> = nodes
-        .chunks_mut(width)
-        .zip(deferred.chunks_mut(width))
+    let mut jobs: Vec<_> = slices(nodes, tasks)
+        .zip(slices(&mut deferred, tasks))
         .enumerate()
         .map(|(j, (part, deferred))| Slice {
-            base: j * width,
+            base: crate::task_slices::slice_start(n, j, tasks),
             nodes: part,
             deferred,
             pending: Vec::new(),
@@ -93,7 +125,7 @@ pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
             pairs: 0,
         })
         .collect();
-    crate::parallel::batches(&mut jobs, workers, |group| {
+    crate::context::dispatch(&mut jobs, workers, ctx, |group| {
         for s in group {
             for i in (0..s.nodes.len()).rev() {
                 if s.base + i == 1 {
@@ -135,8 +167,9 @@ pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
     let (original, mut extra) = nodes.split_at_mut(n);
     let mut base = n;
     let mut work = Vec::new();
-    for (part, (count, _, oversized)) in original.chunks_mut(width).zip(plans) {
-        if count == 0 {
+    for (part, (count, _, oversized)) in slices(original, tasks).zip(plans) {
+        // FitLeafs dispatches every slice when any leaf needs splitting.
+        if count == 0 && ctx.is_none() {
             continue;
         }
         let (children, rest) = extra.split_at_mut(count * 2);
@@ -148,7 +181,7 @@ pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
     // oversized leaves in ascending order and avoid a second worker launch
     // for short chains. Each job still owns its exact output range.
     let split_workers = workers.min(pairs.div_ceil(256));
-    crate::parallel::batches(&mut work, split_workers, |group| {
+    crate::context::dispatch(&mut work, split_workers, ctx, |group| {
         for (oversized, part, children, base) in group {
             let mut written = 0;
             for &k in oversized.iter().rev() {

@@ -67,8 +67,48 @@ macro_rules! metric {
     }};
 }
 
+macro_rules! compact {
+    ($ctx:expr, $check:expr, $api:path, $f:ty, $i:ty) => {{
+        use $api as b;
+        for n in [1, 4095, 4096, 7103] {
+            let mesh: Vec<b::Triangle> = (0..n)
+                .map(|i| {
+                    let x = (2 * i) as $f;
+                    [[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]]
+                })
+                .collect();
+            let mut tree = b::Bvh::build_quick_with_threads(&mesh, 1);
+            if n == 7103 {
+                tree.fit_leaves_with_threads(5, 1);
+            }
+            assert_eq!(tree.nodes().len(), 2 * n);
+            $check(&(tree.nodes().len() as $i).to_ne_bytes());
+            for enabled in [true, false] {
+                tree.compact_with_context(enabled, $ctx);
+                let mut data = Vec::new();
+                data.extend((tree.nodes().len() as $i).to_ne_bytes());
+                for (i, node) in tree.nodes().iter().enumerate() {
+                    if i == 1 {
+                        continue;
+                    }
+                    for v in node.min.into_iter().chain(node.max) {
+                        data.extend(v.to_ne_bytes());
+                    }
+                    data.extend(node.left_first.to_ne_bytes());
+                    data.extend(node.tri_count.to_ne_bytes());
+                }
+                assert_eq!(tree.primitive_indices().len(), n);
+                for id in tree.primitive_indices() {
+                    data.extend(id.to_ne_bytes());
+                }
+                $check(&data);
+            }
+        }
+    }};
+}
+
 #[test]
-fn context_hooks_and_epo_reductions() {
+fn context_hooks_epo_and_compaction() {
     let oracle = reference();
     let offset = Mutex::new(0usize);
     for mask in 0..=8 {
@@ -125,6 +165,10 @@ fn context_hooks_and_epo_reductions() {
         }
         metric!(&ctx, check, tinybvh_rust, f32, u32);
         metric!(&ctx, check, tinybvh_rust::double, f64, u64);
+        if matches!(mask, 0 | 4 | 8) {
+            compact!(&ctx, check, tinybvh_rust, f32, u32);
+            compact!(&ctx, check, tinybvh_rust::double, f64, u64);
+        }
     }
     assert_eq!(offset.into_inner().unwrap(), oracle.len());
     tinybvh_rust::shutdown_builtin_pool();
@@ -151,4 +195,44 @@ fn invalid_metric_schedules_cannot_silently_change_scores() {
         let score = || tree.subtree_epo_cost_with_context(0, true, &ctx);
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(score)).is_err());
     }
+}
+
+#[test]
+fn invalid_compact_schedule_leaves_original_buffers_intact() {
+    let boxes: Vec<_> = (0..5000)
+        .map(|i| {
+            let x = (i * 2) as f32;
+            [[x, 0., 0.], [x + 1., 1., 1.]]
+        })
+        .collect();
+    let mut tree = tinybvh_rust::Bvh::build_aabb_with_threads(&boxes, 1);
+    tree.fit_leaves_with_threads(3, 1);
+    let nodes = tree.nodes().to_vec();
+    let ids = tree.primitive_indices().to_vec();
+    for pass in [0, 1] {
+        for duplicate in [false, true] {
+            let call = AtomicU32::new(0);
+            let bad = |n: u32, body: &(dyn Fn(u32) + Sync)| {
+                if call.fetch_add(1, SeqCst) == pass {
+                    (1..n).for_each(body);
+                    if duplicate {
+                        body(1);
+                    }
+                } else {
+                    (0..n).for_each(body);
+                }
+            };
+            let ctx = BvhContext {
+                parallel_for: Some(&bad),
+                ..BvhContext::serial()
+            };
+            let run = || tree.compact_with_context(true, &ctx);
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
+            assert_eq!(tree.nodes(), nodes);
+            assert_eq!(tree.primitive_indices(), ids);
+        }
+    }
+    tree.compact_with_context(true, &BvhContext::default());
+    assert!(tree.nodes().len() < nodes.len());
+    assert_eq!(tree.primitive_indices().len(), boxes.len());
 }

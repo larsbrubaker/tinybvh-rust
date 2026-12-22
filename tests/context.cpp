@@ -75,6 +75,39 @@ template<class F, class I, class V> static void metric(const BVHContext& ctx) {
     }
 }
 
+// Build a line of separated triangles to hit the exact conversion threshold.
+// Fitting the large case leaves holes that Compact must skip.
+template<class F, class I, class V> static void compact(const BVHContext& ctx) {
+    for (I n : {1, 4095, 4096, 7103}) {
+        std::vector<V> vertices(3*n);
+        for (I i = 0; i < n; ++i) for (int k = 0; k < 3; ++k) {
+            V& v = vertices[3*i+k];
+            v.x = F(i*2 + (k == 1));
+            v.y = F(k == 2);
+            v.z = F(0);
+        }
+        impl::BVH<F,I> bvh;
+        bvh.settings.enableThreading = false;
+        bvh.BuildQuick(vertices.data(), n);
+        if (n == 7103) bvh.FitLeafs(5);
+        bvh.context = ctx;
+        emit(bvh.usedNodes);
+        for (bool enabled : {true, false}) {
+            bvh.settings.enableThreading = enabled;
+            bvh.Compact();
+            emit(bvh.usedNodes);
+            for (I i = 0; i < bvh.usedNodes; ++i) if (i != 1) {
+                const auto& node = bvh.bvhNode[i];
+                for (int k = 0; k < 3; ++k) emit(node.aabbMin[k]);
+                for (int k = 0; k < 3; ++k) emit(node.aabbMax[k]);
+                emit(node.leftFirst);
+                emit(node.triCount);
+            }
+            for (I i = 0; i < n; ++i) emit(bvh.primIdx[i]);
+        }
+    }
+}
+
 int main() {
     // All eight combinations of custom and null hooks, then the built-in pool.
     for (unsigned mask = 0; mask <= 8; ++mask) {
@@ -89,6 +122,10 @@ int main() {
         dispatch(ctx, log, mask == 8);
         metric<float, uint32_t, bvhvec4>(ctx);
         metric<double, uint64_t, bvhdbl3>(ctx);
+        if (mask == 0 || mask == 4 || mask == 8) {
+            compact<float, uint32_t, bvhvec4>(ctx);
+            compact<double, uint64_t, bvhdbl3>(ctx);
+        }
     }
     tinybvh_shutdown_builtin_pool();
 }
