@@ -1,6 +1,7 @@
 use super::geometry::Geometry;
 use super::ray::{cross, dot, sub};
 use super::{Bvh, Float, Index, Node, Triangle, Vec3};
+use crate::{task_slices::slice_start, BvhContext};
 
 pub(super) fn area([a, b, c]: Triangle) -> Float {
     let n = cross(sub(b, a), sub(c, a));
@@ -105,6 +106,25 @@ impl Bvh<'_> {
     /// Non-root indices return the raw endpoint overlap sum. Thread limit zero
     /// uses native parallelism. Slice boundaries are independent of thread count.
     pub fn subtree_epo_cost(&self, root: Index, threads: usize) -> Float {
+        self.score_epo(root, threads, None)
+    }
+
+    /// Compute the same metric using a borrowed scheduler. As in TinyBVH,
+    /// only a loop with at least two slices and threading enabled invokes
+    /// the context's parallel hook. The reduction always follows slice order.
+    ///
+    /// # Panics
+    /// A custom scheduler must visit every slice exactly once.
+    pub fn subtree_epo_cost_with_context(
+        &self,
+        root: Index,
+        enable_threading: bool,
+        context: &BvhContext<'_>,
+    ) -> Float {
+        self.score_epo(root, 1, enable_threading.then_some(context))
+    }
+
+    fn score_epo(&self, root: Index, threads: usize, context: Option<&BvhContext<'_>>) -> Float {
         assert!(matches!(
             self.geometry.view(),
             Geometry::Soup(_)
@@ -123,10 +143,7 @@ impl Bvh<'_> {
             let mut stack = Vec::new();
             for (j, row) in rows.iter_mut().enumerate() {
                 let task = first + j;
-                let range = |n: usize| {
-                    ((n as u64 * task as u64) / tasks as u64) as usize
-                        ..((n as u64 * (task + 1) as u64) / tasks as u64) as usize
-                };
+                let range = |n: usize| slice_start(n, task, tasks)..slice_start(n, task + 1, tasks);
                 for &idx in &ids[range(ids.len())] {
                     let n = self.nodes[idx as usize];
                     let weight = self.costs.weight(n.tri_count);
@@ -143,7 +160,23 @@ impl Bvh<'_> {
         } else {
             crate::parallel::workers(threads).min(tasks)
         };
-        if workers == 1 {
+        if let Some(run) = context
+            .and_then(|ctx| ctx.parallel_for)
+            .filter(|_| tasks > 1)
+        {
+            // User schedulers can execute tasks concurrently and out of order.
+            // Publish one complete row per index before reducing in order.
+            let rows: Vec<_> = (0..tasks).map(|_| std::sync::OnceLock::new()).collect();
+            run(tasks as u32, &|id| {
+                let task = id as usize;
+                let mut row = [0.; 3];
+                score(task, std::slice::from_mut(&mut row));
+                rows[task].set(row).expect("duplicate EPO task");
+            });
+            for (dst, row) in results.iter_mut().zip(rows) {
+                *dst = row.into_inner().expect("missing EPO task");
+            }
+        } else if workers == 1 {
             score(0, &mut results)
         } else {
             let size = tasks.div_ceil(workers);

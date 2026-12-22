@@ -28,6 +28,7 @@ mod partition;
 mod plane_sides;
 #[path="../src/pool_ranges.rs"]
 mod pool_ranges;
+#[path="../src/task_slices.rs"] mod task_slices;
 mod plane_indices;
 mod split_groups;
 mod bundle_packets;

@@ -266,14 +266,9 @@ impl VerboseBvh<'_> {
         let n = pool.len();
         assert!(n <= u32::MAX as usize);
         let available = crate::parallel::workers(threads);
-        let slices = if available == 1 {
-            1
-        } else {
-            (n / 8192).clamp(1, 256)
-        };
-        let workers = available.min(slices);
+        let (slices, workers) = crate::optimize_schedule::schedule(n, threads, available);
         let mut partial = vec![0f64; slices];
-        let boundary = |k: usize| ((n as u64 * k as u64) / slices as u64) as usize;
+        let boundary = |k: usize| crate::task_slices::slice_start(n, k, slices);
         let root = pool[0].surface_area();
         let min_gain = 1e-6 * root;
         mu = mu.max(1);

@@ -3,7 +3,7 @@ mod report;
 #[path = "../examples/optimizer/scene.rs"]
 mod scene;
 use std::{fs, process::Command};
-use tinybvh_rust::{BuildSettings, CpuKernel};
+use tinybvh_rust::{BuildSettings, BvhContext, CpuKernel};
 
 #[test]
 fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
@@ -73,6 +73,18 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
         threads: 1,
         ..Default::default()
     });
+    // Run alternating slices on separate threads in reverse order. The
+    // reduction must still match the pinned C++ score for Suzanne.
+    let interleave = |n: u32, body: &(dyn Fn(u32) + Sync)| {
+        std::thread::scope(|scope| {
+            scope.spawn(|| (0..n).rev().step_by(2).for_each(body));
+            (0..n).rev().skip(1).step_by(2).for_each(body);
+        });
+    };
+    let ctx = BvhContext {
+        parallel_for: Some(&interleave),
+        ..BvhContext::serial()
+    };
     for interior in [true, false] {
         let rays =
             scene::representative(&mesh, settings, CpuKernel::Scalar, interior, 256, reverse)
@@ -90,9 +102,17 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
                     tree = scene::proposal(&tree);
                 }
                 assert_eq!(tree.sah_cost().to_bits(), word(), "SAH bins={bins}");
+                let expected_epo = word();
+                if interior && bins == 67 {
+                    assert_eq!(
+                        tree.subtree_epo_cost_with_context(0, true, &ctx).to_bits(),
+                        expected_epo,
+                        "interleaved EPO stage={stage}"
+                    );
+                }
                 assert_eq!(
                     tree.epo_cost().to_bits(),
-                    word(),
+                    expected_epo,
                     "EPO bins={bins}, stage={stage}"
                 );
                 let (rrs, hits, costs) = scene::trace(&tree, &rays, fused);
