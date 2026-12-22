@@ -29,6 +29,7 @@ mod partition;
 mod plane_sides;
 #[path="../src/pool_ranges.rs"]
 mod pool_ranges;
+#[path="../src/sweep_partition.rs"] mod sweep_partition;
 #[path="../src/task_slices.rs"] mod task_slices;
 mod plane_indices;
 mod split_groups;
@@ -85,7 +86,6 @@ proof fn insert_octant_lane(word:u32, oct:u32, lane:u32, other:u32)
         requires oct < 8, lane < 4, other < 8, other != oct,
             ((word >> (2 * oct)) & 3u32) == 0;
 }
-
 // For a valid rank permutation, stack deferred hits from low to high
 // rank. The direct descent consumes the highest hit, exactly the element
 // that pushing all hits and then popping would return.

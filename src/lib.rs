@@ -34,6 +34,7 @@ mod pool_ranges;
 mod refit_order;
 mod reload_policy;
 mod single;
+mod sweep_partition;
 mod task_slices;
 mod wide_state;
 pub use single::*;

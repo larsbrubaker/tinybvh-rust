@@ -1,5 +1,5 @@
 use super::tree::longest_axis;
-use super::{Float, Index, Node, FAR};
+use super::{Float, Index, Node, Vec3, FAR};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -33,7 +33,16 @@ pub(super) fn radix(keys: &[u32], ids: &mut [Index], temp: &mut [Index]) {
     }
 }
 
-fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Index> {
+// GatherSweepBounds keeps each axis in sweep order. Store its ID with
+// the bounds so a stable partition cannot separate them.
+#[derive(Clone, Copy, Default)]
+struct Entry {
+    min: Vec3,
+    max: Vec3,
+    id: Index,
+}
+
+fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Entry> {
     let bias = root.min[k] * 2.;
     let extent = (root.max[k] - root.min[k]) * 2.;
     let scale = if extent > 0. {
@@ -47,7 +56,14 @@ fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Index>
         .collect();
     let mut order = vec![0; ids.len()];
     radix(&keys, ids, &mut order);
+    drop(keys);
     order
+        .into_iter()
+        .map(|id| {
+            let Node { min, max, .. } = frags[id as usize];
+            Entry { min, max, id }
+        })
+        .collect()
 }
 
 pub(super) fn build(
@@ -93,7 +109,6 @@ pub(super) fn build(
 
     let flags: Vec<_> = (0..ids.len()).map(|_| AtomicBool::new(false)).collect();
     Sweep {
-        frags,
         root,
         force,
         // Upstream divides the two f32 fields before widening to Float.
@@ -109,12 +124,39 @@ pub(super) fn build(
         0,
         ids,
         orders.each_mut().map(Vec::as_mut_slice),
+        Scratch {
+            costs: &mut vec![0.; len as usize],
+            entries: &mut vec![Entry::default(); len as usize],
+        },
         workers,
     );
 }
 
+// Both passes are finished before descending, so children can reuse
+// disjoint parts of the same workspace without synchronization.
+struct Scratch<'a> {
+    costs: &'a mut [Float],
+    entries: &'a mut [Entry],
+}
+
+impl Scratch<'_> {
+    fn split(self, cut: usize) -> (Self, Self) {
+        let (ac, bc) = self.costs.split_at_mut(cut);
+        let (ae, be) = self.entries.split_at_mut(cut);
+        (
+            Self {
+                costs: ac,
+                entries: ae,
+            },
+            Self {
+                costs: bc,
+                entries: be,
+            },
+        )
+    }
+}
+
 struct Sweep<'a> {
-    frags: &'a [Node],
     root: Node,
     force: bool,
     ratio: Float,
@@ -128,19 +170,17 @@ impl Sweep<'_> {
         nodes: &mut Vec<Node>,
         start: usize,
         ids: &mut [Index],
-        mut orders: [&mut [Index]; 3],
+        mut orders: [&mut [Entry]; 3],
+        scratch: Scratch<'_>,
         workers: usize,
     ) {
         let Self {
-            frags,
             root,
             force,
             flags,
             ratio,
         } = *self;
         let base = nodes[start].left_first as usize;
-        let mut right_cost = vec![0.; ids.len()];
-        let mut temp = vec![0; ids.len()];
         let mut stack = vec![start];
         while let Some(i) = stack.pop() {
             let node = &mut nodes[i];
@@ -149,8 +189,7 @@ impl Sweep<'_> {
             let range = first - base..first - base + n;
             node.min = [FAR; 3];
             node.max = [-FAR; 3];
-            for &id in &orders[0][range.clone()] {
-                let f = frags[id as usize];
+            for f in &orders[0][range.clone()] {
                 node.grow(f.min, f.max);
             }
             if n < 2 {
@@ -164,35 +203,39 @@ impl Sweep<'_> {
             let mut axis = 0;
             let mut cut = 0;
             for (k, order) in orders.iter().enumerate() {
+                // The reference checks the empty suffix (zero cost) first.
+                // Once it reaches the threshold, no axis can improve it.
+                if 0. >= best {
+                    break;
+                }
                 if node.max[k] - node.min[k] <= (root.max[k] - root.min[k]) * (1e-20f32 as Float) {
                     continue;
                 }
                 let order = &order[range.clone()];
                 let mut right = Node::empty();
+                // The last slot has no right-hand primitives and is never
+                // a candidate. Seed the suffix before pricing the first cut.
+                let (last, candidates) = order.split_last().unwrap();
+                right.grow(last.min, last.max);
+                let costs = &mut scratch.costs[..n - 1];
                 let mut begin = 0;
-                for j in (0..n).rev() {
-                    let cost = if j + 1 == n {
-                        0.
-                    } else {
-                        (n - j - 1) as Float * right.surface_area()
-                    };
-                    right_cost[j] = cost;
-                    let f = frags[order[j] as usize];
-                    right.grow(f.min, f.max);
+                for (i, (f, slot)) in candidates.iter().zip(costs.iter_mut()).rev().enumerate() {
+                    let cost = (i + 1) as Float * right.surface_area();
+                    *slot = cost;
                     if cost >= best {
-                        begin = j;
+                        begin = n - i - 2;
                         break;
                     }
+                    right.grow(f.min, f.max);
                 }
                 let mut left = Node::empty();
-                for j in 0..n - 1 {
-                    let f = frags[order[j] as usize];
+                for f in &order[..begin] {
                     left.grow(f.min, f.max);
-                    if j < begin {
-                        continue;
-                    }
+                }
+                for (j, (f, &sar)) in candidates.iter().zip(costs.iter()).enumerate().skip(begin) {
+                    left.grow(f.min, f.max);
                     let cost = (j + 1) as Float * left.surface_area();
-                    let total = cost + right_cost[j];
+                    let total = cost + sar;
                     if total < best {
                         axis = k;
                         best = total;
@@ -209,28 +252,24 @@ impl Sweep<'_> {
                 axis = longest_axis(*node);
                 cut = crate::partition::forced_cut(n, cut);
             }
-            for (j, &id) in orders[axis][range.clone()].iter().enumerate() {
-                flags[id as usize].store(j >= cut, Ordering::Relaxed);
+            for (j, (id, f)) in ids[range.clone()]
+                .iter_mut()
+                .zip(&orders[axis][range.clone()])
+                .enumerate()
+            {
+                *id = f.id;
+                flags[f.id as usize].store(j >= cut, Ordering::Relaxed);
             }
             for (k, order) in orders.iter_mut().enumerate() {
                 if k == axis {
                     continue;
                 }
                 let span = &mut order[range.clone()];
-                let (mut l, mut r) = (0, 0);
-                for j in 0..n {
-                    let id = span[j];
-                    if flags[id as usize].load(Ordering::Relaxed) {
-                        temp[r] = id;
-                        r += 1
-                    } else {
-                        span[l] = id;
-                        l += 1
-                    }
-                }
-                span[l..].copy_from_slice(&temp[..r]);
+                let left = crate::sweep_partition::partition(span, scratch.entries, |f| {
+                    flags[f.id as usize].load(Ordering::Relaxed)
+                });
+                debug_assert_eq!(left, cut);
             }
-            ids[range.clone()].copy_from_slice(&orders[axis][range]);
             let child = nodes.len();
             nodes[i].left_first = child as Index;
             nodes[i].tri_count = 0;
@@ -248,25 +287,26 @@ impl Sweep<'_> {
             ]);
 
             if i == start && workers > 1 && n >= 5000 {
-                drop(right_cost);
-                drop(temp);
+                let (left, right) = scratch.split(cut);
                 let (a, b) = ids.split_at_mut(cut);
                 let [(ax, bx), (ay, by), (az, bz)] = orders.map(|v| v.split_at_mut(cut));
                 // TinyBVH visits the smaller child first, left first on ties.
-                let (mut first, mut second) =
-                    ((child, a, [ax, ay, az]), (child + 1, b, [bx, by, bz]));
+                let (mut first, mut second) = (
+                    (child, a, [ax, ay, az], left),
+                    (child + 1, b, [bx, by, bz], right),
+                );
                 if cut > n - cut {
                     std::mem::swap(&mut first, &mut second);
                 }
                 let (w1, w2) = crate::partition::worker_split(workers);
-                let (slot, span, other) = second;
+                let (slot, span, other, workspace) = second;
                 let mut part = vec![nodes[slot]];
                 std::thread::scope(|s| {
                     let job = s.spawn(move || {
-                        self.run(&mut part, 0, span, other, w2);
+                        self.run(&mut part, 0, span, other, workspace, w2);
                         part
                     });
-                    self.run(nodes, first.0, first.1, first.2, w1);
+                    self.run(nodes, first.0, first.1, first.2, first.3, w1);
                     super::tree::merge_subtree(nodes, slot, job.join().unwrap());
                 });
                 return;
