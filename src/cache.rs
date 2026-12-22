@@ -86,30 +86,6 @@ impl<'a> Bvh<'a> {
             .map_or((false, true), |s| (s.build[42] != 0, s.build[43] != 0))
     }
 
-    pub(super) fn binary_pool_capacity(&self) -> Option<usize> {
-        let n = self.geometry.count();
-        if let Some(pool) = self.saved_settings.as_ref().and_then(|s| s.loaded_pool) {
-            // A file's capacity and presplit factor are not allocation instructions.
-            // Bound the spare pool by the validated primitive and node counts.
-            // tri_count may include stale presplit fragments with no entries.
-            let bound = self.indices.len().saturating_mul(3);
-            return Some(pool.min(bound).max(self.nodes.len()));
-        }
-        let presplit = self
-            .saved_settings
-            .as_ref()
-            .and_then(|s| s.presplit_factor());
-        let capacity = if let Some(factor) = presplit {
-            let extra = (n as f32 * factor) as usize;
-            n.checked_add(extra).and_then(|total| total.checked_mul(2))
-        } else if self.tri_count as usize > n {
-            (self.tri_count as usize).checked_mul(2)
-        } else {
-            n.checked_mul(if self.spatial { 3 } else { 2 })
-        }?;
-        Some(capacity.max(self.nodes.len()))
-    }
-
     // Static Load copies BVHBuildSettings but keeps the destination's
     // default SAH costs and separate HQ tuning fields.
     pub(super) fn conversion_threads(&self) -> usize {
@@ -259,8 +235,7 @@ impl<'b> BinaryImage<'b> {
         } = self;
         let obj = &image[..];
         let slots = ids.len() / W;
-        let mut saved = SavedSettings::read(obj);
-        saved.loaded_pool = Some(number(obj, ALLOC)?);
+        let saved = SavedSettings::read(obj);
         let presplit = saved.presplit_factor().is_some();
         let geometry = resolve(embedded)?;
         let (vertex_count, face_list) = geometry.source()?;
@@ -317,6 +292,8 @@ impl<'b> BinaryImage<'b> {
             padded && referenced == n,
         )?;
         Ok(Bvh {
+            pool: Some(number(obj, ALLOC)?),
+            reusable_pool: false,
             geometry,
             nodes,
             indices,
@@ -484,11 +461,7 @@ impl Bvh<'_> {
             .saved_settings
             .as_ref()
             .and_then(|s| s.presplit_factor());
-        put(
-            &mut obj,
-            ALLOC,
-            self.binary_pool_capacity().ok_or_else(invalid)?,
-        )?;
+        put(&mut obj, ALLOC, self.allocated_nodes())?;
         put(&mut obj, USED, self.nodes.len())?;
         // Upstream indexed Save reads triCount * 3 face indices even when
         // presplitting increased triCount. Keep the actual face count there.

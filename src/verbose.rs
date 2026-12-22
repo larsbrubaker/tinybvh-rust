@@ -36,6 +36,10 @@ pub struct VerboseBvh<'a> {
     geometry: Geometry<'a>,
     indices: Vec<Index>,
     nodes: Vec<VerboseNode>,
+    // Logical TinyBVH pool sizes. Never reserve unused space based on a
+    // file's triCount (presplit slots can be absent after compaction).
+    pool: usize,
+    binary_pool: usize,
     refittable: bool,
     ordered: bool,
     over_indices: bool,
@@ -81,6 +85,13 @@ impl<'a> VerboseBvh<'a> {
     pub fn nodes(&self) -> &[VerboseNode] {
         &self.nodes
     }
+    /// TinyBVH verbose node slots, including unused slots after merging.
+    /// When source build storage is absent (loaded or converted trees),
+    /// stale fragment counts beyond the available indices do not enlarge
+    /// the pool. The binary cache still records the source triangle count.
+    pub fn allocated_nodes(&self) -> usize {
+        self.pool.max(self.nodes.len())
+    }
     pub fn primitive_indices(&self) -> &[Index] {
         &self.indices
     }
@@ -114,8 +125,18 @@ impl<'a> VerboseBvh<'a> {
     /// Convert with the destination's traversal and intersection costs.
     pub fn from_bvh_with_costs(tree: &Bvh<'a>, costs: crate::SahCosts) -> Self {
         let nodes = Self::expand(&tree.nodes);
+        // A cache can declare stale presplit fragments without backing slots.
+        // The original file and a second conversion must both stay bounded.
+        let mut count = tree.tri_count as usize;
+        if !tree.has_build_pool() {
+            count = count.min(tree.indices.len());
+        }
+        let pool = crate::reload_policy::node_slots(count, tree.refittable)
+            .expect("verbose node pool overflow");
         Self {
             costs,
+            pool,
+            binary_pool: tree.bounded_pool(),
             over_indices: tree.is_over_indices(),
             geometry: tree.geometry,
             indices: tree.indices.clone(),
@@ -177,6 +198,8 @@ impl<'a> VerboseBvh<'a> {
     pub fn to_bvh(&self) -> Bvh<'a> {
         let nodes = Self::collapse(&self.nodes);
         Bvh {
+            pool: Some(self.binary_pool.max(self.nodes.len())),
+            reusable_pool: false,
             costs: self.costs,
             geometry: self.geometry,
             indices: self.indices.clone(),
@@ -217,6 +240,7 @@ impl<'a> VerboseBvh<'a> {
     pub fn compact(&mut self) {
         // Upstream returns before resetting the flag for a single root leaf.
         if !self.nodes[0].is_leaf() {
+            self.pool = self.nodes.len();
             Self::compact_nodes(&mut self.nodes);
             self.holes = false;
         }
@@ -376,6 +400,18 @@ impl<'a> Bvh<'a> {
         source: &VerboseBvh<'a>,
         costs: crate::SahCosts,
     ) -> std::io::Result<Self> {
+        Self::from_verbose_with_pool(source, costs, true)
+    }
+
+    /// Convert into a fresh receiver, choosing the TinyBVH binary pool size.
+    /// A compact conversion reserves the source's used slots, including any
+    /// holes. Otherwise the full verbose pool is retained. Only reachable
+    /// nodes are emitted in either case.
+    pub fn from_verbose_with_pool(
+        source: &VerboseBvh<'a>,
+        costs: crate::SahCosts,
+        compact: bool,
+    ) -> std::io::Result<Self> {
         let invalid = || {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -404,6 +440,11 @@ impl<'a> Bvh<'a> {
             Geometry::Instances(_) | Geometry::Custom(_) => return Err(invalid()),
         };
         let mut result = source.to_bvh();
+        result.pool = Some(if compact {
+            source.nodes.len()
+        } else {
+            source.allocated_nodes()
+        });
         result.geometry = geometry;
         result.costs = costs;
         Ok(result)

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     reload_policy::{action, Action},
-    SahCosts,
+    BuildSettings, SahCosts,
 };
 
 #[derive(Debug)]
@@ -172,6 +172,84 @@ impl<'a> BvhSlot<'a> {
         }
     }
 
+    /// Build over triangle soup in this receiver. A smaller build retains
+    /// the previous construction pool unless the tree came from a cache or
+    /// a fresh verbose conversion. Attached maps must cover the new mesh.
+    pub fn rebuild(&mut self, mesh: &'a [Triangle], settings: BuildSettings) {
+        self.construct(Geometry::Soup(mesh), settings, false)
+    }
+    /// Rebuild using caller-supplied triangle indices.
+    pub fn rebuild_indexed(
+        &mut self,
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        settings: BuildSettings,
+    ) {
+        self.construct(Geometry::Indexed(vertices, faces), settings, false)
+    }
+    /// Rebuild from an interleaved vertex slice, with optional faces.
+    pub fn rebuild_strided(
+        &mut self,
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        settings: BuildSettings,
+    ) {
+        self.construct(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            settings,
+            false,
+        )
+    }
+    /// BuildQuick uses midpoint splits. Builder-selection flags are saved
+    /// with the receiver but do not change the midpoint algorithm.
+    pub fn rebuild_quick(&mut self, mesh: &'a [Triangle], settings: BuildSettings) {
+        self.construct(Geometry::Soup(mesh), settings, true)
+    }
+    /// Midpoint rebuild over complete triples of interleaved vertices.
+    pub fn rebuild_quick_strided(&mut self, vertices: VertexSlice<'a>, settings: BuildSettings) {
+        self.construct(Geometry::Strided(vertices, None), settings, true)
+    }
+    fn construct(&mut self, geometry: Geometry<'a>, settings: BuildSettings, quick: bool) {
+        let (opacity, watertight) = self.options();
+        if let Some(map) = opacity {
+            assert!(
+                map.covers(geometry.count()),
+                "opacity maps too small for rebuild"
+            );
+        }
+        let pool = self
+            .release_ownership()
+            .map(Bvh::into_build_pool)
+            .unwrap_or_default();
+        let prior = pool.capacity;
+        let mut next = if quick {
+            let mut tree = Bvh::build_in(
+                geometry,
+                crate::BuildOptions {
+                    method: crate::BuildMethod::Midpoint,
+                    threads: settings.threads,
+                    keep_splitting: false,
+                },
+                settings.costs,
+                8,
+                pool,
+            );
+            tree.pool = Some(crate::wide_state::rebuild_pool(
+                prior,
+                tree.allocated_nodes(),
+                true,
+            ));
+            tree.leaf_limit = Index::from(settings.keep_splitting);
+            tree.saved_settings = Some(Box::new(settings.into()));
+            tree
+        } else {
+            Bvh::configured_with_pool(geometry, settings, pool)
+        };
+        next.opacity = opacity;
+        next.watertight = watertight;
+        self.0 = Contents::Loaded(next);
+    }
+
     /// Load nodes and borrow the geometry embedded in the file.
     pub fn reload(&mut self, bytes: &'a [u8]) -> Result<()> {
         self.replace(bytes, None, |g| g.ok_or_else(invalid))
@@ -204,6 +282,16 @@ impl<'a> BvhSlot<'a> {
             Ok(geometry)
         })
     }
+    fn options(&self) -> (Option<Opacity<'a>>, bool) {
+        match &self.0 {
+            Contents::Loaded(tree) => (tree.opacity, tree.watertight),
+            Contents::Inactive {
+                opacity,
+                watertight,
+                ..
+            } => (*opacity, *watertight),
+        }
+    }
     fn replace<'b>(
         &mut self,
         bytes: &'b [u8],
@@ -211,14 +299,7 @@ impl<'a> BvhSlot<'a> {
         resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
     ) -> Result<()> {
         let file = BinaryImage::read(bytes)?;
-        let (opacity, watertight) = match &self.0 {
-            Contents::Loaded(tree) => (tree.opacity, tree.watertight),
-            Contents::Inactive {
-                opacity,
-                watertight,
-                ..
-            } => (*opacity, *watertight),
-        };
+        let (opacity, watertight) = self.options();
         match action(
             supplied,
             file.n,

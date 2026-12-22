@@ -604,6 +604,7 @@ impl<'a> Bvh<'a> {
             true,
             [EVEN, ODD],
             Default::default(),
+            Default::default(),
         )
     }
     pub(super) fn spatial_build_tuned<const EVEN: usize, const ODD: usize>(
@@ -613,6 +614,7 @@ impl<'a> Bvh<'a> {
         skip_smallest: bool,
         bins: [usize; 2],
         costs: crate::SahCosts,
+        pool: super::tree::BuildPool,
     ) -> Self {
         const {
             assert!(EVEN >= 2 && EVEN <= 128 && ODD >= 2 && ODD <= 128);
@@ -624,8 +626,8 @@ impl<'a> Bvh<'a> {
         let workers = spatial_workers(count, threads);
         let (root, mut src) = prepare(geometry, capacity, workers);
         let mut dst = vec![Fragment::default(); capacity];
-        let mut indices = Vec::with_capacity(capacity);
-        let mut nodes = Vec::with_capacity(2 * count);
+        let slots = crate::reload_policy::node_slots(count, false).expect("SBVH pool overflow");
+        let (mut nodes, mut indices) = pool.buffers(slots);
         nodes.extend([root, Node::default()]);
         let small = std::array::from_fn(|k| (root.max[k] - root.min[k]) * 1e-7f32 as Float);
         let builder = Builder {
@@ -659,6 +661,8 @@ impl<'a> Bvh<'a> {
             nodes,
             indices,
             costs,
+            pool: Some(slots),
+            reusable_pool: true,
             saved_settings: None,
             leaf_limit: if options.keep_splitting {
                 options.leaf_prims.max(1) as Index

@@ -222,6 +222,7 @@ fn configured_simd(
     g: geometry::Geometry<'_>,
     settings: SimdBuildOptions,
     costs: crate::SahCosts,
+    pool: tree::BuildPool,
 ) -> Bvh<'_> {
-    Bvh::simd_weighted(g, settings, costs)
+    Bvh::simd_weighted(g, settings, costs, pool)
 }

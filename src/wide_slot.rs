@@ -1,7 +1,11 @@
 // MBVH move, reference and rebuild semantics. References share the live
 // slices through a borrow. Neither the alias nor a detached receiver can
 // free a buffer owned by another tree.
-use super::super::{cache::HEADER, triangle::Opacity};
+use super::super::{
+    cache::HEADER,
+    geometry::{Faces, Geometry},
+    triangle::Opacity,
+};
 use super::{
     BuildSettings, Bvh, DynamicMbvh, Index, Mbvh, Triangle, Vec3, VertexSlice, WideOptions,
 };
@@ -21,6 +25,7 @@ pub struct LayoutState {
     pub has_opacity_micro_maps: bool,
     pub costs: SahCosts,
     pub used_nodes: Index,
+    pub allocated_nodes: Index,
     pub tri_count: Index,
     pub index_count: Index,
 }
@@ -38,6 +43,7 @@ impl LayoutState {
             has_opacity_micro_maps: false,
             costs: SahCosts::default(),
             used_nodes: 0,
+            allocated_nodes: 0,
             tri_count: 0,
             index_count: 0,
         }
@@ -46,6 +52,7 @@ impl LayoutState {
     fn released(self) -> Self {
         Self {
             used_nodes: 0,
+            allocated_nodes: 0,
             tri_count: 0,
             index_count: 0,
             ..self
@@ -131,6 +138,7 @@ macro_rules! state {
             has_opacity_micro_maps: tree.has_opacity_micro_maps(),
             costs: tree.costs(),
             used_nodes: Index::try_from(tree.nodes().len()).unwrap(),
+            allocated_nodes: Index::try_from(tree.allocated_nodes()).unwrap(),
             tri_count: source.tri_count,
             index_count: Index::try_from(source.primitive_indices().len()).unwrap(),
         }
@@ -141,11 +149,22 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
     /// Own the wide nodes and borrow an ordered binary source. Compact an
     /// unordered input before borrowing it and assigning probabilities.
     pub fn from_bvh(binary: &'a Bvh<'a>, options: WideOptions<'a>) -> Self {
+        Self::from_bvh_with_pool(binary, options, true, true)
+    }
+
+    /// Convert a borrowed, ordered source using the destination's explicit
+    /// pool policy. A subsequent Build retains only the wide allocation.
+    pub fn from_bvh_with_pool(
+        binary: &'a Bvh<'a>,
+        options: WideOptions<'a>,
+        compact: bool,
+        minimize_mem_use: bool,
+    ) -> Self {
         assert!(
             binary.has_ordered_nodes(),
             "compact before borrowing an unordered tree"
         );
-        let wide = Mbvh::from_bvh_configured(binary, options);
+        let wide = Mbvh::from_bvh_with_pool(binary, options, compact, minimize_mem_use);
         Self {
             storage: Storage::External { binary, wide },
             options,
@@ -256,7 +275,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
     /// settings apply to both levels. Leaf limits, quad pricing and any
     /// per-node weights remain those of the wide receiver.
     pub fn rebuild(&mut self, mesh: &'a [Triangle], settings: BuildSettings) {
-        self.replace(Bvh::build_configured(mesh, settings), settings);
+        self.replace(Geometry::Soup(mesh), settings);
     }
     pub fn rebuild_indexed(
         &mut self,
@@ -264,10 +283,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         faces: &'a [[Index; 3]],
         settings: BuildSettings,
     ) {
-        self.replace(
-            Bvh::build_indexed_configured(vertices, faces, settings),
-            settings,
-        );
+        self.replace(Geometry::Indexed(vertices, faces), settings);
     }
     pub fn rebuild_strided(
         &mut self,
@@ -276,12 +292,12 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         settings: BuildSettings,
     ) {
         self.replace(
-            Bvh::build_strided_configured(vertices, faces, settings),
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
             settings,
         );
     }
 
-    fn replace(&mut self, mut binary: Bvh<'a>, settings: BuildSettings) {
+    fn replace(&mut self, geometry: Geometry<'a>, settings: BuildSettings) {
         let (wide_map, retain) = after_rebuild(
             self.owns_binary,
             self.wide_state().has_opacity_micro_maps,
@@ -290,10 +306,20 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         if retain {
             let map = self.binary_map.unwrap();
             assert!(
-                map.covers(binary.geometry.count()),
+                map.covers(geometry.count()),
                 "insufficient opacity maps for rebuild"
             );
-            binary.opacity = Some(map);
+        }
+        // Move only owned buffers into the new build. A borrowed tree
+        // stays with its caller. Load has no reusable construction pool.
+        let (pool, mut old) = match self.release_ownership().map(|slot| slot.storage) {
+            Some(Storage::Owned { binary, wide }) => (binary.into_build_pool(), Some(wide)),
+            Some(Storage::External { wide, .. }) => (Default::default(), Some(wide)),
+            _ => (Default::default(), None),
+        };
+        let mut binary = Bvh::configured_with_pool(geometry, settings, pool);
+        if retain {
+            binary.opacity = self.binary_map;
         }
         if !binary.has_ordered_nodes() {
             assert!(
@@ -307,11 +333,13 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             threads: settings.threads,
             ..self.options
         };
-        let old = match &mut self.storage {
-            Storage::Owned { wide, .. } | Storage::External { wide, .. } => Some(wide),
-            _ => None,
-        };
-        let mut wide = Mbvh::convert_into(&binary, options, true, settings.minimize_mem_use, old);
+        let mut wide = Mbvh::convert_into(
+            &binary,
+            options,
+            true,
+            settings.minimize_mem_use,
+            old.as_mut(),
+        );
         wide.has_opacity = wide_map;
         *self = Self {
             storage: Storage::Owned { binary, wide },

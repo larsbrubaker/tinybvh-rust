@@ -74,3 +74,51 @@ pub(crate) fn unindexed_count(vertices: usize, declared: usize, over_indices: bo
         complete
     }
 }
+
+// BVH_Verbose::ConvertFrom and the scalar SBVH builder price the
+// spatial pool at three slots per input instead of two.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_some() == (count as int * (if refittable { 2int } else { 3int }) <= usize::MAX),
+        r.is_some() ==> r.unwrap() == count as int * (if refittable { 2int } else { 3int }),
+))]
+pub(crate) fn node_slots(count: usize, refittable: bool) -> Option<usize> {
+    if refittable {
+        count.checked_mul(2)
+    } else {
+        count.checked_mul(3)
+    }
+}
+
+// PrepareBuild reserves two nodes per budgeted fragment, including
+// fragments the presplit pass might never use.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_some() == (2 * (n as int + extra) <= usize::MAX),
+        r.is_some() ==> r.unwrap() == 2 * (n as int + extra),
+))]
+pub(crate) fn fragment_slots(n: usize, extra: usize) -> Option<usize> {
+    match n.checked_add(extra) {
+        Some(total) => node_slots(total, true),
+        None => None,
+    }
+}
+
+// File triCount may include stale presplit fragments. Limit allocations
+// using the actual node and index records in the validated file instead.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r >= used,
+        r <= used || r <= 3 * (slots as int),
+        used <= declared ==> r <= declared,
+        used <= declared <= 3 * (slots as int) ==> r == declared,
+))]
+pub(crate) fn imported_pool(declared: usize, used: usize, slots: usize) -> usize {
+    let bound = slots.saturating_mul(3);
+    let limited = if declared < bound { declared } else { bound };
+    if limited < used {
+        used
+    } else {
+        limited
+    }
+}

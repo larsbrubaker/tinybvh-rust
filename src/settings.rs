@@ -2,11 +2,13 @@
 // shared vertices and vertex slices. Only the f32 specialization has BuildSIMD.
 use super::{
     geometry::{Faces, Geometry},
+    tree::BuildPool,
     Bvh, Index, Triangle, Vec3, VertexSlice, SIMD_BUILD,
 };
 use crate::{BuildMethod, BuildOptions, BuildSettings, HqOptions, SimdBuildOptions};
 
-pub(super) type SimdBuild = for<'a> fn(Geometry<'a>, SimdBuildOptions, crate::SahCosts) -> Bvh<'a>;
+pub(super) type SimdBuild =
+    for<'a> fn(Geometry<'a>, SimdBuildOptions, crate::SahCosts, BuildPool) -> Bvh<'a>;
 
 impl<'a> Bvh<'a> {
     /// Select a triangle builder as in TinyBVH's Build, including optional optimization.
@@ -36,23 +38,36 @@ impl<'a> Bvh<'a> {
     }
 
     pub(super) fn configured(g: Geometry<'a>, s: BuildSettings) -> Self {
+        Self::configured_with_pool(g, s, BuildPool::default())
+    }
+
+    pub(super) fn configured_with_pool(g: Geometry<'a>, s: BuildSettings, pool: BuildPool) -> Self {
         let simd = SIMD_BUILD.zip(s.simd);
-        let scalar = |method| {
+        let prior_capacity = pool.capacity;
+        let scalar = |method, pool| {
             let options = BuildOptions {
                 method,
                 keep_splitting: s.keep_splitting,
                 threads: s.threads,
             };
             if let Some(factor) = s.presplit_factor {
-                Self::presplit_using(g, options, factor, s.presplit_post_pass, s.costs, s.bins)
+                Self::presplit_using(
+                    g,
+                    options,
+                    factor,
+                    s.presplit_post_pass,
+                    s.costs,
+                    s.bins,
+                    pool,
+                )
             } else {
-                Self::build_weighted(g, options, s.costs, s.bins)
+                Self::build_in(g, options, s.costs, s.bins, pool)
             }
         };
         let mut tree = if s.use_full_sweep {
-            scalar(BuildMethod::FullSweep)
+            scalar(BuildMethod::FullSweep, pool)
         } else if s.use_hploc {
-            scalar(BuildMethod::Hploc)
+            scalar(BuildMethod::Hploc, pool)
         } else if s.use_spatial_splits && (simd.is_none() || s.binned_bvh) {
             let options = HqOptions {
                 threads: s.threads,
@@ -68,6 +83,7 @@ impl<'a> Bvh<'a> {
                     s.spatial_skip_smallest_axis,
                     bins,
                     s.costs,
+                    pool,
                 )
             } else {
                 Self::spatial_build_tuned::<128, 128>(
@@ -77,6 +93,7 @@ impl<'a> Bvh<'a> {
                     s.spatial_skip_smallest_axis,
                     bins,
                     s.costs,
+                    pool,
                 )
             }
         } else if let Some((build, builder)) = simd {
@@ -92,10 +109,18 @@ impl<'a> Bvh<'a> {
                     threads: s.threads,
                 },
                 s.costs,
+                pool,
             )
         } else {
-            scalar(BuildMethod::Binned)
+            scalar(BuildMethod::Binned, pool)
         };
+        if prior_capacity != 0 {
+            tree.pool = Some(crate::wide_state::rebuild_pool(
+                prior_capacity,
+                tree.allocated_nodes(),
+                true,
+            ));
+        }
         tree.saved_settings = Some(Box::new(super::cache::SavedSettings::from(s)));
         if s.keep_splitting {
             tree.leaf_limit = s.hq_leaf_prims.max(1) as Index;

@@ -1,7 +1,26 @@
-use crate::wide_state::{after_rebuild, pool_bound};
+use crate::wide_state::{after_rebuild, pool_bound, rebuild_pool};
 use vstd::prelude::*;
 
 verus! {
+
+// A smaller owned build keeps the existing binary pool. The same build
+// after a load or release must not inherit the previous allocation.
+fn rebuild_then_convert(large:usize, small:usize, used:usize)
+    requires used <= small <= large, large <= usize::MAX - 2,
+{
+    let retained = rebuild_pool(large, small, true);
+    let fresh = rebuild_pool(large, small, false);
+    let a = pool_bound(used, retained, false).unwrap();
+    let b = pool_bound(used, fresh, false).unwrap();
+    let compact_a = pool_bound(used, retained, true);
+    let compact_b = pool_bound(used, fresh, true);
+    let larger = rebuild_pool(fresh, large, true);
+    assert(a == large + 2);
+    assert(b == small + 2);
+    assert(compact_a == compact_b);
+    assert(larger == large);
+}
+
 
 // The collapse emits at most one output per binary node, except for
 // the synthetic parent above a leaf root. Assume a valid binary pool.

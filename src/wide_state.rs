@@ -26,3 +26,20 @@ pub(crate) fn after_rebuild(owns_binary: bool, wide_map: bool, binary_map: bool)
 pub(crate) fn pool_bound(used: usize, allocated: usize, compact: bool) -> Option<usize> {
     (if compact { used } else { allocated }).checked_add(2)
 }
+
+// ReserveNodes can keep the old pool only when the receiver owns both
+// primitive indices and fragments. Load and fresh verbose conversion lack
+// fragments. A borrowed binary is detached before the next Build.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == if reusable && previous >= requested { previous } else { requested },
+        r >= requested,
+        reusable ==> r >= previous,
+))]
+pub(crate) fn rebuild_pool(previous: usize, requested: usize, reusable: bool) -> usize {
+    if reusable && previous >= requested {
+        previous
+    } else {
+        requested
+    }
+}

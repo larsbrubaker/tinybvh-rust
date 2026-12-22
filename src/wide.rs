@@ -230,9 +230,8 @@ impl<const M: usize> Mbvh<M> {
     /// reserve the source's used (compact) or allocated (noncompact) node
     /// count plus two. Neither flag changes the emitted nodes.
     ///
-    /// Noncompact conversion estimates the binary allocation from the build
-    /// settings as for BVH2 Save. It cannot recover historical spare capacity
-    /// from edits or prior builds. Untrusted cache capacity is bounded by validated counts.
+    /// Noncompact conversion uses the retained binary pool. File-supplied
+    /// spare capacity is capped using validated node and primitive counts.
     pub fn from_bvh_with_pool(
         tree: &Bvh<'_>,
         options: WideOptions<'_>,
@@ -504,11 +503,7 @@ impl<const M: usize> Mbvh<M> {
                 .filter(|w| w.allocated_nodes() >= used)
                 .map(|_| used)
         } else {
-            let allocated = if compact {
-                used
-            } else {
-                tree.binary_pool_capacity().expect("binary pool overflow")
-            };
+            let allocated = if compact { used } else { tree.bounded_pool() };
             let bound = crate::wide_state::pool_bound(used, allocated, compact)
                 .expect("wide pool overflow");
             assert!(

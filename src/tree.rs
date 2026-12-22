@@ -48,11 +48,33 @@ impl Node {
     }
 }
 
+// Only an owned, previously built tree can supply construction storage.
+// The logical size is independent of allocator rounding and Vec growth.
+#[derive(Default)]
+pub(super) struct BuildPool {
+    pub(super) capacity: usize,
+    nodes: Vec<Node>,
+    indices: Vec<Index>,
+}
+impl BuildPool {
+    pub(super) fn buffers(mut self, requested: usize) -> (Vec<Node>, Vec<Index>) {
+        self.nodes.clear();
+        self.indices.clear();
+        self.nodes.reserve_exact(requested);
+        self.indices.reserve_exact(requested / 2);
+        (self.nodes, self.indices)
+    }
+}
+
 /// Binary hierarchy borrowing its geometry.
 #[derive(Debug)]
 pub struct Bvh<'a> {
     pub(super) geometry: Geometry<'a>,
     pub(super) nodes: Vec<Node>,
+    // None is the ordinary two-slot-per-input allocation. The logical
+    // C++ pool differs from Rust Vec capacity and never exposes spare nodes.
+    pub(super) pool: Option<usize>,
+    pub(super) reusable_pool: bool,
     pub(super) indices: Vec<Index>,
     pub(super) ordered: bool,
     // CopyBasePropertiesFrom copies this flag independently of vertIdx.
@@ -71,6 +93,47 @@ pub struct Bvh<'a> {
 }
 
 impl<'a> Bvh<'a> {
+    /// TinyBVH node pool size, including spare slots retained by maintenance.
+    /// This is the capacity stored in a binary cache. Use [Self::nodes] for
+    /// the initialized slots available to traversal.
+    pub fn allocated_nodes(&self) -> usize {
+        self.pool
+            .unwrap_or_else(|| {
+                crate::reload_policy::node_slots(self.geometry.count(), true)
+                    .expect("binary pool overflow")
+            })
+            .max(self.nodes.len())
+    }
+
+    // Preserve file metadata for Save, but never use a file's claimed
+    // spare capacity directly to size a conversion.
+    pub(super) fn bounded_pool(&self) -> usize {
+        if !self.reusable_pool && self.saved_settings.is_some() {
+            crate::reload_policy::imported_pool(
+                self.allocated_nodes(),
+                self.nodes.len(),
+                self.indices.len(),
+            )
+        } else {
+            self.allocated_nodes()
+        }
+    }
+
+    pub(super) fn into_build_pool(self) -> BuildPool {
+        if !self.has_build_pool() {
+            return BuildPool::default();
+        }
+        BuildPool {
+            capacity: self.allocated_nodes(),
+            nodes: self.nodes,
+            indices: self.indices,
+        }
+    }
+
+    pub(super) fn has_build_pool(&self) -> bool {
+        self.reusable_pool
+    }
+
     /// Root at zero, unused slot at one, then sibling pairs.
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
@@ -138,6 +201,16 @@ impl<'a> Bvh<'a> {
         costs: crate::SahCosts,
         bins: u32,
     ) -> Self {
+        Self::build_in(geometry, options, costs, bins, BuildPool::default())
+    }
+
+    pub(super) fn build_in(
+        geometry: Geometry<'a>,
+        options: BuildOptions,
+        costs: crate::SahCosts,
+        bins: u32,
+        pool: BuildPool,
+    ) -> Self {
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);
         let n = count as Index;
@@ -152,7 +225,8 @@ impl<'a> Bvh<'a> {
                 f
             })
             .collect();
-        let (nodes, indices) = build_fragments(root, fragments, options, costs, bins);
+        let (nodes, indices) =
+            build_fragments(root, fragments, options, costs, bins, pool, 2 * count);
         BoundsBvh {
             nodes,
             indices,
@@ -201,6 +275,8 @@ impl<'a> Bvh<'a> {
             settings.bounds_options(),
             costs,
             settings.bins,
+            BuildPool::default(),
+            2 * boxes.len(),
         );
         BoundsBvh {
             nodes,
@@ -277,6 +353,8 @@ impl BoundsBvh {
             ordered: true,
             costs: self.costs,
             saved_settings: None,
+            pool: None,
+            reusable_pool: true,
             leaf_limit: self.leaf_limit,
             refittable: true,
             tri_count: self.indices.len() as Index,
@@ -307,6 +385,8 @@ pub(super) fn build_fragments(
     options: BuildOptions,
     costs: crate::SahCosts,
     bins: u32,
+    pool: BuildPool,
+    slots: usize,
 ) -> (Vec<Node>, Vec<Index>) {
     let n = root.tri_count;
     let BuildOptions {
@@ -314,8 +394,9 @@ pub(super) fn build_fragments(
         threads,
         keep_splitting,
     } = options;
-    let mut nodes = vec![root, Node::default()];
-    let mut indices: Vec<_> = (0..n).collect();
+    let (mut nodes, mut indices) = pool.buffers(slots);
+    nodes.extend([root, Node::default()]);
+    indices.extend(0..n);
     let workers = if n < 5000 || (threads == 0 && n < 50000) {
         1
     } else {

@@ -217,6 +217,7 @@ impl VerboseBvh<'_> {
         // Optimize runs Compact only after its early returns. An already
         // compact pool skips relocation here but must still clear the flag.
         if iterations != 0 && self.nodes.len() >= 6 && !self.nodes[0].is_leaf() {
+            self.pool = self.nodes.len();
             self.holes = false;
         }
         Self::optimize_nodes(
@@ -493,7 +494,13 @@ impl Bvh<'_> {
         // CopyBasePropertiesFrom resets the leaf hint during conversion,
         // but configuration belongs to the destination.
         let settings = self.saved_settings.take();
+        // The original receiver preserves its logical high-water mark.
+        // Never allocate from a capacity supplied by a cache header.
+        let allocated = self.allocated_nodes();
+        let reusable_pool = self.reusable_pool;
         *self = tree.to_bvh();
+        self.pool = Some(allocated.max(self.allocated_nodes()));
+        self.reusable_pool = reusable_pool;
         self.saved_settings = settings;
     }
 }

@@ -223,15 +223,16 @@ impl<'a> Bvh<'a> {
         )
     }
     pub(super) fn simd(geometry: Geometry<'a>, options: SimdBuildOptions) -> Self {
-        Self::simd_weighted(geometry, options, Default::default())
+        Self::simd_weighted(geometry, options, Default::default(), Default::default())
     }
     pub(super) fn simd_weighted(
         geometry: Geometry<'a>,
         options: SimdBuildOptions,
         costs: crate::SahCosts,
+        pool: super::tree::BuildPool,
     ) -> Self {
         if options.builder == SimdBuilder::Avx {
-            return Self::prepare::<false, true>(geometry, options, costs);
+            return Self::prepare::<false, true>(geometry, options, costs, pool);
         }
         // Only signed zero can distinguish total order from ordinary
         // comparisons on finite geometry. Ignore padding in strided records.
@@ -245,15 +246,16 @@ impl<'a> Bvh<'a> {
             _ => unreachable!(),
         };
         if signed {
-            Self::prepare::<true, false>(geometry, options, costs)
+            Self::prepare::<true, false>(geometry, options, costs, pool)
         } else {
-            Self::prepare::<false, false>(geometry, options, costs)
+            Self::prepare::<false, false>(geometry, options, costs, pool)
         }
     }
     fn prepare<const SIGNED: bool, const AVX: bool>(
         geometry: Geometry<'a>,
         options: SimdBuildOptions,
         costs: crate::SahCosts,
+        pool: super::tree::BuildPool,
     ) -> Self {
         let SimdBuildOptions {
             threads,
@@ -268,6 +270,16 @@ impl<'a> Bvh<'a> {
         let workers = super::hq::spatial_workers(count, threads);
         let (mut root, mut fragments) = prepare_bounds::<SIGNED>(geometry, count, workers);
         let hq = options.spatial_splits && bonsai.is_some();
+        // PrepareSIMDBuild reserves the entire fragment budget, including
+        // unused slots. Bonsai HQ replaces presplitting with floor(N/2).
+        let extra = if hq {
+            count / 2
+        } else {
+            (count as f32 * presplit_factor.unwrap_or(0.)) as usize
+        };
+        let capacity =
+            crate::reload_policy::fragment_slots(count, extra).expect("SIMD pool overflow");
+        let capacity = capacity.max(pool.capacity);
         let mut cells = None;
         let mut pieces = None;
         if hq || presplit_factor.is_some() {
@@ -281,7 +293,8 @@ impl<'a> Bvh<'a> {
                 })
                 .collect();
             let clipped = if hq {
-                let (all, groups) = super::bonsai_hq::partition(geometry, source, workers);
+                let (all, groups) =
+                    super::bonsai_hq::partition(geometry, source, workers, capacity / 2);
                 cells = Some(groups);
                 root.tri_count = all.len() as u32;
                 all
@@ -299,9 +312,9 @@ impl<'a> Bvh<'a> {
             fragments = clipped.iter().map(|f| f.bounds).collect();
             pieces = Some(clipped);
         }
-        let mut nodes = Vec::with_capacity(2 * fragments.len());
+        let (mut nodes, mut indices) = pool.buffers(capacity);
         nodes.extend([root, Node::default()]);
-        let mut indices: Vec<_> = (0..root.tri_count).collect();
+        indices.extend(0..root.tri_count);
         if !bonsai.is_some_and(|options| {
             super::bonsai::build::<SIGNED, AVX>(
                 &fragments,
@@ -338,6 +351,8 @@ impl<'a> Bvh<'a> {
             opacity: None,
             costs,
             saved_settings: None,
+            pool: Some(capacity),
+            reusable_pool: true,
             leaf_limit: u32::from(force),
             ordered: bonsai.is_none(),
             refittable: pieces.is_none(),

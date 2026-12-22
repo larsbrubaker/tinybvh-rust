@@ -4,7 +4,6 @@ use super::{put32, INDICES, W};
 // BVH::Save. They describe the source build, never control a loaded tree.
 #[derive(Debug)]
 pub struct SavedSettings {
-    pub(super) loaded_pool: Option<usize>,
     pub(super) build: [u8; 44],
     pub(super) hq: [u8; 12],
 }
@@ -35,11 +34,7 @@ impl From<crate::BuildSettings> for SavedSettings {
         put32(&mut hq, 0, s.hq_bins);
         hq[4] = u8::from(s.hq_odd_even);
         put32(&mut hq, 8, s.hq_leaf_prims);
-        Self {
-            loaded_pool: None,
-            build,
-            hq,
-        }
+        Self { build, hq }
     }
 }
 impl SavedSettings {
@@ -69,11 +64,7 @@ impl SavedSettings {
         hq[..4].copy_from_slice(&t[..4]);
         hq[4] = u8::from(t[4] != 0);
         hq[8..].copy_from_slice(&t[8..12]);
-        Self {
-            loaded_pool: None,
-            build,
-            hq,
-        }
+        Self { build, hq }
     }
     pub(super) fn write(&self, obj: &mut [u8]) {
         obj[Self::BUILD..Self::BUILD + 44].copy_from_slice(&self.build);

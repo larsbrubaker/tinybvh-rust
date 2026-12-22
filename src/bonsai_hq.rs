@@ -136,6 +136,7 @@ pub(super) fn partition(
     geometry: Geometry<'_>,
     frags: Vec<Fragment>,
     workers: usize,
+    capacity: usize,
 ) -> (Vec<Fragment>, Vec<Node>) {
     let n = frags.len();
     let scale = ((n as f32 - 100000.) / 3900000.).clamp(0., 1.);
@@ -144,7 +145,9 @@ pub(super) fn partition(
         geometry,
         threshold,
     }
-    .divide(frags, n + n / 2, 0, None, workers);
+    // BuildBonsaiHQ takes half the allocated binary pool. A previous
+    // larger build can leave more room for clipping than a fresh tree.
+    .divide(frags, capacity, 0, None, workers);
     let total = groups.iter().map(Vec::len).sum();
     let mut ordered = Vec::with_capacity(total);
     let mut cells = Vec::with_capacity(groups.len());

@@ -144,6 +144,7 @@ impl<'a> Bvh<'a> {
             options.post_pass,
             Default::default(),
             8,
+            Default::default(),
         )
     }
     pub(in super::super) fn presplit_using(
@@ -153,14 +154,22 @@ impl<'a> Bvh<'a> {
         post_pass: bool,
         costs: crate::SahCosts,
         bins: u32,
+        pool: super::super::tree::BuildPool,
     ) -> Self {
         let (root, frags) = fragments(geometry, factor, settings.threads);
+        let slots = crate::reload_policy::fragment_slots(
+            geometry.count(),
+            (geometry.count() as f32 * factor) as usize,
+        )
+        .expect("presplit pool overflow");
         let (mut nodes, mut indices) = build_fragments(
             root,
             frags.iter().map(|f| f.bounds).collect(),
             settings,
             costs,
             bins,
+            pool,
+            slots,
         );
         finish(
             &mut nodes,
@@ -173,6 +182,8 @@ impl<'a> Bvh<'a> {
             nodes,
             indices,
             costs,
+            pool: Some(slots),
+            reusable_pool: true,
             saved_settings: Some(Box::new(super::super::cache::SavedSettings::from(
                 crate::BuildSettings {
                     presplit_factor: Some(factor),
