@@ -47,7 +47,7 @@ jobs:
         run: |
           for feature in sse4_2 avx2 fma; do grep -qw "$feature" /proc/cpuinfo || exit 1; done
           cargo test --release --test cache avx2_cache_both_directions
-          cargo test --release --test slot --test cwbvh_dynamic --test normalize --test bundle_sizes --test emit_node --test bonsai_pool
+          cargo test --release --test slot --test cwbvh_dynamic --test normalize --test bundle_sizes --test emit_node --test bonsai_pool --test direct_octants
       - name: Check C++ node and geometry ownership under AddressSanitizer
         env:
           TINYBVH_OPTIMIZER_ASAN: "1"

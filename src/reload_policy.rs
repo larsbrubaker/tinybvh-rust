@@ -122,3 +122,13 @@ pub(crate) fn imported_pool(declared: usize, used: usize, slots: usize) -> usize
         limited
     }
 }
+
+// BVH_GPU::ConvertFrom packs a pair of children per node. The extra
+// record also covers a leaf-only source, which needs an interior root.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(slots =>
+    ensures slots == count as int / 2 + 1,
+))]
+pub(crate) fn gpu_node_slots(count: usize) -> usize {
+    count / 2 + 1
+}

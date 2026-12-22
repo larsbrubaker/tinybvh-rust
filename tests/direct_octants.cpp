@@ -1,0 +1,65 @@
+// Explicit template signs are independent of the ray direction. Calling
+// Intersect() instead would throw away the mismatched-sign cases.
+#define TINYBVH_IMPLEMENTATION
+#include "tiny_bvh.h"
+#include <cstdio>
+#include <vector>
+using namespace tinybvh;
+
+template<class T> void emit(T x) {
+    if (std::fwrite(&x,sizeof(x),1,stdout)!=1) std::abort();
+}
+
+template<int O, class Tree, class R> void direct(Tree& tree, R ray) {
+    constexpr bool x=(O&1)!=0, y=(O&2)!=0, z=(O&4)!=0;
+    emit(uint8_t(tree.template IsOccludedOctant<x,y,z>(ray)));
+    emit(int32_t(tree.template IntersectOctant<x,y,z>(ray)));
+    emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v);
+    emit(ray.hit.prim); emit(ray.hit.inst);
+}
+
+template<int O, class Four, class Eight, class R> void trace(Four& four, Eight& eight, R ray) {
+    direct<O>(four,ray);
+    direct<O>(eight,ray);
+    if constexpr (O<7) trace<O+1>(four,eight,ray);
+}
+
+template<class F,class I,class V,class Vertex> void run() {
+    auto file=std::fopen("cpp-reference/testdata/suzanne.bin","rb");
+    uint32_t count;
+    if (!file || std::fread(&count,4,1,file)!=1) std::abort();
+    std::vector<Vertex> mesh(3*count);
+    for (auto& v:mesh) {
+        float p[4];
+        if (std::fread(p,4,4,file)!=4) std::abort();
+        v.x=p[0]; v.y=p[1]; v.z=p[2];
+    }
+    std::fclose(file);
+    impl::BVH4_CPU<F,I> four;
+    impl::BVH8_CPU<F,I> eight;
+    four.settings.enableThreading=four.settings.useSIMDifavailable=false;
+    eight.settings.enableThreading=eight.settings.useSIMDifavailable=false;
+    four.Build(mesh.data(),I(count));
+    eight.Build(mesh.data(),I(count));
+    uint32_t seed=0x53cdef9;
+    auto rnd=[&](){seed=1664525u*seed+1013904223u;return F(seed>>16)/32768-1;};
+    for (unsigned i=0;i<1024;i++) {
+        V o(0,0,8), d(0,0,-1);
+        for (int k=0;k<3;k++) {
+            F sign=(i>>k)&1 ? 1 : -1;
+            d[k]=sign*(F(6)+rnd()*2);
+            o[k]=-d[k]+rnd()/2;
+            if (i<24 && k==int(i/8)) d[k]=sign*F(0), o[k]=F(0);
+            if (i>=24 && i<48 && k!=int((i-24)/8)) d[k]=sign*F(0), o[k]=F(-0.);
+            emit(o[k]); emit(d[k]);
+        }
+        const F limit=i%9==0 ? F(0.25) : i%5==0 ? F(1) : F(8);
+        emit(limit);
+        trace<0>(four,eight,impl::Ray<F,I>(o,d,limit));
+    }
+}
+
+int main() {
+    run<double,uint64_t,bvhdbl3,bvhdbl3>();
+    run<float,uint32_t,bvhvec3,bvhvec4>();
+}

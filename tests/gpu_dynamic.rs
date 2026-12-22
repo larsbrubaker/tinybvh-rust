@@ -43,6 +43,10 @@ fn snapshot(input: &mut &[u8], dynamic: &DynamicGpuBvh<'_>, mode: usize, stage: 
         check("permutation", &id.to_ne_bytes());
     }
     let gpu = dynamic.packed();
+    check(
+        "gpu capacity",
+        &(gpu.allocated_nodes() as u32).to_ne_bytes(),
+    );
     check("gpu count", &(gpu.nodes().len() as u32).to_ne_bytes());
     check("gpu nodes", &gpu.node_bytes());
     if mode == 0 {
@@ -169,16 +173,20 @@ fn retained_gpu_optimization() {
                 }
             };
             snapshot(&mut input, &dynamic, mode, 0);
-            let nodes = dynamic.packed().nodes().as_ptr();
             let vertices = dynamic.packed().vertices().as_ptr();
             if mode != 0 {
                 for (stage, iterations, mu) in [(1, 3, 8), (2, 2, 4)] {
+                    let nodes = dynamic.packed().nodes().as_ptr();
+                    let capacity = dynamic.packed().allocated_nodes();
                     dynamic.optimize(iterations, mu);
                     snapshot(&mut input, &dynamic, mode, stage);
-                    assert_eq!(nodes, dynamic.packed().nodes().as_ptr());
+                    if capacity == dynamic.packed().allocated_nodes() {
+                        assert_eq!(nodes, dynamic.packed().nodes().as_ptr());
+                    }
                     assert_eq!(vertices, dynamic.packed().vertices().as_ptr());
                 }
             }
+            let nodes = dynamic.packed().nodes().as_ptr();
             assert_eq!(dynamic.into_packed().nodes().as_ptr(), nodes);
         }
         assert!(input.is_empty());

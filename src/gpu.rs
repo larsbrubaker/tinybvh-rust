@@ -105,17 +105,21 @@ impl GpuBvh {
                 n.left_first,
             ))?;
         }
-        Ok(Self::from_bvh(&tree))
+        Ok(Self::from_bvh_with_pool(&tree, Default::default(), false))
     }
     pub fn nodes(&self) -> &[GpuNode] {
         &self.nodes
+    }
+    /// Reserved 64-byte records, including unused slots after optimization.
+    pub fn allocated_nodes(&self) -> usize {
+        self.nodes.capacity()
     }
     pub fn vertices(&self) -> &[[f32; 4]] {
         &self.vertices
     }
     /// BVH_GPU::Build passes the same costs to BVH2 construction and host traversal.
     pub fn build_configured(mesh: &[Triangle], settings: BuildSettings) -> Self {
-        Self::from_bvh_with_costs(&Bvh::build_configured(mesh, settings), settings.costs)
+        DynamicGpuBvh::build(mesh, settings).into_packed()
     }
     /// Build from shared vertices with original face IDs in the output buffer.
     pub fn build_indexed_configured(
@@ -123,10 +127,7 @@ impl GpuBvh {
         faces: &[[u32; 3]],
         settings: BuildSettings,
     ) -> Self {
-        Self::from_bvh_with_costs(
-            &Bvh::build_indexed_configured(vertices, faces, settings),
-            settings.costs,
-        )
+        DynamicGpuBvh::build_indexed(vertices, faces, settings).into_packed()
     }
     /// Build over interleaved XYZ or XYZW records with optional indices.
     pub fn build_strided_configured(
@@ -134,10 +135,7 @@ impl GpuBvh {
         faces: Option<&[[u32; 3]]>,
         settings: BuildSettings,
     ) -> Self {
-        Self::from_bvh_with_costs(
-            &Bvh::build_strided_configured(vertices, faces, settings),
-            settings.costs,
-        )
+        DynamicGpuBvh::build_strided(vertices, faces, settings).into_packed()
     }
     /// Convert a triangle hierarchy. XYZ-only vertices supply zero for W.
     /// Single-leaf trees also receive usable vertex data, even though the
@@ -148,6 +146,12 @@ impl GpuBvh {
     /// ConvertFrom retains the destination's costs. Changing them here leaves the
     /// source tree and the emitted node and vertex buffers unchanged.
     pub fn from_bvh_with_costs(tree: &Bvh<'_>, costs: SahCosts) -> Self {
+        Self::from_bvh_with_pool(tree, costs, true)
+    }
+
+    /// Convert using the source's used slots for compact allocation, or
+    /// its retained binary pool for noncompact allocation as in Build.
+    pub fn from_bvh_with_pool(tree: &Bvh<'_>, costs: SahCosts, compact: bool) -> Self {
         assert!(!matches!(
             tree.geometry,
             Geometry::Instances(_) | Geometry::Custom(_)
@@ -158,12 +162,19 @@ impl GpuBvh {
             nodes: Vec::new(),
             vertices: Vec::new(),
         };
-        gpu.update(tree);
+        gpu.update(tree, compact);
         gpu
     }
 
-    fn update(&mut self, tree: &Bvh<'_>) {
-        convert_nodes_into(tree.nodes(), &mut self.nodes);
+    fn update(&mut self, tree: &Bvh<'_>, compact: bool) {
+        // BVH_GPU::ConvertFrom allocates one record per possible sibling
+        // pair plus one for the single-leaf case. Load bounds file claims.
+        let slots = if compact {
+            tree.nodes().len()
+        } else {
+            tree.bounded_pool()
+        };
+        convert_nodes_into(tree.nodes(), &mut self.nodes, slots);
         self.vertices.clear();
         self.vertices.reserve(tree.indices.len() * 3);
         for &id in tree.primitive_indices() {
@@ -310,14 +321,14 @@ impl super::BoundsBvh {
 }
 fn convert_nodes(source: &[Node]) -> Vec<GpuNode> {
     let mut nodes = Vec::new();
-    convert_nodes_into(source, &mut nodes);
+    convert_nodes_into(source, &mut nodes, source.len());
     nodes
 }
 
-fn convert_nodes_into(source: &[Node], nodes: &mut Vec<GpuNode>) {
+fn convert_nodes_into(source: &[Node], nodes: &mut Vec<GpuNode>, slots: usize) {
     let root = source[0];
     nodes.clear();
-    nodes.reserve(source.len() / 2 + 1);
+    nodes.reserve_exact(crate::reload_policy::gpu_node_slots(slots));
     nodes.push(GpuNode::default());
     if root.is_leaf() {
         nodes[0] = GpuNode {

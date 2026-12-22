@@ -5,6 +5,27 @@ use vstd::prelude::*;
 
 type Row = [i32; 8];
 
+// OCTANT_DISPATCH and the explicit kernels must agree on which
+// two-bit field of each BVH4 permutation word to use.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(o =>
+    ensures
+        o == (if x {1int} else {0int}) + (if y {2int} else {0int}) + (if z {4int} else {0int}),
+        o < 8,
+))]
+pub(crate) fn index(x: bool, y: bool, z: bool) -> usize {
+    (if x { 1 } else { 0 }) + (if y { 2 } else { 0 }) + (if z { 4 } else { 0 })
+}
+
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(lane =>
+    requires oct<8,
+    ensures lane == ((word >> (2 * oct)) & 3u32) as usize,
+))]
+pub(crate) fn permutation_lane(word: u32, oct: usize) -> usize {
+    ((word >> (2 * oct)) & 3) as usize
+}
+
 // TinyBVH compares integer encodings even for signed zero or NaN words.
 // Setting the two lane bits precedes reversing the magnitude for negatives.
 #[inline(always)]

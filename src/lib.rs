@@ -21,6 +21,7 @@ mod move_order;
 mod octant_sort;
 mod parallel;
 mod partition;
+mod plane_sides;
 mod refit_order;
 mod reload_policy;
 mod single;

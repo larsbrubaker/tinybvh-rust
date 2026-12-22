@@ -58,7 +58,7 @@ These 17 declarations apply to the single-precision GPU layout. See the [parity 
 | C++ operations | Count | Rust coverage and limits |
 | --- | ---: | --- |
 | `operator=`, `ConvertFrom` | 2 | [Conversion](tests/gpu_dynamic.rs) and [metadata](tests/gpu_flags.rs) check source and destination state. Rust transfers ownership of the retained tree. Moved-from C++ storage and allocator callbacks remain outside this comparison. |
-| `Build` (triangle forms), `BuildHQ` | 8 | [Dynamic triangle layouts](src/gpu_dynamic.rs) use the binary builder and pack triangle records. [GPU comparisons](tests/gpu.rs) cover direct and indexed construction. Review each strided overload separately. |
+| `Build` (triangle forms), `BuildHQ` | 8 | [Dynamic triangle layouts](src/gpu_dynamic.rs) use the binary builder and pack triangle records. [GPU comparisons](tests/gpu.rs) cover direct and indexed construction. [Strided comparisons](tests/gpu_strided.rs) check indexed and unindexed input, pool sizes, packed bytes and host rays. |
 | `Build` (instances), `BuildAABB` | 2 | [Top-level instances](tests/gpu_instances.rs) and [boxes](tests/gpu_bounds.rs) check the two buffers used for upload. These trees do not store ordered triangle vertices. |
 | `Optimize`, `SAHCost` | 2 | [Retained trees](tests/gpu_dynamic.rs) use binary node IDs and costs. The instance and box tests also compare compact node bytes after optimization. |
 | `Load` | 1 | [Cache conversion](tests/support/cache_convert.rs) loads a binary tree with embedded vertices. |
@@ -74,7 +74,7 @@ The layouts share 21 declarations each. BVH4_CPU adds two bundle queries.
 | `Save`, `Load` | 3 | [Cache exchange](tests/cache.rs) and [member reloads](tests/cpu_reload.rs) cover both widths. |
 | `operator=`, `ConvertFrom`, `Optimize`, `Refit`, `SAHCost` | 5 | [Conversion](tests/cpu_conversion.rs), [dynamic edits](tests/dynamic.rs) and [subtree costs](tests/packed_sah.rs) exercise owned sources. [External edits](tests/external_cpu.rs) compare source costs, primitive order, wide counts, packed bytes and rays after conversion, refit and optimization. [Memory settings](tests/memory_settings.rs) compare retained pools and cache fields. |
 | `EmitNode` | 1 | [Direct emission](tests/emit_node.rs) checks shifted addresses, sparse children, leaf no-ops and BVH8 null leaves. [Invalid ranges](tests/emit_limits.rs) are rejected before writing. |
-| `Intersect`, `IsOccluded`, `IntersectOctant`, `IsOccludedOctant` | 4 | [Kernel tests](tests/simd_reference.rs) exercise runtime octant dispatch. Audit direct entry into the specialized kernels separately. |
+| `Intersect`, `IsOccluded`, `IntersectOctant`, `IsOccludedOctant` | 4 | [Kernel tests](tests/simd_reference.rs) exercise runtime octant dispatch. [Direct queries](tests/direct_octants.rs) compare all eight sign triples against the C++ templates for both widths and precisions. |
 | `IntersectBundle`, `IsOccludedBundle` | 2 for BVH4 only | [Packet comparisons](tests/support/packets.rs) use the default 64 rays. [Alternate sizes](tests/bundle_sizes.rs) compare 8, 24, 72 and 256 rays. AVX2 reference runs require native x86 support. |
 
 ## Counting rules

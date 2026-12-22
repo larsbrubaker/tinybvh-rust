@@ -15,8 +15,12 @@ mod move_order;
 mod move_claims;
 #[path="../src/octant_sort.rs"]
 mod octant_sort;
+mod direct_octants;
 #[path="../src/partition.rs"]
 mod partition;
+#[path="../src/plane_sides.rs"]
+mod plane_sides;
+mod plane_indices;
 mod split_groups;
 mod bundle_packets;
 mod regular_bins;

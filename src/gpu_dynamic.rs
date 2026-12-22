@@ -19,10 +19,11 @@ impl<'a> DynamicGpuBvh<'a> {
     }
 
     pub fn build(mesh: &'a [Triangle], settings: BuildSettings) -> Self {
-        Self::from_bvh_with_costs(
+        Self::from_bvh_with_pool(
             Bvh::build_configured(mesh, settings),
             settings.threads,
             settings.costs,
+            false,
         )
     }
 
@@ -32,7 +33,7 @@ impl<'a> DynamicGpuBvh<'a> {
         settings: BuildSettings,
     ) -> Self {
         let binary = Bvh::build_indexed_configured(vertices, faces, settings);
-        Self::from_bvh_with_costs(binary, settings.threads, settings.costs)
+        Self::from_bvh_with_pool(binary, settings.threads, settings.costs, false)
     }
 
     pub fn build_strided(
@@ -41,7 +42,7 @@ impl<'a> DynamicGpuBvh<'a> {
         settings: BuildSettings,
     ) -> Self {
         let binary = Bvh::build_strided_configured(vertices, faces, settings);
-        Self::from_bvh_with_costs(binary, settings.threads, settings.costs)
+        Self::from_bvh_with_pool(binary, settings.threads, settings.costs, false)
     }
 
     /// ConvertFrom uses the destination's default weights for traversal.
@@ -52,7 +53,17 @@ impl<'a> DynamicGpuBvh<'a> {
     /// Move a triangle hierarchy into the layout. Traversal costs may differ
     /// from the retained binary weights used for SAH and optimization.
     pub fn from_bvh_with_costs(binary: Bvh<'a>, threads: usize, costs: SahCosts) -> Self {
-        let gpu = GpuBvh::from_bvh_with_costs(&binary, costs);
+        Self::from_bvh_with_pool(binary, threads, costs, true)
+    }
+
+    /// Retain the binary tree after a compact or noncompact conversion.
+    pub fn from_bvh_with_pool(
+        binary: Bvh<'a>,
+        threads: usize,
+        costs: SahCosts,
+        compact: bool,
+    ) -> Self {
+        let gpu = GpuBvh::from_bvh_with_pool(&binary, costs, compact);
         Self {
             binary,
             gpu,
@@ -82,12 +93,13 @@ impl<'a> DynamicGpuBvh<'a> {
         self.binary.subtree_sah_cost(index)
     }
 
-    /// Optimize the source hierarchy and refresh both upload buffers in place.
+    /// Optimize the source hierarchy and refresh both upload buffers.
+    /// A compact node pool can grow on the first optimization.
     pub fn optimize(&mut self, iterations: u32, mu: u32) {
         self.binary
             .optimize_with_threads(iterations, mu, 0.1, self.threads);
         self.gpu.flags = super::GpuFlags::from_tree(&self.binary);
-        self.gpu.update(&self.binary);
+        self.gpu.update(&self.binary, false);
     }
 }
 
@@ -125,6 +137,10 @@ impl GpuBvh {
 macro_rules! bounds_methods {
     () => {
         base_queries!();
+        /// Reserved GPU node slots, including unused space.
+        pub fn allocated_nodes(&self) -> usize {
+            self.nodes.capacity()
+        }
         /// Two-child records for upload. Leaf offsets address the primitive permutation.
         pub fn nodes(&self) -> &[super::GpuNode] {
             &self.nodes
@@ -139,17 +155,21 @@ macro_rules! bounds_methods {
         pub fn subtree_sah_cost(&self, index: u32) -> f32 {
             self.binary.subtree_sah_cost(index)
         }
-        /// Optimize the binary tree and update the compact records in place.
+        /// Optimize the binary tree and reuse the GPU pool if it fits.
         pub fn optimize(&mut self, iterations: u32, mu: u32) {
             self.binary
                 .optimize_with_threads(iterations, mu, 0.1, self.threads);
-            super::convert_nodes_into(self.binary.nodes(), &mut self.nodes);
+            let slots = self.binary_slots();
+            super::convert_nodes_into(self.binary.nodes(), &mut self.nodes, slots);
         }
     };
 }
 
 impl GpuBoundsBvh {
     bounds_methods!();
+    fn binary_slots(&self) -> usize {
+        self.binary.primitive_indices().len() * 2
+    }
     fn flags(&self) -> super::GpuFlags {
         super::GpuFlags {
             refittable: true,
@@ -191,7 +211,7 @@ impl GpuBvh {
         let binary = Bvh::build_instances_configured(instances, settings);
         GpuInstanceBvh {
             costs: settings.costs,
-            ..GpuInstanceBvh::from_bvh(binary, settings.threads)
+            ..GpuInstanceBvh::from_bvh_with_pool(binary, settings.threads, false)
         }
     }
 }
@@ -205,7 +225,23 @@ impl<'a> GpuInstanceBvh<'a> {
     /// # Panics
     /// Panics if the source is not an instance hierarchy.
     pub fn from_bvh(binary: Bvh<'a>, threads: usize) -> Self {
-        let nodes = binary.gpu_instance_nodes();
+        Self::from_bvh_with_pool(binary, threads, true)
+    }
+
+    fn binary_slots(&self) -> usize {
+        self.binary.bounded_pool()
+    }
+
+    /// Reserve for the used binary nodes when compact, or the entire binary pool.
+    pub fn from_bvh_with_pool(binary: Bvh<'a>, threads: usize, compact: bool) -> Self {
+        assert!(binary.is_tlas(), "expected an instance hierarchy");
+        let mut nodes = Vec::new();
+        let slots = if compact {
+            binary.nodes().len()
+        } else {
+            binary.bounded_pool()
+        };
+        super::convert_nodes_into(binary.nodes(), &mut nodes, slots);
         Self {
             binary,
             nodes,

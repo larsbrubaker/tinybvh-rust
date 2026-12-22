@@ -41,7 +41,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                     if ANY {
                         3 - i
                     } else {
-                        ((word(i + 4) >> (2 * OCT)) & 3) as usize
+                        crate::octant_sort::permutation_lane(word(i + 4), OCT)
                     }
                 });
                 let mut push = |lane: usize| {

@@ -505,6 +505,9 @@ fn tiny<const SIGNED: bool, const AVX: bool>(
     }
     Some((l, r, node.left_first + left as u32))
 }
+// Keep singleton and pair handling in the builder loop. Only larger
+// splits need the histogram stack frame and its register saves.
+#[inline(always)]
 pub(super) fn split<const SIGNED: bool, const AVX: bool>(
     node: Node,
     root: Node,
@@ -531,6 +534,19 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
     if ids.len() <= 4 {
         return tiny::<SIGNED, AVX>(node, frags, ids, force, costs);
     }
+    binned::<SIGNED, AVX>(node, root, frags, ids, force, costs, area)
+}
+
+#[inline(never)]
+fn binned<const SIGNED: bool, const AVX: bool>(
+    node: Node,
+    root: Node,
+    frags: &[Node],
+    ids: &mut [u32],
+    force: bool,
+    costs: crate::SahCosts,
+    area: f32,
+) -> Option<(Node, Node, u32)> {
     let scale: [f32; 3] = std::array::from_fn(|k| {
         let d = node.max[k] - node.min[k];
         if d == 0. {
@@ -564,26 +580,31 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
         if node.max[k] - node.min[k] <= (root.max[k] - root.min[k]) * 1e-7 {
             continue;
         }
-        let mut left = [0.; 7];
-        let mut right = [0.; 7];
-        let score = |v: [f32; 8], count: u32| {
-            if count == 0 {
-                return FAR;
-            }
-            let (x, y, z) = (v[4] + v[0], v[5] + v[1], v[6] + v[2]);
-            (x * y + y * z + z * x) * count as f32
-        };
-        let (mut l, mut r) = (list[0], list[7]);
-        let (mut nl, mut nr) = (counts[k][0], counts[k][7]);
-        left[0] = score(l, nl);
-        right[6] = score(r, nr);
+        // Adjacent pairs are the left and right bounds of one plane.
+        // Sweep inwards from opposite ends before extracting any coordinates
+        // so LLVM can reduce the packed bounds in four-wide lanes.
+        let mut sides = [[0.; 8]; 14];
+        let mut totals = [0u32; 14];
+        sides[0] = list[0];
+        sides[13] = list[7];
+        totals[0] = counts[k][0];
+        totals[13] = counts[k][7];
         for j in 1..7 {
-            l = union(l, list[j]);
-            r = union(r, list[7 - j]);
-            nl += counts[k][j];
-            nr += counts[k][7 - j];
-            left[j] = score(l, nl);
-            right[6 - j] = score(r, nr);
+            let (l, r) = crate::plane_sides::sweep(j);
+            sides[l] = union(sides[l - 2], list[j]);
+            sides[r] = union(sides[r + 2], list[7 - j]);
+            totals[l] = totals[l - 2] + counts[k][j];
+            totals[r] = totals[r + 2] + counts[k][7 - j];
+        }
+        let mut scores = [0.; 14];
+        for i in 0..14 {
+            let v = sides[i];
+            let (x, y, z) = (v[4] + v[0], v[5] + v[1], v[6] + v[2]);
+            scores[i] = if totals[i] == 0 {
+                FAR
+            } else {
+                (x * y + y * z + z * x) * totals[i] as f32
+            };
         }
         // AVX bfind chooses the highest matching lane. NEON evaluates
         // middle planes first and retains the first minimum.
@@ -593,7 +614,7 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
             [3, 2, 4, 5, 1, 0, 6]
         };
         for j in order {
-            let cost = left[j] + right[j];
+            let cost = scores[2 * j] + scores[2 * j + 1];
             if cost < best {
                 best = cost;
                 axis = k;

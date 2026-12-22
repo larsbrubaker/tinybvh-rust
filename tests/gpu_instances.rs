@@ -69,6 +69,7 @@ fn snapshot(input: &mut &[u8], gpu: &GpuInstanceBvh<'_>, n: usize, mode: usize, 
         assert!(!std::mem::replace(&mut seen[id as usize], true));
     }
     assert!(seen.into_iter().all(|x| x));
+    check("allocated", &(gpu.allocated_nodes() as u32).to_ne_bytes());
     check("nodes", &(gpu.nodes().len() as u32).to_ne_bytes());
     for node in gpu.nodes() {
         check("GPU node", &node.to_ne_bytes());

@@ -38,6 +38,7 @@ void snapshot(BVH_GPU &gpu) {
     }
     for (unsigned i = 0; i < b.idxCount; i++)
         emit(b.primIdx[i]);
+    emit(gpu.allocatedNodes);
     emit(gpu.usedNodes);
     for (unsigned i = 0; i < gpu.usedNodes; i++)
         emit(gpu.bvhNode[i]);

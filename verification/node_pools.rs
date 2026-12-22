@@ -1,4 +1,4 @@
-use crate::reload_policy::{fragment_slots, node_slots};
+use crate::reload_policy::{gpu_node_slots, fragment_slots, node_slots};
 use vstd::prelude::*;
 
 verus! {
@@ -22,5 +22,16 @@ fn presplit_capacity(n: usize, budget: usize, realized: usize)
     let used = node_slots(n + realized,true).unwrap();
     assert(used <= slots);
     assert(slots - used == 2 * (budget - realized));
+}
+
+// Each reachable binary interior consumes a distinct pair of source
+// child slots. A leaf root still needs one packed record.
+fn gpu_pool_covers_tree(used: usize, allocated: usize, interiors: usize)
+    requires used <= allocated, 2 * (interiors as int) <= used,
+{
+    let compact = gpu_node_slots(used);
+    let full = gpu_node_slots(allocated);
+    assert(1 <= compact <= full);
+    assert(interiors < compact);
 }
 }

@@ -125,6 +125,7 @@ fn snapshot(input: &mut &[u8], gpu: &GpuBoundsBvh, n: usize, mode: usize, stage:
         assert!(!std::mem::replace(&mut seen[id as usize], true));
     }
     assert!(seen.into_iter().all(|x| x));
+    check("allocated", &(gpu.allocated_nodes() as u32).to_ne_bytes());
     check("nodes", &(gpu.nodes().len() as u32).to_ne_bytes());
     for node in gpu.nodes() {
         check("GPU node", &node.to_ne_bytes());
@@ -192,11 +193,14 @@ fn bounds_before_and_after_reinsertion() {
                 if mode == 0 && threads == 1 {
                     assert_eq!(GpuBvh::build_aabb(boxes).nodes(), gpu.nodes());
                 }
-                let ptr = gpu.nodes().as_ptr();
                 snapshot(&mut input, &gpu, boxes.len(), mode, 0);
                 for (stage, iterations, mu) in [(1, 3, 8), (2, 2, 4)] {
+                    let ptr = gpu.nodes().as_ptr();
+                    let capacity = gpu.allocated_nodes();
                     gpu.optimize(iterations, mu);
-                    assert_eq!(gpu.nodes().as_ptr(), ptr);
+                    if capacity == gpu.allocated_nodes() {
+                        assert_eq!(gpu.nodes().as_ptr(), ptr);
+                    }
                     snapshot(&mut input, &gpu, boxes.len(), mode, stage);
                 }
             }
