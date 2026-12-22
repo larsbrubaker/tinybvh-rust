@@ -1,6 +1,7 @@
 use super::geometry::Geometry;
 use super::tree::{max, min};
 use super::{Bvh, Float, Index, Node, Triangle, Vec3, FAR, RCP_LIMIT};
+use crate::c_api::{Code, Layout};
 
 /// Distance parameter, barycentric coordinates and original triangle index.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +170,9 @@ fn distance<const FUSED: bool>(node: &Node, inv: Vec3, offset: Vec3, limit: Floa
     }
 }
 
+const FUSED_SLAB: bool =
+    size_of::<Float>() == 4 && cfg!(any(target_arch = "aarch64", target_feature = "fma"));
+
 impl Bvh<'_> {
     /// Shortens the ray to the closest hit and returns TinyBVH's traversal cost.
     /// A miss preserves the previous hit.
@@ -187,22 +191,41 @@ impl Bvh<'_> {
     }
 
     fn trace<const ANY: bool>(&self, ray: &mut Ray, visit: impl FnMut(usize)) -> (i32, bool) {
-        const FUSED: bool =
-            size_of::<Float>() == 4 && cfg!(any(target_arch = "aarch64", target_feature = "fma"));
         // Select the common triangle path once per query, outside the node loop.
         if let Geometry::Soup(mesh) = self.geometry.view() {
             if !self.watertight && self.opacity.is_none() {
-                return self.walk::<ANY, true, FUSED>(ray, visit, mesh);
+                return self.walk::<ANY, true, FUSED_SLAB>(ray, visit, mesh);
             }
         }
-        self.walk::<ANY, false, FUSED>(ray, visit, &[])
+        self.walk::<ANY, false, FUSED_SLAB>(ray, visit, &[])
     }
+    pub(crate) fn protocol_trace<const ANY: bool>(
+        &self,
+        ray: &mut Ray,
+    ) -> Result<(i32, bool), Code> {
+        ray.validate_protocol(Layout::Bvh, ANY)?;
+        if !self.is_tlas() {
+            return Ok(self.trace::<ANY>(ray, |_| {}));
+        }
+        self.walk_inner::<ANY, false, FUSED_SLAB, true>(ray, |_| {}, &[])
+    }
+
     pub(super) fn walk<const ANY: bool, const PLAIN: bool, const FUSED: bool>(
+        &self,
+        ray: &mut Ray,
+        visit: impl FnMut(usize),
+        mesh: &[Triangle],
+    ) -> (i32, bool) {
+        self.walk_inner::<ANY, PLAIN, FUSED, false>(ray, visit, mesh)
+            .expect("unchecked traversal cannot fail")
+    }
+
+    fn walk_inner<const ANY: bool, const PLAIN: bool, const FUSED: bool, const CHECKED: bool>(
         &self,
         ray: &mut Ray,
         mut visit: impl FnMut(usize),
         mesh: &[Triangle],
-    ) -> (i32, bool) {
+    ) -> Result<(i32, bool), Code> {
         let geometry = self.geometry.view();
         let inv = ray.reciprocal();
         let offset = std::array::from_fn(|i| ray.origin[i] * inv[i]);
@@ -232,12 +255,34 @@ impl Bvh<'_> {
                             // Upstream instIdx is an input to both callbacks,
                             // even before a closest hit has been accepted.
                             local.hit.inst = p;
-                            if ANY {
-                                if instance.blas.is_occluded(&local) {
-                                    return (cost as i32, true);
-                                }
+                            let (steps, blocked) = if CHECKED {
+                                instance
+                                    .blas
+                                    .protocol_trace::<ANY>(&mut local)
+                                    .inspect_err(|_| {
+                                        // The wide closest-hit path transforms the caller's
+                                        // ray in place and restores it only on success.
+                                        if !ANY
+                                            && matches!(
+                                                instance.blas,
+                                                super::instance::Blas::Four(_)
+                                                    | super::instance::Blas::Eight(_)
+                                            )
+                                        {
+                                            ray.origin = local.origin;
+                                            ray.direction = local.direction;
+                                        }
+                                    })?
+                            } else if ANY {
+                                (0, instance.blas.is_occluded(&local))
                             } else {
-                                cost += instance.blas.intersect(&mut local) as Float;
+                                (instance.blas.intersect(&mut local), false)
+                            };
+                            if blocked {
+                                return Ok((cost as i32, true));
+                            }
+                            if !ANY {
+                                cost += steps as Float;
                                 if local.hit.t < ray.hit.t {
                                     local.hit.inst = p;
                                     ray.hit = local.hit;
@@ -249,7 +294,7 @@ impl Bvh<'_> {
                         match geometry {
                             Geometry::Custom(Some(g), _) if ANY => {
                                 if g.is_occluded(ray, p) {
-                                    return (cost as i32, true);
+                                    return Ok((cost as i32, true));
                                 }
                                 continue;
                             }
@@ -273,7 +318,7 @@ impl Bvh<'_> {
                     };
                     if let Some(hit) = accepted {
                         if ANY {
-                            return (cost as i32, true);
+                            return Ok((cost as i32, true));
                         }
                         ray.hit = hit;
                     }
@@ -301,7 +346,7 @@ impl Bvh<'_> {
                 break;
             }
         }
-        (cost as i32, false)
+        Ok((cost as i32, false))
     }
 }
 

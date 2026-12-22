@@ -29,10 +29,7 @@ type Placement = SingleInstance;
 const TLAS_OP: &str = "tbvh_build_tlas";
 const TLAS_LAYOUT: &str = "TBVH_LAYOUT_BVH";
 
-enum BundleTree<'b, 'a> {
-    Top(&'b Bvh<'a>),
-    Cpu4(&'b crate::CpuBvh<'a, 4>),
-}
+use crate::single::BundleTree;
 
 #[path = "single_custom.rs"]
 mod custom;
@@ -311,11 +308,11 @@ impl<'a> SingleHandle<'a> {
     /// Trace a protocol packet through CPU4 or a top-level BVH. AVX2
     /// top-level packets use the first lane's visibility mask for all lanes.
     pub fn intersect_bundle(&self, rays: &mut [Ray; 64]) -> Result<i32, Code> {
-        Ok(match self.bundle_tree("tbvh_intersect_bundle")? {
-            BundleTree::Top(t) if self.kernel == CpuKernel::Avx2 => t.intersect_bundle_avx2(rays),
-            BundleTree::Top(t) => t.intersect_bundle(rays),
-            BundleTree::Cpu4(t) => t.intersect_bundle(rays),
-        })
+        self.bundle_tree("tbvh_intersect_bundle")?.trace::<false>(
+            self.kernel,
+            rays,
+            &mut [false; 64],
+        )
     }
 
     pub fn is_occluded_bundle(
@@ -323,13 +320,11 @@ impl<'a> SingleHandle<'a> {
         rays: &[Ray; 64],
         flags: &mut [bool; 64],
     ) -> Result<i32, Code> {
-        Ok(match self.bundle_tree("tbvh_is_occluded_bundle")? {
-            BundleTree::Top(t) if self.kernel == CpuKernel::Avx2 => {
-                t.is_occluded_bundle_avx2(rays, flags)
-            }
-            BundleTree::Top(t) => t.is_occluded_bundle(rays, flags),
-            BundleTree::Cpu4(t) => t.is_occluded_bundle(rays, flags),
-        })
+        self.bundle_tree("tbvh_is_occluded_bundle")?.trace::<true>(
+            self.kernel,
+            &mut { *rays },
+            flags,
+        )
     }
 
     fn bundle_tree(&self, op: &str) -> Result<BundleTree<'_, 'a>, Code> {
@@ -369,27 +364,53 @@ impl<'a> SingleHandle<'a> {
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
         self.ensure_valid("tbvh_intersect")?;
         match &self.tree {
-            Tree::Pair(p) => return p.intersect(ray),
-            Tree::Wide(w) => return w.intersect(ray),
-            Tree::Binary(slot) if slot.missing_callbacks() => return Err(custom::missing()),
-            Tree::Binary(slot) => slot.tree().map(|b| b.intersect(ray)),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().intersect(ray)),
-            Tree::Packed8(tree) => tree.as_ref().map(|b| b.packed().intersect(ray)),
+            Tree::Pair(p) => p.intersect(ray),
+            Tree::Wide(w) => w.intersect(ray),
+            Tree::Binary(slot) if slot.missing_callbacks() => Err(custom::missing()),
+            Tree::Binary(slot) => slot
+                .tree()
+                .ok_or_else(not_built)?
+                .protocol_trace::<false>(ray)
+                .map(|v| v.0),
+            Tree::Packed(tree) => tree
+                .as_ref()
+                .ok_or_else(not_built)?
+                .packed()
+                .protocol_trace::<false>(ray)
+                .map(|v| v.0),
+            Tree::Packed8(tree) => tree
+                .as_ref()
+                .ok_or_else(not_built)?
+                .packed()
+                .protocol_trace::<false>(ray)
+                .map(|v| v.0),
         }
-        .ok_or_else(not_built)
     }
 
     pub fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
         self.ensure_valid("tbvh_is_occluded")?;
         match &self.tree {
-            Tree::Pair(p) => return p.is_occluded(ray),
-            Tree::Wide(w) => return w.is_occluded(ray),
-            Tree::Binary(slot) if slot.missing_callbacks() => return Err(custom::missing()),
-            Tree::Binary(slot) => slot.tree().map(|b| b.is_occluded(ray)),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().is_occluded(ray)),
-            Tree::Packed8(tree) => tree.as_ref().map(|b| b.packed().is_occluded(ray)),
+            Tree::Pair(p) => p.is_occluded(ray),
+            Tree::Wide(w) => w.is_occluded(ray),
+            Tree::Binary(slot) if slot.missing_callbacks() => Err(custom::missing()),
+            Tree::Binary(slot) => slot
+                .tree()
+                .ok_or_else(not_built)?
+                .protocol_trace::<true>(&mut { *ray })
+                .map(|v| v.1),
+            Tree::Packed(tree) => tree
+                .as_ref()
+                .ok_or_else(not_built)?
+                .packed()
+                .protocol_trace::<true>(&mut { *ray })
+                .map(|v| v.1),
+            Tree::Packed8(tree) => tree
+                .as_ref()
+                .ok_or_else(not_built)?
+                .packed()
+                .protocol_trace::<true>(&mut { *ray })
+                .map(|v| v.1),
         }
-        .ok_or_else(not_built)
     }
 }
 fn not_built() -> Code {

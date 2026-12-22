@@ -471,6 +471,19 @@ impl CpuBvh<'_, 4> {
 }
 
 impl<const M: usize> CpuBvh<'_, M> {
+    pub(crate) fn protocol_trace<const ANY: bool>(
+        &self,
+        ray: &mut Ray,
+    ) -> Result<(i32, bool), crate::c_api::Code> {
+        use crate::c_api::Layout;
+        ray.validate_protocol(if M == 4 { Layout::Cpu4 } else { Layout::Cpu8 }, ANY)?;
+        Ok(if ANY {
+            (0, self.is_occluded(ray))
+        } else {
+            (self.intersect(ray), false)
+        })
+    }
+
     /// Save the self-contained BVH4_CPU or BVH8_CPU traversal blocks.
     pub fn save(&self, out: impl std::io::Write) -> std::io::Result<()> {
         self.info

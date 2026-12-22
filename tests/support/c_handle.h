@@ -30,6 +30,8 @@ static void protocol_status(FILE *out, int32_t status)
 #include "c_single_tlas.h"
 #include "c_gpu_layouts.h"
 #include "c_gpu_cache.h"
+#include "c_invalid_ray.h"
+#include "c_invalid_bundle.h"
 
 static void check_protocol(FILE *out)
 {
@@ -126,4 +128,6 @@ static void check_protocol(FILE *out)
     check_single_custom(out);
     check_gpu_layouts(out);
     check_gpu_cache(out);
+    check_invalid_rays(out);
+    check_invalid_bundle(out);
 }

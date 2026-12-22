@@ -17,6 +17,17 @@ pub(super) enum Blas<'a> {
     Eight(&'a CpuBvh<'a, 8>),
 }
 impl Blas<'_> {
+    pub(super) fn protocol_trace<const ANY: bool>(
+        self,
+        ray: &mut Ray,
+    ) -> Result<(i32, bool), crate::c_api::Code> {
+        match self {
+            Self::Binary(b) => b.protocol_trace::<ANY>(ray),
+            Self::Four(b) => b.protocol_trace::<ANY>(ray),
+            Self::Eight(b) => b.protocol_trace::<ANY>(ray),
+            Self::Single(_) => unreachable!("unsupported protocol instance"),
+        }
+    }
     pub(super) fn intersect(self, ray: &mut Ray) -> i32 {
         match self {
             Self::Binary(b) => b.intersect(ray),

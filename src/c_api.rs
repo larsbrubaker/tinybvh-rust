@@ -42,8 +42,10 @@ macro_rules! edit_layout {
 mod config;
 mod handle;
 mod index_check;
+pub(crate) mod ray_bits;
 mod settings;
 mod single;
+mod validation;
 pub use config::*;
 pub use handle::*;
 pub use settings::*;

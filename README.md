@@ -60,79 +60,79 @@ Median **milliseconds** across three benchmark passes, each using the median of 
 <details>
 <summary>Current revision under heavy CPU load, including MBVH4 and MBVH8 refit</summary>
 
-The native and packed runs matched C++ outputs. Other processes used an average of 6.3 CPU cores during measurement. These ratios include contention and cannot establish speed parity. The earlier table above gives a quieter reference for the four operations it covers.
+The native and packed runs matched C++ outputs. Other processes used an average of 6.5 CPU cores during measurement. These ratios include contention and cannot establish speed parity. The earlier table above gives a quieter reference for the four operations it covers.
 
-<!-- benchmark sources c7c196bfc1e2ec43 -->
+<!-- benchmark sources fd47b3ea0d3efff4 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-21 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 9.58 | 5.90 | 0.62× | 14.52 | 12.07 | 0.83× |
-| Closest hit | 3.34 | 4.85 | 1.45× | 4.68 | 4.97 | 1.06× |
-| Occlusion | 3.05 | 4.28 | 1.40× | 4.50 | 5.34 | 1.19× |
-| Convert to MBVH4 | 3.63 | 4.84 | 1.33× | 5.93 | 4.46 | 0.75× |
-| Convert to MBVH8 | 2.70 | 6.56 | 2.43× | 3.36 | 5.15 | 1.53× |
-| Optimize | 39.45 | 19.06 | 0.48× | 33.79 | 24.84 | 0.74× |
-| Spatial HQ build | 21.06 | 23.27 | 1.10× | 21.72 | 25.98 | 1.20× |
-| Refit | 1.33 | 1.06 | 0.80× | 0.94 | 1.50 | 1.60× |
-| Fit leaves | 10.25 | 0.94 | 0.09× | 0.89 | 0.60 | 0.67× |
-| Compact | 1.75 | 1.24 | 0.71× | 1.58 | 2.32 | 1.47× |
-| Verbose refit | 1.61 | 1.52 | 0.94× | 1.15 | 1.61 | 1.40× |
-| MBVH4 refit | 0.78 | 1.32 | 1.69× | 0.55 | 1.68 | 3.05× |
-| MBVH8 refit | 0.39 | 0.94 | 2.41× | 0.62 | 1.60 | 2.58× |
-| BVH4 CPU build | 15.38 | 17.71 | 1.15× | 20.53 | 21.07 | 1.03× |
-| BVH4 CPU closest hit | 2.14 | 2.69 | 1.26× | 1.82 | 2.14 | 1.18× |
-| BVH4 CPU occlusion | 1.55 | 2.27 | 1.46× | 1.42 | 1.91 | 1.35× |
-| BVH4 CPU refit | 6.60 | 6.61 | 1.00× | 8.89 | 7.47 | 0.84× |
-| BVH4 CPU optimize | 27.61 | 22.79 | 0.83× | 51.65 | 24.22 | 0.47× |
-| BVH8 CPU build | 21.01 | 20.20 | 0.96× | 25.08 | 21.56 | 0.86× |
-| BVH8 CPU closest hit | 3.47 | 2.98 | 0.86× | 2.85 | 3.57 | 1.25× |
-| BVH8 CPU occlusion | 4.17 | 2.49 | 0.60× | 2.50 | 3.68 | 1.47× |
-| BVH8 CPU refit | 6.18 | 6.16 | 1.00× | 10.60 | 10.46 | 0.99× |
-| BVH8 CPU optimize | 20.16 | 20.31 | 1.01× | 32.26 | 25.02 | 0.78× |
-| DOBB build | 29.05 | 25.58 | 0.88× | — | — | — |
-| DOBB closest hit | 6.08 | 6.97 | 1.15× | — | — | — |
-| DOBB occlusion | 7.74 | 4.52 | 0.58× | — | — | — |
-| Bonsai HQ build | 11.77 | 8.98 | 0.76× | — | — | — |
-| Bonsai HQ closest hit | 4.02 | 4.71 | 1.17× | — | — | — |
-| Bonsai HQ occlusion | 4.31 | 4.11 | 0.95× | — | — | — |
+| Build | 6.54 | 6.22 | 0.95× | 13.71 | 11.22 | 0.82× |
+| Closest hit | 4.42 | 5.34 | 1.21× | 5.34 | 4.99 | 0.93× |
+| Occlusion | 4.22 | 3.76 | 0.89× | 4.87 | 4.73 | 0.97× |
+| Convert to MBVH4 | 4.76 | 5.63 | 1.18× | 5.27 | 4.12 | 0.78× |
+| Convert to MBVH8 | 2.87 | 6.45 | 2.25× | 5.97 | 4.81 | 0.81× |
+| Optimize | 21.04 | 18.10 | 0.86× | 26.85 | 19.57 | 0.73× |
+| Spatial HQ build | 21.96 | 24.41 | 1.11× | 20.31 | 22.54 | 1.11× |
+| Refit | 0.61 | 0.80 | 1.31× | 0.76 | 0.94 | 1.24× |
+| Fit leaves | 0.45 | 0.84 | 1.87× | 2.63 | 0.87 | 0.33× |
+| Compact | 1.59 | 1.85 | 1.16× | 1.85 | 1.62 | 0.88× |
+| Verbose refit | 0.74 | 1.29 | 1.74× | 1.02 | 1.28 | 1.25× |
+| MBVH4 refit | 0.40 | 1.01 | 2.52× | 0.61 | 1.46 | 2.39× |
+| MBVH8 refit | 0.35 | 0.82 | 2.34× | 0.64 | 1.13 | 1.77× |
+| BVH4 CPU build | 16.40 | 19.84 | 1.21× | 18.44 | 20.13 | 1.09× |
+| BVH4 CPU closest hit | 1.89 | 2.51 | 1.33× | 1.70 | 1.82 | 1.07× |
+| BVH4 CPU occlusion | 1.63 | 1.79 | 1.10× | 1.42 | 1.42 | 1.00× |
+| BVH4 CPU refit | 6.08 | 8.12 | 1.34× | 9.28 | 6.79 | 0.73× |
+| BVH4 CPU optimize | 27.48 | 23.68 | 0.86× | 31.82 | 22.75 | 0.71× |
+| BVH8 CPU build | 16.33 | 21.25 | 1.30× | 18.09 | 20.61 | 1.14× |
+| BVH8 CPU closest hit | 3.18 | 2.98 | 0.94× | 4.77 | 3.22 | 0.68× |
+| BVH8 CPU occlusion | 2.89 | 2.56 | 0.89× | 3.84 | 2.39 | 0.62× |
+| BVH8 CPU refit | 6.49 | 7.20 | 1.11× | 8.03 | 8.73 | 1.09× |
+| BVH8 CPU optimize | 21.45 | 23.44 | 1.09× | 31.28 | 23.23 | 0.74× |
+| DOBB build | 27.25 | 24.87 | 0.91× | — | — | — |
+| DOBB closest hit | 6.29 | 6.72 | 1.07× | — | — | — |
+| DOBB occlusion | 5.25 | 4.93 | 0.94× | — | — | — |
+| Bonsai HQ build | 14.84 | 10.39 | 0.70× | — | — | — |
+| Bonsai HQ closest hit | 3.91 | 5.56 | 1.42× | — | — | — |
+| Bonsai HQ occlusion | 3.77 | 4.45 | 1.18× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 10.99 | 15.39 | 1.40× | 29.09 | 32.53 | 1.12× |
-| Closest hit | 15.79 | 18.06 | 1.14× | 19.13 | 18.77 | 0.98× |
-| Occlusion | 15.94 | 16.53 | 1.04× | 16.92 | 16.69 | 0.99× |
-| Convert to MBVH4 | 3.51 | 3.02 | 0.86× | 3.39 | 2.02 | 0.60× |
-| Convert to MBVH8 | 2.66 | 4.01 | 1.51× | 3.07 | 1.87 | 0.61× |
-| Optimize | 23.23 | 23.06 | 0.99× | 29.04 | 35.24 | 1.21× |
-| Spatial HQ build | 53.98 | 66.98 | 1.24× | 62.61 | 68.21 | 1.09× |
-| Refit | 0.51 | 0.56 | 1.10× | 0.69 | 0.78 | 1.13× |
-| Fit leaves | 0.90 | 0.51 | 0.57× | 0.95 | 0.39 | 0.41× |
-| Compact | 0.96 | 0.79 | 0.82× | 1.38 | 0.35 | 0.25× |
-| Verbose refit | 1.15 | 1.10 | 0.96× | 0.99 | 1.34 | 1.35× |
-| MBVH4 refit | 1.13 | 0.75 | 0.66× | 0.56 | 1.40 | 2.50× |
-| MBVH8 refit | 0.89 | 0.43 | 0.48× | 0.65 | 0.79 | 1.22× |
-| BVH4 CPU build | 36.87 | 38.44 | 1.04× | 40.34 | 42.55 | 1.05× |
-| BVH4 CPU closest hit | 4.31 | 6.88 | 1.60× | 5.44 | 5.79 | 1.06× |
-| BVH4 CPU occlusion | 3.13 | 4.52 | 1.44× | 3.30 | 4.00 | 1.21× |
-| BVH4 CPU refit | 4.82 | 10.26 | 2.13× | 6.97 | 10.60 | 1.52× |
-| BVH4 CPU optimize | 26.73 | 30.41 | 1.14× | 34.39 | 38.69 | 1.13× |
-| BVH8 CPU build | 31.38 | 40.74 | 1.30× | 39.88 | 43.98 | 1.10× |
-| BVH8 CPU closest hit | 8.92 | 8.20 | 0.92× | 9.13 | 11.47 | 1.26× |
-| BVH8 CPU occlusion | 7.15 | 8.41 | 1.18× | 7.24 | 9.54 | 1.32× |
-| BVH8 CPU refit | 8.42 | 6.83 | 0.81× | 6.75 | 8.89 | 1.32× |
-| BVH8 CPU optimize | 27.87 | 33.88 | 1.22× | 40.35 | 39.20 | 0.97× |
-| DOBB build | 49.04 | 52.82 | 1.08× | — | — | — |
-| DOBB closest hit | 23.21 | 19.43 | 0.84× | — | — | — |
-| DOBB occlusion | 22.08 | 19.10 | 0.87× | — | — | — |
-| Bonsai HQ build | 21.27 | 22.49 | 1.06× | — | — | — |
-| Bonsai HQ closest hit | 16.37 | 18.80 | 1.15× | — | — | — |
-| Bonsai HQ occlusion | 12.95 | 16.15 | 1.25× | — | — | — |
+| Build | 9.21 | 13.23 | 1.44× | 31.57 | 27.22 | 0.86× |
+| Closest hit | 15.02 | 18.51 | 1.23× | 17.71 | 16.83 | 0.95× |
+| Occlusion | 13.51 | 15.79 | 1.17× | 14.65 | 14.02 | 0.96× |
+| Convert to MBVH4 | 1.58 | 1.86 | 1.18× | 2.65 | 1.68 | 0.63× |
+| Convert to MBVH8 | 1.60 | 2.01 | 1.26× | 2.64 | 2.06 | 0.78× |
+| Optimize | 24.07 | 22.13 | 0.92× | 26.23 | 24.89 | 0.95× |
+| Spatial HQ build | 43.24 | 69.29 | 1.60× | 56.28 | 58.83 | 1.05× |
+| Refit | 0.63 | 0.61 | 0.97× | 1.45 | 1.78 | 1.23× |
+| Fit leaves | 0.53 | 0.36 | 0.68× | 0.59 | 0.40 | 0.68× |
+| Compact | 0.32 | 0.30 | 0.94× | 0.30 | 0.34 | 1.13× |
+| Verbose refit | 0.93 | 1.02 | 1.10× | 1.20 | 1.71 | 1.43× |
+| MBVH4 refit | 0.46 | 0.50 | 1.09× | 0.83 | 0.73 | 0.88× |
+| MBVH8 refit | 0.37 | 0.44 | 1.19× | 1.42 | 0.66 | 0.46× |
+| BVH4 CPU build | 34.78 | 34.31 | 0.99× | 39.34 | 40.71 | 1.03× |
+| BVH4 CPU closest hit | 4.50 | 5.72 | 1.27× | 4.64 | 7.07 | 1.52× |
+| BVH4 CPU occlusion | 3.21 | 3.43 | 1.07× | 3.10 | 4.17 | 1.35× |
+| BVH4 CPU refit | 4.87 | 7.15 | 1.47× | 7.55 | 9.63 | 1.28× |
+| BVH4 CPU optimize | 29.13 | 30.70 | 1.05× | 35.52 | 36.07 | 1.02× |
+| BVH8 CPU build | 38.39 | 35.54 | 0.93× | 40.61 | 36.53 | 0.90× |
+| BVH8 CPU closest hit | 7.94 | 7.05 | 0.89× | 8.38 | 10.12 | 1.21× |
+| BVH8 CPU occlusion | 8.97 | 5.27 | 0.59× | 7.45 | 9.01 | 1.21× |
+| BVH8 CPU refit | 4.68 | 7.05 | 1.51× | 9.75 | 12.23 | 1.25× |
+| BVH8 CPU optimize | 30.56 | 27.45 | 0.90× | 32.43 | 39.29 | 1.21× |
+| DOBB build | 45.74 | 47.18 | 1.03× | — | — | — |
+| DOBB closest hit | 22.95 | 18.33 | 0.80× | — | — | — |
+| DOBB occlusion | 19.77 | 16.52 | 0.84× | — | — | — |
+| Bonsai HQ build | 20.57 | 22.86 | 1.11× | — | — | — |
+| Bonsai HQ closest hit | 15.43 | 17.24 | 1.12× | — | — | — |
+| Bonsai HQ occlusion | 14.66 | 14.54 | 0.99× | — | — | — |
 
 </details>
 
@@ -450,6 +450,8 @@ Use `Quality::Default` for all six. The GPU layouts also accept `Quality::High`.
 
 <details>
 <summary>Moving double-precision callers from the TinyBVH C API</summary>
+
+For applications that accept user-supplied rays, the protocol handles preserve TinyBVH’s validation rules. A NaN in the sum of the direction, distance limit and origin returns `Code::Fatal` on layouts that validate rays. The tree stays usable. For [bundles](tests/support/c_invalid_bundle.rs), a scalar query can update earlier lanes before reporting an error. The AVX2 path only validates rays during per-ray fallback and writes the results after the bundle succeeds.
 
 Use [`c_api`](src/c_api.rs) when your caller already uses the layout IDs, build flags or status codes in `tiny_bvh_c.h`. The API is pure Rust. The reference C++ library runs only in comparison tests.
 
@@ -913,6 +915,8 @@ bash verification/check.sh --install-toolchain
 The integration test compiles the pinned TinyBVH 1.9.2 headers with C++17 and uses C++20 for the DOBB example’s `std::popcount`. Set `CXX` to select a compiler. Identical input bytes drive both implementations. Tests compare each initialized node field, the primitive permutation, reciprocal directions, traversal costs, occlusion and hit fields bit for bit. They exclude the reserved slot, padding and pointers. Passing this corpus establishes agreement on those cases only.
 
 ### Formal checks
+
+Verus checks the [ray validation code](src/c_api/ray_bits.rs) for every 32-bit and 64-bit encoding of the validation sum. The [C++ comparison](tests/support/c_invalid_ray.rs) checks the floating-point additions, exact error messages and whether a later query can still use the tree.
 
 Verus proves that the scalar midpoint, binned SAH and forced partition loops terminate, stay in bounds and preserve every primitive ID, including repeated IDs. The proof assumes valid callbacks on the original IDs. The [scalar traversal proof](verification/verify.rs) also checks stack order, bounds and spill storage. With valid subtree sizes and child choices, each descent or return to a deferred sibling reduces remaining work. Complete builder correctness, floating-point geometry and the full traversal loop remain open.
 

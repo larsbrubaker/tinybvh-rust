@@ -45,7 +45,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     }
 
     #[inline]
-    pub(super) fn trace<const ANY: bool>(
+    pub(in super::super) fn trace<const ANY: bool>(
         &self,
         ray: &mut Ray,
         stack: &mut Vec<(u32, Float)>,

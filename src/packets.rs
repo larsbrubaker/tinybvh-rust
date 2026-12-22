@@ -6,7 +6,7 @@ use super::{
     max, min, read, sub, CacheLine, CpuBvh, Float, Geometry, Hit, Index, Ray, Vec3, EMPTY, FAR,
     LEAF, MASK, S,
 };
-use crate::partition::bundle_lane;
+use crate::{c_api::Code, partition::bundle_lane};
 use std::array::from_fn;
 
 fn packets(mut bits: u32) -> impl Iterator<Item = usize> {
@@ -30,17 +30,38 @@ pub(in super::super) fn run<const ANY: bool, const N: usize>(
 ) -> i32 {
     let selected = crate::partition::bundle_mask(N);
     done.fill(false);
-    trace::<ANY, N>(tree, rays, done, selected, 0, rays[0].mask)
+    trace::<ANY, N, false>(tree, rays, done, selected, 0, rays[0].mask)
+        .expect("unchecked bundle traversal is infallible")
 }
 
-fn trace<const ANY: bool, const N: usize>(
+// Like RayBundle::GetHit, commit only after every packet has succeeded.
+// Only per-ray fallback paths validate, including those inside instances.
+#[allow(dead_code, reason = "Only single precision supports protocol bundles")]
+pub(in super::super) fn protocol<const ANY: bool>(
+    tree: Blas<'_>,
+    rays: &mut [Ray; 64],
+    done: &mut [bool; 64],
+) -> Result<i32, Code> {
+    let mut local = *rays;
+    let mut flags = [false; 64];
+    let selected = crate::partition::bundle_mask(64);
+    let cost = trace::<ANY, 64, true>(tree, &mut local, &mut flags, selected, 0, rays[0].mask)?;
+    if ANY {
+        *done = flags;
+    } else {
+        *rays = local;
+    }
+    Ok(cost)
+}
+
+fn trace<const ANY: bool, const N: usize, const CHECK: bool>(
     tree: Blas<'_>,
     rays: &mut [Ray; N],
     done: &mut [bool; N],
     selected: u32,
     inst: Index,
     mask: u32,
-) -> i32 {
+) -> Result<i32, Code> {
     let grouped = match tree {
         Blas::Four(b) => b.opacity.is_none(),
         Blas::Binary(b) => b.is_tlas(),
@@ -54,6 +75,7 @@ fn trace<const ANY: bool, const N: usize>(
             .fold(0usize, |o, (k, &d)| o | (((d >= 0.) as usize) << k))
     };
     let mut buckets = [0u32; 8];
+    let mut loose = 0;
     let mut cost = 0;
     for p in packets(selected) {
         let bit = 1 << p;
@@ -65,35 +87,43 @@ fn trace<const ANY: bool, const N: usize>(
             buckets[o] |= bit;
             continue;
         }
-        for i in lanes(bit) {
-            if done[i] {
-                continue;
-            }
-            let r = &mut rays[i];
-            let mut tmp = Ray::new(r.origin, r.direction, r.hit.t);
-            tmp.mask = mask;
-            tmp.hit.inst = inst;
-            if ANY {
-                done[i] = tree.is_occluded(&tmp);
-                cost += 1;
-            } else {
-                cost += tree.intersect(&mut tmp);
-                if tmp.hit.t < r.hit.t {
-                    r.hit = tmp.hit;
-                    if inst != 0 {
-                        r.hit.inst = inst
-                    }
-                }
-            }
-        }
+        loose |= bit;
     }
     for (oct, bits) in buckets.into_iter().enumerate() {
         if bits != 0 {
             let group = Group::new(rays, &inv, oct, bits);
-            cost += group.walk::<ANY>(tree, rays, done, inst, mask);
+            cost += group.walk::<ANY, CHECK>(tree, rays, done, inst, mask)?;
         }
     }
-    cost
+    for i in lanes(loose) {
+        if done[i] {
+            continue;
+        }
+        let r = &mut rays[i];
+        let mut tmp = Ray::new(r.origin, r.direction, r.hit.t);
+        tmp.mask = mask;
+        tmp.hit.inst = inst;
+        let (steps, shadow) = if CHECK {
+            tree.protocol_trace::<ANY>(&mut tmp)?
+        } else if ANY {
+            (1, tree.is_occluded(&tmp))
+        } else {
+            (tree.intersect(&mut tmp), false)
+        };
+        if ANY {
+            done[i] = shadow;
+            cost += 1;
+        } else {
+            cost += steps;
+            if tmp.hit.t < r.hit.t {
+                r.hit = tmp.hit;
+                if inst != 0 {
+                    r.hit.inst = inst
+                }
+            }
+        }
+    }
+    Ok(cost)
 }
 
 #[derive(Clone, Copy)]
@@ -191,22 +221,32 @@ impl<'a, const N: usize> Group<'a, N> {
         }
         active
     }
-    fn walk<const ANY: bool>(
+    fn walk<const ANY: bool, const CHECK: bool>(
         &self,
         tree: Blas<'_>,
         rays: &mut [Ray; N],
         done: &mut [bool; N],
         inst: Index,
         mask: u32,
-    ) -> i32 {
+    ) -> Result<i32, Code> {
         let mut stack = Vec::with_capacity(32);
         stack.push((0u32, None));
         let mut steps = 0;
+        // AVX max returns its right operand on unordered comparisons.
+        // Preserve the lane shuffles of tinybvh_hmax8. A NaN distance
+        // can make the four child bounds differ even after reduction.
         let limit = |r: &[Ray; N], d: &[bool; N]| {
-            lanes(self.bits)
-                .filter(|&i| !d[i])
-                .map(|i| r[i].hit.t)
-                .fold(-1., max)
+            let mut v = [if ANY { -1. } else { Float::NEG_INFINITY }; 8];
+            for p in packets(self.bits) {
+                for (k, t) in v.iter_mut().enumerate() {
+                    let i = bundle_lane(p, k);
+                    *t = max(*t, if ANY && d[i] { -1. } else { r[i].hit.t });
+                }
+            }
+            for xor in [1, 2] {
+                v = from_fn(|k| max(v[k], v[k ^ xor]));
+            }
+            from_fn::<_, 4, _>(|k| max(v[k], v[k + 4]))
         };
         let mut far = limit(rays, done);
         while let Some((addr, bounds)) = stack.pop() {
@@ -246,7 +286,7 @@ impl<'a, const N: usize> Group<'a, N> {
                                 })
                             };
                             let s = self.slab(side(0), side(1));
-                            if self.interval(s, far, true) < FAR {
+                            if self.interval(s, far[lane], true) < FAR {
                                 stack.push((child, Some(s)))
                             }
                         }
@@ -269,7 +309,9 @@ impl<'a, const N: usize> Group<'a, N> {
                             for i in lanes(active) {
                                 local[i] = obj.local_ray(&rays[i])
                             }
-                            steps += trace::<ANY, N>(obj.blas, &mut local, done, active, id, mask);
+                            steps += trace::<ANY, N, CHECK>(
+                                obj.blas, &mut local, done, active, id, mask,
+                            )?;
                             if !ANY {
                                 for i in lanes(active) {
                                     if local[i].hit.t < rays[i].hit.t {
@@ -283,7 +325,7 @@ impl<'a, const N: usize> Group<'a, N> {
                         let mut children = [first, first + 1].map(|index| {
                             let n = b.nodes[index];
                             let s = self.slab(n.min, n.max);
-                            (self.interval(s, far, false), index as u32, s)
+                            (self.interval(s, far[0], false), index as u32, s)
                         });
                         if !ANY && children[0].0 < children[1].0 {
                             children.swap(0, 1)
@@ -297,11 +339,11 @@ impl<'a, const N: usize> Group<'a, N> {
                 }
                 _ => unreachable!(),
             }
-            if ANY && far < 0. {
+            if ANY && far[0] < 0. && lanes(self.bits).all(|i| done[i]) {
                 break;
             }
         }
-        steps
+        Ok(steps)
     }
 }
 

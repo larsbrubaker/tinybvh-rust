@@ -493,7 +493,11 @@ impl CwBvh {
                     if ANY {
                         return true;
                     }
-                    ray.hit = hit;
+                    // Upstream writes t, uv and prim directly, leaving inst intact.
+                    ray.hit = crate::Hit {
+                        inst: ray.hit.inst,
+                        ..hit
+                    };
                     found = true;
                 }
             }

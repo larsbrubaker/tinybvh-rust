@@ -192,6 +192,9 @@ impl<'a> Pair<'a> {
     }
 
     pub(super) fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
+        if !matches!(self, Self::Empty(_)) {
+            ray.validate_protocol(self.layout(), false)?;
+        }
         match self {
             Self::Loaded(g) => Ok(g.0.intersect(ray)),
             Self::Gpu(g) => Ok(g.packed().intersect(ray)),
@@ -201,6 +204,9 @@ impl<'a> Pair<'a> {
     }
 
     pub(super) fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
+        if !matches!(self, Self::Empty(_)) {
+            ray.validate_protocol(self.layout(), true)?;
+        }
         match self {
             Self::Loaded(g) => Ok(g.0.is_occluded(ray)),
             Self::Gpu(g) => Ok(g.packed().is_occluded(ray)),

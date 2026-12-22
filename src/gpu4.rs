@@ -143,7 +143,11 @@ impl Gpu4Bvh {
                     for &[v, e1, e2] in self.blocks[start..start + count * 3].as_chunks::<3>().0 {
                         cost += self.costs().intersection;
                         if let Some(hit) = ray.triangle_edges(xyz(v), xyz(e1), xyz(e2), v[3]) {
-                            ray.hit = hit;
+                            // Upstream writes t, uv and prim directly, leaving inst intact.
+                            ray.hit = crate::Hit {
+                                inst: ray.hit.inst,
+                                ..hit
+                            };
                         }
                     }
                 }

@@ -325,19 +325,35 @@ impl<'a> DoubleHandle<'a> {
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
         self.ensure_valid("tbvh_intersectd")?;
         match &self.tree {
-            Tree::Binary(slot) => slot.tree().map(|b| b.intersect(ray)),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().intersect(ray)),
+            Tree::Binary(slot) => slot
+                .tree()
+                .ok_or_else(not_built)?
+                .protocol_trace::<false>(ray)
+                .map(|v| v.0),
+            Tree::Packed(tree) => tree
+                .as_ref()
+                .ok_or_else(not_built)?
+                .packed()
+                .protocol_trace::<false>(ray)
+                .map(|v| v.0),
         }
-        .ok_or_else(not_built)
     }
 
     pub fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
         self.ensure_valid("tbvh_is_occludedd")?;
         match &self.tree {
-            Tree::Binary(slot) => slot.tree().map(|b| b.is_occluded(ray)),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().is_occluded(ray)),
+            Tree::Binary(slot) => slot
+                .tree()
+                .ok_or_else(not_built)?
+                .protocol_trace::<true>(&mut { *ray })
+                .map(|v| v.1),
+            Tree::Packed(tree) => tree
+                .as_ref()
+                .ok_or_else(not_built)?
+                .packed()
+                .protocol_trace::<true>(&mut { *ray })
+                .map(|v| v.1),
         }
-        .ok_or_else(not_built)
     }
 }
 fn not_built() -> Code {

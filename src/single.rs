@@ -256,3 +256,45 @@ impl BoundsBvh {
         self.attach(geometry::Geometry::Custom(None, n))
     }
 }
+
+pub(crate) enum BundleTree<'b, 'a> {
+    Top(&'b Bvh<'a>),
+    Cpu4(&'b CpuBvh<'a, 4>),
+}
+
+impl BundleTree<'_, '_> {
+    pub(crate) fn trace<const ANY: bool>(
+        &self,
+        kernel: crate::CpuKernel,
+        rays: &mut [Ray; 64],
+        flags: &mut [bool; 64],
+    ) -> Result<i32, crate::c_api::Code> {
+        if kernel == crate::CpuKernel::Avx2 {
+            let tree = match self {
+                Self::Top(b) => instance::Blas::Binary(b),
+                Self::Cpu4(b) => instance::Blas::Four(b),
+            };
+            return cpu::packets::protocol::<ANY>(tree, rays, flags);
+        }
+        // Scalar dispatch commits each lane before validating the next.
+        let mut stack = Vec::new();
+        let mut cost = 0;
+        for (ray, flag) in rays.iter_mut().zip(flags) {
+            let (steps, blocked) = match self {
+                Self::Top(b) => b.protocol_trace::<ANY>(ray)?,
+                Self::Cpu4(b) => {
+                    ray.validate_protocol(crate::c_api::Layout::Cpu4, ANY)?;
+                    let steps = b.trace::<ANY>(ray, &mut stack);
+                    (steps, steps != 0)
+                }
+            };
+            if ANY {
+                *flag = blocked;
+                cost += 1;
+            } else {
+                cost += steps;
+            }
+        }
+        Ok(cost)
+    }
+}

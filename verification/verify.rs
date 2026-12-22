@@ -7,6 +7,8 @@ mod block_offsets;
 mod emission;
 #[path="../src/c_api/index_check.rs"]
 mod index_check;
+#[path="../src/c_api/ray_bits.rs"]
+mod ray_bits;
 #[path="../src/decode_order.rs"]
 mod decode_order;
 mod decode_ranges;

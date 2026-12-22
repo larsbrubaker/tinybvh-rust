@@ -184,6 +184,9 @@ impl<'a> Wide<'a> {
     }
 
     pub(super) fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
+        if matches!(self, Self::Gpu4(_) | Self::LoadedGpu4(_)) {
+            ray.validate_protocol(self.layout(), false)?;
+        }
         match self {
             Self::Gpu4(b) => Ok(b.packed().intersect(ray)),
             Self::Cw(b) => Ok(b.packed().intersect(ray)),
@@ -198,6 +201,9 @@ impl<'a> Wide<'a> {
     }
 
     pub(super) fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
+        if matches!(self, Self::Gpu4(_) | Self::LoadedGpu4(_)) {
+            ray.validate_protocol(self.layout(), true)?;
+        }
         match self {
             Self::Gpu4(b) => Ok(b.packed().is_occluded(ray)),
             Self::Cw(b) => Ok(b.packed().is_occluded(ray)),
