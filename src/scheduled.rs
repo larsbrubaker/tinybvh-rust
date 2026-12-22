@@ -28,7 +28,7 @@ struct Output {
     ids: Vec<Index>,
 }
 
-struct Group {
+pub(super) struct Group {
     ctx: BvhContext<'static>,
     next: AtomicUsize,
     output: Mutex<Output>,
@@ -52,27 +52,46 @@ pub(super) fn run_into(
     let n = root.tri_count as usize;
     nodes.resize(2 * n, Node::default());
     ids.resize(n, 0);
-    let group = Arc::new(Group {
-        ctx,
-        next: AtomicUsize::new(2),
-        output: Mutex::new(Output { nodes, ids }),
-        pending: AtomicUsize::new(1),
-    });
-    group.task(work, 0, root, 0);
+    let group = Group::new(ctx, nodes, ids, 2, 1);
+    group.task::<_, true>(work, 0, root, 0);
     ctx.barrier();
-    let group = Arc::into_inner(group).expect("barrier returned with outstanding jobs");
-    assert_eq!(
-        group.pending.into_inner(),
-        0,
-        "scheduler dropped a build job"
-    );
-    let mut out = group.output.into_inner().unwrap();
-    out.nodes.truncate(group.next.into_inner());
-    (out.nodes, out.ids)
+    group.finish()
 }
 
 impl Group {
-    fn task<W: Work>(self: &Arc<Self>, mut work: W, slot: usize, root: Node, depth: u32) {
+    pub(super) fn new(
+        ctx: BvhContext<'static>,
+        nodes: Vec<Node>,
+        ids: Vec<Index>,
+        first_pair: usize,
+        roots: usize,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            ctx,
+            next: AtomicUsize::new(first_pair),
+            output: Mutex::new(Output { nodes, ids }),
+            pending: AtomicUsize::new(roots),
+        })
+    }
+    pub(super) fn finish(self: Arc<Self>) -> (Vec<Node>, Vec<Index>) {
+        let group = Arc::into_inner(self).expect("barrier returned with outstanding jobs");
+        assert_eq!(
+            group.pending.into_inner(),
+            0,
+            "scheduler dropped a build job"
+        );
+        let mut out = group.output.into_inner().unwrap();
+        out.nodes.truncate(group.next.into_inner());
+        (out.nodes, out.ids)
+    }
+
+    pub(super) fn task<W: Work, const ALLOW: bool>(
+        self: &Arc<Self>,
+        mut work: W,
+        slot: usize,
+        root: Node,
+        depth: u32,
+    ) {
         let mut stack = vec![(slot, root, depth)];
         let mut base = root.left_first as usize;
         let mut completed = Vec::new();
@@ -94,7 +113,7 @@ impl Group {
                 let next_depth = depth + u32::from(W::LOCAL_DEPTH);
                 let mut a = (pair, left, next_depth);
                 let mut b = (pair + 1, right, next_depth);
-                if let Some(spawn_left) = spawn_rules::spawn_left(l, r, depth) {
+                if let Some(spawn_left) = spawn_rules::spawn_left(l, r, depth).filter(|_| ALLOW) {
                     // A local deferred sibling means both children were already
                     // below threshold or depth-limited. Neither can spawn again.
                     debug_assert!(stack.is_empty() && start == 0);
@@ -107,7 +126,7 @@ impl Group {
                     self.pending.fetch_add(1, Relaxed);
                     let child = Arc::clone(self);
                     self.ctx
-                        .spawn(move || child.task(submitted, b.0, b.1, depth + 1));
+                        .spawn(move || child.task::<_, true>(submitted, b.0, b.1, depth + 1));
                 } else {
                     if W::SMALL_FIRST && l > r {
                         std::mem::swap(&mut a, &mut b);

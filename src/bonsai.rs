@@ -1,5 +1,7 @@
 // Bonsai (Ganestam et al.). Build mini trees independently, then graft their
 // promoted nodes into a binned top tree in the original cell traversal order.
+#[path = "bonsai_passes.rs"]
+pub(super) mod passes;
 use super::{
     neon::split,
     tree::{merge_subtree, Builder},
@@ -185,11 +187,99 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
             }
         }
     }
+    graft::<SIGNED, AVX>(nodes, promoted, pairs, options, workers, None);
+    true
+}
+
+pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
+    root: Node,
+    fragments: Vec<Node>,
+    pricing: (bool, crate::SahCosts),
+    ctx: crate::BvhContext<'static>,
+    (nodes, mut ids): (Vec<Node>, Vec<u32>),
+    options: BonsaiOptions,
+    partitions: Option<Vec<Node>>,
+) -> (Vec<Node>, Vec<u32>) {
+    use super::neon::context;
+    let cells = if let Some(cells) = partitions {
+        ids.extend(0..root.tri_count);
+        cells
+    } else {
+        let dim = grid(root, options.grid_prims);
+        if dim == [1; 3] {
+            Vec::new()
+        } else {
+            ids.resize(fragments.len(), 0);
+            passes::scatter(root, dim, &fragments, &mut ids, &ctx)
+        }
+    };
+    if cells.len() < 2 {
+        return context::build::<SIGNED, AVX>(
+            root,
+            fragments,
+            pricing.0,
+            pricing.1,
+            ctx,
+            (nodes, ids),
+        );
+    }
+    let count = cells.len();
+    let (mut nodes, ids) =
+        context::mini_trees::<SIGNED, AVX>(root, fragments, cells, pricing, ctx, (nodes, ids));
+    let threshold = if options.prune_factor > 0. {
+        let area = nodes[2..2 + count]
+            .iter()
+            .map(Node::surface_area)
+            .sum::<f32>();
+        options.prune_factor * area / count as f32
+    } else {
+        super::FAR
+    };
+    let (promoted, pairs) = passes::prune(&nodes, count, threshold, &ctx);
+    graft::<SIGNED, AVX>(&mut nodes, promoted, pairs, options, 1, Some(ctx));
+    ctx.barrier();
+    (nodes, ids)
+}
+
+fn graft<const SIGNED: bool, const AVX: bool>(
+    nodes: &mut [Node],
+    mut promoted: Vec<Node>,
+    pairs: Vec<usize>,
+    options: BonsaiOptions,
+    workers: usize,
+    ctx: Option<crate::BvhContext<'static>>,
+) {
+    let root = nodes[0];
+    debug_assert_eq!(pairs.len() + 1, promoted.len());
     let top_root = Node {
         tri_count: promoted.len() as u32,
         ..root
     };
     let mut make_top = |method| {
+        if let Some(ctx) = ctx {
+            match method {
+                BonsaiTopTree::Binned | BonsaiTopTree::Cheapest => {
+                    return super::neon::context::build::<SIGNED, AVX>(
+                        top_root,
+                        promoted.clone(),
+                        true,
+                        Default::default(),
+                        ctx,
+                        (Vec::new(), Vec::new()),
+                    )
+                }
+                BonsaiTopTree::FullSweep if promoted.len() >= 50_000 => {
+                    return super::sweep::scheduled(
+                        top_root,
+                        promoted.clone(),
+                        true,
+                        Default::default(),
+                        ctx,
+                    )
+                }
+                _ => {}
+            }
+        }
         let mut top = vec![top_root, Node::default()];
         let mut order: Vec<_> = (0..top_root.tri_count).collect();
 
@@ -260,5 +350,4 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
         }
         nodes[destination(i)] = n;
     }
-    true
 }

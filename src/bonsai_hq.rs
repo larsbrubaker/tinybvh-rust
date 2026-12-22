@@ -3,6 +3,9 @@
 // for new fragments. Each child owns its inputs and retains emission order.
 use super::{geometry::Geometry, hq::Fragment, tree::longest_axis, Node};
 
+#[path = "bonsai_hq_context.rs"]
+pub(super) mod context;
+
 #[derive(Clone, Copy)]
 struct Plane {
     axis: usize,
@@ -54,6 +57,67 @@ impl Partition<'_> {
     fn cut(&self, f: Fragment, plane: Plane) -> [Option<Fragment>; 2] {
         f.cut(self.geometry.triangle(f.id), plane.axis, plane.twice * 0.5)
     }
+
+    fn classify(&self, source: &[Fragment], plane: Plane) -> [[Node; 2]; 2] {
+        let mut whole = [Node::empty(); 2];
+        let mut clipped = whole;
+        for &f in source {
+            let side = plane.side(f);
+            accumulate(&mut whole[side], f);
+            if plane.crosses(f) {
+                let halves = self.cut(f, plane);
+                if halves.iter().any(Option::is_some) {
+                    for (n, h) in clipped.iter_mut().zip(halves) {
+                        if let Some(piece) = h {
+                            accumulate(n, piece)
+                        }
+                    }
+                    continue;
+                }
+            }
+            accumulate(&mut clipped[side], f);
+        }
+
+        [whole, clipped]
+    }
+
+    fn choose([whole, clipped]: [[Node; 2]; 2], capacity: usize) -> (bool, usize, usize) {
+        let split = clipped.iter().all(Node::is_leaf)
+            && clipped[0].tri_count as usize + clipped[1].tri_count as usize <= capacity
+            && cost(clipped[0]) + cost(clipped[1]) < cost(whole[0]) + cost(whole[1]);
+        let [l, r] = if split { clipped } else { whole };
+        let (nl, nr) = (l.tri_count as usize, r.tri_count as usize);
+
+        (split, nl, nr)
+    }
+
+    fn distribute(
+        &self,
+        source: &[Fragment],
+        plane: Plane,
+        split: bool,
+        nl: usize,
+        nr: usize,
+    ) -> [Vec<Fragment>; 2] {
+        let mut children = [Vec::with_capacity(nl), Vec::with_capacity(nr)];
+        for &f in source {
+            if split && plane.crosses(f) {
+                let halves = self.cut(f, plane);
+                if halves.iter().any(Option::is_some) {
+                    for (child, h) in children.iter_mut().zip(halves) {
+                        if let Some(piece) = h {
+                            child.push(piece)
+                        }
+                    }
+                    continue;
+                }
+            }
+            children[plane.side(f)].push(f);
+        }
+
+        children
+    }
+
     fn divide(
         &self,
         source: Vec<Fragment>,
@@ -76,44 +140,9 @@ impl Partition<'_> {
         else {
             return vec![source];
         };
-        let mut whole = [Node::empty(); 2];
-        let mut clipped = whole;
-        for &f in &source {
-            let side = plane.side(f);
-            accumulate(&mut whole[side], f);
-            if plane.crosses(f) {
-                let halves = self.cut(f, plane);
-                if halves.iter().any(Option::is_some) {
-                    for (n, h) in clipped.iter_mut().zip(halves) {
-                        if let Some(piece) = h {
-                            accumulate(n, piece)
-                        }
-                    }
-                    continue;
-                }
-            }
-            accumulate(&mut clipped[side], f);
-        }
-        let split = clipped.iter().all(Node::is_leaf)
-            && clipped[0].tri_count as usize + clipped[1].tri_count as usize <= capacity
-            && cost(clipped[0]) + cost(clipped[1]) < cost(whole[0]) + cost(whole[1]);
-        let [l, r] = if split { clipped } else { whole };
-        let (nl, nr) = (l.tri_count as usize, r.tri_count as usize);
-        let mut children = [Vec::with_capacity(nl), Vec::with_capacity(nr)];
-        for f in source {
-            if split && plane.crosses(f) {
-                let halves = self.cut(f, plane);
-                if halves.iter().any(Option::is_some) {
-                    for (child, h) in children.iter_mut().zip(halves) {
-                        if let Some(piece) = h {
-                            child.push(piece)
-                        }
-                    }
-                    continue;
-                }
-            }
-            children[plane.side(f)].push(f);
-        }
+        let (split, nl, nr) = Self::choose(self.classify(&source, plane), capacity);
+        let children = self.distribute(&source, plane, split, nl, nr);
+        drop(source);
         let [a, b] = children;
         let (lc, rc) = crate::partition::hq_capacity(capacity, nl, nr);
         let left = |w| self.divide(a, lc, depth + 1, plane.predicted(bounds, 0), w);
@@ -139,8 +168,7 @@ pub(super) fn partition(
     capacity: usize,
 ) -> (Vec<Fragment>, Vec<Node>) {
     let n = frags.len();
-    let scale = ((n as f32 - 100000.) / 3900000.).clamp(0., 1.);
-    let threshold = 1024.max(512 + (7680. * scale) as usize);
+    let threshold = threshold(n);
     let groups = Partition {
         geometry,
         threshold,
@@ -162,4 +190,9 @@ pub(super) fn partition(
         ordered.extend(group);
     }
     (ordered, cells)
+}
+
+fn threshold(n: usize) -> usize {
+    let scale = ((n as f32 - 100000.) / 3900000.).clamp(0., 1.);
+    1024.max(512 + (7680. * scale) as usize)
 }

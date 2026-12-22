@@ -7,7 +7,7 @@ use super::{
 };
 
 #[path = "neon_context.rs"]
-mod context;
+pub(super) mod context;
 
 /// The two single-precision SIMD construction algorithms in TinyBVH.
 /// Both are available on every host.
@@ -270,7 +270,7 @@ impl<'a> Bvh<'a> {
         } = options;
         let count = geometry.count();
         assert!(count > 0 && count <= u32::MAX as usize / 3);
-        let context = pool.context.filter(|_| bonsai.is_none());
+        let context = pool.context;
         let workers = if context.is_some() {
             1
         } else {
@@ -312,8 +312,12 @@ impl<'a> Bvh<'a> {
                 })
                 .collect();
             let clipped = if hq {
-                let (all, groups) =
-                    super::bonsai_hq::partition(geometry, source, workers, capacity / 2);
+                let (all, groups) = match threaded {
+                    Some(ctx) => {
+                        super::bonsai_hq::context::partition(geometry, source, capacity / 2, ctx)
+                    }
+                    None => super::bonsai_hq::partition(geometry, source, workers, capacity / 2),
+                };
                 cells = Some(groups);
                 root.tri_count = all.len() as u32;
                 all
@@ -333,8 +337,25 @@ impl<'a> Bvh<'a> {
         }
         let (mut nodes, mut indices) = pool.buffers(capacity);
         if let Some(ctx) = threaded {
-            (nodes, indices) =
-                context::build::<SIGNED, AVX>(root, fragments, force, costs, ctx, (nodes, indices));
+            (nodes, indices) = match bonsai {
+                Some(options) => super::bonsai::scheduled::<SIGNED, AVX>(
+                    root,
+                    fragments,
+                    (force, costs),
+                    ctx,
+                    (nodes, indices),
+                    options,
+                    cells,
+                ),
+                None => context::build::<SIGNED, AVX>(
+                    root,
+                    fragments,
+                    force,
+                    costs,
+                    ctx,
+                    (nodes, indices),
+                ),
+            };
         } else {
             nodes.extend([root, Node::default()]);
             indices.extend(0..root.tri_count);
@@ -361,7 +382,9 @@ impl<'a> Bvh<'a> {
                 .run(&mut nodes, 0, &mut indices, workers, 0);
             }
         }
-        if let Some(pieces) = pieces.as_ref() {
+        if let (true, Some(ctx)) = (hq, threaded) {
+            super::bonsai_hq::context::finish(&mut indices, pieces.as_ref().unwrap(), count, &ctx);
+        } else if let Some(pieces) = pieces.as_ref() {
             super::hq::presplit::finish(
                 &mut nodes,
                 &mut indices,

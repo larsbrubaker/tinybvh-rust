@@ -68,3 +68,55 @@ fn sweep_thresholds() {
     assert_eq!(spawn_left(5001, 5001, 8), Some(false));
     assert_eq!(spawn_left(5001, 5001, 9), None);
 }
+
+// BuildBonsaiTrees uses a bounded number of consumers for the cell queue.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(tasks =>
+    ensures tasks == if n <= 128 { n } else { 128 },
+            tasks <= n, tasks <= 128, (tasks > 1) == (n > 1),
+))]
+pub(crate) fn cell_tasks(n: usize) -> usize {
+    n.min(128)
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(submit =>
+    ensures submit == (count > 10000 && count > total / 128),
+            submit ==> count > 2 * 5000,
+))]
+pub(crate) fn spawn_cell(total: usize, count: usize) -> bool {
+    count > (total / 128).max(10_000)
+}
+
+#[test]
+fn bonsai_thresholds() {
+    assert_eq!(cell_tasks(129), 128);
+    assert!(!spawn_cell(50_000, 10_000));
+    assert!(spawn_cell(50_000, 10_001));
+    assert!(!spawn_cell(1_280_128, 10_001));
+    assert!(spawn_cell(1_280_128, 10_002));
+}
+
+// After hq_capacity has distributed all spare slots, each submitted
+// child retains a unique interval within the parent, even if it clips.
+#[inline]
+#[cfg_attr(verus_keep_ghost,verus_spec(mid =>
+    requires left > 0, right > 0, start + left + right <= usize::MAX,
+    ensures start < mid < start + left + right,
+            mid - start == left, mid + right == start + left + right,
+))]
+pub(crate) fn right_start(start: usize, left: usize, right: usize) -> usize {
+    debug_assert!(left > 0 && right > 0);
+    start + left
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+fn ordered_descendants(start:usize,left:usize,right:usize,i:usize,j:usize)
+    requires left > 0, right > 0, start + left + right <= usize::MAX,
+             i < left, j < right,
+{
+    let mid=right_start(start,left,right);
+    assert(start <= start+i < mid <= mid+j < start+left+right);
+}
+}

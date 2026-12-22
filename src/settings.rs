@@ -17,8 +17,8 @@ impl<'a> Bvh<'a> {
     }
 
     /// Configured Build with caller-supplied job hooks. Select `binned_bvh`
-    /// for SIMD binned construction. Bonsai construction still uses native
-    /// workers. Scalar spatial builds copy positions for owned jobs.
+    /// for SIMD binning or clear it for Bonsai. Spatial builds (including
+    /// Bonsai HQ) copy positions for owned jobs.
     pub fn build_configured_with_context(
         mesh: &'a [Triangle],
         settings: BuildSettings,
