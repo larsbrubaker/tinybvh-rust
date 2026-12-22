@@ -12,6 +12,7 @@ mod ray_bits;
 #[path="../src/decode_order.rs"]
 mod decode_order;
 mod decode_ranges;
+#[path="../src/error_buffer.rs"] mod error_buffer;
 #[path="../src/fit_count.rs"]
 mod fit_count;
 #[path="../src/hit_ids.rs"]
@@ -64,7 +65,6 @@ fn octant_lane_round_trip(bits:i32, i:i32)
             key == (((bits & !7i32) | i) ^ ((((bits & !7i32) | i) >> 31) & 0x7fffffffi32)),
             lane == ((key ^ (key >> 31)) & 3i32);
 }
-
 // BVH4_CPU::EmitNode starts each rank word at zero and ORs in a
 // two-bit lane per octant. Show that an insertion into a vacant field
 // recovers its lane, preserves every other field and leaves all later

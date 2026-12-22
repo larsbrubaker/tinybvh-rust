@@ -8,6 +8,8 @@ mod cache_fields;
 pub(super) mod cache_protocol;
 #[path = "c_config.rs"]
 mod config;
+#[path = "c_error_bytes.rs"]
+mod error_bytes;
 #[path = "c_gpu_cache.rs"]
 pub(super) mod gpu_cache;
 #[path = "c_gpu_layouts.rs"]
@@ -189,6 +191,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     }
     single_build::check(input, kernel, status);
     assert!(set_error_callback(None).is_some());
+    error_bytes::check(input);
     settings::check(input);
     maintenance::check(input, kernel);
     discard(input, kernel, &mesh);

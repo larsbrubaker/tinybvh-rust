@@ -21,6 +21,7 @@ pub mod c_api;
 mod context;
 pub use context::BvhContext;
 mod decode_order;
+mod error_buffer;
 mod fit_count;
 mod hit_ids;
 mod move_order;

@@ -2,6 +2,7 @@ use super::{
     fail, BvhSlot, Code, CpuBvh, DynamicCpuBvh, Handle, Input, ProtocolGeometry, Settings, Tree,
     LOAD_OP,
 };
+use crate::c_api::fail_parts;
 use crate::CpuKernel;
 use std::path::Path;
 
@@ -19,13 +20,20 @@ impl Source<'_, '_> {
     }
 }
 
-fn load_error(name: &str, packed: bool) -> Code {
+fn load_error(name: &[u8], packed: bool) -> Code {
     let reason = if packed {
         "is missing, or is not a file of this layout or a BVH file with geometry, for this version"
     } else {
         "is missing, or does not match this layout, version or geometry"
     };
-    fail(Code::Io, &format!("{LOAD_OP}: '{name}' {reason}"))
+    load_diagnostic(name, reason)
+}
+
+fn load_diagnostic(name: &[u8], reason: &str) -> Code {
+    fail_parts(
+        Code::Io,
+        &[LOAD_OP.as_bytes(), b": '", name, b"' ", reason.as_bytes()],
+    )
 }
 
 impl<'a> Handle<'a> {
@@ -65,9 +73,13 @@ impl<'a> Handle<'a> {
         let bytes = self.save_bytes()?;
         let path = path.as_ref();
         std::fs::write(path, bytes).map_err(|_| {
-            fail(
+            fail_parts(
                 Code::Io,
-                &format!("tbvh_save: cannot write '{}'", path.display()),
+                &[
+                    b"tbvh_save: cannot write '",
+                    path.as_os_str().as_encoded_bytes(),
+                    b"'",
+                ],
             )
         })
     }
@@ -81,10 +93,10 @@ impl<'a> Handle<'a> {
     ) -> Result<(), Code> {
         let supplied = self.cache_geometry(geometry)?;
         let path = path.as_ref();
-        let name = path.to_string_lossy();
+        let name = path.as_os_str().as_encoded_bytes();
         let data = std::fs::read(path)
-            .map_err(|_| load_error(&name, !matches!(self.tree, Tree::Binary(_))))?;
-        self.load_image(&name, Source::File(&data), supplied, geometry)
+            .map_err(|_| load_error(name, !matches!(self.tree, Tree::Binary(_))))?;
+        self.load_image(name, Source::File(&data), supplied, geometry)
     }
 
     /// Load an in-memory image. Binary trees can borrow embedded records
@@ -96,7 +108,7 @@ impl<'a> Handle<'a> {
         geometry: Option<ProtocolGeometry<'a>>,
     ) -> Result<(), Code> {
         let supplied = self.cache_geometry(geometry)?;
-        self.load_image(name, Source::Borrowed(bytes), supplied, geometry)
+        self.load_image(name.as_bytes(), Source::Borrowed(bytes), supplied, geometry)
     }
 
     fn cache_geometry(
@@ -120,7 +132,7 @@ impl<'a> Handle<'a> {
 
     fn load_image(
         &mut self,
-        name: &str,
+        name: &[u8],
         source: Source<'a, '_>,
         supplied: Option<Input<'a>>,
         geometry: Option<ProtocolGeometry<'a>>,
@@ -171,7 +183,7 @@ impl<'a> Handle<'a> {
 // A native packed load and a BVH2 conversion both consume the image
 // completely. The caller replaces the destination only after count validation.
 fn decode_packed<'a, const M: usize>(
-    name: &str,
+    name: &[u8],
     bytes: &[u8],
     geometry: Option<ProtocolGeometry<'_>>,
     kernel: CpuKernel,
@@ -184,7 +196,7 @@ fn decode_packed<'a, const M: usize>(
 }
 
 fn check_count(
-    name: &str,
+    name: &[u8],
     count: usize,
     geometry: Option<ProtocolGeometry<'_>>,
 ) -> Result<(), Code> {
@@ -195,9 +207,9 @@ fn check_count(
             g.prim_count
         };
         if count != expected {
-            return Err(fail(
-                Code::Io,
-                &format!("{LOAD_OP}: '{name}' holds {count} primitives, the geometry {expected}"),
+            return Err(load_diagnostic(
+                name,
+                &format!("holds {count} primitives, the geometry {expected}"),
             ));
         }
     }

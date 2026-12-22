@@ -130,12 +130,21 @@ impl std::fmt::Display for Code {
 impl std::error::Error for Code {}
 
 thread_local! {
-    static LAST: RefCell<String> = const { RefCell::new(String::new()) };
+    static LAST: RefCell<([u8; 511], usize)> = const { RefCell::new(([0; 511], 0)) };
 }
 
 /// Most recent protocol failure on the calling thread. Success preserves it.
+/// Invalid UTF-8 is displayed with replacement characters. For an exact
+/// comparison with the C buffer, use [`last_error_bytes`].
 pub fn last_error() -> String {
-    LAST.with_borrow(Clone::clone)
+    LAST.with_borrow(|(bytes, len)| String::from_utf8_lossy(&bytes[..*len]).into_owned())
+}
+
+/// The calling thread's diagnostic bytes, excluding the terminating zero.
+/// C's 511-byte limit can split a UTF-8 character. This is also available
+/// inside an error callback, before the next failure on the same thread.
+pub fn last_error_bytes() -> Vec<u8> {
+    LAST.with_borrow(|(bytes, len)| bytes[..*len].to_vec())
 }
 
 /// Captures may hold application state in place of a C userdata pointer.
@@ -149,15 +158,20 @@ pub fn set_error_callback(callback: Option<ErrorCallback>) -> Option<ErrorCallba
 }
 
 fn fail(code: Code, message: &str) -> Code {
-    // The C buffer holds 511 message bytes and a terminating zero.
-    let message = &message[..message.floor_char_boundary(511)];
-    LAST.with_borrow_mut(|s| {
-        s.clear();
-        s.push_str(message)
-    });
+    fail_parts(code, &[message.as_bytes()])
+}
+
+fn fail_parts(code: Code, parts: &[&[u8]]) -> Code {
+    // Keep an independent copy for a callback that reports a nested error.
+    let mut bytes = [0; 511];
+    let mut len = 0;
+    for part in parts {
+        len = crate::error_buffer::append(&mut bytes, len, part);
+    }
+    LAST.set((bytes, len));
     let callback = CALLBACK.read().unwrap().clone();
     if let Some(handler) = callback {
-        handler(code, message)
+        handler(code, &String::from_utf8_lossy(&bytes[..len]))
     }
     code
 }

@@ -38,7 +38,7 @@ AREAS = {
 
 C_GROUPS = [
     ("Errors", "result_string get_last_error set_error_callback",
-     "[Diagnostics](src/c_api.rs) and [C comparisons](tests/support/c_handle.rs) cover result strings, callback ordering, thread-local messages and success after failure. [Discard tests](tests/support/c_discard.h) compare fatal errors and subsequent invalid-handle results. Allocator failures remain open."),
+     "[Diagnostics](src/c_api.rs) and [C comparisons](tests/support/c_handle.rs) cover result strings, callback ordering, thread-local messages and success after failure. [Cache errors](tests/support/c_error_bytes.rs) check raw diagnostic bytes through the truncation boundary. [Discard tests](tests/support/c_discard.h) compare fatal errors and subsequent invalid-handle results. Allocator failures remain open."),
     ("Configuration", "layout_supported get_config shutdown_thread_pool abi_ok",
      "[Config](src/c_api/config.rs) reports the reference fields. [ABI tests](tests/support/c_config.rs) compare layout support, sizes and version checks. [Pool tests](tests/build_pool.rs) compare nested jobs, barriers and full sweeps before and after shutdown."),
     ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
