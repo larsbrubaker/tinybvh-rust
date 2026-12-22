@@ -334,9 +334,7 @@ impl<'a> VertexSlice<'a> {
     /// Reject overlapping coordinates, truncation and offset overflow.
     pub fn new(bytes: &'a [u8], count: usize, stride: usize) -> Option<Self> {
         let xyz = size_of::<Vec3>();
-        if stride < xyz
-            || (count != 0 && (count - 1).checked_mul(stride)?.checked_add(xyz)? > bytes.len())
-        {
+        if !crate::reload_policy::records_fit(bytes.len(), count, stride, xyz) {
             return None;
         }
         Some(Self {

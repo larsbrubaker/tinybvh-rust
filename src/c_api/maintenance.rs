@@ -1,0 +1,136 @@
+use super::{
+    fail, validate_indices, Code, DoubleGeometry, DoubleHandle, Input, Tree, Triangle, Vec3,
+};
+use crate::c_api::{BUILD_DISCARD_INTERMEDIATES, BUILD_THREADED};
+
+fn empty(operation: &str) -> Code {
+    fail(Code::NotBuilt, &format!("tbvh_{operation}: not built"))
+}
+
+impl<'a> DoubleHandle<'a> {
+    /// Reinsert subtrees with the C interface's batch size of eight.
+    /// Zero selects the configured iteration count. As in the reference,
+    /// optimizing a discarded CPU tree permanently invalidates the handle.
+    pub fn optimize(&mut self, iterations: u32) -> Result<(), Code> {
+        self.ensure_valid("tbvh_optimize")?;
+        let iterations = if iterations == 0 {
+            self.settings.optimize_iterations
+        } else {
+            iterations
+        };
+        match &mut self.tree {
+            Tree::Binary(slot) => {
+                let tree = slot.tree_mut().ok_or_else(|| empty("optimize"))?;
+                tree.optimize_with_threads(
+                    iterations,
+                    8,
+                    0.1,
+                    self.settings.to_build_settings()?.threads,
+                );
+            }
+            Tree::Packed(None) => return Err(empty("optimize")),
+            Tree::Packed(Some(cpu)) => {
+                if cpu.intermediates().is_none() {
+                    self.broken = true;
+                    // The fatal diagnostic includes the pinned header's source
+                    // location as compiled by tests/c_double.rs.
+                    let message = concat!(
+                        "Fatal error in cpp-reference/tiny_bvh_base.h, line 7459:\n",
+                        "BVH4_CPU::Optimize( .. ), no BVH4 to optimize ",
+                        "(discarded, or loaded from file).\n"
+                    );
+                    return Err(fail(Code::Fatal, message));
+                }
+                cpu.optimize(iterations, 8);
+                if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
+                    cpu.discard_source();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Refit with replacement positions. Rust callers pass new slices in
+    /// place of the C caller mutating the original vertex allocation.
+    pub fn refit(&mut self, mesh: &'a [Triangle]) -> Result<(), Code> {
+        self.check_refit(mesh.len())?;
+        self.update(Input::Mesh(mesh));
+        Ok(())
+    }
+
+    /// Refit indexed triangles. All indices are checked before any edit.
+    pub fn refit_indexed(
+        &mut self,
+        vertices: &'a [Vec3],
+        faces: &'a [[u64; 3]],
+    ) -> Result<(), Code> {
+        self.check_refit(faces.len())?;
+        validate_indices(vertices.len(), faces)?;
+        self.update(Input::Indexed(vertices, faces));
+        Ok(())
+    }
+
+    /// Refit interleaved double records, optionally indexed.
+    pub fn refit_strided(&mut self, g: DoubleGeometry<'a>) -> Result<(), Code> {
+        self.ensure_valid("tbvh_refit")?;
+        let (input, count) = Self::strided_input(g)?;
+        self.check_refit(count)?;
+        self.update(input);
+        Ok(())
+    }
+
+    fn check_refit(&self, count: usize) -> Result<(), Code> {
+        self.ensure_valid("tbvh_refit")?;
+        let not_refittable = || {
+            fail(
+                Code::NotRefittable,
+                "tbvh_refit: built with spatial splits or presplitting",
+            )
+        };
+        let binary = match &self.tree {
+            Tree::Binary(slot) => slot.tree().ok_or_else(|| empty("refit"))?,
+            Tree::Packed(None) => return Err(empty("refit")),
+            Tree::Packed(Some(cpu)) => {
+                if !cpu.packed().is_refittable() {
+                    return Err(not_refittable());
+                }
+                cpu.intermediates().ok_or_else(||fail(Code::NotRefittable,"tbvh_refit: the intermediate BVH was discarded or never built over triangles"))?.binary()
+            }
+        };
+        if !binary.is_refittable() || binary.has_split_fragments() {
+            return Err(not_refittable());
+        }
+        if count != binary.primitive_indices().len() {
+            return Err(fail(
+                Code::InvalidArgument,
+                "tbvh_refit: primitive count changed",
+            ));
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, input: Input<'a>) {
+        match &mut self.tree {
+            Tree::Binary(slot) => {
+                let b = slot.tree_mut().expect("checked refit source");
+                let threads = usize::from(self.settings.flags & BUILD_THREADED == 0);
+                match input {
+                    Input::Mesh(t) => b.refit_with_threads(t, threads),
+                    Input::Indexed(v, f) => b.refit_indexed_with_threads(v, f, threads),
+                    Input::Strided(v, f) => b.refit_strided_with_threads(v, f, threads),
+                }
+            }
+            Tree::Packed(Some(b)) => {
+                match input {
+                    Input::Mesh(t) => b.refit(t),
+                    Input::Indexed(v, f) => b.refit_indexed(v, f),
+                    Input::Strided(v, f) => b.refit_strided(v, f),
+                }
+                if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
+                    b.discard_source();
+                }
+            }
+            Tree::Packed(None) => unreachable!("checked refit source"),
+        }
+    }
+}

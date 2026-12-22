@@ -46,10 +46,27 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
             };
         }
         let binary = CpuBvh::<M>::binary(g, settings);
-        let mut result = Self::from_bvh(binary, threads);
-        result.packed.info.saved_settings = Some(Box::new(settings.into()));
+        Self::from_configured_binary(binary, settings)
+    }
+
+    // The C protocol can configure the inner SBVH bins independently.
+    pub(crate) fn from_configured_binary(binary: Bvh<'a>, settings: BuildSettings) -> Self {
+        let mut result = Self::from_bvh(binary, settings.threads);
+        result.set_destination_settings(settings);
+        if settings.discard_intermediates {
+            result.discard_source();
+        }
         result
     }
+    pub(crate) fn discard_source(&mut self) {
+        self.source = None;
+    }
+
+    pub(crate) fn set_destination_settings(&mut self, settings: BuildSettings) {
+        self.packed.info.costs = settings.costs;
+        self.packed.info.saved_settings = Some(Box::new(settings.into()));
+    }
+
     /// Take ownership of an existing triangle tree and retain its costs.
     pub fn from_bvh(mut binary: Bvh<'a>, threads: usize) -> Self {
         binary.split_leaves(4);

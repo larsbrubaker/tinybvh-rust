@@ -17,6 +17,10 @@ static void protocol_status(FILE *out, int32_t status)
     fwrite(&status, 4, 1, out);
     protocol_message(out, tbvh_get_last_error());
 }
+#include "c_inspect.h"
+#include "c_maintenance.h"
+#include "c_discard.h"
+
 static void check_protocol(FILE *out)
 {
     check_config(out);
@@ -40,6 +44,7 @@ static void check_protocol(FILE *out)
         protocol_status(out, tbvh_create((tbvh_layout)layout, NULL, &h));
         int32_t actual = tbvh_get_layout(h);
         fwrite(&actual, 4, 1, out);
+        check_inspect(out,h);
         tbvh_rayd r;
         tbvh_rayd_init(&r, 0, 0, 2, 0, 0, -1, 4);
         double cost = 0;
@@ -85,6 +90,7 @@ static void check_protocol(FILE *out)
                 }
                 g.indices = (mode & 1) ? &indices[0][0] : NULL;
                 protocol_status(out, tbvh_buildd(h, &g, (tbvh_quality)q));
+                check_inspect(out,h);
                 protocol_status(out, tbvh_get_sah_cost(h, &cost));
                 fwrite(&cost, 8, 1, out);
                 for (int i = 0; i < 256; ++i) {
@@ -98,4 +104,6 @@ static void check_protocol(FILE *out)
     }
     tbvh_set_error_callback(NULL, NULL);
     check_settings(out);
+    check_maintenance(out);
+    check_discard(out);
 }

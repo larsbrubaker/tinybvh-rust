@@ -132,3 +132,26 @@ pub(crate) fn imported_pool(declared: usize, used: usize, slots: usize) -> usize
 pub(crate) fn gpu_node_slots(count: usize) -> usize {
     count / 2 + 1
 }
+
+// A strided slice needs all coordinates of the last vertex but can omit
+// its trailing padding. Checked arithmetic also handles untrusted counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (stride >= xyz && (count == 0 || (count - 1) * stride + xyz <= bytes)),
+))]
+#[inline]
+pub(crate) fn records_fit(bytes: usize, count: usize, stride: usize, xyz: usize) -> bool {
+    if stride < xyz {
+        return false;
+    }
+    if count == 0 {
+        return true;
+    }
+    let Some(start) = (count - 1).checked_mul(stride) else {
+        return false;
+    };
+    let Some(end) = start.checked_add(xyz) else {
+        return false;
+    };
+    end <= bytes
+}

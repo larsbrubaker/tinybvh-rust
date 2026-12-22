@@ -1,8 +1,15 @@
 use super::{fail, Code, Layout, Settings};
 use crate::{
-    double::{BvhSlot, CpuBvh, Ray, Triangle, Vec3, VertexSlice},
+    double::{BvhSlot, DynamicCpuBvh, Ray, Triangle, Vec3, VertexSlice},
     CpuKernel,
 };
+
+#[path = "inspection.rs"]
+mod inspection;
+pub use inspection::*;
+
+#[path = "maintenance.rs"]
+mod maintenance;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -15,7 +22,7 @@ pub enum Quality {
 
 enum Tree<'a> {
     Binary(Box<BvhSlot<'a>>),
-    Packed(Option<Box<CpuBvh<'a, 4>>>),
+    Packed(Option<Box<DynamicCpuBvh<'a, 4>>>),
 }
 
 /// A safe double-precision handle. Geometry must outlive the handle.
@@ -26,6 +33,8 @@ pub struct DoubleHandle<'a> {
     tree: Tree<'a>,
     settings: Settings,
     kernel: CpuKernel,
+    broken: bool,
+    packed_prim_count: u64,
 }
 
 impl<'a> DoubleHandle<'a> {
@@ -51,9 +60,33 @@ impl<'a> DoubleHandle<'a> {
             tree,
             settings: Settings::default(),
             kernel: CpuKernel::native(),
+            broken: false,
+            packed_prim_count: 0,
         })
     }
 
+    fn ensure_valid(&self, operation: &str) -> Result<(), Code> {
+        if self.broken {
+            return Err(fail(
+                Code::InvalidHandle,
+                &format!(
+                    "{operation}: handle is unusable after an error inside TinyBVH; destroy it"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Protocol layout ID, or zero after a fatal mutation.
+    pub fn layout_id(&self) -> i32 {
+        if self.broken {
+            0
+        } else {
+            self.layout() as i32
+        }
+    }
+
+    /// Original layout selected at creation.
     pub fn layout(&self) -> Layout {
         match self.tree {
             Tree::Binary(_) => Layout::Double,
@@ -61,12 +94,31 @@ impl<'a> DoubleHandle<'a> {
         }
     }
 
+    /// Read settings with the same failure behavior as tbvh_get_build_settings.
+    pub fn get_settings(&self) -> Result<Settings, Code> {
+        self.ensure_valid("tbvh_get_build_settings")?;
+        Ok(self.settings)
+    }
+
+    /// Last accepted settings, including after a fatal error.
     pub fn settings(&self) -> Settings {
         self.settings
     }
 
     pub fn set_settings(&mut self, settings: Settings) -> Result<(), Code> {
-        self.settings = settings.normalized()?;
+        self.ensure_valid("tbvh_set_build_settings")?;
+        let settings = settings.normalized()?;
+        let build = settings.to_build_settings()?;
+        match &mut self.tree {
+            Tree::Binary(slot) => {
+                if let Some(tree) = slot.tree_mut() {
+                    tree.set_protocol_costs(build.costs)
+                }
+            }
+            Tree::Packed(Some(cpu)) => cpu.set_destination_settings(build),
+            Tree::Packed(None) => {}
+        }
+        self.settings = settings;
         Ok(())
     }
 
@@ -78,6 +130,7 @@ impl<'a> DoubleHandle<'a> {
     }
 
     pub fn build(&mut self, mesh: &'a [Triangle], quality: Quality) -> Result<(), Code> {
+        self.ensure_valid("tbvh_buildd")?;
         if mesh.is_empty() {
             return Err(fail(
                 Code::InvalidArgument,
@@ -93,6 +146,7 @@ impl<'a> DoubleHandle<'a> {
         faces: &'a [[u64; 3]],
         quality: Quality,
     ) -> Result<(), Code> {
+        self.ensure_valid("tbvh_buildd")?;
         validate_indices(vertices.len(), faces)?;
         self.construct(Input::Indexed(vertices, faces), quality)
     }
@@ -101,6 +155,12 @@ impl<'a> DoubleHandle<'a> {
     /// a zero stride means 24 bytes. Without indices, zero primitive count
     /// uses all complete triples. With indices, the count is required.
     pub fn build_strided(&mut self, g: DoubleGeometry<'a>, quality: Quality) -> Result<(), Code> {
+        self.ensure_valid("tbvh_buildd")?;
+        let (input, _) = Self::strided_input(g)?;
+        self.construct(input, quality)
+    }
+
+    fn strided_input(g: DoubleGeometry<'a>) -> Result<(Input<'a>, usize), Code> {
         let Some(bytes) = g.vertices else {
             return Err(fail(Code::InvalidArgument, "tbvh_buildd: no geometry"));
         };
@@ -149,7 +209,10 @@ impl<'a> DoubleHandle<'a> {
                 "tbvh_buildd: vertex buffer too short",
             )
         })?;
-        self.construct(Input::Strided(vertices, faces), quality)
+        Ok((
+            Input::Strided(vertices, faces),
+            faces.map_or(count / 3, |f| f.len()),
+        ))
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
@@ -194,12 +257,13 @@ impl<'a> DoubleHandle<'a> {
                 // BVH4_CPU::Build forces the leaf limit and keepSplitting.
                 s.keep_splitting = true;
                 s.hq_leaf_prims = 4;
-                let mut binary = match input {
+                let binary = match input {
                     Input::Strided(v, f) => crate::double::Bvh::build_strided_configured(v, f, s),
                     Input::Mesh(t) => crate::double::Bvh::build_configured(t, s),
                     Input::Indexed(v, f) => crate::double::Bvh::build_indexed_configured(v, f, s),
                 };
-                let mut packed = CpuBvh::from_bvh_with_costs(&mut binary, s.threads, s.costs);
+                self.packed_prim_count = binary.protocol_primitive_count();
+                let mut packed = DynamicCpuBvh::from_configured_binary(binary, s);
                 packed.set_kernel(self.kernel);
                 *dest = Some(Box::new(packed));
             }
@@ -208,25 +272,37 @@ impl<'a> DoubleHandle<'a> {
     }
 
     pub fn sah_cost(&self) -> Result<f64, Code> {
+        self.ensure_valid("tbvh_get_sah_cost")?;
+        if matches!(&self.tree,Tree::Packed(Some(tree)) if tree.intermediates().is_none()) {
+            return Err(fail(
+                Code::Fatal,
+                concat!(
+                    "Fatal error in cpp-reference/tiny_bvh_base.h, line 5970:\n",
+                    "MBVH::SAHCost( .. ), mbvhNode == 0.\n"
+                ),
+            ));
+        }
         match &self.tree {
             Tree::Binary(slot) => slot.tree().map(|b| b.sah_cost()),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.sah_cost()),
+            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().sah_cost()),
         }
         .ok_or_else(|| fail(Code::NotBuilt, "tbvh_get_sah_cost: not built"))
     }
 
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
+        self.ensure_valid("tbvh_intersectd")?;
         match &self.tree {
             Tree::Binary(slot) => slot.tree().map(|b| b.intersect(ray)),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.intersect(ray)),
+            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().intersect(ray)),
         }
         .ok_or_else(not_built)
     }
 
     pub fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
+        self.ensure_valid("tbvh_is_occludedd")?;
         match &self.tree {
             Tree::Binary(slot) => slot.tree().map(|b| b.is_occluded(ray)),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.is_occluded(ray)),
+            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().is_occluded(ray)),
         }
         .ok_or_else(not_built)
     }

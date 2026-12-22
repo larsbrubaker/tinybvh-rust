@@ -567,7 +567,7 @@ pub(super) struct PackedInfo {
     pub costs: crate::SahCosts,
     pub saved_settings: Option<Box<SavedSettings>>,
     pub triangles: usize,
-    references: usize,
+    pub(super) references: usize,
     pub(super) indexed: bool,
     pub(super) spatial: bool,
     pub(super) ordered: bool,

@@ -38,7 +38,7 @@ AREAS = {
 
 C_GROUPS = [
     ("Errors", "result_string get_last_error set_error_callback",
-     "[Diagnostics](src/c_api.rs) and [C comparisons](tests/support/c_handle.rs) cover result strings, callback ordering, thread-local messages and success after failure. Allocator failures and poisoned handles remain open."),
+     "[Diagnostics](src/c_api.rs) and [C comparisons](tests/support/c_handle.rs) cover result strings, callback ordering, thread-local messages and success after failure. [Discard tests](tests/support/c_discard.h) compare fatal errors and subsequent invalid-handle results. Allocator failures remain open."),
     ("Configuration", "layout_supported get_config shutdown_thread_pool abi_ok",
      "[Config](src/c_api/config.rs) reports the reference fields. [ABI tests](tests/support/c_config.rs) compare layout support, sizes and version checks. The C driver shuts down its pool. Rust uses scoped workers."),
     ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
@@ -52,11 +52,11 @@ C_GROUPS = [
     ("Build", "build buildd build_custom set_custom_geometry build_aabbs",
      "[Geometry](src/geometry.rs), [bounds](tests/bounds.rs) and C custom geometry fixtures. [DoubleHandle](src/c_api/handle.rs) validates triangle, indexed and strided double inputs."),
     ("Maintenance", "refit optimize",
-     "[Dynamic CPU trees](src/dynamic.rs), [verbose tests](tests/verbose.rs) and C refit fixture."),
+     "[Double maintenance](tests/support/c_maintenance.rs) compares refit and optimization with default and explicit iteration counts. The [verbose tests](tests/verbose.rs) check the intermediate edits."),
     ("Traversal", "intersect intersectd is_occluded is_occludedd intersect_bundle is_occluded_bundle",
      "[C ray and packet comparisons](tests/c_double.rs). [Double queries](tests/support/c_handle.rs) compare both double layouts, including empty handles. Check unsupported single layouts separately."),
     ("Inspection", "get_info get_sah_cost get_buffer",
-     "[Statistics](src/stats.rs) and C layout fixture. Raw buffer lifetimes and error paths remain open."),
+     "[Double views](src/c_api/inspection.rs) borrow node and index slices. [Inspection tests](tests/support/c_inspect.rs) check flags, counts, bounds, buffer bytes and errors. Single layouts need equivalent coverage."),
     ("Cache", "save load loadd",
      "[Cache comparisons](tests/cache.rs) and C save/load fixture. Check all failed loads and external geometry."),
 ]

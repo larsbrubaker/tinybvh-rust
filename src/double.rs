@@ -71,3 +71,20 @@ pub use cache::BvhSlot;
 #[path = "settings.rs"]
 mod settings;
 const SIMD_BUILD: Option<settings::SimdBuild> = None;
+
+// tbvh_set_build_settings updates the receiver's weights immediately.
+// The binary source inside a CPU layout keeps its own build-time weights.
+impl Bvh<'_> {
+    pub(crate) fn set_protocol_costs(&mut self, costs: crate::SahCosts) {
+        self.costs = costs;
+    }
+
+    // PrepareBuild replaces triCount with the fragment count after presplitting.
+    pub(crate) fn protocol_primitive_count(&self) -> u64 {
+        self.tri_count
+    }
+
+    pub(crate) fn has_split_fragments(&self) -> bool {
+        self.spatial
+    }
+}

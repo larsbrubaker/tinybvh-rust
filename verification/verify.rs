@@ -787,3 +787,4 @@ fn block_sweeps(children:&[Option<u32>], node:u32, leaf:u32, origin:u32, offset:
     assert(next == end);
 }
 }
+mod vertex_records;

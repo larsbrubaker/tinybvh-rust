@@ -93,6 +93,11 @@ pub struct Bvh<'a> {
 }
 
 impl<'a> Bvh<'a> {
+    /// Number of input primitives before spatial splits or presplitting.
+    pub fn source_count(&self) -> usize {
+        self.geometry.count()
+    }
+
     /// TinyBVH node pool size, including spare slots retained by maintenance.
     /// This is the capacity stored in a binary cache. Use [Self::nodes] for
     /// the initialized slots available to traversal.

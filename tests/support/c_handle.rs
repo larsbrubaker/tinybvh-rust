@@ -4,6 +4,10 @@ use tinybvh_rust::c_api::*;
 
 #[path = "c_config.rs"]
 mod config;
+#[path = "c_inspect.rs"]
+mod inspect;
+#[path = "c_maintenance.rs"]
+mod maintenance;
 #[path = "c_settings.rs"]
 mod settings;
 
@@ -66,6 +70,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
         status(input, 0);
         assert_eq!(i32::from_ne_bytes(read(input)), h.layout() as i32);
         h.set_kernel(kernel);
+        inspect::check(input, &h);
         let mut r = Ray::new([0., 0., 2.], [0., 0., -1.], 4.);
         status(input, -(h.intersect(&mut r).unwrap_err() as i32));
         status(input, -(h.is_occluded(&r).unwrap_err() as i32));
@@ -107,6 +112,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
                         h.build(&mesh, q)
                     },
                 );
+                inspect::check(input, &h);
                 let cost = h.sah_cost().unwrap();
                 status(input, 0);
                 assert_eq!(
@@ -153,7 +159,43 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     }
     assert!(set_error_callback(None).is_some());
     settings::check(input);
+    maintenance::check(input, kernel);
+    discard(input, kernel, &mesh);
+    rejected_refits(&mesh);
     checked_buffers();
+}
+
+fn discard(input: &mut &[u8], kernel: CpuKernel, mesh: &[Triangle]) {
+    let status = |input: &mut &[u8], value: i32| {
+        assert_eq!(i32::from_ne_bytes(read(input)), value, "{}", last_error());
+        message(input, &last_error());
+    };
+    let check_code = |input: &mut &[u8], r: Result<(), Code>| {
+        status(input, r.err().unwrap_or(Code::Success) as i32)
+    };
+    let mut h = DoubleHandle::new(102).unwrap();
+    h.set_kernel(kernel);
+    let mut s = h.settings();
+    s.flags |= BUILD_DISCARD_INTERMEDIATES;
+    h.set_settings(s).unwrap();
+    h.build(mesh, Quality::Default).unwrap();
+    inspect::check(input, &h);
+    check_code(input, h.sah_cost().map(drop));
+    check_code(input, h.refit(mesh));
+    let mut r = Ray::new([0.25, 0.25, 2.], [0., 0., -1.], 4.);
+    status(input, h.intersect(&mut r).unwrap());
+    check_code(input, h.optimize(2));
+    assert_eq!(h.layout_id(), 0);
+    check_code(input, h.optimize(2));
+    check_code(input, h.refit(mesh));
+    check_code(input, h.sah_cost().map(drop));
+    status(input, -(h.intersect(&mut r).unwrap_err() as i32));
+    status(input, -(h.is_occluded(&r).unwrap_err() as i32));
+    check_code(input, h.build(mesh, Quality::Default));
+    check_code(input, h.set_settings(s));
+    check_code(input, h.get_settings().map(drop));
+    check_code(input, h.info().map(drop));
+    check_code(input, h.buffer(Buffer::Nodes).map(drop));
 }
 
 // These bounds checks require Rust slice lengths, absent from the C API.
@@ -192,4 +234,28 @@ fn checked_buffers() {
         Err(Code::InvalidArgument)
     );
     assert_eq!(h.sah_cost(), Err(Code::NotBuilt));
+}
+
+fn rejected_refits(mesh: &[Triangle]) {
+    let bad = [[0, 1, u64::MAX]; 64];
+    for layout in [101, 102] {
+        let mut tree = DoubleHandle::new(layout).unwrap();
+        tree.build(mesh, Quality::Default).unwrap();
+        let before = tree.info().unwrap();
+        let mut ray = Ray::new([0.25, 0.25, 2.], [0., 0., -1.], 4.);
+        let mut original = ray;
+        let cost = tree.intersect(&mut original).unwrap();
+        assert_eq!(tree.refit(&mesh[..63]), Err(Code::InvalidArgument));
+        assert_eq!(
+            tree.refit_indexed(mesh.as_flattened(), &bad),
+            Err(Code::InvalidArgument)
+        );
+        assert_eq!(
+            tree.refit_strided(DoubleGeometry::default()),
+            Err(Code::InvalidArgument)
+        );
+        assert_eq!(tree.info().unwrap(), before);
+        assert_eq!(tree.intersect(&mut ray).unwrap(), cost);
+        assert_eq!(ray, original);
+    }
 }

@@ -224,6 +224,18 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     pub fn lines(&self) -> &[CacheLine] {
         &self.data
     }
+    /// Number of original input triangles.
+    pub fn source_count(&self) -> usize {
+        self.info.triangles
+    }
+    /// Primitive references, including duplicates introduced by splitting.
+    pub fn reference_count(&self) -> usize {
+        self.info.references
+    }
+    /// Bounds of the source binary root.
+    pub fn root_bounds(&self) -> (Vec3, Vec3) {
+        (self.root.min, self.root.max)
+    }
     pub fn node_count(&self) -> usize {
         self.nodes
     }
