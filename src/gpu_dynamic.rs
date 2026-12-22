@@ -104,8 +104,16 @@ impl<'a> DynamicGpuBvh<'a> {
     /// Optimize the source hierarchy and refresh both upload buffers.
     /// A compact node pool can grow on the first optimization.
     pub fn optimize(&mut self, iterations: u32, mu: u32) {
+        self.optimize_in(iterations, mu, None);
+    }
+    pub(crate) fn optimize_in(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) {
         self.binary
-            .optimize_with_threads(iterations, mu, 0.1, self.threads);
+            .optimize_in(iterations, mu, 0.1, self.threads, ctx);
         self.gpu.flags = super::GpuFlags::from_tree(&self.binary);
         self.gpu.update(&self.binary, false);
     }

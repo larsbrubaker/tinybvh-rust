@@ -34,11 +34,12 @@ impl<'a> Handle<'a> {
                 if tree.is_tlas() {
                     return Err(fail(Code::Unsupported, "tbvh_optimize: not for a TLAS"));
                 }
-                tree.optimize_with_threads(
+                tree.optimize_in(
                     iterations,
                     8,
                     0.1,
                     self.settings.to_build_settings()?.threads,
+                    self.context.as_ref(),
                 );
             },
             cpu => {
@@ -46,14 +47,17 @@ impl<'a> Handle<'a> {
                     self.broken = true;
                     return Err(discarded(cpu));
                 }
-                cpu.optimize(iterations, 8);
+                cpu.optimize_in(iterations, 8, Some(&self.context.unwrap_or_default())).map_err(|e| {
+                    self.broken = true;
+                    crate::c_api::conversion_error(e)
+                })?;
                 if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
                     cpu.discard_source();
                 }
             },
             return Err(empty("optimize")),
             device => {
-                let result = device.optimize(iterations);
+                let result = device.optimize(iterations, Some(&self.context.unwrap_or_default()));
                 self.broken = result == Err(Code::Fatal);
                 return result
             }
@@ -65,8 +69,7 @@ impl<'a> Handle<'a> {
     /// place of the C caller mutating the original vertex allocation.
     pub fn refit(&mut self, mesh: &'a [Triangle]) -> Result<(), Code> {
         self.check_refit(mesh.len())?;
-        self.update(Input::Mesh(mesh));
-        Ok(())
+        self.update(Input::Mesh(mesh))
     }
 
     /// Refit indexed triangles. All indices are checked before any edit.
@@ -77,8 +80,7 @@ impl<'a> Handle<'a> {
     ) -> Result<(), Code> {
         self.check_refit(faces.len())?;
         validate_indices(vertices.len(), faces, "tbvh_refit")?;
-        self.update(Input::Indexed(vertices, faces));
-        Ok(())
+        self.update(Input::Indexed(vertices, faces))
     }
 
     /// Refit interleaved vertex records, optionally indexed.
@@ -86,8 +88,7 @@ impl<'a> Handle<'a> {
         self.ensure_valid("tbvh_refit")?;
         let (input, count) = Self::strided_input(g, "tbvh_refit")?;
         self.check_refit(count)?;
-        self.update(input);
-        Ok(())
+        self.update(input)
     }
 
     fn check_refit(&self, count: usize) -> Result<(), Code> {
@@ -137,23 +138,39 @@ impl<'a> Handle<'a> {
         Ok(())
     }
 
-    fn update(&mut self, input: Input<'a>) {
+    fn update(&mut self, input: Input<'a>) -> Result<(), Code> {
         edit_tree!(
             &mut self.tree,
             slot => {
                 let threads = usize::from(self.settings.flags & BUILD_THREADED == 0);
-                slot.refit_vertices(|b| match input {
-                    Input::Mesh(t) => b.refit_with_threads(t, threads),
-                    Input::Indexed(v, f) => b.refit_indexed_with_threads(v, f, threads),
-                    Input::Strided(v, f) => b.refit_strided_with_threads(v, f, threads),
+                slot.refit_vertices(|b| {
+                    let threads = if let Some(ctx) = &self.context {
+                        // BVH::Refit compacts an unordered source, then
+                        // performs the reverse sweep on the caller.
+                        if !b.has_ordered_nodes() {
+                            b.compact_with_context(threads != 1, ctx);
+                        }
+                        1
+                    } else {
+                        threads
+                    };
+                    match input {
+                        Input::Mesh(t) => b.refit_with_threads(t, threads),
+                        Input::Indexed(v, f) => b.refit_indexed_with_threads(v, f, threads),
+                        Input::Strided(v, f) => b.refit_strided_with_threads(v, f, threads),
+                    }
                 });
             },
             b => {
+                let ctx = self.context.unwrap_or_default();
                 match input {
-                    Input::Mesh(t) => b.refit(t),
-                    Input::Indexed(v, f) => b.refit_indexed(v, f),
-                    Input::Strided(v, f) => b.refit_strided(v, f),
-                }
+                    Input::Mesh(t) => b.refit_in(t, Some(&ctx)),
+                    Input::Indexed(v, f) => b.refit_indexed_in(v, f, Some(&ctx)),
+                    Input::Strided(v, f) => b.refit_strided_in(v, f, Some(&ctx)),
+                }.map_err(|e| {
+                    self.broken = true;
+                    crate::c_api::conversion_error(e)
+                })?;
                 if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
                     b.discard_source();
                 }
@@ -161,5 +178,6 @@ impl<'a> Handle<'a> {
             unreachable!("checked refit source"),
             _device => unreachable!("checked refit layout")
         );
+        Ok(())
     }
 }

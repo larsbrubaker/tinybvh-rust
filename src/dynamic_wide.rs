@@ -110,22 +110,44 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
     /// Optimize the retained binary hierarchy and collapse it again.
     /// As in TinyBVH, a preceding wide refit does not update binary bounds.
     pub fn optimize(&mut self, iterations: u32, mu: u32) {
-        self.binary
-            .optimize_with_threads(iterations, mu, 0.1, self.options.threads);
-        self.recollapse();
+        self.optimize_in(iterations, mu, None)
+            .expect("native conversion uses a growable stack");
     }
 
-    fn recollapse(&mut self) {
-        self.wide
-            .reconvert(&self.binary, self.options, self.binary.memory_settings().1);
+    pub(crate) fn optimize_in(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<(), crate::convert_tasks::TooDeep> {
+        self.binary
+            .optimize_in(iterations, mu, 0.1, self.options.threads, ctx);
+        self.recollapse(ctx)
+    }
+
+    fn recollapse(
+        &mut self,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<(), crate::convert_tasks::TooDeep> {
+        let exact = self.binary.memory_settings().1;
+        self.wide.reconvert(&self.binary, self.options, exact, ctx)
     }
 
     pub(super) fn prepare_cpu(&mut self, costs: crate::SahCosts) {
+        self.prepare_cpu_in(costs, None)
+            .expect("native conversion uses a growable stack");
+    }
+
+    pub(super) fn prepare_cpu_in(
+        &mut self,
+        costs: crate::SahCosts,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<(), crate::convert_tasks::TooDeep> {
         self.options.costs = costs;
         self.options.quads = true;
         self.options.leaf_limit = 4;
         self.binary.split_leaves(4);
-        self.recollapse();
+        self.recollapse(ctx)
     }
 
     /// Refit wide nodes in place without changing topology or primitive order.

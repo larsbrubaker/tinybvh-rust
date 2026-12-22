@@ -62,79 +62,79 @@ Median **milliseconds** across three benchmark passes, each using the median of 
 
 The native and packed runs matched C++ outputs. Other processes used an average of 7.8 CPU cores during measurement. These ratios include contention and cannot establish speed parity. The earlier table above gives a quieter reference for the four operations it covers.
 
-<!-- benchmark sources f9fc492c0c5130b0 -->
+<!-- benchmark sources ccafc163b08adfd2 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-22 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 4.87 | 5.36 | 1.10× | 15.51 | 13.04 | 0.84× |
-| Closest hit | 3.05 | 3.77 | 1.24× | 4.95 | 5.14 | 1.04× |
-| Occlusion | 3.12 | 3.89 | 1.25× | 4.95 | 5.61 | 1.13× |
-| Convert to MBVH4 | 3.44 | 4.95 | 1.44× | 3.41 | 3.82 | 1.12× |
-| Convert to MBVH8 | 2.12 | 5.02 | 2.37× | 4.34 | 4.66 | 1.07× |
-| Optimize | 19.01 | 15.57 | 0.82× | 29.31 | 22.91 | 0.78× |
-| Spatial HQ build | 15.89 | 21.05 | 1.32× | 19.33 | 23.64 | 1.22× |
-| Refit | 0.51 | 1.01 | 1.98× | 0.76 | 1.89 | 2.49× |
-| Fit leaves | 1.38 | 0.78 | 0.57× | 0.55 | 1.47 | 2.67× |
-| Compact | 1.71 | 1.37 | 0.80× | 1.24 | 1.66 | 1.34× |
-| Verbose refit | 0.64 | 1.07 | 1.67× | 2.16 | 2.25 | 1.04× |
-| MBVH4 refit | 0.39 | 0.84 | 2.15× | 1.14 | 1.12 | 0.98× |
-| MBVH8 refit | 0.35 | 0.76 | 2.17× | 0.66 | 1.63 | 2.47× |
-| Full sweep build | 13.59 | 14.01 | 1.03× | 16.42 | 16.95 | 1.03× |
-| BVH4 CPU build | 18.79 | 18.59 | 0.99× | 24.12 | 22.50 | 0.93× |
-| BVH4 CPU closest hit | 1.25 | 1.91 | 1.53× | 1.32 | 2.57 | 1.95× |
-| BVH4 CPU occlusion | 0.88 | 1.50 | 1.70× | 1.19 | 2.11 | 1.77× |
-| BVH4 CPU refit | 8.71 | 6.27 | 0.72× | 8.90 | 10.23 | 1.15× |
-| BVH4 CPU optimize | 27.95 | 20.88 | 0.75× | 39.72 | 28.50 | 0.72× |
-| BVH8 CPU build | 18.23 | 19.12 | 1.05× | 20.12 | 23.03 | 1.14× |
-| BVH8 CPU closest hit | 1.75 | 2.79 | 1.59× | 1.96 | 5.83 | 2.97× |
-| BVH8 CPU occlusion | 2.15 | 2.00 | 0.93× | 2.16 | 4.44 | 2.06× |
-| BVH8 CPU refit | 5.78 | 7.02 | 1.21× | 8.91 | 10.92 | 1.23× |
-| BVH8 CPU optimize | 44.65 | 22.70 | 0.51× | 39.96 | 29.50 | 0.74× |
-| DOBB build | 25.55 | 26.72 | 1.05× | — | — | — |
-| DOBB closest hit | 4.42 | 5.92 | 1.34× | — | — | — |
-| DOBB occlusion | 4.15 | 5.03 | 1.21× | — | — | — |
-| Bonsai HQ build | 17.91 | 10.04 | 0.56× | — | — | — |
-| Bonsai HQ closest hit | 3.24 | 4.48 | 1.38× | — | — | — |
-| Bonsai HQ occlusion | 3.07 | 4.19 | 1.36× | — | — | — |
+| Build | 6.28 | 5.23 | 0.83× | 11.23 | 12.45 | 1.11× |
+| Closest hit | 5.10 | 4.64 | 0.91× | 4.54 | 5.28 | 1.16× |
+| Occlusion | 4.40 | 4.84 | 1.10× | 4.01 | 4.98 | 1.24× |
+| Convert to MBVH4 | 4.81 | 5.15 | 1.07× | 4.32 | 4.28 | 0.99× |
+| Convert to MBVH8 | 2.38 | 6.81 | 2.86× | 7.24 | 2.84 | 0.39× |
+| Optimize | 29.61 | 19.14 | 0.65× | 25.21 | 24.43 | 0.97× |
+| Spatial HQ build | 17.32 | 22.42 | 1.29× | 22.17 | 22.57 | 1.02× |
+| Refit | 1.07 | 1.43 | 1.34× | 0.70 | 1.92 | 2.74× |
+| Fit leaves | 0.56 | 0.85 | 1.52× | 0.57 | 0.65 | 1.14× |
+| Compact | 1.14 | 2.07 | 1.82× | 1.40 | 1.85 | 1.32× |
+| Verbose refit | 0.83 | 1.97 | 2.37× | 1.10 | 1.84 | 1.67× |
+| MBVH4 refit | 0.47 | 1.16 | 2.47× | 0.60 | 1.37 | 2.28× |
+| MBVH8 refit | 0.46 | 0.93 | 2.02× | 0.90 | 1.77 | 1.97× |
+| Full sweep build | 14.42 | 16.13 | 1.12× | 12.69 | 15.71 | 1.24× |
+| BVH4 CPU build | 20.41 | 17.29 | 0.85× | 26.07 | 23.15 | 0.89× |
+| BVH4 CPU closest hit | 1.26 | 2.16 | 1.71× | 1.38 | 2.47 | 1.79× |
+| BVH4 CPU occlusion | 1.03 | 1.66 | 1.61× | 1.14 | 2.80 | 2.46× |
+| BVH4 CPU refit | 5.43 | 7.91 | 1.46× | 7.85 | 9.77 | 1.24× |
+| BVH4 CPU optimize | 32.09 | 22.19 | 0.69× | 46.21 | 30.48 | 0.66× |
+| BVH8 CPU build | 20.70 | 19.37 | 0.94× | 20.62 | 22.45 | 1.09× |
+| BVH8 CPU closest hit | 2.24 | 2.91 | 1.30× | 1.93 | 4.95 | 2.56× |
+| BVH8 CPU occlusion | 2.23 | 3.47 | 1.56× | 2.27 | 4.05 | 1.78× |
+| BVH8 CPU refit | 9.33 | 7.94 | 0.85× | 9.28 | 10.87 | 1.17× |
+| BVH8 CPU optimize | 34.64 | 21.06 | 0.61× | 39.37 | 31.29 | 0.79× |
+| DOBB build | 26.96 | 28.72 | 1.07× | — | — | — |
+| DOBB closest hit | 4.10 | 6.94 | 1.69× | — | — | — |
+| DOBB occlusion | 3.94 | 5.57 | 1.41× | — | — | — |
+| Bonsai HQ build | 15.52 | 10.71 | 0.69× | — | — | — |
+| Bonsai HQ closest hit | 3.49 | 4.85 | 1.39× | — | — | — |
+| Bonsai HQ occlusion | 3.21 | 4.74 | 1.48× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 10.90 | 12.24 | 1.12× | 29.75 | 28.10 | 0.94× |
-| Closest hit | 15.42 | 17.86 | 1.16× | 16.61 | 15.49 | 0.93× |
-| Occlusion | 13.60 | 15.57 | 1.14× | 15.42 | 13.23 | 0.86× |
-| Convert to MBVH4 | 1.65 | 2.16 | 1.31× | 1.88 | 1.52 | 0.81× |
-| Convert to MBVH8 | 1.48 | 1.72 | 1.16× | 1.69 | 1.89 | 1.12× |
-| Optimize | 26.27 | 18.77 | 0.71× | 28.21 | 25.64 | 0.91× |
-| Spatial HQ build | 44.87 | 57.95 | 1.29× | 49.44 | 61.57 | 1.25× |
-| Refit | 0.49 | 0.68 | 1.39× | 0.80 | 0.83 | 1.04× |
-| Fit leaves | 0.51 | 0.35 | 0.69× | 0.54 | 0.41 | 0.76× |
-| Compact | 0.25 | 0.30 | 1.20× | 0.67 | 0.32 | 0.48× |
-| Verbose refit | 0.63 | 0.94 | 1.49× | 1.07 | 1.30 | 1.21× |
-| MBVH4 refit | 0.37 | 0.46 | 1.24× | 0.76 | 0.62 | 0.82× |
-| MBVH8 refit | 0.32 | 0.41 | 1.28× | 0.75 | 0.57 | 0.76× |
-| Full sweep build | 24.17 | 32.62 | 1.35× | 27.98 | 30.32 | 1.08× |
-| BVH4 CPU build | 31.06 | 33.63 | 1.08× | 36.18 | 41.03 | 1.13× |
-| BVH4 CPU closest hit | 3.57 | 6.80 | 1.90× | 5.27 | 5.56 | 1.06× |
-| BVH4 CPU occlusion | 2.54 | 5.00 | 1.97× | 3.74 | 6.02 | 1.61× |
-| BVH4 CPU refit | 6.26 | 6.25 | 1.00× | 7.77 | 7.09 | 0.91× |
-| BVH4 CPU optimize | 27.14 | 29.20 | 1.08× | 32.06 | 32.58 | 1.02× |
-| BVH8 CPU build | 30.14 | 37.49 | 1.24× | 38.74 | 40.56 | 1.05× |
-| BVH8 CPU closest hit | 7.35 | 8.02 | 1.09× | 9.55 | 11.88 | 1.24× |
-| BVH8 CPU occlusion | 6.99 | 7.04 | 1.01× | 8.09 | 7.65 | 0.95× |
-| BVH8 CPU refit | 3.80 | 8.67 | 2.28× | 9.19 | 10.04 | 1.09× |
-| BVH8 CPU optimize | 26.17 | 26.16 | 1.00× | 32.97 | 33.32 | 1.01× |
-| DOBB build | 44.35 | 40.94 | 0.92× | — | — | — |
-| DOBB closest hit | 19.12 | 20.33 | 1.06× | — | — | — |
-| DOBB occlusion | 18.76 | 16.88 | 0.90× | — | — | — |
-| Bonsai HQ build | 16.14 | 22.52 | 1.40× | — | — | — |
-| Bonsai HQ closest hit | 14.96 | 17.43 | 1.17× | — | — | — |
-| Bonsai HQ occlusion | 13.75 | 16.29 | 1.18× | — | — | — |
+| Build | 11.78 | 13.93 | 1.18× | 32.27 | 29.05 | 0.90× |
+| Closest hit | 15.74 | 17.77 | 1.13× | 17.99 | 18.13 | 1.01× |
+| Occlusion | 13.29 | 16.47 | 1.24× | 16.34 | 18.31 | 1.12× |
+| Convert to MBVH4 | 2.09 | 3.12 | 1.49× | 2.82 | 1.78 | 0.63× |
+| Convert to MBVH8 | 1.68 | 2.31 | 1.38× | 1.78 | 3.18 | 1.79× |
+| Optimize | 25.02 | 22.71 | 0.91× | 26.48 | 27.19 | 1.03× |
+| Spatial HQ build | 45.26 | 67.40 | 1.49× | 55.07 | 70.35 | 1.28× |
+| Refit | 1.24 | 0.67 | 0.54× | 0.87 | 0.84 | 0.97× |
+| Fit leaves | 0.54 | 0.41 | 0.76× | 0.92 | 0.39 | 0.42× |
+| Compact | 0.27 | 0.30 | 1.11× | 0.31 | 0.42 | 1.35× |
+| Verbose refit | 1.10 | 1.12 | 1.02× | 1.17 | 1.26 | 1.08× |
+| MBVH4 refit | 0.44 | 0.51 | 1.16× | 0.71 | 0.65 | 0.92× |
+| MBVH8 refit | 0.39 | 0.45 | 1.15× | 0.73 | 0.59 | 0.81× |
+| Full sweep build | 25.19 | 31.59 | 1.25× | 27.55 | 36.14 | 1.31× |
+| BVH4 CPU build | 34.86 | 38.18 | 1.10× | 35.25 | 39.91 | 1.13× |
+| BVH4 CPU closest hit | 4.66 | 6.65 | 1.43× | 6.43 | 7.20 | 1.12× |
+| BVH4 CPU occlusion | 2.75 | 3.67 | 1.33× | 4.73 | 5.97 | 1.26× |
+| BVH4 CPU refit | 5.03 | 6.22 | 1.24× | 5.89 | 7.35 | 1.25× |
+| BVH4 CPU optimize | 28.65 | 28.09 | 0.98× | 33.01 | 35.50 | 1.08× |
+| BVH8 CPU build | 31.10 | 37.59 | 1.21× | 36.84 | 37.52 | 1.02× |
+| BVH8 CPU closest hit | 7.44 | 8.06 | 1.08× | 7.75 | 10.18 | 1.31× |
+| BVH8 CPU occlusion | 8.00 | 5.20 | 0.65× | 7.31 | 8.48 | 1.16× |
+| BVH8 CPU refit | 7.75 | 6.26 | 0.81× | 9.92 | 13.83 | 1.39× |
+| BVH8 CPU optimize | 27.63 | 31.08 | 1.12× | 30.51 | 37.13 | 1.22× |
+| DOBB build | 41.70 | 41.29 | 0.99× | — | — | — |
+| DOBB closest hit | 21.67 | 20.42 | 0.94× | — | — | — |
+| DOBB occlusion | 22.09 | 17.88 | 0.81× | — | — | — |
+| Bonsai HQ build | 16.89 | 20.80 | 1.23× | — | — | — |
+| Bonsai HQ closest hit | 15.81 | 16.60 | 1.05× | — | — | — |
+| Bonsai HQ occlusion | 11.38 | 16.13 | 1.42× | — | — | — |
 
 </details>
 
@@ -459,7 +459,7 @@ For applications that accept user-supplied rays, the protocol handles preserve T
 
 Use [`c_api`](src/c_api.rs) when your caller already uses the layout IDs, build flags or status codes in `tiny_bvh_c.h`. The API is pure Rust. The reference C++ library runs only in comparison tests.
 
-To supply your own scheduler, use `SingleHandle::new_with_context` or `DoubleHandle::new_with_context`. Each handle copies the hooks from a [`BvhContext`](src/context.rs) at creation. The callbacks need a `'static` lifetime because a job can submit more work. Set `BUILD_THREADED` and clear `BUILD_USE_SIMD` for the [tested scalar paths](tests/c_scheduler.rs). The [layout tests](tests/c_layout_hooks.rs) also check scheduling during packed conversion. Spatial builders, SIMD builders and optimization still need a separate scheduling review.
+To supply your own scheduler, use `SingleHandle::new_with_context` or `DoubleHandle::new_with_context`. Each handle copies the hooks from a [`BvhContext`](src/context.rs) at creation. The callbacks need a `'static` lifetime because a job can submit more work. Set `BUILD_THREADED` and clear `BUILD_USE_SIMD` for the [tested scalar paths](tests/c_scheduler.rs). The [layout tests](tests/c_layout_hooks.rs) check packed conversion and GPU optimization. The [maintenance tests](tests/c_maintenance_hooks.rs) cover refits, explicit optimization and `BUILD_POST_OPTIMIZE`. Spatial and SIMD construction still need a scheduling review.
 
 ```rust
 use tinybvh_rust::{c_api::{DoubleHandle, Layout, Quality}, double::Ray};
@@ -647,7 +647,11 @@ Use `tree.epo_cost()` to measure endpoint overlap blended with SAH. To schedule 
 
 For reinsertion optimization, call `tree.optimize(25, 8, 0.1)` with the upstream defaults for iteration count, initial search stride and convergence threshold. `VerboseBvh::from_bvh` provides explicit child and parent links for editing. It owns a copy of the primitive order. Use `optimize_with_threads` to cap native workers, then `sort_indices` and `to_bvh` to produce a compact binary tree.
 
-On large trees, workers search for moves and check the destination paths. The optimizer resolves competing claims and removes cycles in a fixed order. During full refits, workers apply independent moves inside their own node ranges before updating bounds. Moves spanning ranges run first on the calling thread. Sparse follow-up passes update only affected paths. The [parallel optimizer test](tests/parallel_optimize.rs) compares the resulting links, bounds and primitive order with C++ in both precisions. [Verus checks](verification/move_claims.rs) that distinct winners cannot own the same node once the claims are fixed.
+To provide your own loop, call `tree.optimize_with_context(25, 8, 0.1, true, &ctx)` on a binary or verbose tree. Pass `false` to force serial execution. Each round schedules the search, winner checks, cycle checks, moves and bounds updates. Node and leaf counts independently determine how many tasks run. The first split occurs at 16,384 entries. The optimizer combines partial costs in slice order.
+
+For a retained CPU4 or CPU8 tree, use `refit_with_context(&mesh, &ctx)` or `optimize_with_context(25, 8, &ctx)`. Both rebuild the wide layout and packed blocks. A custom loop uses the upstream stack limit for parallel collapse. If you need a recoverable error for very deep inputs, use the C protocol handles. They return `Code::Fatal` and require a fresh handle after this error.
+
+With the native worker path, workers search for moves and check the destination paths. The optimizer resolves competing claims and removes cycles in a fixed order. During full refits, workers apply independent moves inside their own node ranges before updating bounds. Moves spanning ranges run first on the calling thread. Sparse follow-up passes update only affected paths. The [parallel optimizer test](tests/parallel_optimize.rs) compares the resulting links, bounds and primitive order with C++ in both precisions. [Verus checks](verification/move_claims.rs) that distinct winners cannot own the same node once the claims are fixed.
 
 </details>
 
@@ -900,7 +904,7 @@ For settings such as presplitting, pass `BuildSettings` and a context to one of 
 | Custom geometry | `build_custom_with_context` |
 | Borrowed or owned placements | `build_instances_with_context` or `build_owned_instances_with_context` |
 
-The scalar methods disable SIMD. Spatial splitting and post-optimization still use native workers. Boxes, custom geometry and placements always use binned SAH and ignore triangle-only flags.
+The scalar methods disable SIMD. Post-optimization uses your loop hook. Spatial splitting still uses native workers. Boxes, custom geometry and placements always use binned SAH and ignore triangle-only flags.
 
 For an external scheduler, supply static callbacks because owned jobs can submit further jobs. The root barrier must wait for every descendant. The mesh itself stays borrowed on the host. Concurrent jobs can assign sibling pairs in different orders. Call `compact_with_threads(1)` on each tree before comparing physical layouts across different execution schedules.
 

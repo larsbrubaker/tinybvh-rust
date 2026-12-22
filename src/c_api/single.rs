@@ -437,7 +437,11 @@ fn pack<'a, const M: usize>(
     kernel: CpuKernel,
     context: Option<crate::BvhContext<'static>>,
 ) -> Result<Box<DynamicCpuBvh<'a, M>>, crate::convert_tasks::TooDeep> {
-    let mut tree = DynamicCpuBvh::from_configured_binary(binary, settings, context.as_ref())?;
+    let mut tree = DynamicCpuBvh::from_configured_binary(
+        binary,
+        settings,
+        Some(&context.unwrap_or_default()),
+    )?;
     tree.set_kernel(kernel);
     Ok(Box::new(tree))
 }

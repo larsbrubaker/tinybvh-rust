@@ -344,6 +344,27 @@ impl BoundsBvh {
         self.leaf_limit = 0;
     }
 
+    /// Optimize a bounds hierarchy using the supplied parallel loop.
+    /// Use [crate::BvhContext::serial] to suppress parallel reductions.
+    pub fn optimize_with_context(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        ctx: &crate::BvhContext<'_>,
+    ) {
+        self.nodes = super::VerboseBvh::optimize_bounds_with_context(
+            &self.nodes,
+            &mut self.indices,
+            self.costs,
+            iterations,
+            mu,
+            epsilon,
+            ctx,
+        );
+        self.leaf_limit = 0;
+    }
+
     /// Attach custom intersection and occlusion callbacks without rebuilding.
     ///
     /// The supplied boxes must enclose the corresponding primitives in their

@@ -1,8 +1,8 @@
 // BVH4_CPU and BVH8_CPU keep their binary source for Optimize and Refit.
 use super::super::DynamicMbvh;
 use super::super::VertexSlice;
-use super::{Bvh, CpuBvh, Faces, Geometry, Index, Triangle, Vec3};
-use crate::{BuildSettings, CpuKernel};
+use super::{Bvh, CpuBvh, Faces, Geometry, Index, PackThreads, Triangle, Vec3};
+use crate::{convert_tasks::TooDeep, BuildSettings, BvhContext, CpuKernel};
 
 /// Packed CPU hierarchy. Owned builds retain BVH2 and MBVH for edits unless
 /// `discard_intermediates` is set.
@@ -12,7 +12,7 @@ use crate::{BuildSettings, CpuKernel};
 pub struct DynamicCpuBvh<'a, const M: usize> {
     source: Option<DynamicMbvh<'a, M>>,
     packed: CpuBvh<'a, M>,
-    threads: usize,
+    threads: PackThreads,
 }
 
 impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
@@ -42,7 +42,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
             return Self {
                 source: None,
                 packed: CpuBvh::configured(g, settings),
-                threads,
+                threads: PackThreads::new(threads),
             };
         }
         let binary = CpuBvh::<M>::binary(g, settings);
@@ -68,6 +68,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     }
 
     pub(crate) fn set_destination_settings(&mut self, settings: BuildSettings) {
+        self.threads.destination = settings.threads;
         self.packed.info.costs = settings.costs;
         self.packed.info.saved_settings = Some(Box::new(settings.into()));
     }
@@ -78,7 +79,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
         Self {
             source: None,
             packed,
-            threads: 0,
+            threads: PackThreads::new(0),
         }
     }
 
@@ -98,7 +99,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
         let packed = CpuBvh::pack_using(
             source.binary(),
             source.wide(),
-            threads,
+            PackThreads::new(threads),
             source.binary().opacity,
             source.binary().costs(),
             Vec::new(),
@@ -107,7 +108,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
         Ok(Self {
             source: Some(source),
             packed,
-            threads,
+            threads: PackThreads::new(threads),
         })
     }
     /// Keep a caller-supplied wide tree for CPU refits and optimizations.
@@ -117,7 +118,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
         Self {
             source: Some(source),
             packed,
-            threads: settings.threads,
+            threads: PackThreads::new(settings.threads),
         }
     }
     /// None after an owned build with discard enabled.
@@ -156,47 +157,127 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
         }
         self.packed.set_opacity_micro_maps(data, resolution);
     }
-    fn repack(&mut self) {
+    fn repack(&mut self, ctx: Option<&BvhContext<'_>>) -> Result<(), TooDeep> {
         let old = &mut self.packed;
         let source = self.source.as_mut().expect("CPU intermediates discarded");
-        source.prepare_cpu(old.costs());
-        let mut next = CpuBvh::pack_into(
+        source.prepare_cpu_in(old.costs(), ctx)?;
+        let mut next = CpuBvh::pack_using(
             source.binary(),
             source.wide(),
             self.threads,
             old.opacity,
             old.costs(),
             std::mem::take(&mut old.data),
+            ctx,
         );
         next.kernel = old.kernel;
         next.info.rebuildable = old.info.rebuildable;
         next.info.saved_settings = old.info.saved_settings.take();
         self.packed = next;
+        Ok(())
     }
     /// Refit the binary bounds, then recollapse and emit the CPU blocks.
     /// As in BVH2, primitive counts must match and spatial splits require a rebuild.
     pub fn refit(&mut self, mesh: &'a [Triangle]) {
-        let threads = self.threads;
+        self.refit_in(mesh, None)
+            .expect("native conversion uses a growable stack");
+    }
+    /// Refit and repack using the caller's synchronous loops. One build thread
+    /// disables dispatch. Panics if the upstream conversion stack overflows.
+    pub fn refit_with_context(&mut self, mesh: &'a [Triangle], ctx: &BvhContext<'_>) {
+        self.refit_in(mesh, Some(ctx))
+            .expect("CPU conversion tree too deep");
+    }
+    pub(crate) fn refit_in(
+        &mut self,
+        mesh: &'a [Triangle],
+        ctx: Option<&BvhContext<'_>>,
+    ) -> Result<(), TooDeep> {
+        let threads = self.prepare_refit(ctx);
         self.binary_mut().refit_with_threads(mesh, threads);
-        self.repack();
+        self.repack(ctx)
     }
     pub fn refit_indexed(&mut self, vertices: &'a [Vec3], faces: &'a [[Index; 3]]) {
-        let threads = self.threads;
+        self.refit_indexed_in(vertices, faces, None)
+            .expect("native conversion uses a growable stack");
+    }
+    /// Indexed variant of [Self::refit_with_context].
+    pub fn refit_indexed_with_context(
+        &mut self,
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        ctx: &BvhContext<'_>,
+    ) {
+        self.refit_indexed_in(vertices, faces, Some(ctx))
+            .expect("CPU conversion tree too deep");
+    }
+    pub(crate) fn refit_indexed_in(
+        &mut self,
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        ctx: Option<&BvhContext<'_>>,
+    ) -> Result<(), TooDeep> {
+        let threads = self.prepare_refit(ctx);
         self.binary_mut()
             .refit_indexed_with_threads(vertices, faces, threads);
-        self.repack();
+        self.repack(ctx)
     }
     pub fn refit_strided(&mut self, vertices: VertexSlice<'a>, faces: Option<&'a [[Index; 3]]>) {
-        let threads = self.threads;
+        self.refit_strided_in(vertices, faces, None)
+            .expect("native conversion uses a growable stack");
+    }
+    /// Strided variant of [Self::refit_with_context].
+    pub fn refit_strided_with_context(
+        &mut self,
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        ctx: &BvhContext<'_>,
+    ) {
+        self.refit_strided_in(vertices, faces, Some(ctx))
+            .expect("CPU conversion tree too deep");
+    }
+    pub(crate) fn refit_strided_in(
+        &mut self,
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        ctx: Option<&BvhContext<'_>>,
+    ) -> Result<(), TooDeep> {
+        let threads = self.prepare_refit(ctx);
         self.binary_mut()
             .refit_strided_with_threads(vertices, faces, threads);
-        self.repack();
+        self.repack(ctx)
+    }
+    // BVH2::Refit runs a serial reverse sweep after any required compaction.
+    // A borrowed scheduler must not silently fall back to native workers.
+    fn prepare_refit(&mut self, ctx: Option<&BvhContext<'_>>) -> usize {
+        let threads = self.threads.source;
+        if ctx.is_some() {
+            self.binary_mut().ensure_ordered(threads, ctx);
+            1
+        } else {
+            threads
+        }
     }
     /// Apply the upstream CPU layout's Optimize call using BVH2's default epsilon.
     pub fn optimize(&mut self, iterations: u32, mu: u32) {
-        let threads = self.threads;
+        self.optimize_in(iterations, mu, None)
+            .expect("native conversion uses a growable stack");
+    }
+    /// Optimize BVH2, then collapse and repack once using the borrowed scheduler.
+    /// Panics if the upstream conversion stack overflows.
+    pub fn optimize_with_context(&mut self, iterations: u32, mu: u32, ctx: &BvhContext<'_>) {
+        self.optimize_in(iterations, mu, Some(ctx))
+            .expect("CPU conversion tree too deep");
+    }
+    pub(crate) fn optimize_in(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        ctx: Option<&BvhContext<'_>>,
+    ) -> Result<(), TooDeep> {
+        let threads = self.threads.source;
         self.binary_mut()
-            .optimize_with_threads(iterations, mu, 0.1, threads);
-        self.repack();
+            .optimize_in(iterations, mu, 0.1, threads, ctx);
+        self.repack(ctx)
     }
 }

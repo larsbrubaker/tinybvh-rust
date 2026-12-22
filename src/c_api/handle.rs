@@ -289,12 +289,15 @@ impl<'a> DoubleHandle<'a> {
                 s.hq_leaf_prims = 4;
                 let binary = input.build(s, self.context);
                 self.packed_prim_count = binary.protocol_primitive_count();
-                let mut packed =
-                    DynamicCpuBvh::from_configured_binary(binary, s, self.context.as_ref())
-                        .map_err(|e| {
-                            self.broken = true;
-                            crate::c_api::conversion_error(e)
-                        })?;
+                let mut packed = DynamicCpuBvh::from_configured_binary(
+                    binary,
+                    s,
+                    Some(&self.context.unwrap_or_default()),
+                )
+                .map_err(|e| {
+                    self.broken = true;
+                    crate::c_api::conversion_error(e)
+                })?;
                 packed.set_kernel(self.kernel);
                 *dest = Some(Box::new(packed));
             }

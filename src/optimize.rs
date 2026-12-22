@@ -1,6 +1,9 @@
 // Sparse insertion-based optimization, Meister & Bittner (2018).
 use super::{Bvh, Float, Index, Node, VerboseBvh, VerboseNode};
 
+#[path = "optimize_context.rs"]
+mod scheduled;
+
 const NONE: Index = Index::MAX;
 
 impl VerboseNode {
@@ -166,41 +169,50 @@ fn remove_cycles(
             }
             jump[i] = w;
         }
-        let mut dropped = false;
-        for &i in winners {
-            if state[i] != 1 {
-                continue;
-            }
-            let mut x = i as Index;
-            while x != NONE && state[x as usize] == 1 {
-                state[x as usize] = 2;
-                x = jump[x as usize];
-            }
-            let mut loser = NONE;
-            if x != NONE && state[x as usize] == 2 {
-                loser = x;
-                let mut y = jump[x as usize];
-                while y != x {
-                    if moves[y as usize].0 < moves[loser as usize].0 {
-                        loser = y;
-                    }
-                    y = jump[y as usize];
-                }
-            }
-            let mut y = i as Index;
-            while y != NONE && state[y as usize] == 2 {
-                state[y as usize] = 3;
-                y = jump[y as usize];
-            }
-            if loser != NONE {
-                state[loser as usize] = 0;
-                dropped = true;
-            }
-        }
-        if !dropped {
+        if !drop_cycles(moves, winners, state, jump) {
             return;
         }
     }
+}
+
+fn drop_cycles(
+    moves: &[(Float, Index)],
+    winners: &[usize],
+    state: &mut [u8],
+    jump: &[Index],
+) -> bool {
+    let mut dropped = false;
+    for &i in winners {
+        if state[i] != 1 {
+            continue;
+        }
+        let mut x = i as Index;
+        while x != NONE && state[x as usize] == 1 {
+            state[x as usize] = 2;
+            x = jump[x as usize];
+        }
+        let mut loser = NONE;
+        if x != NONE && state[x as usize] == 2 {
+            loser = x;
+            let mut y = jump[x as usize];
+            while y != x {
+                if moves[y as usize].0 < moves[loser as usize].0 {
+                    loser = y;
+                }
+                y = jump[y as usize];
+            }
+        }
+        let mut y = i as Index;
+        while y != NONE && state[y as usize] == 2 {
+            state[y as usize] = 3;
+            y = jump[y as usize];
+        }
+        if loser != NONE {
+            state[loser as usize] = 0;
+            dropped = true;
+        }
+    }
+    dropped
 }
 
 impl VerboseBvh<'_> {
@@ -213,6 +225,28 @@ impl VerboseBvh<'_> {
         mu: u32,
         epsilon: Float,
         threads: usize,
+    ) {
+        self.optimize_in(iterations, mu, epsilon, threads, None);
+    }
+    /// Optimize with the caller's synchronous parallel loop. A missing loop
+    /// or disabled threading uses serial reductions.
+    pub fn optimize_with_context(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        enabled: bool,
+        ctx: &crate::BvhContext<'_>,
+    ) {
+        self.optimize_in(iterations, mu, epsilon, usize::from(!enabled), Some(ctx));
+    }
+    fn optimize_in(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
     ) {
         // Optimize runs Compact only after its early returns. An already
         // compact pool skips relocation here but must still clear the flag.
@@ -227,6 +261,7 @@ impl VerboseBvh<'_> {
             mu,
             epsilon,
             threads,
+            ctx,
         );
     }
     // Reinsertion works on topology and bounds alone. The AABB builder
@@ -238,6 +273,7 @@ impl VerboseBvh<'_> {
         mut mu: u32,
         epsilon: Float,
         threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
     ) {
         if iterations == 0 || pool.len() < 6 || pool[0].is_leaf() {
             return;
@@ -265,6 +301,10 @@ impl VerboseBvh<'_> {
         };
         let n = pool.len();
         assert!(n <= u32::MAX as usize);
+        if let Some(ctx) = ctx.filter(|c| threads != 1 && c.parallel_for.is_some()) {
+            return scheduled::run(pool, costs, iterations, mu, epsilon, ctx);
+        }
+        let threads = if ctx.is_some() { 1 } else { threads };
         let available = crate::parallel::workers(threads);
         let (slices, workers) = crate::optimize_schedule::schedule(n, threads, available);
         let mut partial = vec![0f64; slices];
@@ -334,7 +374,7 @@ impl VerboseBvh<'_> {
                     let mut parts = partial.as_mut_slice();
                     let (last, others) = proposals.split_last_mut().unwrap();
                     for (k, list) in (1..workers).zip(others) {
-                        let next = k * slices / workers;
+                        let next = crate::task_slices::slice_start(slices, k, workers);
                         let (input, tail) = rest.split_at_mut(boundary(next) - boundary(start));
                         let (sums, more) = parts.split_at_mut(next - start);
                         scope.spawn(move || find(start, input, sums, list));
@@ -482,9 +522,31 @@ impl Bvh<'_> {
         epsilon: Float,
         threads: usize,
     ) {
+        self.optimize_in(iterations, mu, epsilon, threads, None);
+    }
+    /// Pass the caller's loop through the temporary verbose tree, including
+    /// the per-round search, verification, cycle checks, moves and refit.
+    pub fn optimize_with_context(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        enabled: bool,
+        ctx: &crate::BvhContext<'_>,
+    ) {
+        self.optimize_in(iterations, mu, epsilon, usize::from(!enabled), Some(ctx));
+    }
+    pub(crate) fn optimize_in(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) {
         // BVH::Optimize calls PassSettingsTo before ConvertFrom.
         let mut tree = VerboseBvh::from_bvh_with_costs(self, self.costs());
-        tree.optimize_with_threads(iterations, mu, epsilon, threads);
+        tree.optimize_in(iterations, mu, epsilon, threads, ctx);
         tree.sort_indices();
         // CopyBasePropertiesFrom resets the leaf hint during conversion,
         // but configuration belongs to the destination.
@@ -501,6 +563,20 @@ impl Bvh<'_> {
 }
 
 impl VerboseBvh<'_> {
+    pub(in super::super) fn optimize_bounds_with_context(
+        source: &[Node],
+        indices: &mut [Index],
+        costs: crate::SahCosts,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        ctx: &crate::BvhContext<'_>,
+    ) -> Vec<Node> {
+        let mut pool = Self::expand(source);
+        Self::optimize_nodes(&mut pool, costs, iterations, mu, epsilon, 0, Some(ctx));
+        Self::sort_leaf_indices(&mut pool, indices);
+        Self::collapse(&pool)
+    }
     pub(in super::super) fn optimize_bounds(
         source: &[Node],
         indices: &mut [Index],
@@ -511,7 +587,7 @@ impl VerboseBvh<'_> {
         threads: usize,
     ) -> Vec<Node> {
         let mut pool = Self::expand(source);
-        Self::optimize_nodes(&mut pool, costs, iterations, mu, epsilon, threads);
+        Self::optimize_nodes(&mut pool, costs, iterations, mu, epsilon, threads, None);
         Self::sort_leaf_indices(&mut pool, indices);
         Self::collapse(&pool)
     }

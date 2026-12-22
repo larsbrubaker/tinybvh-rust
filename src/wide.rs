@@ -297,8 +297,10 @@ impl<const M: usize> Mbvh<M> {
         tree: &Bvh<'_>,
         options: WideOptions<'_>,
         minimize_mem_use: bool,
-    ) {
-        *self = Self::convert_into(tree, options, true, minimize_mem_use, Some(self));
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<(), crate::convert_tasks::TooDeep> {
+        *self = Self::convert_using(tree, options, true, minimize_mem_use, Some(self), ctx)?;
+        Ok(())
     }
     pub fn costs(&self) -> crate::SahCosts {
         self.costs
@@ -687,12 +689,12 @@ mod tests {
             ..options
         };
         let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            wide.reconvert(&singleton, invalid, true);
+            wide.reconvert(&singleton, invalid, true, None).unwrap();
         }));
         assert!(rejected.is_err());
         assert_eq!(wide.nodes(), original);
         for minimize in [false, true] {
-            wide.reconvert(&singleton, options, minimize);
+            wide.reconvert(&singleton, options, minimize, None).unwrap();
             assert_eq!(wide.nodes().as_ptr(), address);
             assert_eq!(wide.allocated_nodes(), capacity);
             assert_eq!(wide.nodes(), Mbvh::<4>::from_bvh(&singleton, 0).nodes());

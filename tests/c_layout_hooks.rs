@@ -7,7 +7,7 @@ use tinybvh_rust::{c_api::*, BvhContext, CpuKernel};
 #[allow(dead_code)]
 mod kernels;
 
-fn oracle() -> Vec<u8> {
+fn oracle() -> (Vec<u8>, String) {
     let exe = format!("target/c-layout-hooks-{}", std::process::id());
     let obj = format!("{exe}.o");
     assert!(
@@ -36,6 +36,7 @@ fn oracle() -> Vec<u8> {
                 "-ffp-contract=off",
                 "-Icpp-reference",
                 "cpp-reference/tiny_bvh_c.cpp",
+                "tests/support/c_pool_failure.cpp",
                 &obj,
                 "-o",
                 &exe
@@ -45,6 +46,8 @@ fn oracle() -> Vec<u8> {
             .success()
     );
     let out = Command::new(&exe).output().unwrap();
+    let pool = Command::new(&exe).arg("pool").output().unwrap();
+    assert_eq!(pool.status.code(), Some(42), "{pool:?}");
     std::fs::remove_file(obj).unwrap();
     std::fs::remove_file(exe).unwrap();
     assert!(
@@ -52,7 +55,7 @@ fn oracle() -> Vec<u8> {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    out.stdout
+    (out.stdout, String::from_utf8(pool.stderr).unwrap())
 }
 
 thread_local! {
@@ -151,7 +154,8 @@ fn buffers(input: &mut &[u8], h: &SingleHandle<'_>) {
 
 #[test]
 fn packed_and_gpu_conversions_use_the_handle_scheduler() {
-    let oracle = oracle();
+    let (oracle, diagnostic) = oracle();
+    builtin_conversion(&diagnostic);
     let mut input = oracle.as_slice();
     let mesh: Vec<_> = (0..50_000)
         .map(|i| {
@@ -187,6 +191,11 @@ fn packed_and_gpu_conversions_use_the_handle_scheduler() {
                     cpu::single::check(&mut input, &h);
                 } else {
                     buffers(&mut input, &h);
+                    if sweep == 0 && h.layout() != Layout::Dobb {
+                        h.optimize(1).unwrap();
+                        trace(&mut input, layout, 2);
+                        buffers(&mut input, &h);
+                    }
                 }
             }
         }
@@ -195,13 +204,17 @@ fn packed_and_gpu_conversions_use_the_handle_scheduler() {
     assert!(input.is_empty());
 }
 
-fn deep_conversion(input: &mut &[u8], ctx: &BvhContext<'static>) {
-    let mesh: Vec<_> = (0..50_000)
+fn deep_mesh() -> Vec<tinybvh_rust::Triangle> {
+    (0..50_000)
         .map(|i| {
             let x = ((i % 100) * 4) as f32;
             [[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]]
         })
-        .collect();
+        .collect()
+}
+
+fn deep_conversion(input: &mut &[u8], ctx: &BvhContext<'static>) {
+    let mesh = deep_mesh();
     let mut h = SingleHandle::new_with_context(Layout::Cpu4 as i32, ctx).unwrap();
     h.set_settings(Settings {
         flags: BUILD_THREADED | BUILD_FULL_SWEEP,
@@ -225,4 +238,18 @@ fn deep_conversion(input: &mut &[u8], ctx: &BvhContext<'static>) {
     assert_eq!(code, Code::InvalidHandle);
     message(input, &format!("{} {}", code as i32, last_error()));
     assert!(TRACE.take().is_empty());
+}
+
+fn builtin_conversion(diagnostic: &str) {
+    let mesh = deep_mesh();
+    let mut builtin = SingleHandle::new(Layout::Cpu4 as i32).unwrap();
+    builtin
+        .set_settings(Settings {
+            flags: BUILD_THREADED | BUILD_FULL_SWEEP,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(builtin.build(&mesh, Quality::Default), Err(Code::Fatal));
+    assert_eq!(last_error(), diagnostic);
+    assert_eq!(builtin.layout_id(), 0);
 }

@@ -124,11 +124,21 @@ impl<'a> DynamicCwBvh<'a> {
 
     /// Reinsert subtrees in BVH2 and rebuild both wide representations.
     pub fn optimize(&mut self, iterations: u32, mu: u32) {
-        self.source.optimize(iterations, mu);
+        self.optimize_in(iterations, mu, None)
+            .expect("native conversion uses a growable stack");
+    }
+    pub(crate) fn optimize_in(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<(), crate::convert_tasks::TooDeep> {
+        self.source.optimize_in(iterations, mu, ctx)?;
         let mut next = Self::pack(&self.source, self.format, self.threads);
         next.kernel = self.packed.kernel;
         next.cache.info.costs = self.packed.costs();
         next.cache.info.saved_settings = self.packed.cache.info.saved_settings.take();
         self.packed = next;
+        Ok(())
     }
 }

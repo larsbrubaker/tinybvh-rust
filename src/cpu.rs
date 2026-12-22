@@ -26,6 +26,23 @@ const MASK: u32 = 0x1fffffff;
 const S: usize = size_of::<Float>();
 const LEAF_LINES: usize = (40 * S).div_ceil(64);
 
+// BlockLayout belongs to the retained MBVH. EmitNode belongs to the
+// destination CPU tree, whose threading setting can change after Build.
+#[derive(Clone, Copy, Debug)]
+struct PackThreads {
+    source: usize,
+    destination: usize,
+}
+
+impl PackThreads {
+    fn new(threads: usize) -> Self {
+        Self {
+            source: threads,
+            destination: threads,
+        }
+    }
+}
+
 /// One native-endian cache line. Padding is zeroed.
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -296,12 +313,20 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         costs: SahCosts,
         data: Vec<CacheLine>,
     ) -> Self {
-        Self::pack_using(tree, wide, threads, opacity, costs, data, None)
+        Self::pack_using(
+            tree,
+            wide,
+            PackThreads::new(threads),
+            opacity,
+            costs,
+            data,
+            None,
+        )
     }
     fn pack_using(
         tree: &Bvh<'_>,
         wide: &Mbvh<M>,
-        threads: usize,
+        threads: PackThreads,
         opacity: Option<Opacity<'a>>,
         costs: SahCosts,
         mut data: Vec<CacheLine>,
@@ -314,16 +339,26 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 | Geometry::Indexed(..)
                 | Geometry::Strided(..)
         ));
-        let tasks = crate::convert_tasks::count(
-            wide.nodes().len(),
-            threads != 1 && ctx.is_some_and(|c| c.parallel_for.is_some()),
-        );
-        let layout = match ctx {
-            Some(c) => wide.scheduled_layout(Self::NODE_LINES as u32, LEAF_LINES as u32, tasks, c),
-            None => {
-                wide.block_layout_with_threads(Self::NODE_LINES as u32, LEAF_LINES as u32, threads)
-            }
+        let tasks_for = |limit| {
+            crate::convert_tasks::count(
+                wide.nodes().len(),
+                limit != 1 && ctx.is_some_and(|c| c.parallel_for.is_some()),
+            )
         };
+        let layout = match ctx {
+            Some(c) => wide.scheduled_layout(
+                Self::NODE_LINES as u32,
+                LEAF_LINES as u32,
+                tasks_for(threads.source),
+                c,
+            ),
+            None => wide.block_layout_with_threads(
+                Self::NODE_LINES as u32,
+                LEAF_LINES as u32,
+                threads.source,
+            ),
+        };
+        let tasks = tasks_for(threads.destination);
         let len = layout.blocks[0] as usize + if M == 8 { LEAF_LINES } else { 0 };
         assert!(len <= MASK as usize);
         // Reuse the allocation across edits. Workers overwrite the active fields
@@ -337,7 +372,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         }
         let n = layout.order.len();
         let workers = if ctx.is_none() && n >= 4096 {
-            crate::parallel::workers(threads).min(n / 1024)
+            crate::parallel::workers(threads.destination).min(n / 1024)
         } else {
             1
         };

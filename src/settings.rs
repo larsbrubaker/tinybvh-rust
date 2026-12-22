@@ -44,6 +44,7 @@ impl<'a> Bvh<'a> {
     pub(super) fn configured_with_pool(g: Geometry<'a>, s: BuildSettings, pool: BuildPool) -> Self {
         let simd = SIMD_BUILD.zip(s.simd);
         let prior_capacity = pool.capacity;
+        let ctx = pool.context;
         let scalar = |method, pool| {
             let options = BuildOptions {
                 method,
@@ -126,7 +127,7 @@ impl<'a> Bvh<'a> {
             tree.leaf_limit = s.hq_leaf_prims.max(1) as Index;
         }
         if let Some(iterations) = s.post_optimize {
-            tree.optimize_with_threads(iterations, 8, 0.1, s.threads);
+            tree.optimize_in(iterations, 8, 0.1, s.threads, ctx.as_ref());
         }
         tree
     }

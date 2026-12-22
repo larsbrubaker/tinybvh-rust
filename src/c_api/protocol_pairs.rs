@@ -166,11 +166,15 @@ impl<'a> Pair<'a> {
         }
     }
 
-    pub(super) fn optimize(&mut self, iterations: u32) -> Result<(), Code> {
+    pub(super) fn optimize(
+        &mut self,
+        iterations: u32,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<(), Code> {
         match self {
             Self::Loaded(_) => Err(fatal(4290, "BVH::Optimize( .. ), bvhNode == 0.")),
             Self::Gpu(g) => {
-                g.optimize(iterations, 8);
+                g.optimize_in(iterations, 8, ctx);
                 Ok(())
             }
             Self::Empty(Layout::Gpu) => Err(fail(Code::NotBuilt, "tbvh_optimize: not built")),

@@ -54,9 +54,12 @@ impl<'a> Wide<'a> {
         settings.keep_splitting |= layout == Layout::Amd4;
         let binary = input.build(settings, context);
         let threads = settings.threads;
+        // A null context in tbvh_create selects the built-in pool.
+        // Its MBVH conversion has the same stack limit as a custom loop.
+        let context = context.unwrap_or_default();
         *self = match layout {
             Layout::Gpu4 => Self::Gpu4(
-                DynamicGpu4Bvh::from_bvh_in(binary, threads, context.as_ref())
+                DynamicGpu4Bvh::from_bvh_in(binary, threads, Some(&context))
                     .map_err(crate::c_api::conversion_error)?,
             ),
             Layout::Cw => Self::Cw(
@@ -67,16 +70,16 @@ impl<'a> Wide<'a> {
                         precomputed: false,
                         avx2_order: kernel == CpuKernel::Avx2,
                     },
-                    context.as_ref(),
+                    Some(&context),
                 )
                 .map_err(crate::c_api::conversion_error)?,
             ),
             Layout::Amd4 => Self::Amd4(
-                DynamicAmd4Bvh::from_bvh_in(binary, threads, context.as_ref())
+                DynamicAmd4Bvh::from_bvh_in(binary, threads, Some(&context))
                     .map_err(crate::c_api::conversion_error)?,
             ),
             Layout::Amd8 => Self::Amd8(
-                DynamicAmd8Bvh::from_bvh_in(binary, threads, context.as_ref())
+                DynamicAmd8Bvh::from_bvh_in(binary, threads, Some(&context))
                     .map_err(crate::c_api::conversion_error)?,
             ),
             _ => unreachable!("not a wide GPU layout"),
@@ -154,13 +157,17 @@ impl<'a> Wide<'a> {
         Some(SingleBuffer::Blocks(blocks))
     }
 
-    pub(super) fn optimize(&mut self, iterations: u32) -> Result<(), Code> {
+    pub(super) fn optimize(
+        &mut self,
+        iterations: u32,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Result<(), Code> {
         match self {
             Self::Empty(_) => return Err(fail(Code::NotBuilt, "tbvh_optimize: not built")),
-            Self::Gpu4(b) => b.optimize(iterations, 8),
-            Self::Cw(b) => b.optimize(iterations, 8),
-            Self::Amd4(b) => b.optimize(iterations, 8),
-            Self::Amd8(b) => b.optimize(iterations, 8),
+            Self::Gpu4(b) => b.optimize_in(iterations, 8, ctx),
+            Self::Cw(b) => b.optimize_in(iterations, 8, ctx),
+            Self::Amd4(b) => b.optimize_in(iterations, 8, ctx),
+            Self::Amd8(b) => b.optimize_in(iterations, 8, ctx),
             _ => {
                 return Err(fail(
                     Code::Fatal,
@@ -171,7 +178,7 @@ impl<'a> Wide<'a> {
                 ))
             }
         }
-        Ok(())
+        .map_err(crate::c_api::conversion_error)
     }
 
     pub(super) fn sah_cost(&self) -> Result<f64, Code> {

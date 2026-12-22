@@ -167,7 +167,7 @@ impl<'a> Bvh<'a> {
     /// Use the scalar Build dispatcher with caller scheduling for binned and
     /// full-sweep subdivision. The loop and spawn hooks run after presplitting.
     /// Set threads to one for serial execution. Otherwise the scheduler controls
-    /// parallelism. Spatial splitting and post-optimization use native workers.
+    /// parallelism. Post-optimization uses the loop hook. Spatial splitting uses native workers.
     pub fn build_scalar_with_context(
         mesh: &'a [Triangle],
         settings: BuildSettings,

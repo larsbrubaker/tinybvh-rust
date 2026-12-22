@@ -90,11 +90,21 @@ macro_rules! retained {
             }
 
             pub fn optimize(&mut self, iterations: u32, mu: u32) {
-                self.source.optimize(iterations, mu);
+                self.optimize_in(iterations, mu, None)
+                    .expect("native conversion uses a growable stack");
+            }
+            pub(crate) fn optimize_in(
+                &mut self,
+                iterations: u32,
+                mu: u32,
+                ctx: Option<&crate::BvhContext<'_>>,
+            ) -> Result<(), crate::convert_tasks::TooDeep> {
+                self.source.optimize_in(iterations, mu, ctx)?;
                 let mut packed = $packed::pack_wide(self.binary(), self.wide());
                 packed.cache.info.costs = self.packed.costs();
                 packed.cache.info.saved_settings = self.packed.cache.info.saved_settings.take();
                 self.packed = packed;
+                Ok(())
             }
         }
     };
