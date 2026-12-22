@@ -27,7 +27,12 @@ runs:
       shell: bash
       run: |
         version=0.2.130
-        dist=wasm-bindgen-$version-x86_64-unknown-linux-musl
+        case "$RUNNER_OS" in
+          macOS) target="$(rustc -vV | awk '/^host:/ {print $2}')" ;;
+          Linux) target=x86_64-unknown-linux-musl ;;
+          *) exit 1 ;;
+        esac
+        dist=wasm-bindgen-$version-$target
         curl -fsSL --retry 3 https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$dist.tar.gz | tar xz
         echo "$PWD/$dist" >> "$GITHUB_PATH"
     - name: Apply shared widget updates pending the next AGG GUI pin

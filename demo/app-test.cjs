@@ -3,7 +3,8 @@ const {chromium}=require('playwright');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 (async()=>{
- const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:process.env.METAL?['--enable-unsafe-webgpu','--use-angle=metal']:['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:process.env.METAL?['--enable-unsafe-webgpu','--use-angle=metal']:['--enable-unsafe-webgpu','--use-angle=swiftshader','--enable-unsafe-swiftshader',
+ ...(process.platform==='linux'?['--enable-features=Vulkan','--use-vulkan=swiftshader','--disable-vulkan-surface']:[])]});
  try{
  const scale=Number(process.env.SCALE||1);
  const page=await browser.newPage({viewport:{width:1200,height:740},deviceScaleFactor:scale});

@@ -16,8 +16,9 @@ concurrency:
 
 jobs:
   build:
-    # Match the WebGPU job's libm for native sky projection generation.
-    runs-on: ubuntu-24.04
+    # Use the same libm as the Apple silicon native build for the wavefront
+    # directions and foliage sky projection generated at build time.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
