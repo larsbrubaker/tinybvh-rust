@@ -127,7 +127,7 @@ macro_rules! check {
                     u: ray.origin[0],
                     v: -0.,
                     prim: if id == 0 { <$index>::MAX } else { 0xabcdef12 },
-                    inst: ray.hit.inst,
+                    inst: 999, // SetHitPrim always takes the incoming instance.
                 })
             }
         }

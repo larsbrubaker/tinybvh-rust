@@ -13,7 +13,9 @@ static int disk_trace(tbvh_ray *r, uint32_t p, void *user)
     float u = r->O[0] - (p % 8 + .5f), v = r->O[1] - (p / 8 + .5f);
     if (t <= 0 || t >= r->hit.t || u * u + v * v > radius * radius) return 0;
     r->hit.t = t; r->hit.u = u; r->hit.v = v;
-    r->hit.prim = p; r->hit.inst = r->instIdx;
+    // The callback can use instIdx to identify the object. SetHitPrim
+    // stamps the actual instance even if the callback left a stale ID.
+    r->hit.prim = p + (r->instIdx << 16); r->hit.inst = 999;
     return 1;
 }
 
@@ -33,6 +35,7 @@ static void custom_snapshot(FILE *out, tbvh_bvh *h, int shifted)
         tbvh_ray r;
         tbvh_ray_init(&r, (i % 16) * .5f + .125f + (shifted && (i & 2) ? 10 : 0),
             (i / 16) * .5f + .125f, 3, -0.f, 0, -1, i % 5 ? 4 : 2.5f);
+        if (i & 1) r.hit.inst = 222;
         int32_t shadow = tbvh_is_occluded(h, &r);
         int32_t steps = tbvh_intersect(h, &r);
         if (shadow < 0 || steps < 0) abort();

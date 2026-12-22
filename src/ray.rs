@@ -1,4 +1,5 @@
 use super::geometry::Geometry;
+use super::instance::Blas;
 use super::tree::{max, min};
 use super::{Bvh, Float, Index, Node, Triangle, Vec3, FAR, RCP_LIMIT};
 use crate::c_api::{Code, Layout};
@@ -10,7 +11,7 @@ pub struct Hit {
     pub u: Float,
     pub v: Float,
     pub prim: Index,
-    /// Instance index for a top-level hit. Inside a custom primitive
+    /// Innermost instance index for a top-level hit. Inside a custom primitive
     /// callback this identifies the instance currently being tested.
     pub inst: Index,
 }
@@ -265,8 +266,7 @@ impl Bvh<'_> {
                                         if !ANY
                                             && matches!(
                                                 instance.blas,
-                                                super::instance::Blas::Four(_)
-                                                    | super::instance::Blas::Eight(_)
+                                                Blas::Four(_) | Blas::Eight(_)
                                             )
                                         {
                                             ray.origin = local.origin;
@@ -284,7 +284,11 @@ impl Bvh<'_> {
                             if !ANY {
                                 cost += steps as Float;
                                 if local.hit.t < ray.hit.t {
-                                    local.hit.inst = p;
+                                    // A nested TLAS already recorded the placement
+                                    // that owns the primitive. Preserve that inner ID.
+                                    if !matches!(instance.blas, Blas::Binary(b) if b.is_tlas()) {
+                                        local.hit.inst = p;
+                                    }
                                     ray.hit = local.hit;
                                 }
                             }
@@ -299,11 +303,12 @@ impl Bvh<'_> {
                                 continue;
                             }
                             Geometry::Custom(Some(g), _) => {
-                                // A previous callback can return a fresh Hit.
-                                // Keep its closer t while restoring the input ID.
-                                let mut probe = *ray;
-                                probe.hit.inst = instance_id;
-                                g.intersect(&probe, p)
+                                // SetHitPrim uses the incoming instance even if
+                                // the callback supplied a different hit ID.
+                                g.intersect(ray, p).map(|hit| Hit {
+                                    inst: instance_id,
+                                    ..hit
+                                })
                             }
                             geometry => {
                                 let tri = geometry.triangle(p);

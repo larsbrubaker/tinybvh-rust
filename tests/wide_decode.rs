@@ -14,11 +14,20 @@ macro_rules! cases {
                     [[x, y, z], [x + 0.5, y, z], [x, y + 0.25, z]]
                 })
                 .collect();
-            let binary = b::Bvh::build_quick_with_threads(&mesh, 1);
-            compare::<4>(exe, &binary);
-            compare::<8>(exe, &binary);
+            let mut moved = mesh.clone();
+            for v in moved.iter_mut().flatten() {
+                v[2] += 128.;
+            }
+            let mut binary = b::Bvh::build_quick_with_threads(&mesh, 1);
+            compare::<4>(exe, &mut binary, &mesh, &moved);
+            compare::<8>(exe, &mut binary, &mesh, &moved);
         }
-        fn compare<const M: usize>(exe: &str, binary: &b::Bvh<'_>) {
+        fn compare<'a, const M: usize>(
+            exe: &str,
+            binary: &mut b::Bvh<'a>,
+            mesh: &'a [b::Triangle],
+            moved: &'a [b::Triangle],
+        ) {
             let width = size_of::<$index>();
             let output = Command::new(exe)
                 .args([width.to_string(), M.to_string()])
@@ -30,7 +39,7 @@ macro_rules! cases {
             let stride = width * (8 + M) + 4;
             assert_eq!(records.len(), count * stride);
             for workers in [1, 2, 7] {
-                let wide = b::Mbvh::<M>::with_threads(binary, 0, workers);
+                let mut wide = b::Mbvh::<M>::with_threads(binary, 0, workers);
                 let nodes = wide.nodes();
                 assert_eq!(nodes.len(), count);
                 let mut start = 0;
@@ -89,6 +98,29 @@ macro_rules! cases {
                     largest_mixed >= 8192,
                     "mixed level had only {largest_mixed} interiors"
                 );
+
+                // Refit a parallel decode across worker boundaries. All z values
+                // are small multiples of 1/8, so the translation is exact.
+                let original = nodes.to_vec();
+                for (pose, dz) in [(moved, 128.), (mesh, 0.)] {
+                    binary.refit_with_threads(pose, 1);
+                    wide.refit_with_threads(binary, workers);
+                    assert_eq!(wide.nodes().len(), count);
+                    for (&initial, node) in original.iter().zip(wide.nodes()) {
+                        let mut expected = initial;
+                        expected.min[2] += dz;
+                        expected.max[2] += dz;
+                        assert_eq!(
+                            node.min.map(<$float>::to_bits),
+                            expected.min.map(<$float>::to_bits)
+                        );
+                        assert_eq!(
+                            node.max.map(<$float>::to_bits),
+                            expected.max.map(<$float>::to_bits)
+                        );
+                        assert_eq!(*node, expected);
+                    }
+                }
             }
         }
     };

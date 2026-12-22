@@ -20,6 +20,8 @@ mod invalid_bundle;
 mod invalid_ray;
 #[path = "c_maintenance.rs"]
 mod maintenance;
+#[path = "c_nested.rs"]
+mod nested;
 #[path = "c_settings.rs"]
 mod settings;
 #[path = "c_single_build.rs"]
@@ -199,6 +201,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     gpu_cache::check(input, kernel);
     invalid_ray::check(input, kernel);
     invalid_bundle::check(input, kernel);
+    nested::check(input, kernel);
     rejected_refits(&mesh);
     checked_buffers();
 }

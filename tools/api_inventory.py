@@ -44,7 +44,7 @@ C_GROUPS = [
     ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
      "[Ray](src/ray.rs) and [axis cases](tests/axis.rs). The [C driver](tests/c_double.rs) compares both inline initializers, setters and reciprocal clamps."),
     ("Instances", "instance_init instanced_init build_tlas build_tlasd",
-     "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and TLAS comparisons for [double](tests/support/c_tlas_protocol.rs) and [single](tests/support/c_single_tlas.rs) handles."),
+     "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and TLAS comparisons for [double](tests/support/c_tlas_protocol.rs) and [single](tests/support/c_single_tlas.rs) handles. [Nested instances](tests/support/c_nested.rs) compare masks and instance IDs across two levels."),
     ("Lifetime", "context_default create destroy get_layout",
      "C context fixture. Rust ownership replaces handle lifetime. Allocator equivalence remains open."),
     ("Settings", "build_settings_default set_build_settings get_build_settings",

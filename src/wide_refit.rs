@@ -18,11 +18,15 @@ impl<const M: usize> Mbvh<M> {
     pub fn refit_with_threads(&mut self, tree: &Bvh<'_>, threads: usize) {
         let geometry = tree.geometry.view();
         let indices = tree.primitive_indices();
-        let workers = if self.nodes.len() < 8192 || tree.has_custom_geometry() || tree.is_tlas() {
-            1
-        } else {
-            crate::parallel::workers(threads).min(self.nodes.len() / 4096)
-        };
+        // Only leaves run in parallel. Keep enough work per scoped thread
+        // to amortize startup and the handoff to the reverse parent pass.
+        const GRAIN: usize = 16 * 1024;
+        let workers =
+            if self.nodes.len() < 2 * GRAIN || tree.has_custom_geometry() || tree.is_tlas() {
+                1
+            } else {
+                crate::parallel::workers(threads).min(self.nodes.len() / GRAIN)
+            };
         match geometry {
             Geometry::Soup(mesh) => self.refit_triangles(workers, indices, |id| mesh[id as usize]),
             Geometry::Indexed(vertices, faces) => self.refit_triangles(workers, indices, |id| {
@@ -78,14 +82,23 @@ impl<const M: usize> Mbvh<M> {
     fn refit_leaves(&mut self, workers: usize, leaf: impl Fn(&mut WideNode<M>) + Sync) {
         let reduce = |nodes: &mut [WideNode<M>], i: usize| {
             let n = &nodes[i];
-            let first = &nodes[n.child[0] as usize];
+            // Both DecodeEmit paths append a parent's children consecutively
+            // in slot order. Check the span once instead of gathering each ID.
+            let start = n.child[0] as usize;
+            let count = n.child_count as usize;
+            let end = crate::decode_order::child_range(start, count, nodes.len())
+                .expect("invalid wide child range");
+            debug_assert!(n.child[..count]
+                .iter()
+                .enumerate()
+                .all(|(slot, &id)| id as usize == start + slot));
+            let (first, rest) = nodes[start..end].split_first().expect("empty branch");
             let mut bounds = Node {
                 min: first.min,
                 max: first.max,
                 ..Default::default()
             };
-            for &id in &n.child[1..n.child_count as usize] {
-                let c = &nodes[id as usize];
+            for c in rest {
                 bounds.grow(c.min, c.max);
             }
             nodes[i].min = bounds.min;

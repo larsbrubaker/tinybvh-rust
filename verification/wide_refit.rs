@@ -1,6 +1,45 @@
 use vstd::prelude::*;
 
 verus! {
+// Decoder::link appends the next pool ID to the active child slots.
+// The serial decoder uses nodes.len() and the parallel decoder uses
+// the worker's base plus cursor. Both advance by one per emitted child.
+spec fn consecutive(ids: Seq<usize>, first: int) -> bool {
+    forall|k:int| 0 <= k < ids.len() ==> #[trigger] ids[k] == first + k
+}
+
+proof fn link(ids: Seq<usize>, first: int, next: usize)
+    requires consecutive(ids, first), next == first + ids.len(),
+    ensures consecutive(ids.push(next), first),
+{
+    assert forall|k:int| 0 <= k < ids.push(next).len()
+        implies #[trigger] ids.push(next)[k] == first + k by {
+        if k == ids.len() {
+            assert(ids.push(next)[k] == next);
+        } else {
+            assert(ids.push(next)[k] == ids[k]);
+        }
+    }
+}
+
+// For every active slot, reading the checked sibling slice visits exactly
+// the same node as following the stored ID, including the initial child.
+fn refit_slot(pool: &[usize], ids: &[usize], slot: usize)
+    requires
+        slot < ids.len(),
+        consecutive(ids@, ids@[0] as int),
+        ids@[0] + ids@.len() <= pool@.len(),
+{
+    let first = ids[0];
+    let end = crate::decode_order::child_range(first, ids.len(), pool.len()).unwrap();
+    let siblings = &pool[first..end];
+    let id = ids[slot];
+    assert(id == first + slot);
+    let sliced = siblings[slot];
+    let indexed = pool[id];
+    assert(sliced == indexed);
+}
+
 // A range contains precisely the deferred interior nodes in descending
 // pool order. This permits empty worker lists and an uneven final slice.
 spec fn range(ids: Seq<usize>, leaf: Seq<bool>, start: int, end: int) -> bool {

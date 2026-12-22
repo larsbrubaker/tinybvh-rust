@@ -94,6 +94,7 @@ template <class F, class I, class V, class Vertex> void check() {
         ray.hit.u = ray.O.x;
         ray.hit.v = F(-0.);
         ray.hit.prim = id == 0 ? I(-1) : I(0xabcdef12);
+        if constexpr (!impl::bvh_packed_inst<I>) ray.hit.inst = 999;
         return true;
     };
     custom.customIsOccluded = [](const R &ray, I id, void *) {
