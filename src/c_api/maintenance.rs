@@ -1,5 +1,6 @@
 use super::{
-    fail, validate_indices, Code, DoubleGeometry, DoubleHandle, Input, Tree, Triangle, Vec3,
+    fail, validate_indices, Code, DynamicCpuBvh, Handle, Input, ProtocolGeometry, ProtocolIndex,
+    Tree, Triangle, Vec3,
 };
 use crate::c_api::{BUILD_DISCARD_INTERMEDIATES, BUILD_THREADED};
 
@@ -7,7 +8,15 @@ fn empty(operation: &str) -> Code {
     fail(Code::NotBuilt, &format!("tbvh_{operation}: not built"))
 }
 
-impl<'a> DoubleHandle<'a> {
+// Fatal errors report the source line of each layout in the pinned header.
+fn discarded<const M: usize>(_: &DynamicCpuBvh<'_, M>) -> Code {
+    let line = if M == 4 { 7459 } else { 7845 };
+    fail(Code::Fatal, &format!(
+        "Fatal error in cpp-reference/tiny_bvh_base.h, line {line}:\nBVH{M}_CPU::Optimize( .. ), no BVH{M} to optimize (discarded, or loaded from file).\n"
+    ))
+}
+
+impl<'a> Handle<'a> {
     /// Reinsert subtrees with the C interface's batch size of eight.
     /// Zero selects the configured iteration count. As in the reference,
     /// optimizing a discarded CPU tree permanently invalidates the handle.
@@ -18,8 +27,9 @@ impl<'a> DoubleHandle<'a> {
         } else {
             iterations
         };
-        match &mut self.tree {
-            Tree::Binary(slot) => {
+        edit_tree!(
+            &mut self.tree,
+            slot => {
                 let tree = slot.tree_mut().ok_or_else(|| empty("optimize"))?;
                 if tree.is_tlas() {
                     return Err(fail(Code::Unsupported, "tbvh_optimize: not for a TLAS"));
@@ -30,26 +40,19 @@ impl<'a> DoubleHandle<'a> {
                     0.1,
                     self.settings.to_build_settings()?.threads,
                 );
-            }
-            Tree::Packed(None) => return Err(empty("optimize")),
-            Tree::Packed(Some(cpu)) => {
+            },
+            cpu => {
                 if cpu.intermediates().is_none() {
                     self.broken = true;
-                    // The fatal diagnostic includes the pinned header's source
-                    // location as compiled by tests/c_double.rs.
-                    let message = concat!(
-                        "Fatal error in cpp-reference/tiny_bvh_base.h, line 7459:\n",
-                        "BVH4_CPU::Optimize( .. ), no BVH4 to optimize ",
-                        "(discarded, or loaded from file).\n"
-                    );
-                    return Err(fail(Code::Fatal, message));
+                    return Err(discarded(cpu));
                 }
                 cpu.optimize(iterations, 8);
                 if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
                     cpu.discard_source();
                 }
-            }
-        }
+            },
+            return Err(empty("optimize"))
+        );
         Ok(())
     }
 
@@ -65,7 +68,7 @@ impl<'a> DoubleHandle<'a> {
     pub fn refit_indexed(
         &mut self,
         vertices: &'a [Vec3],
-        faces: &'a [[u64; 3]],
+        faces: &'a [[ProtocolIndex; 3]],
     ) -> Result<(), Code> {
         self.check_refit(faces.len())?;
         validate_indices(vertices.len(), faces, "tbvh_refit")?;
@@ -73,8 +76,8 @@ impl<'a> DoubleHandle<'a> {
         Ok(())
     }
 
-    /// Refit interleaved double records, optionally indexed.
-    pub fn refit_strided(&mut self, g: DoubleGeometry<'a>) -> Result<(), Code> {
+    /// Refit interleaved vertex records, optionally indexed.
+    pub fn refit_strided(&mut self, g: ProtocolGeometry<'a>) -> Result<(), Code> {
         self.ensure_valid("tbvh_refit")?;
         let (input, count) = Self::strided_input(g, "tbvh_refit")?;
         self.check_refit(count)?;
@@ -90,16 +93,20 @@ impl<'a> DoubleHandle<'a> {
                 "tbvh_refit: built with spatial splits or presplitting",
             )
         };
-        let binary = match &self.tree {
-            Tree::Binary(slot) => slot.tree().ok_or_else(|| empty("refit"))?,
-            Tree::Packed(None) => return Err(empty("refit")),
-            Tree::Packed(Some(cpu)) => {
+        let binary = edit_tree!(
+            &self.tree,
+            slot => slot.tree().ok_or_else(|| empty("refit"))?,
+            cpu => {
                 if !cpu.packed().is_refittable() {
                     return Err(not_refittable());
                 }
-                cpu.intermediates().ok_or_else(||fail(Code::NotRefittable,"tbvh_refit: the intermediate BVH was discarded or never built over triangles"))?.binary()
-            }
-        };
+                cpu.intermediates().ok_or_else(|| fail(
+                    Code::NotRefittable,
+                    "tbvh_refit: the intermediate BVH was discarded or never built over triangles",
+                ))?.binary()
+            },
+            return Err(empty("refit"))
+        );
         if !binary.is_refittable() || binary.has_split_fragments() {
             return Err(not_refittable());
         }
@@ -119,8 +126,9 @@ impl<'a> DoubleHandle<'a> {
     }
 
     fn update(&mut self, input: Input<'a>) {
-        match &mut self.tree {
-            Tree::Binary(slot) => {
+        edit_tree!(
+            &mut self.tree,
+            slot => {
                 let b = slot.tree_mut().expect("checked refit source");
                 let threads = usize::from(self.settings.flags & BUILD_THREADED == 0);
                 match input {
@@ -128,8 +136,8 @@ impl<'a> DoubleHandle<'a> {
                     Input::Indexed(v, f) => b.refit_indexed_with_threads(v, f, threads),
                     Input::Strided(v, f) => b.refit_strided_with_threads(v, f, threads),
                 }
-            }
-            Tree::Packed(Some(b)) => {
+            },
+            b => {
                 match input {
                     Input::Mesh(t) => b.refit(t),
                     Input::Indexed(v, f) => b.refit_indexed(v, f),
@@ -138,8 +146,8 @@ impl<'a> DoubleHandle<'a> {
                 if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
                     b.discard_source();
                 }
-            }
-            Tree::Packed(None) => unreachable!("checked refit source"),
-        }
+            },
+            unreachable!("checked refit source")
+        );
     }
 }

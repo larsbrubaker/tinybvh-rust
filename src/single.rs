@@ -81,6 +81,18 @@ mod gpu4;
 pub use gpu4::Gpu4Bvh;
 
 impl Bvh<'_> {
+    pub(crate) fn set_protocol_costs(&mut self, costs: crate::SahCosts) {
+        self.costs = costs;
+    }
+
+    pub(crate) fn has_split_fragments(&self) -> bool {
+        self.spatial
+    }
+
+    pub(crate) fn protocol_primitive_count(&self) -> u64 {
+        u64::from(self.tri_count)
+    }
+
     /// Replay the C++ slab arithmetic selected by the host compiler.
     /// Only valid for plain triangle soup without opacity or watertight tests.
     pub fn intersect_mesh_with_fma(&self, ray: &mut Ray, fused: bool) -> i32 {

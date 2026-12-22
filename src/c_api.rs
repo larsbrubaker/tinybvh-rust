@@ -17,13 +17,28 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+// Dispatch edits to packed trees without erasing the compile-time width.
+// The single and double protocols support different sets of CPU layouts.
+macro_rules! edit_layout {
+    ([$($packed:ident),+], $tree:expr, $slot:ident => $binary:expr,
+        $cpu:ident => $present:expr, $absent:expr) => {
+        match $tree {
+            Tree::Binary($slot) => $binary,
+            $(Tree::$packed(Some($cpu)) => $present,
+              Tree::$packed(None) => $absent,)+
+        }
+    };
+}
+
 mod config;
 mod handle;
 mod index_check;
 mod settings;
+mod single;
 pub use config::*;
 pub use handle::*;
 pub use settings::*;
+pub use single::*;
 
 /// Layout identifiers in tiny_bvh_c.h.
 #[repr(i32)]

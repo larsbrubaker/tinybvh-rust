@@ -22,6 +22,10 @@ static void protocol_status(FILE *out, int32_t status)
 #include "c_cache_protocol.h"
 #include "c_tlas_protocol.h"
 #include "c_discard.h"
+#include "c_single_build.h"
+#include "c_single_invalid.h"
+#include "c_single_maintenance.h"
+#include "c_single_tlas.h"
 
 static void check_protocol(FILE *out)
 {
@@ -104,10 +108,14 @@ static void check_protocol(FILE *out)
             }
         tbvh_destroy(h);
     }
+    check_single_build(out);
     tbvh_set_error_callback(NULL, NULL);
     check_settings(out);
     check_maintenance(out);
     check_discard(out);
     check_cache_protocol(out);
     check_tlas_protocol(out);
+    check_single_invalid(out);
+    check_single_maintenance(out);
+    check_single_tlas(out);
 }

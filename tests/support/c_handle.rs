@@ -12,6 +12,14 @@ mod inspect;
 mod maintenance;
 #[path = "c_settings.rs"]
 mod settings;
+#[path = "c_single_build.rs"]
+mod single_build;
+#[path = "c_single_invalid.rs"]
+mod single_invalid;
+#[path = "c_single_maintenance.rs"]
+mod single_maintenance;
+#[path = "c_single_tlas.rs"]
+mod single_tlas;
 #[path = "c_tlas_protocol.rs"]
 mod tlas_protocol;
 
@@ -161,12 +169,16 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
             }
         }
     }
+    single_build::check(input, kernel, status);
     assert!(set_error_callback(None).is_some());
     settings::check(input);
     maintenance::check(input, kernel);
     discard(input, kernel, &mesh);
     cache_protocol::check(input, kernel);
     tlas_protocol::check(input, kernel);
+    single_invalid::check(input, kernel);
+    single_maintenance::check(input, kernel);
+    single_tlas::check(input, kernel);
     rejected_refits(&mesh);
     checked_buffers();
 }

@@ -1,3 +1,6 @@
+macro_rules! edit_tree {
+    ($($tokens:tt)*) => { edit_layout!([Packed], $($tokens)*) };
+}
 use super::{fail, Code, Layout, Settings};
 use crate::{
     double::{BvhSlot, DynamicCpuBvh, Ray, Triangle, Vec3, VertexSlice},
@@ -9,7 +12,12 @@ mod cache;
 
 #[path = "tlas.rs"]
 mod tlas;
+use super::index_check::valid_placements;
 pub use super::index_check::DoubleInstance;
+use crate::double::{Bvh, Instance, FAR};
+type Placement = DoubleInstance;
+const TLAS_OP: &str = "tbvh_build_tlasd";
+const TLAS_LAYOUT: &str = "TBVH_LAYOUT_BVH_DOUBLE";
 
 #[path = "inspection.rs"]
 mod inspection;
@@ -17,6 +25,9 @@ pub use inspection::*;
 
 #[path = "maintenance.rs"]
 mod maintenance;
+type Handle<'a> = DoubleHandle<'a>;
+type ProtocolGeometry<'a> = DoubleGeometry<'a>;
+type ProtocolIndex = u64;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -297,6 +308,14 @@ impl<'a> DoubleHandle<'a> {
             Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().sah_cost()),
         }
         .ok_or_else(|| fail(Code::NotBuilt, "tbvh_get_sah_cost: not built"))
+    }
+
+    fn placement(&'a self, transform: [f64; 16]) -> Instance<'a> {
+        match &self.tree {
+            Tree::Binary(b) => Instance::new(b.tree().expect("validated binary BLAS"), transform),
+            Tree::Packed(Some(c)) => Instance::from_cpu4(c.packed(), transform),
+            Tree::Packed(None) => unreachable!("validated packed BLAS"),
+        }
     }
 
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
