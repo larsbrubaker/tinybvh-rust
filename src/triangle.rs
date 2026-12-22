@@ -39,7 +39,7 @@ impl Ray {
             u: u * reciprocal,
             v: v * reciprocal,
             prim,
-            inst: 0,
+            inst: self.inst_idx,
         })
     }
 }

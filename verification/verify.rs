@@ -14,6 +14,8 @@ mod decode_order;
 mod decode_ranges;
 #[path="../src/fit_count.rs"]
 mod fit_count;
+#[path="../src/hit_ids.rs"]
+mod hit_ids;
 #[path="../src/move_order.rs"]
 mod move_order;
 mod move_claims;

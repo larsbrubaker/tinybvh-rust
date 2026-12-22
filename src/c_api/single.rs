@@ -367,9 +367,11 @@ impl<'a> SingleHandle<'a> {
             Tree::Pair(p) => p.intersect(ray),
             Tree::Wide(w) => w.intersect(ray),
             Tree::Binary(slot) if slot.missing_callbacks() => Err(custom::missing()),
-            Tree::Binary(slot) => {
-                trace_root::<false>(slot.tree().ok_or_else(not_built)?, ray).map(|v| v.0)
-            }
+            Tree::Binary(slot) => slot
+                .tree()
+                .ok_or_else(not_built)?
+                .protocol_trace::<false>(ray)
+                .map(|v| v.0),
             Tree::Packed(tree) => tree
                 .as_ref()
                 .ok_or_else(not_built)?
@@ -391,9 +393,11 @@ impl<'a> SingleHandle<'a> {
             Tree::Pair(p) => p.is_occluded(ray),
             Tree::Wide(w) => w.is_occluded(ray),
             Tree::Binary(slot) if slot.missing_callbacks() => Err(custom::missing()),
-            Tree::Binary(slot) => {
-                trace_root::<true>(slot.tree().ok_or_else(not_built)?, &mut { *ray }).map(|v| v.1)
-            }
+            Tree::Binary(slot) => slot
+                .tree()
+                .ok_or_else(not_built)?
+                .protocol_trace::<true>(&mut { *ray })
+                .map(|v| v.1),
             Tree::Packed(tree) => tree
                 .as_ref()
                 .ok_or_else(not_built)?
@@ -408,21 +412,6 @@ impl<'a> SingleHandle<'a> {
                 .map(|v| v.1),
         }
     }
-}
-
-fn trace_root<const ANY: bool>(tree: &Bvh<'_>, ray: &mut Ray) -> Result<(i32, bool), Code> {
-    if !tree.has_custom_geometry() || ray.hit.inst == 0 {
-        return tree.protocol_trace::<ANY>(ray);
-    }
-    // tbvh_ray_init sets instIdx to zero independently of a previous hit.
-    // Rust callbacks see instIdx in hit.inst. Keep the caller's hit on a miss.
-    let mut probe = *ray;
-    probe.hit.inst = 0;
-    let result = tree.protocol_trace::<ANY>(&mut probe)?;
-    if !ANY && probe.hit.t < ray.hit.t {
-        ray.hit = probe.hit;
-    }
-    Ok(result)
 }
 
 fn not_built() -> Code {

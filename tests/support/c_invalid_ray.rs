@@ -29,6 +29,7 @@ macro_rules! precision {
                         r.hit.v = real();
                         r.hit.prim = 111;
                         r.hit.inst = 222;
+                        r.inst_idx = 17;
                         if case == 13 {
                             r.mask = 0;
                         }
@@ -52,6 +53,11 @@ macro_rules! precision {
                             r.hit.inst.to_ne_bytes(),
                             read(input),
                             "{layout:?} {cases} case {case} instance"
+                        );
+                        assert_eq!(
+                            r.inst_idx.to_ne_bytes(),
+                            read(input),
+                            "{layout:?} {cases} case {case} active instance"
                         );
                         assert_eq!(h.layout_id(), h.layout() as i32);
                     }

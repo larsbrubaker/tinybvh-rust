@@ -34,6 +34,8 @@ int main() {
     float r[7];
     while (fread(r, 4, 7, stdin) == 7) {
         Ray ray(bvhvec3(r[0], r[1], r[2]), bvhvec3(r[3], r[4], r[5]), r[6]);
+        ray.instIdx = 0xfabc1234;
+        ray.hit.inst = 222;
         uint32_t shadow = voxels.IsOccluded(ray), steps = voxels.Intersect(ray);
         bvhvec3 normal = voxels.GetNormal(ray);
         fwrite(&steps, 4, 1, stdout);
@@ -42,6 +44,8 @@ int main() {
         fwrite(&ray.hit.prim, 4, 1, stdout);
         fwrite(&normal, 4, 3, stdout);
         Ray world(bvhvec3(r[0], r[1], r[2]), bvhvec3(r[3], r[4], r[5]), r[6]);
+        world.instIdx = 17;
+        world.hit.inst = 333;
         shadow = tlas.IsOccluded(world);
         steps = tlas.Intersect(world);
         fwrite(&steps, 4, 1, stdout);
@@ -49,5 +53,8 @@ int main() {
         fwrite(&world.hit.t, 4, 1, stdout);
         fwrite(&world.hit.prim, 4, 1, stdout);
         fwrite(&world.hit.inst, 4, 1, stdout);
+        fwrite(&world.instIdx, 4, 1, stdout);
+        fwrite(&ray.hit.inst, 4, 1, stdout);
+        fwrite(&ray.instIdx, 4, 1, stdout);
     }
 }

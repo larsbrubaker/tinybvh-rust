@@ -102,7 +102,7 @@ fn trace<const ANY: bool, const N: usize, const CHECK: bool>(
         let r = &mut rays[i];
         let mut tmp = Ray::new(r.origin, r.direction, r.hit.t);
         tmp.mask = mask;
-        tmp.hit.inst = inst;
+        tmp.inst_idx = inst;
         let (steps, shadow) = if CHECK {
             tree.protocol_trace::<ANY>(&mut tmp)?
         } else if ANY {

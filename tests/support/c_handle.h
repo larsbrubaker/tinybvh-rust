@@ -33,6 +33,7 @@ static void protocol_status(FILE *out, int32_t status)
 #include "c_invalid_ray.h"
 #include "c_invalid_bundle.h"
 #include "c_nested.h"
+#include "c_inst_idx.h"
 
 static void check_protocol(FILE *out)
 {
@@ -132,4 +133,5 @@ static void check_protocol(FILE *out)
     check_invalid_rays(out);
     check_invalid_bundle(out);
     check_nested();
+    check_inst_idx();
 }

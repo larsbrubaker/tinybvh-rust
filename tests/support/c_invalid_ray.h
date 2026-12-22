@@ -32,7 +32,7 @@ static void NAME(FILE *out, tbvh_bvh *h, int kind) \
         INIT(&r,origin[0],origin[1],origin[2],direction[0],direction[1],direction[2],limit); \
         if (i==13) r.mask=0; \
         r.hit.u=i==9 ? NAN : .875; r.hit.v=i==9 ? -NAN : .125; \
-        r.hit.prim=111; r.hit.inst=222; \
+        r.hit.prim=111; r.hit.inst=222; r.instIdx=17; \
         EMIT(r.O); EMIT(r.D); EMIT(r.hit.t); EMIT(r.hit.u); EMIT(r.hit.v); \
         int32_t shadow=SHADOW(h,&r); \
         invalid_ray_status(out,shadow); \
@@ -40,7 +40,7 @@ static void NAME(FILE *out, tbvh_bvh *h, int kind) \
         invalid_ray_status(out,steps); \
         EMIT(r.O); EMIT(r.D); EMIT(r.mask); EMIT(r.hit.t); EMIT(r.hit.u); EMIT(r.hit.v); \
         EMIT(r.hit.prim); EMIT(r.hit.inst); \
-        if (r.instIdx!=0 || !tbvh_get_layout(h)) abort(); \
+        EMIT(r.instIdx); if (!tbvh_get_layout(h)) abort(); \
     } \
 }
 

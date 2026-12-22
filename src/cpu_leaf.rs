@@ -100,7 +100,7 @@ pub(super) fn test<
         u: u[i],
         v: v[i],
         prim: Index::from_ne_bytes(read(data, (36 + i) * S)),
-        inst: 0,
+        inst: ray.inst_idx,
     };
     if let Some(map) = opacity {
         for (i, flag) in valid.iter_mut().enumerate() {

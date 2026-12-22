@@ -28,17 +28,17 @@ macro_rules! check {
         let count = limit.clamp(8, 4096);
         for inst in [0, 1, (limit - 1) as $index, limit as $index, <$index>::MAX] {
             for prim in [0, 7, 0xabcdef12, <$index>::MAX] {
-                $record(
-                    $out,
-                    b::Hit {
-                        t: -0.,
-                        u: 0.125,
-                        v: -0.5,
-                        inst,
-                        prim,
-                    },
-                    $bits,
+                let mut ray = b::Ray::new([0.; 3], [0., 0., 1.], -0.);
+                ray.inst_idx = inst;
+                ray.hit.u = 0.125;
+                ray.hit.v = -0.5;
+                ray.hit.inst = 222;
+                ray.set_hit_prim(prim);
+                assert_eq!(
+                    (ray.inst_idx, ray.hit.inst, ray.hit.prim),
+                    (inst, inst, prim)
                 );
+                $record($out, ray.hit, $bits);
             }
         }
         let mesh: Vec<b::Triangle> = (0..8)
@@ -135,9 +135,10 @@ macro_rules! check {
         for inst in [0, (limit - 1) as $index, limit as $index, <$index>::MAX] {
             for x in [0.25, 0.75] {
                 let mut ray = b::Ray::new([x, 0.25, 2.], [0., 0., -1.], b::FAR);
-                ray.hit.inst = inst;
+                ray.inst_idx = inst;
+                ray.hit.inst = 222;
                 $out.extend(custom.intersect(&mut ray).to_ne_bytes());
-                assert_eq!(ray.hit.inst, inst);
+                assert_eq!((ray.inst_idx, ray.hit.inst), (inst, inst));
                 $record($out, ray.hit, $bits);
             }
         }
@@ -196,11 +197,18 @@ macro_rules! check {
             let [a, b, c] = bunny[(seed >> 22) as usize];
             let origin =
                 std::array::from_fn(|k| (a[k] + b[k] + c[k] * 2.) * 0.25 + [0., 0., 2.][k]);
-            let mut ray = b::Ray::new(origin, [0., 0., -1.], b::FAR);
-            $out.extend(i32::from(real.is_occluded(&ray)).to_ne_bytes());
-            $out.extend(real.intersect(&mut ray).to_ne_bytes());
-            hits += usize::from(ray.hit.t < b::FAR);
-            $record($out, ray.hit, $bits);
+            for inst in [0, seed as $index] {
+                let mut ray = b::Ray::new(origin, [0., 0., -1.], b::FAR);
+                ray.inst_idx = inst;
+                $out.extend(i32::from(real.is_occluded(&ray)).to_ne_bytes());
+                $out.extend(real.intersect(&mut ray).to_ne_bytes());
+                assert_eq!(ray.inst_idx, inst);
+                if ray.hit.t < b::FAR {
+                    hits += 1;
+                    assert_eq!(ray.hit.inst, inst);
+                }
+                $record($out, ray.hit, $bits);
+            }
         }
         assert!(hits > 0);
     }};

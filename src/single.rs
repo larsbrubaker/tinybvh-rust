@@ -1,4 +1,5 @@
 // Both precision variants compile the same builder and traversal sources.
+use crate::hit_ids::set32 as set_hit_ids;
 type Float = f32;
 type Index = u32;
 pub type Vec3 = [Float; 3];

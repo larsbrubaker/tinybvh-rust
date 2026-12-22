@@ -14,6 +14,8 @@ pub(super) mod gpu_cache;
 mod gpu_layouts;
 #[path = "c_inspect.rs"]
 mod inspect;
+#[path = "c_inst_idx.rs"]
+mod inst_idx;
 #[path = "c_invalid_bundle.rs"]
 mod invalid_bundle;
 #[path = "c_invalid_ray.rs"]
@@ -202,6 +204,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     invalid_ray::check(input, kernel);
     invalid_bundle::check(input, kernel);
     nested::check(input, kernel);
+    inst_idx::check(input, kernel);
     rejected_refits(&mesh);
     checked_buffers();
 }

@@ -110,7 +110,9 @@ template <class F, class I, class V, class Vertex> void check() {
         for (F x : {F(.25), F(.75)}) {
             R ray(V(x, F(.25), 2), V(0, 0, -1));
             ray.instIdx = inst << impl::bvh_inst_shift<I>;
+            if constexpr (!impl::bvh_packed_inst<I>) ray.hit.inst = 222;
             emit(int32_t(custom.Intersect(ray)));
+            if (ray.instIdx != (inst << impl::bvh_inst_shift<I>)) std::abort();
             record(ray);
         }
     }
@@ -152,10 +154,13 @@ template <class F, class I, class V, class Vertex> void check() {
         seed = 1664525 * seed + 1013904223;
         const uint32_t j = (seed >> 22) * 3;
         const V p = (V(bunny[j]) + V(bunny[j + 1]) + V(bunny[j + 2]) * F(2)) * F(.25);
-        R ray(p + V(0, 0, 2), V(0, 0, -1));
-        emit(int32_t(real.IsOccluded(ray)));
-        emit(int32_t(real.Intersect(ray)));
-        record(ray);
+        for (I inst : {I(0), I(seed)}) {
+            R ray(p + V(0, 0, 2), V(0, 0, -1));
+            ray.instIdx = inst << impl::bvh_inst_shift<I>;
+            emit(int32_t(real.IsOccluded(ray)));
+            emit(int32_t(real.Intersect(ray)));
+            record(ray);
+        }
     }
 }
 int main() {

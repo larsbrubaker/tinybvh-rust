@@ -12,11 +12,12 @@ static int failure_tests;
 #define EMIT(x) do { if (fwrite(&(x), sizeof(x), 1, output) != 1) abort(); } while (0)
 
 // Serialize initialized fields individually, excluding alignment padding.
-#define EMIT_RESULT(ray, shadow, cost) do { \
+#define EMIT_RESULT(ray, shadow, cost) EMIT_RESULT_AT(ray, shadow, cost, 0)
+#define EMIT_RESULT_AT(ray, shadow, cost, instance) do { \
     EMIT(shadow); EMIT(cost); \
     EMIT((ray)->hit.t); EMIT((ray)->hit.u); EMIT((ray)->hit.v); \
     EMIT((ray)->hit.prim); EMIT((ray)->hit.inst); \
-    if ((ray)->instIdx != 0) abort(); \
+    if ((ray)->instIdx != (instance)) abort(); \
 } while (0)
 
 static int32_t record(const tbvh_bvh* tree, tbvh_rayd* ray)

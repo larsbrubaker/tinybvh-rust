@@ -133,7 +133,7 @@ impl VoxelSet {
         let (steps, hit) = self.trace(ray);
         if let Some((t, value)) = hit {
             ray.hit.t = t;
-            ray.hit.prim = value;
+            ray.set_hit_prim(value);
         }
         steps
     }

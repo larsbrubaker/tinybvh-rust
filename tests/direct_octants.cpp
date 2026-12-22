@@ -55,7 +55,14 @@ template<class F,class I,class V,class Vertex> void run() {
         }
         const F limit=i%9==0 ? F(0.25) : i%5==0 ? F(1) : F(8);
         emit(limit);
-        trace<0>(four,eight,impl::Ray<F,I>(o,d,limit));
+        impl::Ray<F,I> ray(o,d,limit);
+        // The ID of a previous hit is independent of the current object.
+        ray.instIdx = i % 3 ? ~I(i) : 0;
+        ray.hit.inst = I(42 + i);
+        emit(ray.instIdx);
+        trace<0>(four,eight,ray);
+        ray.SetHitPrim(~I(i*17));
+        emit(ray.hit.prim); emit(ray.hit.inst);
     }
 }
 

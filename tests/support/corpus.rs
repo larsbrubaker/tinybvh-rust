@@ -284,6 +284,10 @@ pub fn run(exe: &str, watertight: bool) {
                     }
                 }
             }
+            for (i, r) in rays.iter_mut().enumerate() {
+                if i & 1 != 0 { r.inst_idx = !(i as Index); }
+                if i & 2 != 0 { r.hit.inst = (i + 17) as Index; }
+            }
             let build = |threads| {
                 let mut tree = match mode {
                     name if name.starts_with("presplit") => {
@@ -618,6 +622,10 @@ pub fn run(exe: &str, watertight: bool) {
                 check(ray.hit.v.to_bits(), "v", i);
                 check(ray.hit.prim, "prim", i);
                 check(ray.hit.inst, "instance", i);
+                check(ray.inst_idx, "active instance", i);
+                assert_eq!(ray.inst_idx, rays[i].inst_idx);
+                assert_eq!(batch[i].inst_idx, ray.inst_idx);
+                assert_eq!(batch[i].hit.inst, ray.hit.inst);
             }
             if mode.starts_with("instances") {
                 let mut bundle: [Ray; 64] = rays[..64].try_into().unwrap();
@@ -641,6 +649,7 @@ pub fn run(exe: &str, watertight: bool) {
                     check(r.hit.v.to_bits(), "bundle v", i);
                     check(r.hit.prim, "bundle primitive", i);
                     check(r.hit.inst, "bundle instance", i);
+                    check(r.inst_idx, "bundle active instance", i);
                 }
             }
         }

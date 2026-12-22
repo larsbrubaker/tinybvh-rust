@@ -520,7 +520,14 @@ crate::parallel::batch_queries!(CwBvh);
 
 impl super::instance::SingleTraversal for CwBvh {
     fn intersect(&self, ray: &mut Ray) -> i32 {
-        self.intersect(ray)
+        // Rust's TLAS adapter supplies the placement. Standalone CWBVH
+        // traversal writes only the primitive, distance and barycentrics.
+        let limit = ray.hit.t;
+        let cost = self.intersect(ray);
+        if ray.hit.t < limit {
+            ray.hit.inst = ray.inst_idx;
+        }
+        cost
     }
     fn is_occluded(&self, ray: &Ray) -> bool {
         self.is_occluded(ray)

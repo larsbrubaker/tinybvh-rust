@@ -11,8 +11,8 @@ pub struct Hit {
     pub u: Float,
     pub v: Float,
     pub prim: Index,
-    /// Innermost instance index for a top-level hit. Inside a custom primitive
-    /// callback this identifies the instance currently being tested.
+    /// Instance that owns the closest hit. During traversal this can differ
+    /// from the current object in [Ray::inst_idx].
     pub inst: Index,
 }
 
@@ -21,6 +21,10 @@ pub struct Hit {
 pub struct Ray {
     pub origin: Vec3,
     pub direction: Vec3,
+    /// Current BLAS instance, corresponding to TinyBVH's instIdx.
+    /// Always unshifted. Packing is applied only to the output hit.
+    /// Constructors use zero. TLAS traversal supplies the local placement.
+    pub inst_idx: Index,
     pub hit: Hit,
     /// An instance is visible if any bit overlaps its mask.
     pub mask: u32,
@@ -59,6 +63,7 @@ impl Ray {
             origin,
             direction,
             mask: crate::partition::constructor_mask(mask),
+            inst_idx: 0,
             hit: Hit {
                 t: t_max,
                 u: 0.,
@@ -67,6 +72,12 @@ impl Ray {
                 inst: 0,
             },
         }
+    }
+    /// Record the primitive and current instance without changing distance
+    /// or barycentrics, as in TinyBVH's SetHitPrim.
+    #[inline]
+    pub fn set_hit_prim(&mut self, prim: Index) {
+        super::set_hit_ids(&mut self.hit.prim, &mut self.hit.inst, prim, self.inst_idx);
     }
     /// Signed reciprocal capped at the precision-specific limit, including for zero components.
     pub fn reciprocal(&self) -> Vec3 {
@@ -136,7 +147,7 @@ impl Ray {
             u,
             v,
             prim,
-            inst: 0,
+            inst: self.inst_idx,
         })
     }
 }
@@ -230,7 +241,6 @@ impl Bvh<'_> {
         let geometry = self.geometry.view();
         let inv = ray.reciprocal();
         let offset = std::array::from_fn(|i| ray.origin[i] * inv[i]);
-        let instance_id = ray.hit.inst;
         let mut cost = 0.0 as Float;
         // Descend immediately into the nearer child. Only deferred siblings
         // need storage. Unusually deep trees can spill without a depth limit.
@@ -253,9 +263,8 @@ impl Bvh<'_> {
                                 continue;
                             }
                             let mut local = instance.local_ray(ray);
-                            // Upstream instIdx is an input to both callbacks,
-                            // even before a closest hit has been accepted.
-                            local.hit.inst = p;
+                            // Keep the previous hit visible to both callbacks.
+                            local.inst_idx = p;
                             let (steps, blocked) = if CHECKED {
                                 instance
                                     .blas
@@ -269,6 +278,7 @@ impl Bvh<'_> {
                                                 Blas::Four(_) | Blas::Eight(_)
                                             )
                                         {
+                                            ray.inst_idx = p;
                                             ray.origin = local.origin;
                                             ray.direction = local.direction;
                                         }
@@ -284,11 +294,6 @@ impl Bvh<'_> {
                             if !ANY {
                                 cost += steps as Float;
                                 if local.hit.t < ray.hit.t {
-                                    // A nested TLAS already recorded the placement
-                                    // that owns the primitive. Preserve that inner ID.
-                                    if !matches!(instance.blas, Blas::Binary(b) if b.is_tlas()) {
-                                        local.hit.inst = p;
-                                    }
                                     ray.hit = local.hit;
                                 }
                             }
@@ -306,7 +311,7 @@ impl Bvh<'_> {
                                 // SetHitPrim uses the incoming instance even if
                                 // the callback supplied a different hit ID.
                                 g.intersect(ray, p).map(|hit| Hit {
-                                    inst: instance_id,
+                                    inst: ray.inst_idx,
                                     ..hit
                                 })
                             }

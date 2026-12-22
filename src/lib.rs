@@ -18,6 +18,7 @@ mod block_offsets;
 pub mod c_api;
 mod decode_order;
 mod fit_count;
+mod hit_ids;
 mod move_order;
 mod octant_sort;
 mod parallel;

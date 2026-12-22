@@ -11,7 +11,8 @@ macro_rules! test_state {
         impl Probe {
             fn inspect(&self, ray: &Ray) {
                 self.0.fetch_add(1, Ordering::Relaxed);
-                assert_eq!(ray.hit.inst, 1);
+                assert_eq!(ray.inst_idx, 1);
+                assert_eq!(ray.hit.inst, 222);
                 assert_eq!(ray.mask, 2);
                 assert_eq!(ray.hit.t, 3.);
             }
@@ -44,11 +45,16 @@ macro_rules! test_state {
         assert!(tlas.is_tlas() && !tlas.is_blas() && !tlas.has_custom_geometry());
         let mut ray = Ray::new([0.; 3], [0., 0., 1.], 3.);
         ray.mask = 2;
+        ray.hit.inst = 222;
+        ray.inst_idx = 17;
+        let before = ray;
         assert!(tlas.is_occluded(&ray));
+        assert_eq!(ray, before);
         assert_eq!(probe.0.swap(0, Ordering::Relaxed), 1);
         tlas.intersect(&mut ray);
         assert_eq!(probe.0.load(Ordering::Relaxed), 1);
         assert_eq!(ray.hit.t, 2.);
+        assert_eq!(ray.inst_idx, 17);
         assert_eq!(ray.hit.inst, 1);
     }};
 }
@@ -77,7 +83,8 @@ fn fresh_hit_does_not_change_next_callbacks_instance() {
         }
         fn intersect(&self, ray: &Ray, id: u64) -> Option<Hit> {
             let call = self.0.fetch_add(1, Ordering::Relaxed);
-            assert_eq!(ray.hit.inst, 1);
+            assert_eq!(ray.inst_idx, 1);
+            assert_eq!(ray.hit.inst, if call == 0 { 222 } else { 1 });
             assert_eq!(ray.hit.t, 3. - call as f64);
             Some(Hit {
                 t: ray.hit.t - 1.,
@@ -94,7 +101,10 @@ fn fresh_hit_does_not_change_next_callbacks_instance() {
     instances[0].mask = 0;
     let tlas = Bvh::build_instances(&instances);
     let mut ray = Ray::new([0.; 3], [0., 0., 1.], 3.);
+    ray.hit.inst = 222;
+    ray.inst_idx = u64::MAX;
     tlas.intersect(&mut ray);
+    assert_eq!(ray.inst_idx, u64::MAX);
     assert_eq!(pair.0.load(Ordering::Relaxed), 2);
     assert_eq!((ray.hit.inst, ray.hit.t), (1, 1.));
 }

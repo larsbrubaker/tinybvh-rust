@@ -3,6 +3,7 @@
     reason = "Shared precision sources widen f32 and u32 only in the single-precision build"
 )]
 // Both precision variants compile the same builder and traversal sources.
+use crate::hit_ids::set64 as set_hit_ids;
 type Float = f64;
 type Index = u64;
 pub type Vec3 = [Float; 3];

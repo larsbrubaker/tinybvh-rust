@@ -237,6 +237,8 @@ void run(const std::string& mode) {
                 emit(I(ray.mask));
             }
             else if(i<64) emit(I(tree.IntersectSphere(o,F(i%7)*F(0.125))));
+            if (i & 1) ray.instIdx = ~I(i);
+            if (i & 2) ray.hit.inst = I(i + 17);
             if (i<TINYBVH_BUNDLE_RAYS) bundle[i]=ray;
             xyz(ray.rD);
             emit(tinybvh_intersect_aabb(ray,tree.aabbMin,tree.aabbMax));
@@ -245,7 +247,7 @@ void run(const std::string& mode) {
             xyz(unit.D);
             emit(I(tree.IsOccluded(ray)));
             emit(I(tree.Intersect(ray)));
-            emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim); emit(ray.hit.inst);
+            emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim); emit(ray.hit.inst); emit(ray.instIdx);
         }
         if(tlas && queries>=TINYBVH_BUNDLE_RAYS) {
             bool shadow[TINYBVH_BUNDLE_RAYS];
@@ -254,7 +256,7 @@ void run(const std::string& mode) {
             emit(I(tree.IntersectBundle(bundle)));
             for(const auto& ray:bundle){
                 emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v);
-                emit(ray.hit.prim); emit(ray.hit.inst);
+                emit(ray.hit.prim); emit(ray.hit.inst); emit(ray.instIdx);
             }
         }
     }

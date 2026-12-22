@@ -10,7 +10,7 @@ fn take<const N: usize>(bytes: &mut &[u8]) -> [u8; N] {
 }
 
 macro_rules! check {
-    ($input:ident,$kernel:ident,$api:ident,$f:ty) => {{
+    ($input:ident,$kernel:ident,$api:ident,$f:ty,$idx:ty) => {{
         use $api::{CpuBvh, Ray, Triangle};
         let mesh: Vec<Triangle> = fs::read("cpp-reference/testdata/suzanne.bin").unwrap()[4..]
             .as_chunks::<48>()
@@ -35,7 +35,10 @@ macro_rules! check {
             let mut read = || <$f>::from_ne_bytes(take(&mut $input));
             let od: [[$f; 2]; 3] = std::array::from_fn(|_| [read(), read()]);
             let limit = read();
-            let ray = Ray::new(od.map(|v| v[0]), od.map(|v| v[1]), limit);
+            let mut ray = Ray::new(od.map(|v| v[0]), od.map(|v| v[1]), limit);
+            ray.inst_idx = <$idx>::from_ne_bytes(take(&mut $input));
+            ray.hit.inst = (42 + i) as _;
+
             let [x, y, z] = ray.reciprocal().map(|v| v >= 0.);
             let runtime = x as usize + 2 * y as usize + 4 * z as usize;
             macro_rules! query {
@@ -104,6 +107,12 @@ macro_rules! check {
                     }
                 }
             }
+            let before = ray;
+            ray.set_hit_prim(!((i * 17) as $idx));
+            assert_eq!(ray.hit.prim, <$idx>::from_ne_bytes(take(&mut $input)));
+            assert_eq!(ray.hit.inst, <$idx>::from_ne_bytes(take(&mut $input)));
+            assert_eq!(Ray { hit: before.hit, ..ray }, before);
+            assert_eq!((ray.hit.t,ray.hit.u,ray.hit.v), (limit,0.,0.));
         }
         assert_eq!(hits, [255; 2]);
         assert!(distinct.into_iter().all(|count| count > 0));
@@ -132,8 +141,8 @@ fn compare(kernel: CpuKernel) {
     fs::remove_file(exe).unwrap();
     assert!(out.status.success());
     let mut input = out.stdout.as_slice();
-    check!(input, kernel, double, f64);
-    check!(input, kernel, single, f32);
+    check!(input, kernel, double, f64, u64);
+    check!(input, kernel, single, f32, u32);
     assert!(input.is_empty());
 }
 #[test]

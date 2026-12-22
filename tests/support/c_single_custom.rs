@@ -29,7 +29,7 @@ impl CustomGeometry for Disks {
             t,
             u,
             v,
-            prim: id + (ray.hit.inst << 16),
+            prim: id + (ray.hit.inst << 8) + (ray.inst_idx << 16),
             inst: 999,
         })
     }
@@ -56,6 +56,7 @@ fn snapshot(input: &mut &[u8], h: &SingleHandle<'_>, shifted: bool) -> usize {
         if i & 1 != 0 {
             ray.hit.inst = 222;
         }
+        ray.inst_idx = if i & 4 != 0 { 17 } else { 0 };
         let before = ray;
         let shadow = h.is_occluded(&ray).unwrap();
         assert_eq!(ray, before);
@@ -70,6 +71,7 @@ fn snapshot(input: &mut &[u8], h: &SingleHandle<'_>, shifted: bool) -> usize {
             h.intersect(&mut ray).unwrap(),
             "cost {i}"
         );
+        assert_eq!(ray.inst_idx, before.inst_idx);
         let hit = ray.hit;
         for field in [
             hit.t.to_bits(),
@@ -82,8 +84,16 @@ fn snapshot(input: &mut &[u8], h: &SingleHandle<'_>, shifted: bool) -> usize {
         }
         assert_eq!(shadow, hit.t < limit);
         if shadow {
-            assert_eq!(hit.inst, u32::from(dx != 0.));
-            hits[hit.inst as usize] += 1;
+            let slot = usize::from(dx != 0.);
+            assert_eq!(
+                hit.inst,
+                if shifted {
+                    slot as u32
+                } else {
+                    before.inst_idx
+                }
+            );
+            hits[slot] += 1;
         } else {
             assert_eq!(ray, before);
         }

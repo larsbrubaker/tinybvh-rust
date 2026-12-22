@@ -65,7 +65,7 @@ fn voxel_reference() {
     fs::remove_file(exe).unwrap();
     assert!(out.status.success());
     let (image, fields) = out.stdout.split_at(800 * 600 * 4);
-    assert_eq!(fields.len(), rays.len() * 48);
+    assert_eq!(fields.len(), rays.len() * 60);
     let data = Command::new("gzip")
         .args(["-cd", "cpp-reference/testdata/voxels/legocar.bin"])
         .output()
@@ -108,11 +108,13 @@ fn voxel_reference() {
         ),
     ];
     let tlas = Bvh::build_instances(&instances);
-    for (mut r, record) in rays.into_iter().zip(fields.as_chunks::<48>().0) {
-        let expected: [u32; 12] =
+    for (mut r, record) in rays.into_iter().zip(fields.as_chunks::<60>().0) {
+        let expected: [u32; 15] =
             std::array::from_fn(|i| u32::from_ne_bytes(record.as_chunks::<4>().0[i]));
         let mut world = r;
-        let blocked = tlas.is_occluded(&r);
+        world.inst_idx = 17;
+        world.hit.inst = 333;
+        let blocked = tlas.is_occluded(&world);
         let cost = tlas.intersect(&mut world);
         assert_eq!(
             [
@@ -120,13 +122,17 @@ fn voxel_reference() {
                 blocked as u32,
                 world.hit.t.to_bits(),
                 world.hit.prim,
-                world.hit.inst
+                world.hit.inst,
+                world.inst_idx,
             ],
-            expected[7..],
+            expected[7..13],
             "world {r:?}"
         );
+        r.inst_idx = 0xfabc1234;
+        r.hit.inst = 222;
         let shadow = grid.is_occluded(&r);
         let steps = grid.intersect(&mut r);
+        assert_eq!([r.hit.inst, r.inst_idx], expected[13..], "{r:?}");
         let normal = if shadow { grid.normal(&r) } else { [0.; 3] };
         assert_eq!(
             [steps, shadow as u32, r.hit.t.to_bits(), r.hit.prim],
