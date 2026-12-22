@@ -218,20 +218,8 @@ impl<'a> Bvh<'a> {
     ) -> Self {
         let source = source.into();
         let geometry = source.view();
-        let count = geometry.count();
-        assert!(count > 0 && count <= Index::MAX as usize / 3);
-        let n = count as Index;
-        let mut root = Node {
-            tri_count: n,
-            ..Node::empty()
-        };
-        let fragments: Vec<_> = (0..n)
-            .map(|id| {
-                let f = geometry.fragment(id);
-                root.grow(f.min, f.max);
-                f
-            })
-            .collect();
+        let (root, fragments) = prepare(geometry);
+        let count = fragments.len();
         let (nodes, indices) =
             build_fragments(root, fragments, options, costs, bins, pool, 2 * count);
         BoundsBvh {
@@ -471,33 +459,50 @@ pub(super) fn longest_axis(n: Node) -> usize {
         1
     }
 }
+pub(super) fn prepare(geometry: Geometry<'_>) -> (Node, Vec<Node>) {
+    let count = geometry.count();
+    assert!(count > 0 && count <= Index::MAX as usize / 3);
+    let n = count as Index;
+    let mut root = Node {
+        tri_count: n,
+        ..Node::empty()
+    };
+    let fragments: Vec<_> = (0..n)
+        .map(|id| {
+            let f = geometry.fragment(id);
+            root.grow(f.min, f.max);
+            f
+        })
+        .collect();
+    (root, fragments)
+}
+pub(super) fn forced(fragments: &[Node], node: Node, ids: &mut [Index]) -> (Node, Node, Index) {
+    let k = longest_axis(node);
+    let mid = node.min[k] + node.max[k];
+    let candidate = partition::forced_partition_ids(ids, |id| {
+        let f = fragments[id as usize];
+        f.min[k] + f.max[k] < mid
+    });
+    let left = partition::forced_cut(ids.len(), candidate);
+    let bounds = |span: &[Index]| {
+        let mut n = Node::empty();
+        for &id in span {
+            let f = fragments[id as usize];
+            n.grow(f.min, f.max)
+        }
+        n
+    };
+    (
+        bounds(&ids[..left]),
+        bounds(&ids[left..]),
+        node.left_first + left as Index,
+    )
+}
+
 impl<S> Builder<'_, S>
 where
     S: FnMut(Node, Node, &[Node], &mut [Index]) -> Option<(Node, Node, Index)> + Clone + Sync,
 {
-    fn forced(&self, node: Node, ids: &mut [Index]) -> (Node, Node, Index) {
-        let k = longest_axis(node);
-        let mid = node.min[k] + node.max[k];
-        let candidate = partition::forced_partition_ids(ids, |id| {
-            let f = self.fragments[id as usize];
-            f.min[k] + f.max[k] < mid
-        });
-        let left = partition::forced_cut(ids.len(), candidate);
-        let bounds = |span: &[Index]| {
-            let mut n = Node::empty();
-            for &id in span {
-                let f = self.fragments[id as usize];
-                n.grow(f.min, f.max)
-            }
-            n
-        };
-        (
-            bounds(&ids[..left]),
-            bounds(&ids[left..]),
-            node.left_first + left as Index,
-        )
-    }
-
     pub(super) fn run(
         &self,
         nodes: &mut Vec<Node>,
@@ -523,7 +528,8 @@ where
                 if let Some(plan) = split {
                     plan
                 } else if self.force && node.tri_count > 1 {
-                    self.forced(
+                    forced(
+                        self.fragments,
                         node,
                         &mut indices[(first - base) as usize..(end - base) as usize],
                     )
@@ -555,7 +561,8 @@ where
                 });
                 let src = first + cut as Index;
                 if self.force && node.tri_count > 1 && (src == first || src == end) {
-                    self.forced(
+                    forced(
+                        self.fragments,
                         node,
                         &mut indices[(first - base) as usize..(end - base) as usize],
                     )

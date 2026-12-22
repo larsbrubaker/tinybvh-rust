@@ -42,7 +42,7 @@ struct Entry {
     id: Index,
 }
 
-fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Entry> {
+fn sort_ids(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Index> {
     let bias = root.min[k] * 2.;
     let extent = (root.max[k] - root.min[k]) * 2.;
     let scale = if extent > 0. {
@@ -56,7 +56,14 @@ fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Entry>
         .collect();
     let mut order = vec![0; ids.len()];
     radix(&keys, ids, &mut order);
-    drop(keys);
+    order
+}
+
+fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Entry> {
+    gather(frags, sort_ids(frags, root, k, ids))
+}
+
+fn gather(frags: &[Node], order: Vec<Index>) -> Vec<Entry> {
     order
         .into_iter()
         .map(|id| {
@@ -165,21 +172,128 @@ struct Sweep<'a> {
     flags: &'a [AtomicBool],
 }
 impl Sweep<'_> {
-    fn run(
+    #[inline]
+    fn split(
         &self,
-        nodes: &mut Vec<Node>,
-        start: usize,
+        node: &mut Node,
+        range: std::ops::Range<usize>,
         ids: &mut [Index],
-        mut orders: [&mut [Entry]; 3],
-        scratch: Scratch<'_>,
-        workers: usize,
-    ) {
+        orders: &mut [&mut [Entry]; 3],
+        scratch: &mut Scratch<'_>,
+    ) -> Option<[Node; 2]> {
         let Self {
             root,
             force,
             flags,
             ratio,
         } = *self;
+        let n = range.len();
+        let first = node.left_first as usize;
+        node.min = [FAR; 3];
+        node.max = [-FAR; 3];
+        for f in &orders[0][range.clone()] {
+            node.grow(f.min, f.max);
+        }
+        if n < 2 {
+            return None;
+        }
+        let mut best = if force {
+            FAR
+        } else {
+            (n as Float - ratio) * node.surface_area()
+        };
+        let mut axis = 0;
+        let mut cut = 0;
+        for (k, order) in orders.iter().enumerate() {
+            // The reference checks the empty suffix (zero cost) first.
+            // Once it reaches the threshold, no axis can improve it.
+            if 0. >= best {
+                break;
+            }
+            if node.max[k] - node.min[k] <= (root.max[k] - root.min[k]) * (1e-20f32 as Float) {
+                continue;
+            }
+            let order = &order[range.clone()];
+            let mut right = Node::empty();
+            // The last slot has no right-hand primitives and is never
+            // a candidate. Seed the suffix before pricing the first cut.
+            let (last, candidates) = order.split_last().unwrap();
+            right.grow(last.min, last.max);
+            let costs = &mut scratch.costs[..n - 1];
+            let mut begin = 0;
+            for (i, (f, slot)) in candidates.iter().zip(costs.iter_mut()).rev().enumerate() {
+                let cost = (i + 1) as Float * right.surface_area();
+                *slot = cost;
+                if cost >= best {
+                    begin = n - i - 2;
+                    break;
+                }
+                right.grow(f.min, f.max);
+            }
+            let mut left = Node::empty();
+            for f in &order[..begin] {
+                left.grow(f.min, f.max);
+            }
+            for (j, (f, &sar)) in candidates.iter().zip(costs.iter()).enumerate().skip(begin) {
+                left.grow(f.min, f.max);
+                let cost = (j + 1) as Float * left.surface_area();
+                let total = cost + sar;
+                if total < best {
+                    axis = k;
+                    best = total;
+                    cut = j + 1
+                } else if cost >= best {
+                    break;
+                }
+            }
+        }
+        if cut == 0 {
+            if !force {
+                return None;
+            }
+            axis = longest_axis(*node);
+            cut = crate::partition::forced_cut(n, cut);
+        }
+        for (j, (id, f)) in ids[range.clone()]
+            .iter_mut()
+            .zip(&orders[axis][range.clone()])
+            .enumerate()
+        {
+            *id = f.id;
+            flags[f.id as usize].store(j >= cut, Ordering::Relaxed);
+        }
+        for (k, order) in orders.iter_mut().enumerate() {
+            if k == axis {
+                continue;
+            }
+            let span = &mut order[range.clone()];
+            let left = crate::sweep_partition::partition(span, scratch.entries, |f| {
+                flags[f.id as usize].load(Ordering::Relaxed)
+            });
+            debug_assert_eq!(left, cut);
+        }
+        Some([
+            Node {
+                left_first: first as Index,
+                tri_count: cut as Index,
+                ..Node::empty()
+            },
+            Node {
+                left_first: (first + cut) as Index,
+                tri_count: (n - cut) as Index,
+                ..Node::empty()
+            },
+        ])
+    }
+    fn run(
+        &self,
+        nodes: &mut Vec<Node>,
+        start: usize,
+        ids: &mut [Index],
+        mut orders: [&mut [Entry]; 3],
+        mut scratch: Scratch<'_>,
+        workers: usize,
+    ) {
         let base = nodes[start].left_first as usize;
         let mut stack = vec![start];
         while let Some(i) = stack.pop() {
@@ -187,105 +301,14 @@ impl Sweep<'_> {
             let first = node.left_first as usize;
             let n = node.tri_count as usize;
             let range = first - base..first - base + n;
-            node.min = [FAR; 3];
-            node.max = [-FAR; 3];
-            for f in &orders[0][range.clone()] {
-                node.grow(f.min, f.max);
-            }
-            if n < 2 {
+            let Some(children) = self.split(node, range, ids, &mut orders, &mut scratch) else {
                 continue;
-            }
-            let mut best = if force {
-                FAR
-            } else {
-                (n as Float - ratio) * node.surface_area()
             };
-            let mut axis = 0;
-            let mut cut = 0;
-            for (k, order) in orders.iter().enumerate() {
-                // The reference checks the empty suffix (zero cost) first.
-                // Once it reaches the threshold, no axis can improve it.
-                if 0. >= best {
-                    break;
-                }
-                if node.max[k] - node.min[k] <= (root.max[k] - root.min[k]) * (1e-20f32 as Float) {
-                    continue;
-                }
-                let order = &order[range.clone()];
-                let mut right = Node::empty();
-                // The last slot has no right-hand primitives and is never
-                // a candidate. Seed the suffix before pricing the first cut.
-                let (last, candidates) = order.split_last().unwrap();
-                right.grow(last.min, last.max);
-                let costs = &mut scratch.costs[..n - 1];
-                let mut begin = 0;
-                for (i, (f, slot)) in candidates.iter().zip(costs.iter_mut()).rev().enumerate() {
-                    let cost = (i + 1) as Float * right.surface_area();
-                    *slot = cost;
-                    if cost >= best {
-                        begin = n - i - 2;
-                        break;
-                    }
-                    right.grow(f.min, f.max);
-                }
-                let mut left = Node::empty();
-                for f in &order[..begin] {
-                    left.grow(f.min, f.max);
-                }
-                for (j, (f, &sar)) in candidates.iter().zip(costs.iter()).enumerate().skip(begin) {
-                    left.grow(f.min, f.max);
-                    let cost = (j + 1) as Float * left.surface_area();
-                    let total = cost + sar;
-                    if total < best {
-                        axis = k;
-                        best = total;
-                        cut = j + 1
-                    } else if cost >= best {
-                        break;
-                    }
-                }
-            }
-            if cut == 0 {
-                if !force {
-                    continue;
-                }
-                axis = longest_axis(*node);
-                cut = crate::partition::forced_cut(n, cut);
-            }
-            for (j, (id, f)) in ids[range.clone()]
-                .iter_mut()
-                .zip(&orders[axis][range.clone()])
-                .enumerate()
-            {
-                *id = f.id;
-                flags[f.id as usize].store(j >= cut, Ordering::Relaxed);
-            }
-            for (k, order) in orders.iter_mut().enumerate() {
-                if k == axis {
-                    continue;
-                }
-                let span = &mut order[range.clone()];
-                let left = crate::sweep_partition::partition(span, scratch.entries, |f| {
-                    flags[f.id as usize].load(Ordering::Relaxed)
-                });
-                debug_assert_eq!(left, cut);
-            }
+            let cut = children[0].tri_count as usize;
             let child = nodes.len();
             nodes[i].left_first = child as Index;
             nodes[i].tri_count = 0;
-            nodes.extend([
-                Node {
-                    left_first: first as Index,
-                    tri_count: cut as Index,
-                    ..Node::empty()
-                },
-                Node {
-                    left_first: (first + cut) as Index,
-                    tri_count: (n - cut) as Index,
-                    ..Node::empty()
-                },
-            ]);
-
+            nodes.extend(children);
             if i == start && workers > 1 && n >= 5000 {
                 let (left, right) = scratch.split(cut);
                 let (a, b) = ids.split_at_mut(cut);
@@ -318,4 +341,109 @@ impl Sweep<'_> {
             }
         }
     }
+}
+
+// Each submitted subtree owns the three sorted spans. Sibling jobs share
+// flag storage but never address the same primitive after partitioning.
+struct OwnedSweep {
+    root: Node,
+    force: bool,
+    ratio: Float,
+    flags: Arc<[AtomicBool]>,
+    ids: Vec<Index>,
+    orders: [Vec<Entry>; 3],
+    costs: Vec<Float>,
+    entries: Vec<Entry>,
+}
+
+impl super::scheduled::Work for OwnedSweep {
+    const SMALL_FIRST: bool = true;
+
+    fn split(&mut self, node: &mut Node, range: std::ops::Range<usize>) -> Option<[Node; 2]> {
+        if self.costs.len() < range.len() {
+            self.costs.resize(range.len(), 0.);
+            self.entries.resize(range.len(), Entry::default());
+        }
+        Sweep {
+            root: self.root,
+            force: self.force,
+            ratio: self.ratio,
+            flags: &self.flags,
+        }
+        .split(
+            node,
+            range,
+            &mut self.ids,
+            &mut self.orders.each_mut().map(Vec::as_mut_slice),
+            &mut Scratch {
+                costs: &mut self.costs,
+                entries: &mut self.entries,
+            },
+        )
+    }
+
+    fn split_off(&mut self, cut: usize) -> Self {
+        Self {
+            root: self.root,
+            force: self.force,
+            ratio: self.ratio,
+            flags: self.flags.clone(),
+            ids: self.ids.split_off(cut),
+            orders: self.orders.each_mut().map(|order| order.split_off(cut)),
+            costs: Vec::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    fn into_ids(self) -> Vec<Index> {
+        self.ids
+    }
+}
+
+pub(super) fn scheduled(
+    root: Node,
+    frags: Vec<Node>,
+    force: bool,
+    costs: crate::SahCosts,
+    ctx: crate::BvhContext<'static>,
+) -> (Vec<Node>, Vec<Index>) {
+    // The two distinct loops are observable through parallel_for.
+    let mut axes = [0, 1, 2].map(|k| {
+        (
+            k,
+            (0..root.tri_count).collect::<Vec<_>>(),
+            Vec::new(),
+            Vec::new(),
+        )
+    });
+    crate::context::dispatch(&mut axes, 1, Some(&ctx), |jobs| {
+        for (k, ids, order, _) in jobs {
+            *order = sort_ids(&frags, root, *k, ids);
+            if *k != 0 {
+                *ids = Vec::new();
+            }
+        }
+    });
+    crate::context::dispatch(&mut axes, 1, Some(&ctx), |jobs| {
+        for (_, _, order, entries) in jobs {
+            *entries = gather(&frags, std::mem::take(order));
+        }
+    });
+    drop(frags);
+    let ids = std::mem::take(&mut axes[0].1);
+    let work = OwnedSweep {
+        root,
+        force,
+        ratio: if costs.intersection > 0. {
+            (costs.traversal / costs.intersection) as Float
+        } else {
+            0.
+        },
+        flags: (0..ids.len()).map(|_| AtomicBool::new(false)).collect(),
+        ids,
+        orders: axes.map(|(_, _, _, entries)| entries),
+        costs: Vec::new(),
+        entries: Vec::new(),
+    };
+    super::scheduled::run(root, work, ctx)
 }

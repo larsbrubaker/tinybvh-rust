@@ -13,8 +13,8 @@ mod ray_bits;
 mod decode_order;
 mod decode_ranges;
 #[path="../src/error_buffer.rs"] mod error_buffer;
-#[path="../src/fit_count.rs"]
-mod fit_count;
+#[path="../src/fit_count.rs"] mod fit_count;
+#[path="../src/spawn_rules.rs"] mod spawn_rules;
 #[path="../src/hit_ids.rs"]
 mod hit_ids;
 #[path="../src/move_order.rs"]

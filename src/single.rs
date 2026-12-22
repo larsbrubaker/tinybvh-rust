@@ -24,6 +24,10 @@ pub use tree::{BoundsBvh, Bvh, Node};
 mod geometry;
 pub use geometry::{CustomGeometry, VertexSlice};
 
+#[path = "binned_context.rs"]
+mod binned_context;
+#[path = "scheduled.rs"]
+mod scheduled;
 #[path = "sphere.rs"]
 mod sphere;
 #[path = "sweep.rs"]
