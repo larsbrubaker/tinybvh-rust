@@ -65,7 +65,7 @@ fn time(mut update: impl FnMut()) -> Duration {
 fn wide<const M: usize>(mesh: &[Triangle], cfg: BuildSettings, name: &'static str) -> Timing {
     let source = Bvh::build_configured(mesh, cfg);
     let mut tree = Mbvh::<M>::with_threads(&source, 0, cfg.threads);
-    let elapsed = time(|| tree.refit(&source));
+    let elapsed = time(|| tree.refit_with_threads(&source, cfg.threads));
     (name, elapsed, tree.sah_cost(0))
 }
 

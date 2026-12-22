@@ -157,7 +157,7 @@ macro_rules! bench {
             println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | differences {diffs:?}",stringify!($float),$threads,baseline,result,ratio);
             assert_eq!(diffs,[[0;3];$layouts]);
         }else{
-        let (baseline,expected)=cpp::<11>(&input,width,$threads,$native);
+        let (baseline,expected)=cpp::<13>(&input,width,$threads,$native);
         let mut times=Vec::new();
         let mut bytes=Vec::new();
         for rep in 0..6{
@@ -191,6 +191,8 @@ macro_rules! bench {
             let hq=start.elapsed();
             let mut animated=Bvh::build_quick_with_threads(&triangles,1);
             let mut verbose=$module::VerboseBvh::from_bvh(&animated);
+            let mut animated4=$module::Mbvh::<4>::with_threads(&animated,0,1);
+            let mut animated8=$module::Mbvh::<8>::with_threads(&animated,0,1);
             let mut moved=triangles.clone();
             for v in moved.iter_mut().flatten(){v[2]+=0.25;}
             let start=Instant::now();
@@ -199,6 +201,12 @@ macro_rules! bench {
             let start=Instant::now();
             verbose.refit_with_threads(&moved,$threads);
             let verbose_refit=start.elapsed();
+            let start=Instant::now();
+            animated4.refit_with_threads(&animated,$threads);
+            let refit4=start.elapsed();
+            let start=Instant::now();
+            animated8.refit_with_threads(&animated,$threads);
+            let refit8=start.elapsed();
             let mut fitted=Bvh::build_quick_with_threads(&triangles,1);
             let start=Instant::now();
             fitted.fit_leaves_with_threads(4,$threads);
@@ -206,7 +214,7 @@ macro_rules! bench {
             let start=Instant::now();
             fitted.compact_with_threads($threads);
             let compact=start.elapsed();
-            times.push([build,hit,any,four,eight,optimize,hq,refit,fit,compact,verbose_refit].map(|d|d.as_secs_f64()*1000.));
+            times.push([build,hit,any,four,eight,optimize,hq,refit,fit,compact,verbose_refit,refit4,refit8].map(|d|d.as_secs_f64()*1000.));
             if rep==5{for (i,r) in out.iter().enumerate(){
                 for x in [r.hit.t,r.hit.u,r.hit.v]{bytes.extend(x.to_ne_bytes())}
                 bytes.extend(r.hit.prim.to_ne_bytes());bytes.push(shadow[i] as u8);
@@ -226,6 +234,14 @@ macro_rules! bench {
                 if i==1{continue;}
                 for v in n.min.into_iter().chain(n.max){bytes.extend(v.to_ne_bytes());}
             }
+            bytes.extend((animated4.nodes().len() as u64).to_ne_bytes());
+            for n in animated4.nodes(){
+                for v in n.min.into_iter().chain(n.max){bytes.extend(v.to_ne_bytes());}
+            }
+            bytes.extend((animated8.nodes().len() as u64).to_ne_bytes());
+            for n in animated8.nodes(){
+                for v in n.min.into_iter().chain(n.max){bytes.extend(v.to_ne_bytes());}
+            }
             }
         }
         let result=median(times);
@@ -234,7 +250,7 @@ macro_rules! bench {
         let (actual_tree,expected_tree)=(&bytes[rays.len()*stride..],&expected[rays.len()*stride..]);
         if let Some(i)=actual_tree.iter().zip(expected_tree).position(|(a,b)|a!=b){panic!("optimized, spatial, refitted or compacted tree differs at byte {i}");}
         let differences=bytes.chunks(stride).zip(expected.chunks(stride)).take(rays.len()).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
-        let ratio:[f64;11]=std::array::from_fn(|i|result[i]/baseline[i]);
+        let ratio:[f64;13]=std::array::from_fn(|i|result[i]/baseline[i]);
         println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | {differences} hit differences",stringify!($float),$threads,baseline,result,ratio);
         assert!(bytes==expected,"reference outputs or costs differ");
         }
@@ -268,7 +284,7 @@ fn main() {
     if packed {
         println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion, refit, optimize] for CPU4 and CPU8, then [build, closest, occlusion] for f32 DOBB and native f32 Bonsai HQ. Differences [hit, occlusion, cost].");
     } else {
-        println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit, fit leaves, compact, verbose refit] after warmup.");
+        println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit, fit leaves, compact, verbose refit, MBVH4 refit, MBVH8 refit] after warmup.");
     }
     use tinybvh_rust::{self as single, double};
     for n in [1, count] {

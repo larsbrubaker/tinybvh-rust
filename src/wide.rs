@@ -2,6 +2,8 @@
 use super::{Bvh, Float, Index, Node, Vec3, FAR};
 #[path = "wide_decode.rs"]
 mod decode;
+#[path = "wide_refit.rs"]
+mod refit;
 pub use decode::WideDecode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -527,33 +529,6 @@ impl<const M: usize> Mbvh<M> {
             over_aabbs: tree.is_over_aabbs(),
             indexed: tree.is_over_indices(),
             has_opacity: tree.has_opacity_micro_maps(),
-        }
-    }
-
-    /// Refit from the same binary tree after updating its geometry.
-    /// The primitive permutation must still match the original conversion.
-    pub fn refit(&mut self, tree: &Bvh<'_>) {
-        for i in (0..self.nodes.len()).rev() {
-            let n = &self.nodes[i];
-            let mut bounds = Node::empty();
-            if n.is_leaf() {
-                for &id in &tree.primitive_indices()
-                    [n.first_tri as usize..(n.first_tri + n.tri_count) as usize]
-                {
-                    let f = tree.geometry.view().fragment(id);
-                    bounds.grow(f.min, f.max);
-                }
-            } else {
-                let first = &self.nodes[n.child[0] as usize];
-                bounds.min = first.min;
-                bounds.max = first.max;
-                for &id in &n.child[1..n.child_count as usize] {
-                    let c = &self.nodes[id as usize];
-                    bounds.grow(c.min, c.max);
-                }
-            }
-            self.nodes[i].min = bounds.min;
-            self.nodes[i].max = bounds.max;
         }
     }
 

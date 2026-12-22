@@ -36,6 +36,7 @@ mod node_pools;
 #[path="../src/wide_state.rs"]
 mod wide_state;
 mod wide_maps;
+mod wide_refit;
 #[path="../examples/gpu/sampling.rs"]
 mod sampling;
 #[path="../examples/gpu2/state.rs"]

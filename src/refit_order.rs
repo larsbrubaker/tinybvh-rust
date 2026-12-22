@@ -26,3 +26,20 @@ pub(crate) fn ready(seen: &mut bool) -> bool {
     *seen = true;
     previous
 }
+
+// Each worker encounters parent IDs in descending order. Adding the slice
+// base preserves that order and leaves previously deferred IDs unchanged.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires
+        base + local <= usize::MAX,
+        forall|i:int| 0 <= i < old(ids)@.len() ==> old(ids)@[i] > base + local,
+        forall|i:int,j:int| 0 <= i < j < old(ids)@.len() ==> old(ids)@[i] > old(ids)@[j],
+    ensures
+        final(ids)@ == old(ids)@.push((base + local) as usize),
+        forall|i:int| 0 <= i < final(ids)@.len() ==> final(ids)@[i] >= base + local,
+        forall|i:int,j:int| 0 <= i < j < final(ids)@.len() ==> final(ids)@[i] > final(ids)@[j],
+))]
+pub(crate) fn wide_defer(ids: &mut Vec<usize>, base: usize, local: usize) {
+    ids.push(base + local);
+}

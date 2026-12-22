@@ -156,6 +156,13 @@ void run(unsigned threads,bool native){
         animated.BuildQuick(moved.data(),n);
         tinybvh::impl::BVH_Verbose<F,I> verbose;
         verbose.ConvertFrom(animated);
+        // Use the same fixed midpoint tree as the BVH2 refit. Conversion
+        // copies the vertex pointer, so the move below reaches both widths.
+        impl::MBVH<4,F,I> animated4;
+        impl::MBVH<8,F,I> animated8;
+        animated4.settings.enableThreading=animated8.settings.enableThreading=false;
+        animated4.ConvertFrom(animated);
+        animated8.ConvertFrom(animated);
         for(auto& v:moved)v.z+=F(0.25);
         start=Clock::now();
         animated.Refit();
@@ -163,6 +170,12 @@ void run(unsigned threads,bool native){
         start=Clock::now();
         verbose.Refit();
         double verboseRefit=ms(start);
+        start=Clock::now();
+        animated4.Refit();
+        double refit4=ms(start);
+        start=Clock::now();
+        animated8.Refit();
+        double refit8=ms(start);
         Tree fitted;
         fitted.settings.enableThreading=false;
         fitted.BuildQuick(triangles.data(),n);
@@ -173,7 +186,7 @@ void run(unsigned threads,bool native){
         start=Clock::now();
         fitted.Compact();
         double compact=ms(start);
-        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact,verboseRefit);
+        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact,verboseRefit,refit4,refit8);
         if(repeat==5)for(unsigned i=0;i<m;i++){
             auto& h=out[i].hit;
             for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
@@ -195,6 +208,19 @@ void run(unsigned threads,bool native){
             const auto& node=verbose.bvhNode[i];
             std::fwrite(&node.aabbMin,sizeof(F),3,stdout);
             std::fwrite(&node.aabbMax,sizeof(F),3,stdout);
+        }
+        if(repeat==5){
+            auto bounds=[](const auto& wide){
+                const uint64_t count=wide.usedNodes;
+                std::fwrite(&count,sizeof(count),1,stdout);
+                for(I i=0;i<wide.usedNodes;i++){
+                    const auto& node=wide.mbvhNode[i];
+                    std::fwrite(&node.aabbMin,sizeof(F),3,stdout);
+                    std::fwrite(&node.aabbMax,sizeof(F),3,stdout);
+                }
+            };
+            bounds(animated4);
+            bounds(animated8);
         }
     }
 #endif
