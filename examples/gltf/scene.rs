@@ -46,12 +46,14 @@ pub fn fixture(bin: &[u8]) -> io::Result<String> {
 }
 
 mod backref;
+mod hdr;
 mod inflate;
 mod jpeg;
 mod jpeg_math;
 mod material;
 mod obj;
 mod png;
+mod rgbe;
 mod texel;
 pub mod texture;
 pub use obj::Mesh;
@@ -116,7 +118,7 @@ impl Camera {
     }
 }
 
-/// TinyScene's .jpeg.bin cache stores RGB floats before the sky scale.
+/// TinyScene's sky cache stores RGB floats before the sky scale.
 pub struct Sky {
     width: usize,
     height: usize,
@@ -126,7 +128,9 @@ impl Sky {
     pub fn load(path: &Path, save: Option<&Path>) -> io::Result<Self> {
         let bytes = fs::read(path)?;
         let (width, height, mut pixels) =
-            if bytes.starts_with(&[0xff, 0xd8]) || bytes.starts_with(b"\x89PNG") {
+            if bytes.starts_with(b"#?RADIANCE\n") || bytes.starts_with(b"#?RGBE\n") {
+                hdr::decode(&bytes)?
+            } else if bytes.starts_with(&[0xff, 0xd8]) || bytes.starts_with(b"\x89PNG") {
                 let image = texture::decode_image(&bytes)?;
                 if image.channels != 3 {
                     return Err(invalid());

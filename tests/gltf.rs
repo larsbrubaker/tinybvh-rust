@@ -1,5 +1,7 @@
 // The pin omits the OBJ requested by tiny_bvh_gltf.cpp. Put a deterministic
 // OBJ made from its Suzanne mesh at that path without changing Init or Tick.
+#[path = "gltf/hdr.rs"]
+mod hdr;
 #[path = "gltf/images.rs"]
 mod images;
 #[path = "gltf/materials.rs"]
@@ -51,8 +53,10 @@ fn original_gltf_obj_camera_queries_and_frame() {
             .success()
     );
     images::ldr_caches(&exe, &dir);
+    hdr::compare(&exe, &dir);
     let plain = fixture(&fs::read("cpp-reference/testdata/suzanne.bin").unwrap()).unwrap();
-    check(&exe, &dir.join("plain"), &plain);
+    check(&exe, &dir.join("plain"), &plain, "fairytale.jpeg");
+    check(&exe, &dir.join("hdr"), &plain, "nightsky.hdr");
     // Reuse normal indices across faces. Include relative indices, mirrored
     // normals, different UV seams, and a collapsed UV edge.
     let mut authored = String::from("vn 0.875 -0.25 0.5\nvn -0.125 1 0.25\nvn 0.25 0.5 -0.75\nvt -0.25 0.25\nvt 1 0.75\nvt 0.5 1\n");
@@ -76,22 +80,24 @@ fn original_gltf_obj_camera_queries_and_frame() {
         }
         authored.push('\n');
     }
-    check(&exe, &dir.join("authored"), &authored);
+    check(&exe, &dir.join("authored"), &authored, "fairytale.jpeg");
     let textured = dir.join("textured");
     let mapped = materials::fixture(&textured.join("testdata"), &authored, false);
-    check(&exe, &textured, &mapped);
+    check(&exe, &textured, &mapped, "fairytale.jpeg");
     let options = dir.join("options");
     let mapped = materials::fixture(&options.join("testdata"), &authored, true);
-    check(&exe, &options, &mapped);
+    check(&exe, &options, &mapped, "fairytale.jpeg");
     fs::remove_dir_all(dir).unwrap();
 }
 
-fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
+fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str, sky_name: &str) {
     let data = dir.join("testdata");
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("dragon.obj"), obj).unwrap();
+    // Keep Init's path fixed. stb_image and the Rust loader inspect the
+    // contents, so the same example also runs against the pinned HDR sky.
     fs::copy(
-        "cpp-reference/testdata/fairytale.jpeg",
+        std::path::Path::new("cpp-reference/testdata").join(sky_name),
         data.join("fairytale.jpeg"),
     )
     .unwrap();
@@ -197,7 +203,9 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
     }
     let sky_path = data.join("fairytale.jpeg");
     let cache = data.join("fairytale.jpeg.bin");
-    let sky = if mesh.materials.is_empty() {
+    let sky = if sky_name.ends_with(".hdr") {
+        Sky::load(&sky_path, None).unwrap()
+    } else if mesh.materials.is_empty() {
         Sky::load(&cache, None).unwrap()
     } else {
         let cached = Sky::load(&cache, None).unwrap();

@@ -1,7 +1,7 @@
 //! Render the initial OBJ view from tiny_bvh_gltf.cpp to a binary PPM.
 //! cargo run --release --example gltf > scene.ppm
 //! Options: --obj mesh.obj --sky fairytale.jpeg --camera camera.bin
-//! --save-camera camera.bin --save-sky sky.bin --cache-textures. Use --sky with an RGB JPEG, PNG or TinyScene cache.
+//! --save-camera camera.bin --save-sky sky.bin --cache-textures. Use --sky with an RGB JPEG, PNG, Radiance HDR or TinyScene cache.
 #[path = "gltf/scene.rs"]
 mod scene;
 use scene::*;

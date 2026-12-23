@@ -4,6 +4,8 @@
 mod scene_opacity;
 #[path="../examples/gltf/obj_index.rs"]
 mod obj_index;
+#[path="../examples/gltf/rgbe.rs"]
+mod rgbe;
 #[path="../examples/gltf/texel.rs"]
 mod texel;
 #[path="../examples/gltf/backref.rs"]

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #define FENSTER_H
 #define TINYBVH_NO_SIMD
 #define TINYSCENE_IMPLEMENTATION
@@ -18,6 +19,16 @@ template<class T> void emit(T v) {
 void vec(bvhvec3 v) { emit(v.x); emit(v.y); emit(v.z); }
 
 int main(int argc, char** argv) {
+    if (argc == 3 && !std::strcmp(argv[1], "--sky")) {
+        tinyscene::SkyDome sky(argv[2], 1.2f);
+        out = fopen("scaled.bin", "wb");
+        if (!out) return 6;
+        for (int i = 0; i < sky.width * sky.height; ++i) {
+            const auto p = sky.pixels[i];
+            emit(p.z); emit(p.y); emit(p.x);
+        }
+        return fclose(out);
+    }
     if (argc > 1) {
         for (int i = 1; i < argc; ++i) {
             tinyscene::Texture texture(argv[i], tinyscene::Texture::LINEARIZED);
