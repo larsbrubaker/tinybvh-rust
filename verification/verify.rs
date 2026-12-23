@@ -32,6 +32,7 @@ mod decode_ranges;
 #[path="../src/optimize_schedule.rs"] mod optimize_schedule;
 mod move_claims;
 #[path="../src/octant_sort.rs"] mod octant_sort;
+#[path="../src/arm_stack.rs"] mod arm_stack;
 mod neon_mask;
 mod arm_slab;
 mod eight_lanes;

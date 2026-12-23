@@ -478,7 +478,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     pub fn intersect_batch(&self, rays: &mut [Ray], threads: usize) -> Vec<i32> {
         let mut costs = vec![0; rays.len()];
         crate::parallel::chunks(rays, &mut costs, threads, |chunk, results| {
-            let mut stack = Vec::with_capacity(32);
+            let mut stack = self.traversal_stack();
             for (r, out) in chunk.iter_mut().zip(results) {
                 *out = self.trace::<false>(r, &mut stack);
             }
@@ -487,7 +487,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     }
     pub fn occluded_batch(&self, rays: &[Ray], threads: usize) -> Vec<bool> {
         let run = |chunk: &[Ray], out: &mut [bool]| {
-            let mut stack = Vec::with_capacity(32);
+            let mut stack = self.traversal_stack();
             for (&r, flag) in chunk.iter().zip(out) {
                 let mut copy = r;
                 *flag = self.trace::<true>(&mut copy, &mut stack) != 0;
@@ -517,7 +517,7 @@ impl CpuBvh<'_, 4> {
             );
         }
         crate::partition::bundle_mask(N);
-        let mut stack = Vec::with_capacity(32);
+        let mut stack = self.traversal_stack();
         rays.iter_mut()
             .map(|ray| self.trace::<false>(ray, &mut stack))
             .sum()
@@ -541,7 +541,7 @@ impl CpuBvh<'_, 4> {
             );
         }
         crate::partition::bundle_mask(N);
-        let mut stack = Vec::with_capacity(32);
+        let mut stack = self.traversal_stack();
         for (mut_flag, &ray) in occluded.iter_mut().zip(rays) {
             let mut copy = ray;
             *mut_flag = self.trace::<true>(&mut copy, &mut stack) != 0;

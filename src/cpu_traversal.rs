@@ -5,12 +5,22 @@ use super::{
 use crate::octant_sort::index;
 
 impl<const M: usize> CpuBvh<'_, M> {
+    // NEON stores the first eight children locally in each traversal.
+    #[inline]
+    pub(super) fn traversal_stack(&self) -> Vec<(u32, Float)> {
+        if self.kernel == CpuKernel::Neon {
+            Vec::new()
+        } else {
+            Vec::with_capacity(32)
+        }
+    }
+
     pub fn intersect(&self, ray: &mut Ray) -> i32 {
-        self.trace::<false>(ray, &mut Vec::with_capacity(32))
+        self.trace::<false>(ray, &mut self.traversal_stack())
     }
     pub fn is_occluded(&self, ray: &Ray) -> bool {
         let mut copy = *ray;
-        self.trace::<true>(&mut copy, &mut Vec::with_capacity(32)) != 0
+        self.trace::<true>(&mut copy, &mut self.traversal_stack()) != 0
     }
     /// Enter the packed closest-hit kernel with explicit octant signs.
     /// Supply `ray.reciprocal()[axis] >= 0.` for each of X, Y and Z, in
@@ -23,7 +33,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     ) -> i32 {
         self.trace_octant::<false>(
             ray,
-            &mut Vec::with_capacity(32),
+            &mut self.traversal_stack(),
             ray.reciprocal(),
             index(POS_X, POS_Y, POS_Z),
         )
@@ -38,7 +48,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     ) -> bool {
         self.trace_octant::<true>(
             &mut { *ray },
-            &mut Vec::with_capacity(32),
+            &mut self.traversal_stack(),
             ray.reciprocal(),
             index(POS_X, POS_Y, POS_Z),
         ) != 0

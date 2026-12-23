@@ -15,7 +15,11 @@ impl<const M: usize> CpuBvh<'_, M> {
             return 0;
         }
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
+        // Only deeper paths need the worker's reusable spill vector.
+        // A previous shadow ray may have returned with children pending.
         stack.clear();
+        let mut local = [(0u32, 0. as Float); 8];
+        let mut top = 0;
         let mut addr = 0u32;
         'walk: loop {
             while addr & LEAF == 0 {
@@ -59,7 +63,9 @@ impl<const M: usize> CpuBvh<'_, M> {
                 });
                 let mut push = |lane: usize| {
                     if active(lane) {
-                        stack.push((word(lane), if ANY { 0. } else { near[lane] }));
+                        let child = (word(lane), if ANY { 0. } else { near[lane] });
+                        crate::arm_stack::push(&mut local, stack, top, child);
+                        top += 1;
                     }
                 };
                 addr = if active(l3) {
@@ -92,7 +98,9 @@ impl<const M: usize> CpuBvh<'_, M> {
                     return 1;
                 }
             }
-            while let Some((child, d)) = stack.pop() {
+            while top > 0 {
+                top -= 1;
+                let (child, d) = crate::arm_stack::pop(&local, stack, top);
                 if ANY || d <= ray.hit.t {
                     addr = child;
                     continue 'walk;
