@@ -40,6 +40,9 @@ pub struct VerboseBvh<'a> {
     // file's triCount (presplit slots can be absent after compaction).
     pool: usize,
     binary_pool: usize,
+    // A conversion back keeps the receiver's settings. They do not
+    // configure the intermediate verbose tree or a fresh binary tree.
+    binary_settings: Option<super::cache::SavedSettings>,
     refittable: bool,
     ordered: bool,
     over_indices: bool,
@@ -140,6 +143,7 @@ impl<'a> VerboseBvh<'a> {
             costs,
             pool,
             binary_pool: tree.bounded_pool(),
+            binary_settings: tree.saved_settings.as_deref().cloned(),
             over_indices: tree.is_over_indices(),
             geometry: tree.geometry.clone(),
             indices: tree.indices.clone(),
@@ -196,9 +200,13 @@ impl<'a> VerboseBvh<'a> {
         cost[root as usize]
     }
     /// Collapse as in a conversion back into the original receiver, keeping
-    /// attached faces and the verbose cost model. For a fresh destination
-    /// with no face index buffer use [Bvh::from_verbose].
+    /// attached faces, binary build settings and the verbose cost model.
+    /// For a fresh destination without face indices use [Bvh::from_verbose].
     pub fn to_bvh(&self) -> Bvh<'a> {
+        self.collapse_binary(self.binary_settings.clone().map(Box::new))
+    }
+
+    fn collapse_binary(&self, saved_settings: Option<Box<super::cache::SavedSettings>>) -> Bvh<'a> {
         let nodes = Self::collapse(&self.nodes);
         Bvh {
             pool: Some(self.binary_pool.max(self.nodes.len())),
@@ -212,7 +220,7 @@ impl<'a> VerboseBvh<'a> {
             spatial: self.spatial,
             watertight: self.watertight,
             opacity: self.opacity,
-            saved_settings: None,
+            saved_settings,
             leaf_limit: 0,
             ordered: true,
             over_indices: self.over_indices,
@@ -422,7 +430,22 @@ impl<'a> Bvh<'a> {
             )
         };
         let geometry = source.geometry.without_indices().ok_or_else(invalid)?;
-        let mut result = source.to_bvh();
+        let count = geometry.view().count();
+        if count < source.geometry.view().count() {
+            // A padded indexed cache may have more faces than consecutive
+            // triples. Only the reachable leaf ranges address vertices.
+            for i in source.preorder(0) {
+                let node = &source.nodes[i];
+                if node.is_leaf()
+                    && source.indices[node.span()]
+                        .iter()
+                        .any(|&id| usize::try_from(id).map_or(true, |v| v >= count))
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+        let mut result = source.collapse_binary(None);
         result.pool = Some(if compact {
             source.nodes.len()
         } else {

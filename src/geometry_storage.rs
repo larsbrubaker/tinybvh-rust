@@ -71,21 +71,17 @@ impl<'a> Storage<'a> {
     }
 
     // Fresh verbose conversions retain the vertex records and drop indices.
+    // The caller checks that every live ID fits if spare faces were dropped.
     pub(in super::super) fn without_indices(&self) -> Option<Self> {
         match self {
             Self::Instances(_) => None,
             Self::Borrowed(g) => Some(
                 match *g {
                     Geometry::Soup(_) | Geometry::Triples(..) => *g,
-                    Geometry::Indexed(v, f) if v.len() / 3 >= f.len() => {
-                        Geometry::Triples(v, f.len())
-                    }
+                    Geometry::Indexed(v, f) => Geometry::Triples(v, f.len().min(v.len() / 3)),
                     Geometry::Strided(mut v, f) => {
                         if let Some(f) = f {
-                            if v.triangles < f.len() {
-                                return None;
-                            }
-                            v.triangles = f.len();
+                            v.triangles = v.triangles.min(f.len());
                         }
                         v.embedded = false;
                         Geometry::Strided(v, None)
@@ -101,10 +97,7 @@ impl<'a> Storage<'a> {
                 stride,
                 ..
             } => {
-                let n = self.view().count();
-                if *triangles < n {
-                    return None;
-                }
+                let n = self.view().count().min(*triangles);
                 Some(Self::Embedded {
                     vertices: vertices.clone(),
                     faces: None,

@@ -268,3 +268,48 @@ pub(crate) fn indexed_save_count(
         active
     }
 }
+
+// Every original primitive must occur. Spare faces supplied to satisfy
+// triCount may form a suffix, never gaps between referenced IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures
+        ok && !padded ==> forall|i:int| 0 <= i < seen.len() ==> seen@[i],
+        ok ==> forall|i:int,j:int| 0 <= i < j < seen.len() && seen@[j] ==> seen@[i],
+        !ok ==> exists|i:int| 0 <= i < seen.len() && !seen@[i] &&
+            (!padded || exists|j:int| i < j < seen.len() && seen@[j]),
+))]
+pub(crate) fn valid_face_prefix(seen: &[bool], padded: bool) -> bool {
+    let mut end = seen.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= seen.len(),
+            !padded ==> end == seen.len(),
+            forall|k:int| end <= k < seen.len() ==> !seen@[k],
+        decreases end,
+    ))]
+    while padded && end != 0 && !seen[end - 1] {
+        end -= 1;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= end <= seen.len(),
+            !padded ==> end == seen.len(),
+            padded && end > 0 ==> seen@[end-1],
+            forall|k:int| end <= k < seen.len() ==> !seen@[k],
+            forall|k:int| 0 <= k < i ==> seen@[k],
+        decreases end - i,
+    ))]
+    while i < end {
+        if !seen[i] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if padded { assert(i < end - 1 && seen@[end-1]); }
+                assert(!seen@[i as int]);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

@@ -2,7 +2,7 @@ use super::{put32, INDICES, W};
 
 // BVHBuildSettings and the three SBVH tuning fields are persisted by
 // BVH::Save. They describe the source build, never control a loaded tree.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SavedSettings {
     pub(crate) build: [u8; 44],
     pub(crate) hq: [u8; 12],

@@ -67,6 +67,15 @@ template<int M,class F,class I,class V> void run(const char* path) {
         loaded.Build(v.data(),3); dump(loaded);
         impl::BVH_Verbose<F,I> verbose;
         verbose.ConvertFrom(binary);
+        // Round-trip into a configured receiver before testing a fresh one.
+        Wide retained;
+        config(retained);
+        config(retained.bvh);
+        retained.bvh.Build(v.data(),127);
+        impl::BVH_Verbose<F,I> edited;
+        edited.ConvertFrom(retained.bvh);
+        retained.bvh.ConvertFrom(edited);
+        retained.ConvertFrom(retained.bvh); dump(retained);
         Wide fresh;
         fresh.bvh.ConvertFrom(verbose);
         fresh.ConvertFrom(fresh.bvh); dump(fresh);

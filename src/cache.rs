@@ -255,13 +255,14 @@ impl<'b> BinaryImage<'b> {
         // PrepareBuild stores the number of fragments in triCount. The
         // geometry and remapped primitive IDs still use the original count.
         let primitives = geometry.count();
-        require(primitives > 0 && primitives <= slots && face_list.is_some() == indexed)?;
-        // Compact can remove stale slots without reducing triCount. A
-        // verbose conversion also keeps triCount but resets build settings.
-        let fragments = !indexed && primitives < n && n <= number(obj, ALLOC)? / 2;
+        require(primitives > 0 && face_list.is_some() == indexed)?;
+        // Compact and fresh verbose conversion can shrink both idxCount
+        // and allocatedNodes below triCount. Bound live IDs by actual
+        // geometry and slots, never allocate from the saved fragment count.
+        let fragments = !indexed && primitives < n;
         require(primitives == n || fragments)?;
         let mut referenced = primitives;
-        let padded = presplit && primitives == n;
+        let mut padded = presplit && primitives == n;
         if let Some(f) = face_list {
             for i in 0..f.len() {
                 for id in f.get(i) {
@@ -295,7 +296,13 @@ impl<'b> BinaryImage<'b> {
         // A short embedded index slice stores the original face count.
         // Extra slots still reveal splits after conversion drops settings.
         let indexed_fragments = indexed && slots > n && slots <= number(obj, ALLOC)? / 2;
-        let spatial = obj[0] == 0 || presplit || fragments || indexed_fragments;
+        // A fresh verbose destination retains overIndices but loses both
+        // the face buffer and presplit settings. A missing final ID can
+        // indicate spare triples. Validate the entire live prefix below.
+        let converted =
+            !indexed && obj[5] != 0 && primitives == n && !indices.contains(&((n - 1) as Index));
+        padded |= converted;
+        let spatial = obj[0] == 0 || presplit || fragments || indexed_fragments || converted;
         validate(
             &nodes,
             &indices,
@@ -341,7 +348,10 @@ fn validate(
     let mut seen = vec![false; nodes.len()];
     seen[1] = true;
     let mut covered = vec![false; ids.len()];
-    let mut present = vec![false; n];
+    // Compact can reduce idxCount below the padded face count. A
+    // contiguous prefix of live IDs can never exceed the number of slots.
+    require(padded || n <= ids.len())?;
+    let mut present = vec![false; n.min(ids.len())];
     let mut pending = vec![0usize];
     while let Some(i) = pending.pop() {
         require(!seen[i])?;
@@ -353,7 +363,7 @@ fn validate(
             require(cache_span(start, len, ids.len()))?;
             for k in start..start + len {
                 let id = usize::try_from(ids[k]).map_err(|_| invalid())?;
-                require(!covered[k] && id < n && (spatial || !present[id]))?;
+                require(!covered[k] && id < present.len() && (spatial || !present[id]))?;
                 present[id] = true;
                 covered[k] = true;
             }
@@ -367,15 +377,9 @@ fn validate(
             pending.extend([start + 1, start]);
         }
     }
-    // Saving a padded presplit receiver again keeps the trailing geometry.
-    // Permit only a contiguous unused suffix. Holes in primitive IDs are
-    // invalid even when some triangles were split into several references.
-    if padded {
-        while present.last() == Some(&false) {
-            present.pop();
-        }
-    }
-    require(present.into_iter().all(|x| x) && (spatial || n == ids.len()))?;
+    require(
+        crate::reload_policy::valid_face_prefix(&present, padded) && (spatial || n == ids.len()),
+    )?;
     if seen.iter().all(|&x| x) {
         return Ok(());
     }

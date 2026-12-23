@@ -555,10 +555,9 @@ impl Bvh<'_> {
         // Never allocate from a capacity supplied by a cache header.
         let allocated = self.allocated_nodes();
         let reusable_pool = self.reusable_pool;
-        *self = tree.to_bvh();
+        *self = tree.collapse_binary(settings);
         self.pool = Some(allocated.max(self.allocated_nodes()));
         self.reusable_pool = reusable_pool;
-        self.saved_settings = settings;
     }
 }
 

@@ -124,7 +124,14 @@ macro_rules! cases {
             loaded.rebuild(&mesh[..3], settings);
             check(&loaded);
             let verbose = VerboseBvh::from_bvh(&binary);
-            let mut fresh = MbvhSlot::from(DynamicMbvh::from_bvh(verbose.to_bvh(), 0, false, 1));
+            let retained = MbvhSlot::from(DynamicMbvh::from_bvh(verbose.to_bvh(), 0, false, 1));
+            check(&retained);
+            let mut fresh = MbvhSlot::from(DynamicMbvh::from_bvh(
+                Bvh::from_verbose(&verbose).unwrap(),
+                0,
+                false,
+                1,
+            ));
             check(&fresh);
             fresh.rebuild(&mesh[..7], settings);
             check(&fresh);
