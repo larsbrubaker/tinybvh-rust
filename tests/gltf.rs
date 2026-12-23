@@ -1,5 +1,7 @@
 // The pin omits the OBJ requested by tiny_bvh_gltf.cpp. Put a deterministic
 // OBJ made from its Suzanne mesh at that path without changing Init or Tick.
+#[path = "gltf/images.rs"]
+mod images;
 #[path = "gltf/materials.rs"]
 mod materials;
 #[path = "../examples/gltf/scene.rs"]
@@ -152,7 +154,29 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
             }
         }
     }
-    let sky = Sky::load(&data.join("fairytale.jpeg.bin")).unwrap();
+    let sky_path = data.join("fairytale.jpeg");
+    let cache = data.join("fairytale.jpeg.bin");
+    let sky = if mesh.materials.is_empty() {
+        Sky::load(&cache, None).unwrap()
+    } else {
+        let cached = Sky::load(&cache, None).unwrap();
+        let expected = fs::read(&cache).unwrap();
+        fs::remove_file(&cache).unwrap();
+        let direct = Sky::load(&sky_path, Some(&cache)).unwrap();
+        let actual = fs::read(&cache).unwrap();
+        assert_eq!(expected.len(), actual.len());
+        assert_eq!(
+            expected.iter().zip(&actual).position(|(a, b)| a != b),
+            None,
+            "first different cache byte"
+        );
+        drop((actual, expected));
+        assert_eq!(direct.pixels.len(), cached.pixels.len());
+        for (i, (a, b)) in direct.pixels.iter().zip(&cached.pixels).enumerate() {
+            assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "sky pixel {i}");
+        }
+        direct
+    };
     let renderer = Renderer {
         tlas: &tlas,
         mesh: &mesh,

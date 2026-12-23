@@ -45,10 +45,15 @@ pub fn fixture(bin: &[u8]) -> io::Result<String> {
     Ok(obj)
 }
 
+mod backref;
+mod inflate;
+mod jpeg;
+mod jpeg_math;
 mod material;
 mod obj;
+mod png;
 mod texel;
-mod texture;
+pub mod texture;
 pub use obj::Mesh;
 
 pub fn world() -> Matrix {
@@ -115,30 +120,57 @@ impl Camera {
 pub struct Sky {
     width: usize,
     height: usize,
-    pixels: Vec<V>,
+    pub pixels: Vec<V>,
 }
 impl Sky {
-    pub fn load(path: &Path) -> io::Result<Self> {
+    pub fn load(path: &Path, save: Option<&Path>) -> io::Result<Self> {
         let bytes = fs::read(path)?;
-        let (header, data) = bytes.split_at_checked(8).ok_or_else(invalid)?;
-        let width = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        let height = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-        if width.checked_mul(height).and_then(|n| n.checked_mul(12)) != Some(data.len())
-            || data.is_empty()
-        {
-            return Err(invalid());
+        let (width, height, mut pixels) =
+            if bytes.starts_with(&[0xff, 0xd8]) || bytes.starts_with(b"\x89PNG") {
+                let image = texture::decode_image(&bytes)?;
+                if image.channels != 3 {
+                    return Err(invalid());
+                }
+                // stbi_loadf uses the float overload of pow. Preserve the
+                // square-root rounding before scaling, even without a cache.
+                let table: [f32; 256] = std::array::from_fn(|i| (i as f32 / 255.).powf(2.2).sqrt());
+                let pixels = image
+                    .pixels
+                    .into_iter()
+                    .map(|[b, g, r, _]| [r, g, b].map(|c| table[c as usize]))
+                    .collect::<Vec<_>>();
+                (image.width, image.height, pixels)
+            } else {
+                let (header, data) = bytes.split_at_checked(8).ok_or_else(invalid)?;
+                let width = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+                let height = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+                if width.checked_mul(height).and_then(|n| n.checked_mul(12)) != Some(data.len())
+                    || data.is_empty()
+                {
+                    return Err(invalid());
+                }
+                let pixels = data
+                    .as_chunks::<12>()
+                    .0
+                    .iter()
+                    .map(|b| std::array::from_fn(|i| float(&b[i * 4..i * 4 + 4])))
+                    .collect();
+                (width, height, pixels)
+            };
+        if let Some(dest) = save {
+            use std::io::Write;
+            let mut out = io::BufWriter::new(fs::File::create_new(dest)?);
+            out.write_all(&(width as u32).to_le_bytes())?;
+            out.write_all(&(height as u32).to_le_bytes())?;
+            for value in pixels.as_flattened() {
+                out.write_all(&value.to_le_bytes())?;
+            }
+            out.flush()?;
         }
-        let pixels = data
-            .as_chunks::<12>()
-            .0
-            .iter()
-            .map(|b| {
-                std::array::from_fn(|i| {
-                    let x = float(&b[8 - i * 4..12 - i * 4]);
-                    x * x * 1.2
-                })
-            })
-            .collect();
+        for p in &mut pixels {
+            let [r, g, b] = *p;
+            *p = [b, g, r].map(|x| x * x * 1.2);
+        }
         Ok(Self {
             width,
             height,

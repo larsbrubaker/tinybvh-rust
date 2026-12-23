@@ -4,6 +4,21 @@
 use super::{invalid, math::norm};
 use std::{fs, io, path::Path};
 
+pub(super) struct Image {
+    pub width: usize,
+    pub height: usize,
+    pub channels: usize,
+    pub pixels: Vec<[u8; 4]>,
+}
+
+pub(super) fn decode_image(bytes: &[u8]) -> io::Result<Image> {
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        super::jpeg::decode(bytes)
+    } else {
+        super::png::decode(bytes)
+    }
+}
+
 pub struct Texture {
     pub width: usize,
     pub height: usize,
@@ -52,6 +67,19 @@ impl Texture {
 
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let mut image = match bytes {
+            [0xff, 0xd8, ..] | [0x89, b'P', b'N', b'G', ..] => {
+                let Image {
+                    width,
+                    height,
+                    pixels,
+                    ..
+                } = decode_image(bytes)?;
+                Self {
+                    width,
+                    height,
+                    pixels,
+                }
+            }
             [b'P', b'5' | b'6', ..] => Self::pnm(bytes)?,
             [b'B', b'M', ..] => Self::bmp(bytes)?,
             _ => Self::tga(bytes)?,

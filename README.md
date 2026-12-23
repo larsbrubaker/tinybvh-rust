@@ -319,7 +319,9 @@ cargo run --release --example amd_hwrt_bvh8 -- --units 17 --mouse 640 360 --out 
 
 The upstream [scene example](examples/gltf.rs) starts with an OBJ file. The pinned sources omit `dragon.obj`, so this port uses Suzanne. Supply `--obj mesh.obj` for another triangulated mesh. The loader accepts positions, UVs and vertex normals with positive or relative indices. Authored normals control smooth shading. Faces without them use the geometric normal.
 
-Use `mtllib` and `usemtl` for diffuse colors, diffuse maps, normal maps and bump maps. Place the MTL and image files alongside the OBJ. The [texture loader](examples/gltf/texture.rs) reads TGA, uncompressed 24/32-bit BMP, binary PGM/PPM and TinyScene LDR caches. The upstream example treats pixels with an RGB sum of five or less as transparent and traces up to eight surfaces. The background is black unless you supply the upstream sky cache with `--sky fairytale.jpeg.bin`.
+Use `mtllib` and `usemtl` for diffuse colors, diffuse maps, normal maps and bump maps. Place the MTL and image files alongside the OBJ. The [texture loader](examples/gltf/texture.rs) reads sequential JPEG, PNG, TGA, uncompressed 24/32-bit BMP, binary PGM/PPM and TinyScene LDR caches. The upstream example treats pixels with an RGB sum of five or less as transparent and traces up to eight surfaces.
+
+The renderer loads the pinned `fairytale.jpeg` sky by default. Use `--sky` to supply another RGB JPEG, RGB PNG or TinyScene sky cache. To reuse the decoded sky, add `--save-sky target/sky.bin` on the first run and `--sky target/sky.bin` on later runs. Saving requires a new file.
 
 ```sh
 cargo run --release --example gltf -- --save-camera target/camera.bin > scene.ppm
