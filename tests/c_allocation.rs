@@ -291,3 +291,98 @@ fn short_presplit_and_hploc_buffers_are_returned_without_growth() {
         );
     }
 }
+
+#[test]
+fn spatial_child_refusal_drains_workers_and_releases_every_buffer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Pool {
+        live: AtomicUsize,
+        bounds: AtomicUsize,
+        compact: AtomicUsize,
+    }
+    impl HandleAllocator for Pool {
+        fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+            match part {
+                HandlePart::SpatialBounds(864)
+                    if self.bounds.fetch_add(1, Ordering::Relaxed) == 1 =>
+                {
+                    return None
+                }
+                HandlePart::CompactJobs(_) => {
+                    self.compact.fetch_add(1, Ordering::Relaxed);
+                }
+                _ => {}
+            }
+            self.live.fetch_add(1, Ordering::Relaxed);
+            Some(Vec::with_capacity(part.count()))
+        }
+        fn release<T>(&self, part: HandlePart, data: Vec<T>) {
+            assert_eq!(data.capacity(), part.count());
+            self.live.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    // The root and both children pass the threshold. Only the submitted
+    // sibling needs another set of bin buffers.
+    let mesh: Vec<_> = (0..100000)
+        .map(|i| {
+            let z = 2. * i as f64;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let pool = Arc::new(Pool {
+        live: 0.into(),
+        bounds: 0.into(),
+        compact: 0.into(),
+    });
+    let mut h = DoubleHandle::new_with_allocator(
+        Layout::Double as i32,
+        &BvhContext::default(),
+        pool.clone(),
+    )
+    .unwrap();
+    h.set_settings(Settings {
+        flags: BUILD_THREADED,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(h.build(&mesh, Quality::High), Err(Code::OutOfMemory));
+    assert_eq!(h.info(), Err(Code::InvalidHandle));
+    drop(h);
+    assert_eq!(pool.bounds.load(Ordering::Relaxed), 2);
+    assert_eq!(pool.compact.load(Ordering::Relaxed), 0);
+    assert_eq!(pool.live.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn odd_spatial_reservation_grows_even_when_half_sizes_match() {
+    use HandlePart::*;
+    // Four quick triangles use 8 nodes. Three spatial triangles need
+    // 9 nodes but the same four primitive and fragment slots.
+    let mesh: Vec<_> = (0..4)
+        .map(|i| {
+            let z = i as f32;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    for part in [Nodes(9), SpatialTemporary(4)] {
+        let pool = short(part);
+        let mut h = SingleHandle::new_with_allocator(
+            tinybvh_rust::c_api::Layout::Bvh as i32,
+            &BvhContext::serial(),
+            pool.clone(),
+        )
+        .unwrap();
+        h.set_settings(Settings {
+            flags: 0,
+            ..Default::default()
+        })
+        .unwrap();
+        h.build(&mesh, Quality::Quick).unwrap();
+        assert_eq!(h.build(&mesh[..3], Quality::High), Err(Code::OutOfMemory));
+        assert_eq!(h.info(), Err(Code::InvalidHandle));
+        drop(h);
+        let released = pool.released.lock().unwrap();
+        assert_eq!(&released[..3], &[Nodes(8), Indices(4), Fragments(4)]);
+        assert_eq!(released.iter().filter(|&&p| p == part).count(), 1);
+    }
+}

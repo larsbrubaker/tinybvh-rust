@@ -289,3 +289,27 @@ pub(crate) fn centroid_order(bits: u64, wide: bool) -> u64 {
         bits ^ 0xffff_ffff
     }
 }
+
+// BuildHQTask reserves the odd-depth bin even for fixed bin counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 2 <= base <= 128,
+    ensures r == 32 * 3 * (base + 1), r <= 12384,
+))]
+pub(crate) fn bin_slots(base: usize) -> usize {
+    32 * 3 * (base + 1)
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+fn spatial_scratch(n:usize, base:usize, active:usize)
+    requires 2 <= base <= 128, 2 <= active <= base+1,
+{
+    let capacity=bin_slots(base);
+    let slices=bins(n);
+    assert(slices*3*active <= 32*3*active) by(nonlinear_arith)
+        requires slices <= 32;
+    assert(slices*3*active <= 12384) by(nonlinear_arith) requires slices <= 32, active <= 129;
+    let len=slices*3*active;
+    assert(len <= capacity) by(nonlinear_arith) requires len == slices*3*active, slices <= 32, active <= base+1, capacity == 32*3*(base+1);
+}
+}

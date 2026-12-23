@@ -11,7 +11,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
         ids: &mut Vec<Index>,
         work: Work<'_>,
         workers: usize,
-        jobs: Option<&mut schedule::Jobs>,
+        mut jobs: Option<&mut schedule::Jobs>,
     ) {
         let Work {
             src,
@@ -27,7 +27,14 @@ impl<const NEON: bool> Builder<'_, NEON> {
             // Use exact-size arrays for compile-time builds and the active
             // prefix of the larger buffer for runtime-selected counts.
             let active_bins = if EVEN == 128 { bins[0] } else { EVEN };
-            self.partition::<EVEN>(n, active, dst, active_bins, workers)
+            self.partition::<EVEN>(
+                n,
+                active,
+                dst,
+                active_bins,
+                workers,
+                jobs.as_deref_mut().and_then(|j| j.scratch.as_mut()),
+            )
         } else {
             None
         };

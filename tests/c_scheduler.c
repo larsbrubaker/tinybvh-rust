@@ -149,6 +149,7 @@ int main(int argc, char **argv) {
     }
     for (int wide=0;wide<2;++wide) for (int defer=0;defer<2;++defer) cases(wide,defer);
     for (int wide=0;wide<2;++wide) presplit_cases(wide);
+    for (int wide=0;wide<2;++wide) spatial_cases(wide);
     const tbvh_layout layouts[] = { TBVH_LAYOUT_BVH4_CPU, TBVH_LAYOUT_BVH8_CPU,
         TBVH_LAYOUT_BVH4_GPU, TBVH_LAYOUT_BVH8_CWBVH, TBVH_LAYOUT_BVH4_AMD_HW,
         TBVH_LAYOUT_CWBVH8_AMD_HW };

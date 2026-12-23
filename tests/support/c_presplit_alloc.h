@@ -58,7 +58,7 @@ static void presplit_cases(int wide) {
             tbvh_geometryd gd = {pointsd[0],3*n,sizeof pointsd[0],NULL,n};
             tbvh_result r = wide ? tbvh_buildd(h,&gd,TBVH_QUALITY_DEFAULT)
                                  : tbvh_build(h,&g,TBVH_QUALITY_DEFAULT);
-            event(103);
+            event(UINT32_MAX);
             tbvh_info info;
             if (a.deny >= 0) {
                 if (r != TBVH_ERROR_OUT_OF_MEMORY || a.next != deny+1) abort();
@@ -78,6 +78,73 @@ static void presplit_cases(int wide) {
                 size_t bytes;
                 check(tbvh_get_buffer(h,(tbvh_buffer)(j*2),&data,&bytes));
                 if (data != a.live[2+j]) abort();
+                if (j) emit(data,bytes);
+                else {
+                    size_t stride = wide ? 64 : 32;
+                    emit(data,stride);
+                    emit((const unsigned char*)data+2*stride,bytes-2*stride);
+                }
+            }
+        }
+        tbvh_destroy(h);
+        if (a.live[0] || a.live[1] || front || back) abort();
+        for (int i=2;i<a.next;++i) if (a.live[i]) {
+            if (a.deny < 0) abort();
+            split_release(a.live[i],&a);
+        }
+        event(104);
+    }
+}
+
+static void spatial_cases(int wide) {
+    for (int i=0;i<N;++i) for (int k=0;k<3;++k) {
+        int j = 3*i+k;
+        pointsd[j][0] = points[j][0] = k==1;
+        pointsd[j][1] = points[j][1] = k==2;
+        pointsd[j][2] = points[j][2] = 2*i;
+    }
+    for (int deny=2;deny<=14;++deny) {
+        split_arena a = {0};
+        a.deny = deny==14 ? -1 : deny;
+        tbvh_context_default(&a.base);
+        tbvh_context ctx = {split_request,split_release,enqueue,drain,reverse,&a};
+        tbvh_bvh *h;
+        check(tbvh_create(wide ? TBVH_LAYOUT_BVH_DOUBLE : TBVH_LAYOUT_BVH,&ctx,&h));
+        const int counts[] = {N, 5, 3, 7};
+        for (int step=0;step<4;++step) {
+            int n = counts[step];
+            tbvh_build_settings s;
+            tbvh_build_settings_default(&s);
+            s.flags = TBVH_BUILD_THREADED;
+            s.hq_leaf_prims = step==2 ? 3 : 1;
+            check(tbvh_set_build_settings(h,&s));
+            tbvh_geometry g = {points[0],3*n,sizeof points[0],NULL,n};
+            tbvh_geometryd gd = {pointsd[0],3*n,sizeof pointsd[0],NULL,n};
+            tbvh_result r = wide ? tbvh_buildd(h,&gd,TBVH_QUALITY_HIGH)
+                                 : tbvh_build(h,&g,TBVH_QUALITY_HIGH);
+            event(UINT32_MAX);
+            tbvh_info info;
+            if (a.deny >= 0) {
+                if (r != TBVH_ERROR_OUT_OF_MEMORY || a.next != deny+1) abort();
+                rejected(r);
+                event(tbvh_get_layout(h));
+                rejected(tbvh_get_info(h,&info));
+                break;
+            }
+            check(r);
+            check(tbvh_get_info(h,&info));
+            event(info.flags);
+            event((uint32_t)info.prim_count);
+            event((uint32_t)info.index_count);
+            event((uint32_t)info.node_count);
+            for (int j=0;j<2;++j) {
+                const void *data;
+                size_t bytes;
+                check(tbvh_get_buffer(h,(tbvh_buffer)(j*2),&data,&bytes));
+                int slot=0;
+                while (slot<a.next && data!=a.live[slot]) ++slot;
+                if (slot==a.next) abort();
+                event(slot);
                 if (j) emit(data,bytes);
                 else {
                     size_t stride = wide ? 64 : 32;

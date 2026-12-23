@@ -1,6 +1,6 @@
 use super::{Bvh, Float, Index, Node};
 #[path = "compact.rs"]
-mod compact;
+pub(crate) mod compact;
 pub(super) use compact::frontier;
 #[path = "fit.rs"]
 mod fit;
@@ -271,18 +271,36 @@ fn reorder(
     threads: usize,
     ctx: Option<&crate::BvhContext<'_>>,
 ) {
+    reorder_into(
+        source,
+        indices,
+        threads,
+        ctx,
+        &mut compact::Buffers::default(),
+    );
+}
+pub(super) fn reorder_into(
+    source: &mut Vec<Node>,
+    indices: &mut Vec<Index>,
+    threads: usize,
+    ctx: Option<&crate::BvhContext<'_>>,
+    buffers: &mut compact::Buffers,
+) {
     let enabled = ctx.map_or(threads != 1, |c| c.parallel_for.is_some());
     let tasks = crate::convert_tasks::count(source.len(), enabled);
     if tasks > 1 && !source[0].is_leaf() {
         let workers = crate::parallel::workers(threads).min(tasks);
-        if (ctx.is_some() || workers > 1) && compact::parallel(source, indices, tasks, workers, ctx)
+        if (ctx.is_some() || workers > 1)
+            && compact::parallel(source, indices, buffers, tasks, workers, ctx)
         {
             return;
         }
     }
-    let mut nodes = Vec::with_capacity(source.len());
+    let mut nodes = std::mem::take(&mut buffers.nodes);
+    nodes.reserve_exact(source.len());
     nodes.extend_from_slice(&source[..2]);
-    let mut ids = Vec::with_capacity(indices.len());
+    let mut ids = std::mem::take(&mut buffers.ids);
+    ids.reserve_exact(indices.len());
     let mut stack = vec![0usize];
     while let Some(i) = stack.pop() {
         let n = nodes[i];
@@ -297,6 +315,6 @@ fn reorder(
             stack.extend([dest + 1, dest]);
         }
     }
-    *source = nodes;
-    *indices = ids;
+    buffers.nodes = std::mem::replace(source, nodes);
+    buffers.ids = std::mem::replace(indices, ids);
 }

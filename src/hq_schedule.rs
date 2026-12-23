@@ -12,20 +12,23 @@ struct Part {
     children: Vec<Link>,
 }
 pub(super) struct Jobs {
+    pub(super) scratch: Option<super::storage::Bins>,
+    pub(super) counters: Option<Arc<super::storage::Counters>>,
     triangles: Arc<Vec<Triangle>>,
     pub(super) depth: u32,
     children: Vec<Link>,
 }
 
-pub(super) fn prepare(
+pub(super) fn prepare<T: Send>(
     g: Geometry<'_>,
-    capacity: usize,
+    fragments: &mut [T],
+    record: fn(Node, Index) -> T,
     ctx: &BvhContext<'_>,
-) -> (Node, Vec<Fragment>, Jobs) {
+) -> (Node, Jobs) {
     let n = g.count();
     let count = hq_tasks::prep(n);
     let mut triangles = vec![[[0.; 3]; 3]; n];
-    let mut fragments = vec![Fragment::default(); capacity];
+
     let mut tris = triangles.as_mut_slice();
     let mut slots = &mut fragments[..n];
     let mut parts = Vec::with_capacity(count);
@@ -43,9 +46,9 @@ pub(super) fn prepare(
             for (j, f) in out.iter_mut().enumerate() {
                 let id = (*first + j) as Index;
                 mesh[j] = g.triangle(id);
-                f.id = id;
-                f.bounds = Geometry::Soup(mesh).fragment(j as Index);
-                bounds.grow(f.bounds.min, f.bounds.max);
+                let b = Geometry::Soup(mesh).fragment(j as Index);
+                bounds.grow(b.min, b.max);
+                *f = record(b, id);
             }
         }
     });
@@ -53,8 +56,9 @@ pub(super) fn prepare(
     root.tri_count = n as Index;
     (
         root,
-        fragments,
         Jobs {
+            scratch: None,
+            counters: None,
             triangles: Arc::new(triangles),
             depth: 0,
             children: Vec::new(),
@@ -73,6 +77,8 @@ impl Jobs {
         let result = Arc::new(OnceLock::new());
         self.children.push((slot, Arc::clone(&result)));
         let mut jobs = Jobs {
+            scratch: None,
+            counters: self.counters.clone(),
             triangles: Arc::clone(&self.triangles),
             depth: self.depth,
             children: Vec::new(),
@@ -88,10 +94,21 @@ impl Jobs {
         let bins = work.bins;
         builder.ctx.unwrap().spawn(move || {
             let triangles = Arc::clone(&jobs.triangles);
-            let builder = Builder {
+            let mut builder = Builder {
                 g: Geometry::Soup(&triangles),
                 ..template
             };
+            if let Some(c) = &jobs.counters {
+                let n = node.tri_count as usize;
+                if n > builder.leaf_prims && hq_tasks::bins(n) > 1 {
+                    jobs.scratch = c.bins();
+                    if jobs.scratch.is_none() {
+                        // Join outstanding owned work before invalidating the handle.
+                        c.reject();
+                        builder.leaf_prims = usize::MAX;
+                    }
+                }
+            }
             let mut nodes = vec![node];
             let mut ids = Vec::with_capacity(node.tri_count as usize);
             let mut dst = vec![Fragment::default(); src.len()];
@@ -108,6 +125,9 @@ impl Jobs {
                 1,
                 Some(&mut jobs),
             );
+            if let Some(c) = &jobs.counters {
+                c.publish(nodes.len() - 1, ids.len());
+            }
             assert!(result
                 .set(Part {
                     nodes,
@@ -161,9 +181,14 @@ fn combine<const NEON: bool>(dst: &mut [Bin<NEON>], src: &[Bin<NEON>]) {
 pub(super) fn objects<const B: usize, const NEON: bool>(
     f: &[Fragment],
     ctx: &BvhContext<'_>,
+    active: usize,
+    scratch: Option<&mut super::storage::Bins>,
     fill: impl Fn(&[Fragment], &mut [[Bin<NEON>; B]; 3]) + Sync,
 ) -> [[Bin<NEON>; B]; 3] {
     let count = hq_tasks::bins(f.len());
+    if let Some(s) = scratch {
+        return s.reduce(count, active, 3, ctx, |i, out| fill(span(f, i, count), out));
+    }
     let mut jobs: Vec<_> = (0..count).map(|i| (i, [[Bin::empty(); B]; 3])).collect();
     dispatch(&mut jobs, 1, Some(ctx), |batch| {
         for (i, out) in batch {
@@ -186,8 +211,22 @@ pub(super) fn spatial<const B: usize, const NEON: bool>(
     n: Node,
     active: usize,
     axes: u8,
+    scratch: Option<&mut super::storage::Bins>,
 ) -> Vec<[Bin<NEON>; B]> {
     let count = hq_tasks::bins(f.len());
+    if let Some(s) = scratch {
+        return s
+            .reduce(count, active, 1, ctx, |i, out| {
+                let (slice, axis) = hq_tasks::axis_job(i);
+                if axes & (1 << axis) != 0 {
+                    let grid = Grid::new(n, axis, active);
+                    for &item in span(f, slice, count) {
+                        grid.insert(item, g, &mut out[axis]);
+                    }
+                }
+            })
+            .to_vec();
+    }
     let mut jobs: Vec<_> = (0..3 * count).map(|i| (i, [Bin::empty(); B])).collect();
     dispatch(&mut jobs, 1, Some(ctx), |batch| {
         for (i, out) in batch {

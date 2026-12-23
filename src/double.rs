@@ -40,7 +40,7 @@ mod instance;
 pub use instance::Instance;
 
 #[path = "maintenance.rs"]
-mod maintenance;
+pub(crate) mod maintenance;
 
 #[path = "epo.rs"]
 mod epo;
@@ -64,7 +64,7 @@ mod verbose;
 pub use verbose::{VerboseBvh, VerboseNode};
 
 #[path = "hq.rs"]
-mod hq;
+pub(crate) mod hq;
 
 #[path = "cpu.rs"]
 mod cpu;

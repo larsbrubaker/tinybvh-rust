@@ -7,7 +7,7 @@ use super::{
 };
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Fragment {
+pub(crate) struct Fragment {
     pub(super) bounds: Node,
     pub(super) id: Index,
     pub(super) clipped: bool,
@@ -321,6 +321,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
         budget: usize,
         count: usize,
         workers: usize,
+        mut scratch: Option<&mut storage::Bins>,
     ) -> Option<Plan> {
         let extent: Vec3 = std::array::from_fn(|k| n.max[k] - n.min[k]);
         let split_cost = self.split_cost(n);
@@ -344,7 +345,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
             .as_ref()
             .filter(|_| crate::hq_tasks::bins(f.len()) > 1);
         let bins = match sliced {
-            Some(ctx) => schedule::objects(f, ctx, fill),
+            Some(ctx) => schedule::objects(f, ctx, count, scratch.as_deref_mut(), fill),
             None => bin_slices(f, workers, fill),
         };
         for k in 0..3 {
@@ -382,8 +383,8 @@ impl<const NEON: bool> Builder<'_, NEON> {
         let smallest = if extent[k] < extent[2] { k } else { 2 };
         axes = crate::partition::spatial_axes(axes, smallest as u8, self.skip_smallest);
         score *= 0.985f32 as Float;
-        let parallel =
-            sliced.map(|ctx| schedule::spatial::<BINS, NEON>(f, ctx, self.g, n, count, axes));
+        let parallel = sliced
+            .map(|ctx| schedule::spatial::<BINS, NEON>(f, ctx, self.g, n, count, axes, scratch));
         for k in 0..3 {
             if axes & (1 << k) == 0 {
                 continue;
@@ -467,6 +468,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
         out: &mut [Fragment],
         count: usize,
         workers: usize,
+        scratch: Option<&mut storage::Bins>,
     ) -> Option<(Node, Node, usize, usize)> {
         let mut a = 0;
         let mut b = out.len();
@@ -476,7 +478,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
             }
             None
         } else {
-            self.choose::<BINS>(n, f, b, count, workers)
+            self.choose::<BINS>(n, f, b, count, workers, scratch)
         };
         if let Some(mut p) = plan {
             let k = p.axis;
@@ -593,7 +595,7 @@ impl<'a> Bvh<'a> {
         skip_smallest: bool,
         bins: [usize; 2],
         costs: crate::SahCosts,
-        pool: super::tree::BuildPool,
+        mut pool: super::tree::BuildPool,
     ) -> Self {
         const {
             assert!(EVEN >= 2 && EVEN <= 128 && ODD >= 2 && ODD <= 128);
@@ -610,14 +612,33 @@ impl<'a> Bvh<'a> {
         };
         let threaded_build = pool.use_threads(count, threads);
         let threaded = context.filter(|_| threaded_build);
-        let (root, mut src, mut jobs) = if let Some(ctx) = &threaded {
-            let (root, src, jobs) = schedule::prepare(geometry, capacity, ctx);
+        let mut supplied = pool.supplied.take().and_then(|s| s.spatial.take());
+        let (root, mut src, mut jobs) = if let Some(s) = &mut supplied {
+            (s.root, std::mem::take(&mut s.src), s.jobs.take())
+        } else if let Some(ctx) = &threaded {
+            let mut src = vec![Fragment::default(); capacity];
+            let (root, jobs) = schedule::prepare(
+                geometry,
+                &mut src,
+                |bounds, id| Fragment {
+                    bounds,
+                    id,
+                    clipped: false,
+                },
+                ctx,
+            );
             (root, src, Some(jobs))
         } else {
             let (root, src) = prepare(geometry, capacity, workers);
             (root, src, None)
         };
-        let mut dst = vec![Fragment::default(); capacity];
+        let mut local = Vec::new();
+        let dst = if let Some(s) = &mut supplied {
+            s.tmp.vector()
+        } else {
+            local.resize(capacity, Fragment::default());
+            &mut local
+        };
         let slots = crate::reload_policy::node_slots(count, false).expect("SBVH pool overflow");
         let (mut nodes, mut indices) = pool.buffers(slots);
         nodes.extend([root, Node::default()]);
@@ -639,20 +660,31 @@ impl<'a> Bvh<'a> {
             &mut indices,
             Work {
                 src: &mut src,
-                dst: &mut dst,
+                dst,
                 start: 0,
                 bins,
             },
             workers,
             jobs.as_mut(),
         );
-        // Deferred jobs own their spans. Release both large scratch
-        // arrays before the barrier starts draining a caller's queue.
+        // Jobs own their spans. The local bin buffers are released before
+        // the barrier, the supplied partition array immediately after it.
         drop(src);
-        drop(dst);
-        if let (Some(ctx), Some(jobs)) = (threaded, jobs) {
+        let external = supplied.is_some();
+        drop(local);
+
+        if let (Some(ctx), Some(mut jobs)) = (threaded, jobs) {
+            if let Some(c) = &jobs.counters {
+                c.publish(nodes.len() - 2, indices.len());
+            }
+            drop(jobs.scratch.take());
             ctx.barrier();
+            drop(supplied.take());
+            let counters = jobs.counters.clone();
             jobs.join(&mut nodes, &mut indices);
+            if let Some(c) = counters {
+                c.finish(nodes.len(), indices.len());
+            }
         }
         // Each successful two-sided clip adds one live reference. Read
         // that count before padding an unsplit root to its reserved size.
@@ -685,9 +717,9 @@ impl<'a> Bvh<'a> {
             opacity: None,
         };
         // Compact uses PoolAvailable independently of build job hooks.
-        if let Some(ctx) =
-            context.filter(|c| threads != 1 && (threaded.is_some() || c.parallel_for.is_some()))
-        {
+        if let Some(ctx) = context.filter(|c| {
+            !external && threads != 1 && (threaded.is_some() || c.parallel_for.is_some())
+        }) {
             tree.compact_with_context(true, &ctx);
         }
         tree
@@ -696,6 +728,9 @@ impl<'a> Bvh<'a> {
 
 #[path = "presplit.rs"]
 pub(super) mod presplit;
+#[path = "hq_storage.rs"]
+pub(super) mod storage;
+use storage::native as prepare;
 
 pub(super) fn spatial_workers(n: usize, limit: usize) -> usize {
     if n < 5000 || (limit == 0 && n < 50000) {
@@ -703,57 +738,6 @@ pub(super) fn spatial_workers(n: usize, limit: usize) -> usize {
     } else {
         crate::parallel::workers(limit)
     }
-}
-
-// Initialize independent contiguous ranges. Combining the per-range bounds
-// in ascending order retains the last input's sign on equal zero extrema.
-fn prepare(g: Geometry<'_>, capacity: usize, workers: usize) -> (Node, Vec<Fragment>) {
-    let n = g.count();
-    let tasks = workers.min(n.div_ceil(8192));
-    let mut src = Vec::with_capacity(capacity);
-    let mut root = Node::empty();
-    if tasks == 1 {
-        for id in 0..n as Index {
-            let bounds = g.fragment(id);
-            root.grow(bounds.min, bounds.max);
-            src.push(Fragment {
-                bounds,
-                id,
-                clipped: false,
-            });
-        }
-        src.resize(capacity, Fragment::default());
-    } else {
-        src.resize(capacity, Fragment::default());
-        let size = n.div_ceil(tasks);
-        let fill = |chunk: &mut [Fragment], start: usize| {
-            let mut result = Node::empty();
-            for (i, f) in chunk.iter_mut().enumerate() {
-                let id = (start + i) as Index;
-                let bounds = g.fragment(id);
-                result.grow(bounds.min, bounds.max);
-                *f = Fragment {
-                    bounds,
-                    id,
-                    clipped: false,
-                };
-            }
-            result
-        };
-        std::thread::scope(|scope| {
-            let mut chunks = src[..n].chunks_mut(size).enumerate();
-            let (_, first) = chunks.next().unwrap();
-            let handles: Vec<_> = chunks
-                .map(|(i, chunk)| scope.spawn(move || fill(chunk, i * size)))
-                .collect();
-            root = fill(first, 0);
-            for h in handles {
-                root = union(root, h.join().unwrap());
-            }
-        });
-    }
-    root.tri_count = n as Index;
-    (root, src)
 }
 
 #[path = "hq_api.rs"]

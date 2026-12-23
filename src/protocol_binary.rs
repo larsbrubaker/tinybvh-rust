@@ -135,25 +135,74 @@ pub(super) struct BinaryBuffers {
     nodes: Buffer<Node>,
     indices: Buffer<Index>,
     pub(super) fragments: Buffer<Node>,
+    pub(super) spatial: Option<Box<super::hq::storage::Workspace>>,
     pub(super) hploc: Option<Box<super::hploc::Workspace>>,
     pub(super) presplit: Option<Node>,
     pub(super) counter: Option<super::scheduled::Counter>,
     pub(super) sweep: Option<Box<super::sweep::Workspace>>,
-    count: usize,
+    slots: usize,
 }
 
 impl BinaryBuffers {
-    fn reserve(header: &Buffer<Header>, count: usize) -> Option<Box<Self>> {
+    fn reserve(header: &Buffer<Header>, slots: usize) -> Option<Box<Self>> {
         Some(Box::new(Self {
+            spatial: None,
             sweep: None,
             hploc: None,
             presplit: None,
             counter: None,
-            nodes: header.buffer(HandlePart::Nodes(count.checked_mul(2)?))?,
-            indices: header.buffer(HandlePart::Indices(count))?,
-            fragments: header.buffer(HandlePart::Fragments(count))?,
-            count,
+            nodes: header.buffer(HandlePart::Nodes(slots))?,
+            indices: header.buffer(HandlePart::Indices(slots / 2))?,
+            fragments: header.buffer(HandlePart::Fragments(slots / 2))?,
+            slots,
         }))
+    }
+
+    fn compact(
+        &mut self,
+        header: &Buffer<Header>,
+        tree: &mut Bvh<'_>,
+        enabled: bool,
+    ) -> Option<()> {
+        if tree.nodes[0].is_leaf() {
+            return Some(());
+        }
+        let ctx = header
+            .context
+            .filter(|c| enabled && c.parallel_for.is_some());
+        let tasks = crate::convert_tasks::count(tree.nodes.len(), ctx.is_some());
+        let mut nodes: Buffer<Node> = header.buffer(HandlePart::Nodes(self.slots))?;
+        let mut ids: Buffer<Index> = header.buffer(HandlePart::Indices(self.slots / 2))?;
+        let mut jobs: Option<Buffer<super::maintenance::compact::Job>> = if tasks > 1 {
+            Some(header.buffer(HandlePart::CompactJobs(
+                2 * crate::convert_tasks::target(tasks),
+            ))?)
+        } else {
+            None
+        };
+        let mut output = super::maintenance::compact::Buffers {
+            nodes: std::mem::take(nodes.vector()),
+            ids: std::mem::take(ids.vector()),
+            jobs: jobs
+                .as_mut()
+                .map(|j| std::mem::take(j.vector()))
+                .unwrap_or_default(),
+        };
+        super::maintenance::reorder_into(
+            &mut tree.nodes,
+            &mut tree.indices,
+            1,
+            ctx.as_ref(),
+            &mut output,
+        );
+        if let Some(mut j) = jobs.take() {
+            *j.vector() = output.jobs;
+        }
+        *self.nodes.vector() = output.nodes;
+        *self.indices.vector() = output.ids;
+        self.nodes = nodes;
+        self.indices = ids;
+        Some(())
     }
 
     pub(super) fn attach<'p>(&'p mut self, pool: &mut super::tree::BuildPool<'p>) {
@@ -196,6 +245,11 @@ impl<'a> ProtocolBinary<'a> {
         let scalar = settings.use_full_sweep
             || hploc
             || (!settings.use_spatial_splits && super::SIMD_BUILD.zip(settings.simd).is_none());
+        let spatial = !quick
+            && !scalar
+            && settings.use_spatial_splits
+            && (settings.binned_bvh || super::SIMD_BUILD.zip(settings.simd).is_none())
+            && header.context.is_some();
         let factor = settings.presplit_factor.filter(|_| !quick && scalar);
         let mut capacity = count;
         if let Some(factor) = factor {
@@ -213,16 +267,17 @@ impl<'a> ProtocolBinary<'a> {
         self.recover_buffers();
         // The ordinary handle uses the native parallel presplit preparer.
         // Explicit contexts mirror the reference's serial presplit phase.
-        if !quick && (!scalar || (factor.is_some() && header.context.is_none())) {
+        if !quick && !spatial && (!scalar || (factor.is_some() && header.context.is_none())) {
             self.buffers = None;
             input.rebuild(&mut self.slot, settings, quick, header.context);
             return Ok(());
         }
-        if self.buffers.as_ref().is_none_or(|b| b.count < capacity) {
+        let slots = crate::reload_policy::node_slots(capacity, !spatial)
+            .ok_or_else(|| header.allocation_failed())?;
+        if self.buffers.as_ref().is_none_or(|b| b.slots < slots) {
             self.buffers = None;
             self.buffers = Some(
-                BinaryBuffers::reserve(header, capacity)
-                    .ok_or_else(|| header.allocation_failed())?,
+                BinaryBuffers::reserve(header, slots).ok_or_else(|| header.allocation_failed())?,
             );
         }
         let mut storage = self.buffers.take().unwrap();
@@ -242,7 +297,18 @@ impl<'a> ProtocolBinary<'a> {
         let scheduled = header.context.is_some_and(|ctx| {
             super::tree::BuildPool::scheduled(&ctx).use_threads(actual, settings.threads)
         });
-        if !quick && hploc {
+        if spatial {
+            storage.spatial = Some(
+                super::hq::storage::Workspace::prepare(
+                    header,
+                    geometry,
+                    storage.fragments.vector(),
+                    scheduled,
+                    settings,
+                )
+                .ok_or_else(|| header.allocation_failed())?,
+            );
+        } else if !quick && hploc {
             storage.hploc = Some(
                 super::hploc::Workspace::reserve(header, actual)
                     .ok_or_else(|| header.allocation_failed())?,
@@ -267,14 +333,35 @@ impl<'a> ProtocolBinary<'a> {
                     .ok_or_else(|| header.allocation_failed())?,
             );
         }
-        self.slot.construct_in(
-            geometry,
-            settings,
-            quick,
-            header.context,
-            Some(&mut storage),
-        );
+        let failed = storage.spatial.as_ref().map(|s| s.failed.clone());
+        let mut build = settings;
+        if spatial {
+            build.post_optimize = None;
+        }
+        self.slot
+            .construct_in(geometry, build, quick, header.context, Some(&mut storage));
         self.buffers = Some(storage);
+        if failed.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(header.allocation_failed());
+        }
+        if spatial {
+            let tree = self.slot.tree_mut().unwrap();
+            self.buffers
+                .as_mut()
+                .unwrap()
+                .compact(header, tree, settings.threads != 1)
+                .ok_or_else(|| header.allocation_failed())?;
+            if let Some(iterations) = settings.post_optimize {
+                tree.saved_settings = Some(Box::new(settings.into()));
+                tree.optimize_in(
+                    iterations,
+                    8,
+                    0.1,
+                    settings.threads,
+                    header.context.as_ref(),
+                );
+            }
+        }
         Ok(())
     }
 }

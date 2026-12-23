@@ -18,6 +18,16 @@ pub enum HandlePart {
     Indices(usize),
     /// Per-primitive bounds for splitting.
     Fragments(usize),
+    /// Ping-pong spatial partition records, including split slack.
+    SpatialTemporary(usize),
+    /// Next spatial fragment after the original triangles.
+    FragmentCounter,
+    /// Horizontal spatial binning scratch, shared by successive local nodes.
+    SpatialBounds(usize),
+    SpatialEnter(usize),
+    SpatialExit(usize),
+    /// Five index fields per possible compaction subtree.
+    CompactJobs(usize),
     /// One priority per original triangle.
     PresplitPriorities(usize),
     /// One piece count per possible fragment, including spare slots.
@@ -48,11 +58,16 @@ impl HandlePart {
     /// Minimum capacity of the requested vector in elements.
     pub fn count(self) -> usize {
         match self {
-            Self::Header | Self::Layout(_) | Self::NodeCounter => 1,
+            Self::Header | Self::Layout(_) | Self::NodeCounter | Self::FragmentCounter => 1,
             Self::BlasList(n)
             | Self::Nodes(n)
             | Self::Indices(n)
             | Self::Fragments(n)
+            | Self::SpatialTemporary(n)
+            | Self::CompactJobs(n)
+            | Self::SpatialBounds(n)
+            | Self::SpatialEnter(n)
+            | Self::SpatialExit(n)
             | Self::PresplitPriorities(n)
             | Self::PresplitCounts(n)
             | Self::HplocTree(n)
@@ -69,9 +84,9 @@ impl HandlePart {
 }
 
 /// Supply the actual handle storage and TLAS reference lists. Rust object
-/// sizes can differ from the C++ objects. Binary Quick, H-PLOC, scalar binned
-/// and full sweep triangle builds, including presplitting, also request
-/// nodes, indices, fragments and applicable scheduling and sweep storage.
+/// sizes can differ from the C++ objects. Binary Quick, H-PLOC, scalar binned,
+/// full sweep and spatial builds, including presplitting where applicable, request
+/// nodes, indices, fragments and applicable scheduling, sweep and spatial scratch.
 /// Other builders and auxiliary scratch still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
     /// Return a vector with capacity for [HandlePart::count] elements or
@@ -127,6 +142,10 @@ pub(crate) trait Pool:
     + Provide<Header>
     + Provide<crate::Node>
     + Provide<crate::double::Node>
+    + Provide<crate::single::hq::Fragment>
+    + Provide<crate::double::hq::Fragment>
+    + Provide<crate::single::maintenance::compact::Job>
+    + Provide<crate::double::maintenance::compact::Job>
     + Provide<u32>
     + Provide<u64>
     + Provide<usize>
@@ -187,6 +206,11 @@ impl Storage<Header> {
         self.broken = true;
         fail(Code::OutOfMemory, "Fatal error in cpp-reference/tiny_bvh_base.h, line 2439:\nBVHBase::AlignedAlloc( .. ), out of memory.\n")
     }
+}
+impl<U> Storage<U>
+where
+    dyn Pool: Provide<U>,
+{
     pub(crate) fn buffer<T>(&self, part: HandlePart) -> Option<Storage<T>>
     where
         dyn Pool: Provide<T>,
@@ -195,6 +219,8 @@ impl Storage<Header> {
             super::storage_init::empty(v, n, part.count())
         })
     }
+}
+impl Storage<Header> {
     pub(super) fn copy_blases<T: Copy>(&self, blases: &[T]) -> Option<Storage<T>>
     where
         dyn Pool: Provide<T>,

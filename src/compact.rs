@@ -2,7 +2,7 @@
 // breadth-first order occur in the same order as a stopped depth-first walk.
 use super::{Index, Node};
 
-struct Job {
+pub(crate) struct Job {
     root: usize,
     node_start: usize,
     id_start: usize,
@@ -49,9 +49,16 @@ struct Output<'a> {
     id_start: usize,
 }
 
+#[derive(Default)]
+pub(in super::super) struct Buffers {
+    pub(in super::super) nodes: Vec<Node>,
+    pub(in super::super) ids: Vec<Index>,
+    pub(in super::super) jobs: Vec<Job>,
+}
 pub(super) fn parallel(
     source: &mut Vec<Node>,
     indices: &mut Vec<Index>,
+    buffers: &mut Buffers,
     tasks: usize,
     workers: usize,
     ctx: Option<&crate::BvhContext<'_>>,
@@ -60,16 +67,14 @@ pub(super) fn parallel(
     if roots.len() < 2 {
         return false;
     }
-    let mut jobs: Vec<_> = roots
-        .into_iter()
-        .map(|root| Job {
-            root,
-            node_start: 0,
-            id_start: 0,
-            descendants: 0,
-            references: 0,
-        })
-        .collect();
+    let mut jobs = std::mem::take(&mut buffers.jobs);
+    jobs.extend(roots.into_iter().map(|root| Job {
+        root,
+        node_start: 0,
+        id_start: 0,
+        descendants: 0,
+        references: 0,
+    }));
     crate::context::dispatch(&mut jobs, workers, ctx, |part| {
         let mut stack = Vec::with_capacity(32);
         for job in part {
@@ -89,9 +94,11 @@ pub(super) fn parallel(
 
     // Assign exact output spans. Leaves above the frontier and both slots
     // of every sibling pair stay in their serial positions.
-    let mut nodes = Vec::with_capacity(source.len());
+    let mut nodes = std::mem::take(&mut buffers.nodes);
+    nodes.reserve_exact(source.len());
     nodes.extend_from_slice(&source[..2]);
-    let mut ids = Vec::with_capacity(indices.len());
+    let mut ids = std::mem::take(&mut buffers.ids);
+    ids.reserve_exact(indices.len());
     let mut todo = vec![(0usize, 0usize)];
     let mut stops = jobs.iter_mut();
     while let Some((i, d)) = todo.pop() {
@@ -123,7 +130,7 @@ pub(super) fn parallel(
     let mut outputs = Vec::with_capacity(jobs.len());
     let (mut nr, mut ir) = (nodes.as_mut_slice(), ids.as_mut_slice());
     let (mut nb, mut ib) = (0, 0);
-    for j in jobs {
+    for j in &jobs {
         let (part, rest) = nr[j.node_start - nb..].split_at_mut(j.descendants);
         let (span, tail) = ir[j.id_start - ib..].split_at_mut(j.references);
         nr = rest;
@@ -164,7 +171,8 @@ pub(super) fn parallel(
             debug_assert_eq!((np, ip), (out.nodes.len(), out.ids.len()));
         }
     });
-    *source = nodes;
-    *indices = ids;
+    buffers.jobs = jobs;
+    buffers.nodes = std::mem::replace(source, nodes);
+    buffers.ids = std::mem::replace(indices, ids);
     true
 }
