@@ -115,9 +115,39 @@ static void run(int dbl, int indexed, const char *prefix) {
         }
     }
 }
+static void status(int32_t code) {
+    EMIT(code);
+    if (code) {
+        const char *err = tbvh_get_last_error();
+        CHECK(fwrite(err, strlen(err) + 1, 1, stdout) == 1);
+    }
+}
+
+static void chain(int i, int dbl) {
+    char name[32];
+    snprintf(name, sizeof(name), "chain-%d-%d", i, dbl);
+    tbvh_bvh *tree;
+    CHECK(!tbvh_create(dbl ? TBVH_LAYOUT_BVH_DOUBLE : TBVH_LAYOUT_BVH, NULL, &tree));
+    CHECK(!(dbl ? tbvh_loadd(tree, name, NULL) : tbvh_load(tree, name, NULL)));
+    double cost;
+    int32_t result = tbvh_get_sah_cost(tree, &cost);
+    status(result);
+    if (!result) EMIT(cost);
+    CHECK(tbvh_get_layout(tree) != 0);
+    status(tbvh_optimize(tree, 0));
+    int32_t layout = tbvh_get_layout(tree);
+    EMIT(layout);
+    tbvh_info info;
+    status(tbvh_get_info(tree, &info));
+    status(tbvh_get_sah_cost(tree, &cost));
+    tbvh_destroy(tree);
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 2);
     for (int dbl = 0; dbl < 2; ++dbl)
         for (int indexed = 0; indexed < 2; ++indexed)
             run(dbl, indexed, argv[1]);
+    for (int i = 0; i < 7; ++i)
+        for (int dbl = 0; dbl < 2; ++dbl) chain(i, dbl);
 }

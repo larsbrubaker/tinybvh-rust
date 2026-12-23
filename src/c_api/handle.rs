@@ -323,10 +323,12 @@ impl<'a> DoubleHandle<'a> {
             ));
         }
         match &self.tree {
-            Tree::Binary(slot) => slot.tree().map(|b| b.sah_cost()),
-            Tree::Packed(tree) => tree.as_ref().map(|b| b.packed().sah_cost()),
+            Tree::Binary(slot) => slot
+                .tree()
+                .map(|b| b.protocol_sah_cost().map_err(super::sah_error)),
+            Tree::Packed(tree) => tree.as_ref().map(|b| Ok(b.packed().sah_cost())),
         }
-        .ok_or_else(|| fail(Code::NotBuilt, "tbvh_get_sah_cost: not built"))
+        .unwrap_or_else(|| Err(fail(Code::NotBuilt, "tbvh_get_sah_cost: not built")))
     }
 
     fn placement(&'a self, transform: [f64; 16]) -> Instance<'a> {

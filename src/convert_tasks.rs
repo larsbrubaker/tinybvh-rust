@@ -128,3 +128,23 @@ fn collapse_stack_boundary() {
     assert!(can_expand(257));
     assert!(!can_expand(258));
 }
+
+// After popping the current node the work list contains exactly the
+// deferred right children. SAH saves one index per child, verbose
+// conversion saves an index and its parent in twice the space.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures
+        ok == (!bounded || old(work)@.len() + 1 <= 128),
+        ok == (!bounded || 2 * old(work)@.len() + 2 <= 256),
+        ok ==> final(work)@ == old(work)@.push(right).push(left),
+        !ok ==> final(work)@ == old(work)@,
+))]
+pub(crate) fn push_children<T>(work: &mut Vec<T>, left: T, right: T, bounded: bool) -> bool {
+    if bounded && work.len() >= 128 {
+        return false;
+    }
+    work.push(right);
+    work.push(left);
+    true
+}

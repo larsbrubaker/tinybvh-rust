@@ -544,8 +544,20 @@ impl Bvh<'_> {
         threads: usize,
         ctx: Option<&crate::BvhContext<'_>>,
     ) {
+        self.try_optimize_in(iterations, mu, epsilon, threads, ctx, false)
+            .expect("growable conversion stack");
+    }
+    pub(crate) fn try_optimize_in(
+        &mut self,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+        bounded: bool,
+    ) -> Result<(), crate::convert_tasks::TooDeep> {
         // BVH::Optimize calls PassSettingsTo before ConvertFrom.
-        let mut tree = VerboseBvh::from_bvh_with_costs(self, self.costs());
+        let mut tree = VerboseBvh::try_from_binary(self, self.costs(), bounded)?;
         tree.optimize_in(iterations, mu, epsilon, threads, ctx);
         tree.sort_indices();
         // CopyBasePropertiesFrom resets the leaf hint during conversion,
@@ -558,6 +570,7 @@ impl Bvh<'_> {
         *self = tree.collapse_binary(settings);
         self.pool = Some(allocated.max(self.allocated_nodes()));
         self.reusable_pool = reusable_pool;
+        Ok(())
     }
 }
 

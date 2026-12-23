@@ -5,6 +5,9 @@ use tinybvh_rust::{c_api::*, CpuKernel};
 #[allow(dead_code)]
 mod kernels;
 
+#[path = "support/c_depth.rs"]
+mod depth;
+
 fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str) -> Vec<u8> {
     let exe = format!("target/c-external-cache-{}", std::process::id());
     let obj = format!("{exe}.o");
@@ -197,6 +200,7 @@ fn caller_geometry_overrides_cache_trailer() {
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("prefix");
     let prefix = path.to_str().unwrap();
+    depth::write(&dir);
     let data = oracle(CpuKernel::native(), &dir, prefix);
     for disk in [false, true] {
         let mut bytes = &data[..];
@@ -224,6 +228,7 @@ fn caller_geometry_overrides_cache_trailer() {
             u64,
             24
         );
+        depth::check(&dir, &mut bytes, disk);
         assert!(bytes.is_empty());
     }
     std::fs::remove_dir_all(dir).unwrap();

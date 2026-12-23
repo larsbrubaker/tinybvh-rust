@@ -42,7 +42,16 @@ macro_rules! binary_stats {
             self.preorder(root, |_, n, _| count += n.tri_count);
             count
         }
-        fn preorder(&self, root: Index, mut f: impl FnMut(usize, &Node, u32)) {
+        fn preorder(&self, root: Index, f: impl FnMut(usize, &Node, u32)) {
+            self.try_preorder(root, false, f)
+                .expect("growable preorder stack");
+        }
+        fn try_preorder(
+            &self,
+            root: Index,
+            bounded: bool,
+            mut f: impl FnMut(usize, &Node, u32),
+        ) -> Result<(), crate::convert_tasks::TooDeep> {
             assert_ne!(root, 1, "reserved slot");
             let mut stack = vec![(usize::try_from(root).unwrap(), 0u32)];
             while let Some((i, d)) = stack.pop() {
@@ -50,9 +59,17 @@ macro_rules! binary_stats {
                 f(i, n, d);
                 if !n.is_leaf() {
                     let j = n.left_first as usize;
-                    stack.extend([(j + 1, d + 1), (j, d + 1)]);
+                    if !crate::convert_tasks::push_children(
+                        &mut stack,
+                        (j, d + 1),
+                        (j + 1, d + 1),
+                        bounded,
+                    ) {
+                        return Err(crate::convert_tasks::TooDeep);
+                    }
                 }
             }
+            Ok(())
         }
         /// Maximum depth with a root depth of zero.
         pub fn depth(&self) -> u32 {
@@ -67,29 +84,42 @@ macro_rules! binary_stats {
         }
         /// TinyBVH only normalizes at the root of a nontrivial hierarchy.
         pub fn subtree_sah_cost(&self, index: Index) -> Float {
+            self.try_sah_cost(index, false).expect("growable SAH stack")
+        }
+        fn try_sah_cost(
+            &self,
+            index: Index,
+            bounded: bool,
+        ) -> Result<Float, crate::convert_tasks::TooDeep> {
             assert_ne!(index, 1, "reserved slot");
             let root = &self.nodes()[usize::try_from(index).unwrap()];
             let area = root.surface_area();
             if root.is_leaf() {
-                return self.costs().intersection as Float * area * root.tri_count as Float;
+                return Ok(self.costs().intersection as Float * area * root.tri_count as Float);
             }
-            if index == 0 && area <= 0. {
-                return 0.;
+            // The C protocol can report overflow even on a zero-area root.
+            if !bounded && index == 0 && area <= 0. {
+                return Ok(0.);
             }
             let mut sum = 0.;
-            self.preorder(index, |_, n, _| {
+            self.try_preorder(index, bounded, |_, n, _| {
                 sum += self.costs().weight(n.tri_count) * n.surface_area() as f64
-            });
-            if index == 0 {
+            })?;
+            Ok(if index != 0 {
+                sum as Float
+            } else if area > 0. {
                 (sum / area as f64) as Float
             } else {
-                sum as Float
-            }
+                0.
+            })
         }
     };
 }
 impl Bvh<'_> {
     binary_stats!();
+    pub(crate) fn protocol_sah_cost(&self) -> Result<Float, crate::convert_tasks::TooDeep> {
+        self.try_sah_cost(0, true)
+    }
     pub fn primitive_count(&self) -> Index {
         if self.spatial {
             return self.subtree_primitive_count(0);

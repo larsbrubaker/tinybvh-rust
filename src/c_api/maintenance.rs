@@ -34,13 +34,17 @@ impl<'a> Handle<'a> {
                 if tree.is_tlas() {
                     return Err(fail(Code::Unsupported, "tbvh_optimize: not for a TLAS"));
                 }
-                tree.optimize_in(
+                tree.try_optimize_in(
                     iterations,
                     8,
                     0.1,
                     self.settings.to_build_settings()?.threads,
                     self.context.as_ref(),
-                );
+                    true,
+                ).map_err(|_| {
+                    self.broken = true;
+                    fail(Code::Fatal, "Fatal error in cpp-reference/tiny_bvh_base.h, line 5065:\nBVH_Verbose::ConvertFrom( .. ), tree too deep.\n")
+                })?;
             },
             cpu => {
                 if cpu.intermediates().is_none() {

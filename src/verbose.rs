@@ -104,6 +104,12 @@ impl<'a> VerboseBvh<'a> {
         &self.indices
     }
     fn expand(source: &[Node]) -> Vec<VerboseNode> {
+        Self::try_expand(source, false).expect("growable conversion stack")
+    }
+    fn try_expand(
+        source: &[Node],
+        bounded: bool,
+    ) -> Result<Vec<VerboseNode>, crate::convert_tasks::TooDeep> {
         let mut nodes = vec![VerboseNode::default(); source.len()];
         nodes[0].parent = Index::MAX;
         let mut work = vec![0];
@@ -118,12 +124,14 @@ impl<'a> VerboseBvh<'a> {
             } else {
                 v.left = n.left_first;
                 v.right = n.left_first + 1;
-                work.extend([v.right, v.left]);
+                if !crate::convert_tasks::push_children(&mut work, v.left, v.right, bounded) {
+                    return Err(crate::convert_tasks::TooDeep);
+                }
                 nodes[n.left_first as usize].parent = i;
                 nodes[n.left_first as usize + 1].parent = i;
             }
         }
-        nodes
+        Ok(nodes)
     }
     /// Convert into a fresh verbose destination using its default SAH costs.
     pub fn from_bvh(tree: &Bvh<'a>) -> Self {
@@ -132,7 +140,14 @@ impl<'a> VerboseBvh<'a> {
 
     /// Convert with the destination's traversal and intersection costs.
     pub fn from_bvh_with_costs(tree: &Bvh<'a>, costs: crate::SahCosts) -> Self {
-        let nodes = Self::expand(&tree.nodes);
+        Self::try_from_binary(tree, costs, false).expect("growable conversion stack")
+    }
+    fn try_from_binary(
+        tree: &Bvh<'a>,
+        costs: crate::SahCosts,
+        bounded: bool,
+    ) -> Result<Self, crate::convert_tasks::TooDeep> {
+        let nodes = Self::try_expand(&tree.nodes, bounded)?;
         // A cache can declare stale presplit fragments without backing slots.
         // The original file and a second conversion must both stay bounded.
         let mut count = tree.tri_count as usize;
@@ -141,7 +156,7 @@ impl<'a> VerboseBvh<'a> {
         }
         let pool = crate::reload_policy::node_slots(count, tree.refittable)
             .expect("verbose node pool overflow");
-        Self {
+        Ok(Self {
             costs,
             pool,
             binary_pool: tree.bounded_pool(),
@@ -159,7 +174,7 @@ impl<'a> VerboseBvh<'a> {
             spatial: tree.spatial,
             watertight: tree.watertight,
             opacity: tree.opacity,
-        }
+        })
     }
     pub fn costs(&self) -> crate::SahCosts {
         self.costs

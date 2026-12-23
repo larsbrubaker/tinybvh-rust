@@ -306,7 +306,11 @@ impl<'a> SingleHandle<'a> {
         match &self.tree {
             Tree::Pair(p) => return p.sah_cost(),
             Tree::Wide(w) => return w.sah_cost(),
-            Tree::Binary(slot) => slot.tree().map(|b| Ok(f64::from(b.sah_cost()))),
+            Tree::Binary(slot) => slot.tree().map(|b| {
+                b.protocol_sah_cost()
+                    .map(f64::from)
+                    .map_err(super::sah_error)
+            }),
             Tree::Packed(tree) => tree.as_deref().map(packed_cost),
             Tree::Packed8(tree) => tree.as_deref().map(packed_cost),
         }
