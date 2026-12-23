@@ -78,7 +78,7 @@ struct Plan<const M: usize> {
 }
 impl<const M: usize> Plan<M> {
     const EMPTY: Self = Self {
-        costs: [FAR; M],
+        costs: [0.; M],
         split: [0; M],
         first: 0,
         count: 0,
@@ -420,10 +420,10 @@ impl<const M: usize> Mbvh<M> {
                     plans[j + 1].contiguous = true;
                 }
             }
-            let workers = if source.len() < 65536 {
+            let workers = if source.len() < 32768 {
                 1
             } else {
-                crate::parallel::workers(threads).min(source.len() / 32768)
+                crate::parallel::workers(threads).min(source.len() / 16384)
             };
             if workers == 1 {
                 for i in (0..source.len()).rev() {
@@ -508,7 +508,14 @@ impl<const M: usize> Mbvh<M> {
                     }
                 } else {
                     scratch.resize(ids.len(), Plan::EMPTY);
-                    crate::parallel::chunks(ids, &mut scratch, threads, |src, dst| {
+                    // Avoid launching a worker for just a few hundred plans.
+                    let limit = ids.len() / 4096;
+                    let limit = if threads == 0 {
+                        limit
+                    } else {
+                        limit.min(threads)
+                    };
+                    crate::parallel::chunks(ids, &mut scratch, limit, |src, dst| {
                         for (&i, out) in src.iter().zip(dst) {
                             *out = Plan::collapse::<QUADS>(
                                 source[i],

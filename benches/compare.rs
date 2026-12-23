@@ -162,7 +162,7 @@ macro_rules! bench {
         let mut bytes=Vec::new();
         for rep in 0..6{
             let start=Instant::now();
-            let tree=Bvh::build_configured(&triangles,tinybvh_rust::BuildSettings {
+            let mut tree=Bvh::build_configured(&triangles,tinybvh_rust::BuildSettings {
                 threads:$threads,
                 simd: if $native { SimdBuilder::native() } else { None },
                 ..Default::default()
@@ -175,11 +175,15 @@ macro_rules! bench {
             let start=Instant::now();
             let shadow=tree.occluded_batch(&rays,$threads);
             let any=start.elapsed();
+            // C++ ConvertFrom compacts unordered input in the first timer.
+            // Both widths then share the same ordered tree and permutation.
+            let options=$module::WideOptions { threads:$threads, ..Default::default() };
             let start=Instant::now();
-            let wide4=$module::Mbvh::<4>::with_threads(&tree,0,$threads);
+            let wide4=$module::MbvhSlot::<4>::convert_from(&mut tree,options);
             let four=start.elapsed();
+            let ordered=wide4.binary().unwrap();
             let start=Instant::now();
-            let wide8=$module::Mbvh::<8>::with_threads(&tree,0,$threads);
+            let wide8=$module::MbvhSlot::<8>::from_bvh(ordered,options);
             let eight=start.elapsed();
             std::hint::black_box((&wide4,&wide8));
             let mut quick=Bvh::build_quick_with_threads(&triangles,1);
@@ -241,21 +245,29 @@ macro_rules! bench {
                 if i==1{continue;}
                 for v in n.min.into_iter().chain(n.max){bytes.extend(v.to_ne_bytes());}
             }
-            bytes.extend((animated4.nodes().len() as u64).to_ne_bytes());
-            for n in animated4.nodes(){
-                for v in n.min.into_iter().chain(n.max){bytes.extend(v.to_ne_bytes());}
+            fn record_wide<const M: usize>(bytes: &mut Vec<u8>, wide: &$module::Mbvh<M>) {
+                bytes.extend((wide.nodes().len() as u64).to_ne_bytes());
+                for n in wide.nodes(){
+                    for v in n.min.into_iter().chain(n.max){bytes.extend(v.to_ne_bytes());}
+                    bytes.extend(n.tri_count.to_ne_bytes());
+                    if n.is_leaf(){bytes.extend(n.first_tri.to_ne_bytes());}
+                    bytes.extend(n.child_count.to_ne_bytes());
+                    for id in &n.child[..n.child_count as usize]{bytes.extend(id.to_ne_bytes());}
+                }
             }
-            bytes.extend((animated8.nodes().len() as u64).to_ne_bytes());
-            for n in animated8.nodes(){
-                for v in n.min.into_iter().chain(n.max){bytes.extend(v.to_ne_bytes());}
-            }
+            record_wide(&mut bytes,&animated4);
+            record_wide(&mut bytes,&animated8);
+            record_wide(&mut bytes,wide4.wide().unwrap());
+            record_wide(&mut bytes,wide8.wide().unwrap());
+            bytes.extend((ordered.primitive_indices().len() as u64).to_ne_bytes());
+            for id in ordered.primitive_indices(){bytes.extend(id.to_ne_bytes());}
             }
         }
         let result=median(times);
         let stride=4*width+5;
         assert_eq!(bytes.len(),expected.len());
         let (actual_tree,expected_tree)=(&bytes[rays.len()*stride..],&expected[rays.len()*stride..]);
-        if let Some(i)=actual_tree.iter().zip(expected_tree).position(|(a,b)|a!=b){panic!("optimized, spatial, refitted, compacted or full sweep tree differs at byte {i}");}
+        if let Some(i)=actual_tree.iter().zip(expected_tree).position(|(a,b)|a!=b){panic!("binary, verbose or wide tree differs at byte {i} (Rust {}, C++ {})",actual_tree[i],expected_tree[i]);}
         let differences=bytes.chunks(stride).zip(expected.chunks(stride)).take(rays.len()).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
         let ratio:[f64;14]=std::array::from_fn(|i|result[i]/baseline[i]);
         println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | {differences} hit differences",stringify!($float),$threads,baseline,result,ratio);

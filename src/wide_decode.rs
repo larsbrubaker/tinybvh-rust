@@ -75,6 +75,49 @@ impl<const M: usize> Decoder<'_, M> {
         parent.child_count += 1;
     }
 
+    // Record each split once while counting the exact pool size. The queue
+    // already has the final breadth-first order. Even a collapsed root
+    // needs a branch wrapping its single leaf.
+    fn exact(&self, mut order: Vec<usize>, old: Option<&mut Vec<WideNode<M>>>) -> Vec<WideNode<M>> {
+        let Self { source, plans } = *self;
+        let mut counts = Vec::with_capacity(source.len() / M);
+        let mut cursor = 0;
+        while cursor < order.len() {
+            let root = order[cursor];
+            if cursor == 0 || !plans[root].leaf {
+                let base = order.len();
+                self.walk(root, |i| {
+                    assert!(i != root || plans[i].leaf);
+                    order.push(i);
+                });
+                counts.push((order.len() - base) as u8);
+            }
+            cursor += 1;
+        }
+        let mut nodes = output_pool(order.len(), old);
+        let mut child = 1;
+        let mut counts = counts.into_iter();
+        for (slot, &id) in order.iter().enumerate() {
+            let mut out = WideNode::branch(source[id]);
+            let p = &plans[id];
+            if slot != 0 && p.leaf {
+                out.first_tri = p.first;
+                out.tri_count = p.count;
+            } else {
+                let n = counts.next().unwrap();
+                let end = crate::wide_state::child_end(child, n, order.len());
+                out.child_count = n as u32;
+                for (slot, id) in out.child[..n as usize].iter_mut().zip(child..end) {
+                    *slot = id as Index;
+                }
+                child = end;
+            }
+            nodes.push(out);
+        }
+        assert_eq!(child, nodes.len());
+        nodes
+    }
+
     fn parallel_level(
         &self,
         nodes: &mut Vec<WideNode<M>>,
@@ -149,6 +192,20 @@ impl<const M: usize> Decoder<'_, M> {
     }
 }
 
+fn output_pool<const M: usize>(
+    capacity: usize,
+    old: Option<&mut Vec<WideNode<M>>>,
+) -> Vec<WideNode<M>> {
+    // Validate options, finish planning and size the pool before taking
+    // ownership of an existing allocation.
+    if let Some(old) = old.filter(|v| v.capacity() >= capacity) {
+        old.clear();
+        std::mem::take(old)
+    } else {
+        Vec::with_capacity(capacity)
+    }
+}
+
 pub(super) fn levels<const M: usize>(
     source: &[Node],
     plans: &[Plan<M>],
@@ -159,6 +216,10 @@ pub(super) fn levels<const M: usize>(
     ctx: Option<&crate::BvhContext<'_>>,
 ) -> Vec<WideNode<M>> {
     let decoder = Decoder { source, plans };
+    // Keep level dispatch for large trees and explicit schedulers.
+    if pool.is_none() && ctx.is_none() && (threads == 1 || source.len() < 131_072) {
+        return decoder.exact(order, old);
+    }
     let capacity = pool.unwrap_or_else(|| {
         // The chosen splits are final. Count only these, reusing the
         // source queue as a stack instead of storing M counts per plan.
@@ -175,14 +236,7 @@ pub(super) fn levels<const M: usize>(
         order.push(0);
         total
     });
-    // Validate options, finish planning and size the pool before taking
-    // ownership of an existing allocation.
-    let mut nodes = if let Some(old) = old.filter(|v| v.capacity() >= capacity) {
-        old.clear();
-        std::mem::take(old)
-    } else {
-        Vec::with_capacity(capacity)
-    };
+    let mut nodes = output_pool(capacity, old);
     nodes.push(WideNode::branch(source[0]));
     let mut start = 0;
     while start < nodes.len() {

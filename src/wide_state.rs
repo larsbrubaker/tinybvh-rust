@@ -43,3 +43,22 @@ pub(crate) fn rebuild_pool(previous: usize, requested: usize, reusable: bool) ->
         requested
     }
 }
+
+// A branch owns the next count entries of the breadth-first queue.
+// Its successor starts immediately after the last child.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(end =>
+    requires
+        1 <= first <= nodes,
+        1 <= count <= 8,
+        first + count <= nodes,
+    ensures
+        first < end <= nodes,
+        end == first + count,
+        forall |slot: usize| slot < count ==> first <= #[trigger] (first + slot) < end,
+))]
+pub(crate) fn child_end(first: usize, count: u8, nodes: usize) -> usize {
+    let end = first + count as usize;
+    debug_assert!(end <= nodes);
+    end
+}

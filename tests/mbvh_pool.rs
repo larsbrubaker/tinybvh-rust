@@ -189,3 +189,55 @@ fn mbvh_pool_across_rebuilds() {
     cases!(tinybvh_rust::double, f64, u64, 8, input);
     assert!(input.is_empty());
 }
+
+#[test]
+fn exact_queue_matches_level_decoder() {
+    macro_rules! compare {
+        ($api:path, $float:ty) => {{
+            use $api as b;
+            let mesh: Vec<b::Triangle> = (0..4097)
+                .map(|i| {
+                    let x = ((i * 137) % 4097) as $float;
+                    [[x, -0., 1.], [x + 0.5, 1., 1.], [x, 1., 0.]]
+                })
+                .collect();
+            fn check<const M: usize>(tree: &b::Bvh<'_>) {
+                let weights: Vec<_> = (0..tree.nodes().len())
+                    .map(|i| (1 + i % 13) as $float)
+                    .collect();
+                for threads in [1, 4] {
+                    for leaf_limit in [0, 8, 8192] {
+                        let options = b::WideOptions {
+                            threads,
+                            leaf_limit,
+                            quads: leaf_limit != 0,
+                            probabilities: (leaf_limit == 8).then_some(&weights),
+                            ..Default::default()
+                        };
+                        let exact = b::Mbvh::<M>::from_bvh_with_pool(tree, options, true, true);
+                        let level = b::Mbvh::<M>::from_bvh_with_pool(tree, options, true, false);
+                        assert_eq!(exact.allocated_nodes(), exact.nodes().len());
+                        assert_eq!(exact.nodes().len(), level.nodes().len());
+                        for (a, b) in exact.nodes().iter().zip(level.nodes()) {
+                            assert_eq!(a.min.map(<$float>::to_bits), b.min.map(<$float>::to_bits));
+                            assert_eq!(a.max.map(<$float>::to_bits), b.max.map(<$float>::to_bits));
+                            assert_eq!(a, b);
+                        }
+                    }
+                }
+            }
+            for n in [1, 4097] {
+                let mut tree = b::Bvh::build_quick(&mesh[..n]);
+                check::<4>(&tree);
+                check::<8>(&tree);
+                if n > 1 {
+                    tree.merge_leaves(4);
+                    check::<4>(&tree);
+                    check::<8>(&tree);
+                }
+            }
+        }};
+    }
+    compare!(tinybvh_rust, f32);
+    compare!(tinybvh_rust::double, f64);
+}

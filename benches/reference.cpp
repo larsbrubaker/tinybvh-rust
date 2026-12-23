@@ -222,17 +222,26 @@ void run(unsigned threads,bool native){
             std::fwrite(&node.aabbMax,sizeof(F),3,stdout);
         }
         if(repeat==5){
-            auto bounds=[](const auto& wide){
+            auto recordWide=[](const auto& wide){
                 const uint64_t count=wide.usedNodes;
                 std::fwrite(&count,sizeof(count),1,stdout);
                 for(I i=0;i<wide.usedNodes;i++){
                     const auto& node=wide.mbvhNode[i];
                     std::fwrite(&node.aabbMin,sizeof(F),3,stdout);
                     std::fwrite(&node.aabbMax,sizeof(F),3,stdout);
+                    std::fwrite(&node.triCount,sizeof(I),1,stdout);
+                    if(node.triCount)std::fwrite(&node.firstTri,sizeof(I),1,stdout);
+                    std::fwrite(&node.childCount,sizeof(node.childCount),1,stdout);
+                    std::fwrite(node.child,sizeof(I),node.childCount,stdout);
                 }
             };
-            bounds(animated4);
-            bounds(animated8);
+            recordWide(animated4);
+            recordWide(animated8);
+            recordWide(wide4);
+            recordWide(wide8);
+            const uint64_t count=tree.idxCount;
+            std::fwrite(&count,sizeof(count),1,stdout);
+            std::fwrite(tree.primIdx,sizeof(I),tree.idxCount,stdout);
         }
     }
 #endif
