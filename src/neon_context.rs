@@ -83,7 +83,7 @@ impl<const SIGNED: bool, const AVX: bool, const SLICES: bool> scheduled::Work
                 self.force,
                 self.costs,
                 depth,
-                &self.ctx,
+                super::slices::Pool::Caller(&self.ctx),
             )
         } else {
             super::split::<SIGNED, AVX>(

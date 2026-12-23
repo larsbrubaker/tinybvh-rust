@@ -493,7 +493,7 @@ pub(super) fn build_fragments(
         Builder {
             root,
             fragments: &fragments,
-            split: move |node, root, frags: &[Node], ids: &mut [Index]| {
+            split: move |node, root, frags: &[Node], ids: &mut [Index], _, _| {
                 if bins == 8 {
                     sah::split::<true>(node, root, frags, ids, costs, bins, &mut scratch)
                 } else {
@@ -503,7 +503,7 @@ pub(super) fn build_fragments(
             sah: method == BuildMethod::Binned,
             force: keep_splitting,
         }
-        .run(&mut nodes, 0, &mut indices, workers, 0);
+        .run(&mut nodes, 0, &mut indices, workers, 0, 0);
     }
     (nodes, indices)
 }
@@ -568,7 +568,9 @@ pub(super) fn forced(fragments: &[Node], node: Node, ids: &mut [Index]) -> (Node
 
 impl<S> Builder<'_, S>
 where
-    S: FnMut(Node, Node, &[Node], &mut [Index]) -> Option<(Node, Node, Index)> + Clone + Sync,
+    S: FnMut(Node, Node, &[Node], &mut [Index], u32, usize) -> Option<(Node, Node, Index)>
+        + Clone
+        + Sync,
 {
     pub(super) fn run(
         &self,
@@ -577,11 +579,14 @@ where
         indices: &mut [Index],
         workers: usize,
         deferred: usize,
+        depth: u32,
     ) {
         let mut split_node = self.split.clone();
-        let mut tasks = vec![start];
+        // The SIMD slice count uses tree depth, independent of how many
+        // siblings remain on this worker's stack.
+        let mut tasks = vec![(start, depth)];
         let base = nodes[start].left_first;
-        while let Some(i) = tasks.pop() {
+        while let Some((i, depth)) = tasks.pop() {
             let node = nodes[i];
             let first = node.left_first;
             let end = first + node.tri_count;
@@ -591,6 +596,8 @@ where
                     self.root,
                     self.fragments,
                     &mut indices[(first - base) as usize..(end - base) as usize],
+                    depth,
+                    workers,
                 );
                 if let Some(plan) = split {
                     plan
@@ -661,16 +668,16 @@ where
                 std::thread::scope(|scope| {
                     let task = scope.spawn(move || {
                         let mut part = vec![right];
-                        self.run(&mut part, 0, b, right_workers, deferred);
+                        self.run(&mut part, 0, b, right_workers, deferred, depth + 1);
                         part
                     });
-                    self.run(nodes, child, a, left_workers, deferred + 1);
+                    self.run(nodes, child, a, left_workers, deferred + 1, depth + 1);
                     merge_subtree(nodes, child + 1, task.join().unwrap());
                 });
                 return;
             }
             if node.tri_count > 2 {
-                tasks.extend([child + 1, child]);
+                tasks.extend([(child + 1, depth + 1), (child, depth + 1)]);
             }
         }
     }

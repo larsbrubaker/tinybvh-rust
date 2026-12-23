@@ -97,7 +97,7 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
     nodes: &mut Vec<Node>,
     ids: &mut [u32],
     (force, costs): (bool, crate::SahCosts),
-    workers: usize,
+    (workers, native_slices): (usize, bool),
     options: BonsaiOptions,
     partitions: Option<Vec<Node>>,
 ) -> bool {
@@ -130,14 +130,16 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
         fragments: frags,
         force,
         sah: true,
-        split: |n, r, f: &[Node], i: &mut [u32]| split::<SIGNED, AVX>(n, r, f, i, force, costs),
+        split: |n, r, f: &[Node], i: &mut [u32], _, _| {
+            split::<SIGNED, AVX>(n, r, f, i, force, costs)
+        },
     };
     let run = |(span, part): &mut (&mut [u32], Vec<Node>)| {
         for &id in span.iter() {
             let f = frags[id as usize];
             part[0].grow(f.min, f.max);
         }
-        builder.run(part, 0, span, 1, 0);
+        builder.run(part, 0, span, 1, 0, 0);
     };
     if workers == 1 {
         jobs.iter_mut().for_each(run);
@@ -187,7 +189,14 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
             }
         }
     }
-    graft::<SIGNED, AVX>(nodes, promoted, pairs, options, workers, None);
+    graft::<SIGNED, AVX>(
+        nodes,
+        promoted,
+        pairs,
+        options,
+        (workers, native_slices),
+        None,
+    );
     true
 }
 
@@ -236,7 +245,7 @@ pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
         super::FAR
     };
     let (promoted, pairs) = passes::prune(&nodes, count, threshold, &ctx);
-    graft::<SIGNED, AVX>(&mut nodes, promoted, pairs, options, 1, Some(ctx));
+    graft::<SIGNED, AVX>(&mut nodes, promoted, pairs, options, (1, false), Some(ctx));
     ctx.barrier();
     (nodes, ids)
 }
@@ -246,7 +255,7 @@ fn graft<const SIGNED: bool, const AVX: bool>(
     mut promoted: Vec<Node>,
     pairs: Vec<usize>,
     options: BonsaiOptions,
-    workers: usize,
+    (workers, native_slices): (usize, bool),
     ctx: Option<crate::BvhContext<'static>>,
 ) {
     let root = nodes[0];
@@ -297,16 +306,14 @@ fn graft<const SIGNED: bool, const AVX: bool>(
                 super::hploc::build(promoted.clone(), top_root, &mut order, &mut top, workers)
             }
             _ => {
-                Builder {
-                    root: top_root,
-                    fragments: &promoted,
-                    sah: true,
-                    force: true,
-                    split: |n, r, f: &[Node], i: &mut [u32]| {
-                        split::<SIGNED, AVX>(n, r, f, i, true, Default::default())
-                    },
-                }
-                .run(&mut top, 0, &mut order, workers, 0);
+                super::neon::slices::build::<SIGNED, AVX>(
+                    top_root,
+                    &promoted,
+                    &mut top,
+                    &mut order,
+                    (true, Default::default()),
+                    (workers, native_slices),
+                );
             }
         }
         (top, order)

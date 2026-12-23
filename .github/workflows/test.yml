@@ -49,7 +49,7 @@ jobs:
           cargo test --release --test cache avx2_cache_both_directions
           cargo test --release --test slot --test cwbvh_dynamic --test normalize --test bundle_sizes --test emit_node --test bonsai_pool --test direct_octants
       - name: Compare AVX2 binned and Bonsai scheduler traces and physical trees
-        run: cargo test --release --test simd_context --test c_simd_hooks --test bonsai_context --test c_bonsai_hooks --no-fail-fast
+        run: cargo test --release --test native_simd --test avx_slices --test simd_context --test c_simd_hooks --test bonsai_context --test c_bonsai_hooks --no-fail-fast
       - name: Check C++ node and geometry ownership under AddressSanitizer
         env:
           TINYBVH_OPTIMIZER_ASAN: "1"

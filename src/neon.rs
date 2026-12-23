@@ -2,7 +2,6 @@
 // Keep NEON's split choices separate from the scalar builder.
 use super::{
     geometry::{Faces, Geometry},
-    tree::Builder,
     BonsaiOptions, Bvh, Node, Triangle, Vec3, VertexSlice, FAR,
 };
 
@@ -173,8 +172,9 @@ impl<'a> Bvh<'a> {
             Some(BonsaiOptions::default()),
         )
     }
-    /// AVX binned builder. Matches the serial x86 primitive order even
-    /// when Rust schedules independent subtrees on separate workers.
+    /// AVX binned builder. Use one worker for serial x86 primitive order.
+    /// Threaded builds partition large nodes in depth-dependent slices,
+    /// which can change the first primitive hit on equal-distance ties.
     pub fn build_avx(mesh: &'a [Triangle], threads: usize, force: bool) -> Self {
         Self::simple(SimdBuilder::Avx, Geometry::Soup(mesh), threads, force, None)
     }
@@ -286,6 +286,10 @@ impl<'a> Bvh<'a> {
                 c.barrier.is_some(),
             )
         });
+        // The threading decision precedes presplitting. A subtree with
+        // just one remaining worker must still partition in slice order.
+        let native_slices =
+            context.is_none() && crate::spawn_rules::threaded(count, threads != 1, true, true);
         let (mut root, mut fragments) =
             prepare_bounds::<SIGNED>(geometry, count, workers, threaded.as_ref());
         let hq = options.spatial_splits && bonsai.is_some();
@@ -365,21 +369,19 @@ impl<'a> Bvh<'a> {
                     &mut nodes,
                     &mut indices,
                     (force, costs),
-                    workers,
+                    (workers, native_slices),
                     options,
                     cells,
                 )
             }) {
-                Builder {
+                slices::build::<SIGNED, AVX>(
                     root,
-                    fragments: &fragments,
-                    force,
-                    sah: true,
-                    split: |node, root, frags: &[Node], ids: &mut [u32]| {
-                        split::<SIGNED, AVX>(node, root, frags, ids, force, costs)
-                    },
-                }
-                .run(&mut nodes, 0, &mut indices, workers, 0);
+                    &fragments,
+                    &mut nodes,
+                    &mut indices,
+                    (force, costs),
+                    (workers, native_slices),
+                );
             }
         }
         if let (true, Some(ctx)) = (hq, threaded) {
@@ -589,10 +591,10 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
 }
 
 #[path = "neon_slices.rs"]
-mod slices;
+pub(super) mod slices;
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn split_scheduled<const SIGNED: bool, const AVX: bool>(
+fn split_scheduled<const SIGNED: bool, const AVX: bool>(
     node: Node,
     root: Node,
     frags: &[Node],
@@ -600,7 +602,7 @@ pub(super) fn split_scheduled<const SIGNED: bool, const AVX: bool>(
     force: bool,
     costs: crate::SahCosts,
     depth: u32,
-    ctx: &crate::BvhContext<'_>,
+    pool: slices::Pool<'_>,
 ) -> Option<(Node, Node, u32)> {
     let count = crate::hq_tasks::simd(ids.len(), depth);
     if count == 1 {
@@ -610,7 +612,7 @@ pub(super) fn split_scheduled<const SIGNED: bool, const AVX: bool>(
     if area == 0. && !force {
         return None;
     }
-    let schedule = slices::Schedule { count, ctx };
+    let schedule = slices::Schedule { count, pool };
     binned::<SIGNED, AVX, true>(node, root, frags, ids, force, costs, area, Some(schedule))
 }
 

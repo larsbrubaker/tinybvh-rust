@@ -135,3 +135,84 @@ fn simd_slices_follow_both_children() {
     assert_eq!(simd(50001, 12), 1);
     assert_eq!(simd(usize::MAX, u32::MAX), 1);
 }
+
+// The AVX scratch slice fills from both ends. Only the chosen endpoint
+// survives the C++ pair of speculative stores, so write that slot once.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    requires left < right,
+    ensures
+        left <= step.0 < right,
+        left <= step.1 <= step.2 <= right,
+        step.2 - step.1 + 1 == right - left,
+        move_left ==> step.0 == left && step.1 == left + 1 && step.2 == right,
+        !move_left ==> step.0 == right - 1 && step.1 == left && step.2 == right - 1,
+))]
+pub(crate) fn avx_scatter(left: usize, right: usize, move_left: bool) -> (usize, usize, usize) {
+    debug_assert!(left < right);
+    if move_left {
+        (left, left + 1, right)
+    } else {
+        (right - 1, left, right - 1)
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+// Track an arbitrary destination for every possible sequence of choices.
+// The unfilled region is exactly [left, right) after each prefix.
+fn fills_slot(choices: &[bool], target: usize)
+    requires target < choices.len(),
+{
+    let mut left: usize = 0;
+    let mut right = choices.len();
+    let mut seen = false;
+    let mut i: usize = 0;
+    while i < choices.len()
+        invariant
+            target < choices.len(),
+            i <= choices.len(),
+            left <= right <= choices.len(),
+            right - left == choices.len() - i,
+            seen == (target < left || target >= right),
+        decreases choices.len() - i,
+    {
+        let (slot, l, r) = avx_scatter(left, right, choices[i]);
+        if slot == target {
+            assert(!seen);
+            seen = true;
+        }
+        left = l;
+        right = r;
+        i += 1;
+    }
+    assert(left == right);
+    assert(seen);
+}
+}
+
+#[test]
+fn avx_scatter_endpoints() {
+    for n in 0..=10 {
+        for mask in 0..1usize << n {
+            let is_left = |i: &usize| mask & (1 << *i) != 0;
+            let mut ids = vec![usize::MAX; n];
+            let (mut l, mut r) = (0, n);
+            for i in 0..n {
+                let slot;
+                (slot, l, r) = avx_scatter(l, r, is_left(&i));
+                ids[slot] = i;
+            }
+            assert_eq!(l, r);
+            assert_eq!(l, mask.count_ones() as usize);
+            let expected = (0..n)
+                .filter(is_left)
+                .chain((0..n).rev().filter(|i| !is_left(i)));
+            assert!(ids.into_iter().eq(expected));
+        }
+    }
+    let end = usize::MAX;
+    for side in [false, true] {
+        assert_eq!(avx_scatter(end - 1, end, side).0, end - 1);
+    }
+}
