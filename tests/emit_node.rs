@@ -3,7 +3,66 @@ use std::process::Command;
 macro_rules! cases {
     ($path:path,$f:ty,$i:ty) => {
         use $path as b;
+        fn controlled_leaf<const M: usize>(input: &mut &[u8]) {
+            let hi = <$f>::MAX / 4.;
+            let lo = <$f>::MIN_POSITIVE;
+            let mesh: [b::Triangle; 17] = std::array::from_fn(|i| {
+                let z = if i % 2 == 1 { -0. } else { 0. };
+                [[-hi, z, lo], [hi, -z, -lo], [i as $f, z, (i + 1) as $f]]
+            });
+            let tree = b::Bvh::build_quick_with_threads(&mesh, 1);
+            let mut nodes = [b::WideNode::<M> {
+                min: [0.; 3],
+                max: [0.; 3],
+                first_tri: 0,
+                tri_count: 0,
+                child: [0; M],
+                child_count: 0,
+            }; 2];
+            nodes[0].child[0] = 1;
+            nodes[0].child_count = 1;
+            let start = 2 + b::CpuBvh::<M>::NODE_LINES;
+            let leaf = b::CpuBvh::<M>::LEAF_LINES;
+            let null = start + leaf;
+            let guard = b::CacheLine([0xa5; 64]);
+            let mut out = vec![guard; null + leaf + 2];
+            for size in 1..=4 {
+                for first in 0..=mesh.len() - size {
+                    nodes[1].first_tri = first as $i;
+                    nodes[1].tri_count = size as $i;
+                    out.fill(guard);
+                    b::CpuBvh::<M>::emit_node(&mut out, &tree, &nodes, &[2, 0], null as u32, 0);
+                    for (line, got) in out.iter().enumerate() {
+                        let (expected, rest) = input.split_at(64);
+                        *input = rest;
+                        assert_eq!(
+                            got.0,
+                            expected,
+                            "{} M={M} size={size} first={first} line={line}",
+                            stringify!($f)
+                        );
+                    }
+                    assert!(out[..2].iter().chain(&out[null..]).all(|x| *x == guard));
+                    // All ten rows repeat the last occupied lane, including its primitive ID.
+                    let word = |row: usize, lane: usize| {
+                        let pos = (4 * row + lane) * size_of::<$i>();
+                        &out[start + pos / 64].0[pos % 64..pos % 64 + size_of::<$i>()]
+                    };
+                    for lane in 0..4 {
+                        let src = lane.min(size - 1);
+                        assert_eq!(
+                            word(9, lane),
+                            tree.primitive_indices()[first + src].to_ne_bytes()
+                        );
+                        for row in 0..9 {
+                            assert_eq!(word(row, lane), word(row, src));
+                        }
+                    }
+                }
+            }
+        }
         pub fn run<const M: usize>(input: &mut &[u8]) {
+            controlled_leaf::<M>(input);
             let node = b::CpuBvh::<M>::NODE_LINES as u32;
             let leaf = b::CpuBvh::<M>::LEAF_LINES as u32;
             for n in [1usize, 13, 37, 513] {

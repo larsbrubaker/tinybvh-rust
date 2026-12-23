@@ -1,7 +1,7 @@
 // BVH4_CPU::EmitNode and BVH8_CPU::EmitNode.
 use super::{
-    leaf, sub, write, Bvh, CacheLine, CpuBvh, Float, Geometry, Index, WideNode, EMPTY, FAR,
-    LEAF_LINES, MASK, S,
+    leaf, write, Bvh, CacheLine, CpuBvh, Float, Geometry, Index, WideNode, EMPTY, FAR, LEAF_LINES,
+    MASK, S,
 };
 
 impl<const M: usize> CpuBvh<'_, M> {
@@ -172,16 +172,19 @@ impl<const M: usize> CpuBvh<'_, M> {
                 if !DIRECT && S == 4 {
                     leaf[LEAF_LINES - 1].0[32..].fill(0);
                 }
-                for lane in 0..4 {
-                    let slot = crate::partition::leaf_slot(
-                        c.first_tri as usize,
-                        c.tri_count as usize,
-                        lane,
-                    );
-                    let p = tree.primitive_indices()[slot];
-                    let [a, b, d] = geometry.triangle(p);
-                    leaf::store(leaf, a, sub(b, a), sub(d, a), p, lane);
-                }
+                // Gather the four source triangles before transposing their
+                // coordinates. Short leaves repeat the last occupied lane.
+                let first = c.first_tri as usize;
+                let count = c.tri_count as usize;
+                let indices = tree.primitive_indices();
+                let ids = std::array::from_fn(|lane| {
+                    indices[crate::partition::leaf_slot(first, count, lane)]
+                });
+                let triangles = match geometry {
+                    Geometry::Soup(mesh) => ids.map(|p| mesh[p as usize]),
+                    _ => ids.map(|p| geometry.triangle(p)),
+                };
+                leaf::store_quad(leaf, triangles, ids);
                 (c.min, c.max, crate::partition::cpu_leaf(addr))
             } else {
                 (c.min, c.max, base[j])

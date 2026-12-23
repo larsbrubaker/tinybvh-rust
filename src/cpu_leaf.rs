@@ -131,7 +131,7 @@ pub(super) fn test<
     true
 }
 
-use super::{write, Vec3, LEAF_LINES};
+use super::{write, Triangle, Vec3, LEAF_LINES};
 use crate::block_offsets::tri4_offset;
 
 /// Four independent triangles in the packed CPU layout. Each coordinate
@@ -146,19 +146,39 @@ impl Default for Tri4Leaf {
     }
 }
 
-#[inline]
-pub(super) fn store(lines: &mut [CacheLine], v0: Vec3, e1: Vec3, e2: Vec3, id: Index, slot: usize) {
-    for (k, x) in [v0, e1, e2].into_iter().flatten().enumerate() {
-        write(lines, tri4_offset(k, slot, S), x.to_ne_bytes());
+// Emit one coordinate across all four lanes, so the compiler can
+// vectorize the edge subtractions and write contiguous rows. The single
+// slot setter below must preserve its three neighboring lanes.
+#[inline(always)]
+pub(super) fn store_quad(lines: &mut [CacheLine], triangles: [Triangle; 4], ids: [Index; 4]) {
+    for k in 0..3 {
+        for (lane, &[a, b, c]) in triangles.iter().enumerate() {
+            write(lines, tri4_offset(k, lane, S), a[k].to_ne_bytes());
+            write(
+                lines,
+                tri4_offset(k + 3, lane, S),
+                (b[k] - a[k]).to_ne_bytes(),
+            );
+            write(
+                lines,
+                tri4_offset(k + 6, lane, S),
+                (c[k] - a[k]).to_ne_bytes(),
+            );
+        }
     }
-    write(lines, tri4_offset(9, slot, S), id.to_ne_bytes());
+    for (lane, id) in ids.into_iter().enumerate() {
+        write(lines, tri4_offset(9, lane, S), id.to_ne_bytes());
+    }
 }
 
 impl Tri4Leaf {
     /// Set one lane using the first vertex and two edge vectors.
     pub fn set_data(&mut self, v0: Vec3, e1: Vec3, e2: Vec3, id: Index, slot: usize) {
         assert!(slot < 4);
-        store(&mut self.0, v0, e1, e2, id, slot);
+        for (k, x) in [v0, e1, e2].into_iter().flatten().enumerate() {
+            write(&mut self.0, tri4_offset(k, slot, S), x.to_ne_bytes());
+        }
+        write(&mut self.0, tri4_offset(9, slot, S), id.to_ne_bytes());
     }
 
     /// Three cache lines at single precision or five at double precision.
