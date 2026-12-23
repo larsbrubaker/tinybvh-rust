@@ -474,3 +474,60 @@ fn singleton_refit_ties_and_sentinels() {
     check!(tinybvh_rust, f32);
     check!(tinybvh_rust::double, f64);
 }
+
+#[test]
+fn every_refitted_fragment_encloses_the_whole_moved_triangle() {
+    macro_rules! check {
+        ($module:path, $f:ty) => {{
+            use $module as api;
+            let mesh: Vec<api::Triangle> = (0..37)
+                .map(|i| {
+                    let x = (2 * i) as $f;
+                    [[x, 0., 0.], [x + 1.5, 0., 0.], [x, 1., 0.]]
+                })
+                .collect();
+            let moved: Vec<_> = mesh
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(i, t)| t.map(|[x, y, _]| [x, y, (i % 5) as $f]))
+                .collect();
+            let mut tree = api::Bvh::build_presplit(
+                &mesh,
+                tinybvh_rust::PresplitOptions {
+                    full_sweep: true,
+                    post_pass: false,
+                    factor: 1.5,
+                    ..Default::default()
+                },
+            );
+            let ids = tree.primitive_indices().to_vec();
+            assert!(ids.len() > mesh.len());
+            tree.refit(&moved);
+            assert_eq!(tree.primitive_indices(), ids);
+            let mut counts = vec![0; mesh.len()];
+            for leaf in tree.nodes().iter().filter(|n| n.is_leaf()) {
+                let first = leaf.left_first as usize;
+                for &id in &ids[first..first + leaf.tri_count as usize] {
+                    counts[id as usize] += 1;
+                    for vertex in moved[id as usize] {
+                        for (axis, coordinate) in vertex.into_iter().enumerate() {
+                            assert!((leaf.min[axis]..=leaf.max[axis]).contains(&coordinate));
+                        }
+                    }
+                }
+            }
+            assert!(counts.iter().all(|&n| n > 0));
+            assert!(counts.iter().any(|&n| n > 1));
+            for (id, triangle) in moved.iter().enumerate() {
+                let [x, _, z] = triangle[0];
+                let mut ray = api::Ray::new([x + 0.25, 0.25, 8.], [0., 0., -1.], 10.);
+                tree.intersect(&mut ray);
+                assert_eq!(ray.hit.prim as usize, id);
+                assert_eq!(ray.hit.t, 8. - z);
+            }
+        }};
+    }
+    check!(tinybvh_rust, f32);
+    check!(tinybvh_rust::double, f64);
+}

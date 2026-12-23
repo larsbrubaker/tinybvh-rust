@@ -48,8 +48,8 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. Expand the single-thread timings to see performance with one worker.
 
 <!-- timings -->
-<!-- benchmark sources 03f3c70bbc17e282 -->
-> **CPU contention during this run.** Other builds averaged about 5.4 cores on this ten-core host. All compared ray results matched. For timing context, the [previous measurement](https://github.com/larsbrubaker/tinybvh-rust/blob/a78464a/README.md#native-performance) recorded 2.25 ms for Rust and 2.64 ms for C++ on the ten-worker f32 build. Rerun on an idle machine before drawing conclusions about speed changes.
+<!-- benchmark sources acc163ec55be8c5b -->
+> **CPU load during this run.** Other processes averaged 3.4 cores on this ten-core host. All ray comparisons matched. See the [earlier measurements](https://github.com/larsbrubaker/tinybvh-rust/blob/a78464a/README.md#native-performance) for context. Measure on an idle machine before attributing timing changes to the code.
 
 **Apple M5 · Darwin arm64 · 10 workers**
 
@@ -57,72 +57,72 @@ Median **milliseconds** across three benchmark passes, each using the median of 
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 5.21 | 5.53 | 1.06× | 12.09 | 13.68 | 1.13× |
-| Closest hit | 3.67 | 4.76 | 1.30× | 4.46 | 4.74 | 1.06× |
-| Occlusion | 2.97 | 4.23 | 1.42× | 4.16 | 4.49 | 1.08× |
-| Convert to MBVH4 | 4.02 | 4.85 | 1.21× | 6.59 | 4.91 | 0.75× |
-| Convert to MBVH8 | 3.32 | 3.21 | 0.97× | 6.36 | 4.96 | 0.78× |
-| Optimize | 25.87 | 17.42 | 0.67× | 33.68 | 22.78 | 0.68× |
-| Spatial HQ build | 22.57 | 16.80 | 0.74× | 20.90 | 19.80 | 0.95× |
-| Refit | 0.75 | 0.65 | 0.87× | 0.68 | 0.84 | 1.24× |
-| Fit leaves | 1.32 | 0.48 | 0.36× | 1.70 | 0.71 | 0.42× |
-| Compact | 1.88 | 1.38 | 0.73× | 1.99 | 1.83 | 0.92× |
-| Verbose refit | 0.80 | 1.20 | 1.50× | 1.01 | 1.35 | 1.34× |
-| MBVH4 refit | 0.95 | 1.10 | 1.16× | 0.58 | 1.42 | 2.45× |
-| MBVH8 refit | 0.39 | 0.83 | 2.13× | 0.63 | 1.59 | 2.52× |
-| Full sweep build | 14.00 | 11.05 | 0.79× | 17.82 | 13.37 | 0.75× |
-| BVH4 CPU build | 22.27 | 17.08 | 0.77× | 20.20 | 20.87 | 1.03× |
-| BVH4 CPU closest hit | 1.37 | 1.97 | 1.44× | 1.43 | 2.31 | 1.62× |
-| BVH4 CPU occlusion | 0.94 | 1.59 | 1.69× | 1.21 | 1.87 | 1.55× |
-| BVH4 CPU refit | 5.78 | 6.57 | 1.14× | 7.52 | 8.62 | 1.15× |
-| BVH4 CPU optimize | 25.22 | 19.66 | 0.78× | 40.11 | 27.88 | 0.70× |
-| BVH8 CPU build | 16.87 | 18.95 | 1.12× | 19.48 | 20.96 | 1.08× |
-| BVH8 CPU closest hit | 1.92 | 2.66 | 1.39× | 2.42 | 3.44 | 1.42× |
-| BVH8 CPU occlusion | 2.17 | 2.71 | 1.25× | 2.26 | 2.82 | 1.25× |
-| BVH8 CPU refit | 7.57 | 6.60 | 0.87× | 8.08 | 9.81 | 1.21× |
-| BVH8 CPU optimize | 33.63 | 21.86 | 0.65× | 43.11 | 30.10 | 0.70× |
-| DOBB build | 30.36 | 25.96 | 0.86× | — | — | — |
-| DOBB closest hit | 4.41 | 6.55 | 1.49× | — | — | — |
-| DOBB occlusion | 4.77 | 5.86 | 1.23× | — | — | — |
-| Bonsai HQ build | 28.32 | 9.74 | 0.34× | — | — | — |
-| Bonsai HQ closest hit | 3.36 | 4.87 | 1.45× | — | — | — |
-| Bonsai HQ occlusion | 3.20 | 4.67 | 1.46× | — | — | — |
+| Build | 3.24 | 4.30 | 1.33× | 10.22 | 12.98 | 1.27× |
+| Closest hit | 3.49 | 3.87 | 1.11× | 4.18 | 4.31 | 1.03× |
+| Occlusion | 3.07 | 3.62 | 1.18× | 3.60 | 3.60 | 1.00× |
+| Convert to MBVH4 | 2.37 | 2.47 | 1.04× | 1.88 | 2.91 | 1.55× |
+| Convert to MBVH8 | 1.41 | 1.80 | 1.28× | 2.13 | 3.31 | 1.55× |
+| Optimize | 8.46 | 11.59 | 1.37× | 10.50 | 12.21 | 1.16× |
+| Spatial HQ build | 15.08 | 15.49 | 1.03× | 15.50 | 16.52 | 1.07× |
+| Refit | 0.47 | 0.35 | 0.74× | 0.58 | 0.38 | 0.66× |
+| Fit leaves | 0.21 | 0.24 | 1.14× | 0.23 | 0.26 | 1.13× |
+| Compact | 1.16 | 0.48 | 0.41× | 1.58 | 0.69 | 0.44× |
+| Verbose refit | 0.63 | 0.44 | 0.70× | 0.90 | 0.70 | 0.78× |
+| MBVH4 refit | 0.37 | 0.49 | 1.32× | 0.53 | 0.85 | 1.60× |
+| MBVH8 refit | 0.34 | 0.46 | 1.35× | 0.54 | 1.03 | 1.91× |
+| Full sweep build | 9.68 | 8.86 | 0.92× | 10.57 | 11.09 | 1.05× |
+| BVH4 CPU build | 11.29 | 14.11 | 1.25× | 16.15 | 19.41 | 1.20× |
+| BVH4 CPU closest hit | 1.22 | 1.40 | 1.15× | 1.56 | 1.99 | 1.28× |
+| BVH4 CPU occlusion | 0.99 | 1.10 | 1.11× | 1.37 | 1.61 | 1.18× |
+| BVH4 CPU refit | 3.04 | 3.70 | 1.22× | 5.50 | 5.50 | 1.00× |
+| BVH4 CPU optimize | 14.32 | 17.21 | 1.20× | 19.88 | 20.54 | 1.03× |
+| BVH8 CPU build | 13.12 | 18.75 | 1.43× | 16.24 | 20.46 | 1.26× |
+| BVH8 CPU closest hit | 2.13 | 2.70 | 1.27× | 2.98 | 2.88 | 0.97× |
+| BVH8 CPU occlusion | 2.12 | 2.40 | 1.13× | 2.51 | 2.82 | 1.12× |
+| BVH8 CPU refit | 3.38 | 5.00 | 1.48× | 6.08 | 6.61 | 1.09× |
+| BVH8 CPU optimize | 13.38 | 18.02 | 1.35× | 22.90 | 21.30 | 0.93× |
+| DOBB build | 21.65 | 21.08 | 0.97× | — | — | — |
+| DOBB closest hit | 4.66 | 5.03 | 1.08× | — | — | — |
+| DOBB occlusion | 4.58 | 4.92 | 1.07× | — | — | — |
+| Bonsai HQ build | 5.52 | 8.44 | 1.53× | — | — | — |
+| Bonsai HQ closest hit | 3.41 | 4.45 | 1.30× | — | — | — |
+| Bonsai HQ occlusion | 3.08 | 3.95 | 1.28× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 10.78 | 11.43 | 1.06× | 34.30 | 29.94 | 0.87× |
-| Closest hit | 16.60 | 17.15 | 1.03× | 17.57 | 17.66 | 1.01× |
-| Occlusion | 13.52 | 15.85 | 1.17× | 16.11 | 15.90 | 0.99× |
-| Convert to MBVH4 | 1.58 | 1.76 | 1.11× | 2.07 | 1.40 | 0.68× |
-| Convert to MBVH8 | 1.52 | 1.28 | 0.84× | 2.29 | 1.76 | 0.77× |
-| Optimize | 23.01 | 20.69 | 0.90× | 29.77 | 28.22 | 0.95× |
-| Spatial HQ build | 48.61 | 43.03 | 0.89× | 61.03 | 46.30 | 0.76× |
-| Refit | 0.58 | 0.52 | 0.90× | 0.75 | 0.82 | 1.09× |
-| Fit leaves | 0.51 | 0.39 | 0.76× | 0.91 | 0.43 | 0.47× |
-| Compact | 0.25 | 0.30 | 1.20× | 1.08 | 0.34 | 0.31× |
-| Verbose refit | 0.73 | 0.59 | 0.81× | 1.25 | 1.67 | 1.34× |
-| MBVH4 refit | 0.49 | 0.38 | 0.78× | 0.83 | 1.33 | 1.60× |
-| MBVH8 refit | 0.34 | 0.31 | 0.91× | 1.69 | 0.57 | 0.34× |
-| Full sweep build | 25.59 | 21.49 | 0.84× | 29.39 | 30.46 | 1.04× |
-| BVH4 CPU build | 34.85 | 32.13 | 0.92× | 36.20 | 36.51 | 1.01× |
-| BVH4 CPU closest hit | 5.12 | 4.96 | 0.97× | 4.53 | 6.96 | 1.54× |
-| BVH4 CPU occlusion | 4.15 | 4.83 | 1.16× | 3.89 | 5.52 | 1.42× |
-| BVH4 CPU refit | 8.54 | 7.62 | 0.89× | 10.02 | 6.34 | 0.63× |
-| BVH4 CPU optimize | 27.59 | 25.98 | 0.94× | 35.07 | 31.99 | 0.91× |
-| BVH8 CPU build | 35.28 | 30.89 | 0.88× | 36.79 | 38.79 | 1.05× |
-| BVH8 CPU closest hit | 8.48 | 7.36 | 0.87× | 9.90 | 9.72 | 0.98× |
-| BVH8 CPU occlusion | 7.40 | 5.50 | 0.74× | 9.04 | 8.61 | 0.95× |
-| BVH8 CPU refit | 7.32 | 5.84 | 0.80× | 8.47 | 7.79 | 0.92× |
-| BVH8 CPU optimize | 28.93 | 27.36 | 0.95× | 34.43 | 35.68 | 1.04× |
-| DOBB build | 45.68 | 43.52 | 0.95× | — | — | — |
-| DOBB closest hit | 22.61 | 21.10 | 0.93× | — | — | — |
-| DOBB occlusion | 20.71 | 17.25 | 0.83× | — | — | — |
-| Bonsai HQ build | 17.66 | 19.97 | 1.13× | — | — | — |
-| Bonsai HQ closest hit | 15.20 | 17.27 | 1.14× | — | — | — |
-| Bonsai HQ occlusion | 14.18 | 14.80 | 1.04× | — | — | — |
+| Build | 7.57 | 9.62 | 1.27× | 20.82 | 22.35 | 1.07× |
+| Closest hit | 12.47 | 13.76 | 1.10× | 14.49 | 13.09 | 0.90× |
+| Occlusion | 10.65 | 12.20 | 1.15× | 11.82 | 12.54 | 1.06× |
+| Convert to MBVH4 | 1.54 | 1.48 | 0.96× | 1.37 | 1.33 | 0.97× |
+| Convert to MBVH8 | 1.48 | 1.21 | 0.82× | 1.56 | 1.56 | 1.00× |
+| Optimize | 16.30 | 15.16 | 0.93× | 20.89 | 16.93 | 0.81× |
+| Spatial HQ build | 36.81 | 32.04 | 0.87× | 39.94 | 34.91 | 0.87× |
+| Refit | 0.53 | 0.43 | 0.81× | 0.56 | 0.54 | 0.96× |
+| Fit leaves | 0.51 | 0.38 | 0.75× | 0.51 | 0.39 | 0.76× |
+| Compact | 0.25 | 0.28 | 1.12× | 0.27 | 0.30 | 1.11× |
+| Verbose refit | 0.70 | 0.43 | 0.61× | 0.92 | 0.70 | 0.76× |
+| MBVH4 refit | 0.43 | 0.34 | 0.79× | 0.54 | 0.52 | 0.96× |
+| MBVH8 refit | 0.39 | 0.29 | 0.74× | 0.57 | 0.53 | 0.93× |
+| Full sweep build | 19.18 | 16.12 | 0.84× | 23.09 | 22.57 | 0.98× |
+| BVH4 CPU build | 26.18 | 19.77 | 0.76× | 28.86 | 30.20 | 1.05× |
+| BVH4 CPU closest hit | 3.38 | 3.89 | 1.15× | 3.88 | 4.71 | 1.21× |
+| BVH4 CPU occlusion | 2.42 | 3.02 | 1.25× | 2.97 | 3.76 | 1.27× |
+| BVH4 CPU refit | 3.70 | 4.07 | 1.10× | 4.59 | 4.68 | 1.02× |
+| BVH4 CPU optimize | 20.72 | 20.95 | 1.01× | 23.19 | 21.71 | 0.94× |
+| BVH8 CPU build | 22.44 | 19.62 | 0.87× | 27.47 | 25.23 | 0.92× |
+| BVH8 CPU closest hit | 6.72 | 5.71 | 0.85× | 6.90 | 6.82 | 0.99× |
+| BVH8 CPU occlusion | 6.30 | 4.63 | 0.73× | 5.90 | 5.45 | 0.92× |
+| BVH8 CPU refit | 3.80 | 3.44 | 0.91× | 4.71 | 4.68 | 0.99× |
+| BVH8 CPU optimize | 18.56 | 18.20 | 0.98× | 23.12 | 21.75 | 0.94× |
+| DOBB build | 33.48 | 28.85 | 0.86× | — | — | — |
+| DOBB closest hit | 14.72 | 15.51 | 1.05× | — | — | — |
+| DOBB occlusion | 17.84 | 12.34 | 0.69× | — | — | — |
+| Bonsai HQ build | 11.40 | 16.82 | 1.48× | — | — | — |
+| Bonsai HQ closest hit | 11.75 | 12.89 | 1.10× | — | — | — |
+| Bonsai HQ occlusion | 10.42 | 11.54 | 1.11× | — | — | — |
 
 </details>
 
@@ -482,7 +482,7 @@ Use `last_error_bytes()` for exact C diagnostics, including inside the callback.
 
 `Config` describes the pinned C build and its record sizes. Rust uses borrowed slices and checked lengths. Use `info()` for counts, flags and bounds. `buffer(Buffer::Nodes)` borrows binary nodes or packed cache lines. Binary trees also expose the primitive permutation through `Buffer::PrimIndices`. Release these borrows before editing the tree.
 
-For a moving mesh, pass the replacement positions to `refit`, `refit_indexed` or `refit_strided`. Keep the primitive count fixed. Spatial splits and presplitting require a rebuild. Call `optimize(0)` to use the iteration count in the settings, or pass a positive count.
+For a moving mesh, pass the replacement positions to `refit`, `refit_indexed` or `refit_strided`. Keep the source primitive count fixed. Full-sweep presplit trees support refit. Rebuild spatial-split and binned presplit trees. Call `optimize(0)` to use the iteration count in the settings, or pass a positive count.
 
 Keep the intermediate trees if you need edits. With `BUILD_DISCARD_INTERMEDIATES`, packed BVH4 still supports ray queries. A cost query returns `Code::Fatal` and leaves the tree usable. Calling `optimize` in this state invalidates the handle, matching the C interface. Create a new handle to continue.
 
@@ -636,7 +636,7 @@ To tune construction, pass `BuildSettings` to `build_aabb_configured`, `build_cu
 <details>
 <summary>Tree maintenance and optimization</summary>
 
-`is_refittable()` reports the upstream flag. Full sweep can set this flag on presplit geometry even when several leaves reference one triangle. Rebuild presplit trees after editing their geometry. Use `has_ordered_nodes()`, `is_over_aabbs()`, `is_over_indices()` and `has_opacity_micro_maps()` to inspect the layout and attached maps.
+`is_refittable()` reports the upstream flag. Full sweep can set this flag on presplit geometry even when several leaves reference one triangle. For a refittable triangle tree, pass one replacement triangle per source face. Each leaf expands its fragments to the bounds of the complete moved triangle. A loaded indexed cache can include spare faces, so check `source_count()` on the loaded tree. Use `has_ordered_nodes()`, `is_over_aabbs()`, `is_over_indices()` and `has_opacity_micro_maps()` to inspect the layout and attached maps.
 
 For animated meshes with unchanged triangle counts, use `refit`, `refit_indexed` or `refit_strided`. Each uses available native CPUs for large meshes. Append `_with_threads` and pass a final worker limit to control concurrency. A limit of one keeps the single reverse sweep. WebAssembly always uses this serial path.
 

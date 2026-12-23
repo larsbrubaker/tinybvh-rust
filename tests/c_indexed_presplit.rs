@@ -118,13 +118,28 @@ macro_rules! cases {
             .unwrap();
             h.build_strided(geometry, Quality::Default).unwrap();
             let original = h.settings();
-            for stage in 0..4 {
+            for stage in 0..5 {
                 if stage == 2 {
                     h.set_settings(Settings {
                         flags: original.flags & !BUILD_PRESPLIT,
                         ..original
                     })
                     .unwrap();
+                }
+                if stage == 4 {
+                    // The loaded index buffer includes the spare faces saved by C++.
+                    let before = h.info().unwrap();
+                    if sweep {
+                        assert_eq!(h.refit_strided(geometry), Err(Code::InvalidArgument));
+                        assert_eq!(h.info().unwrap(), before);
+                    }
+                    let result = h.refit_strided($geometry {
+                        prim_count: before.prim_count as usize,
+                        ..geometry
+                    });
+                    let status = result.err().unwrap_or(Code::Success);
+                    assert_eq!(status as i32, i32::from_ne_bytes(take(input)));
+                    assert_eq!(status == Code::Success, sweep);
                 }
                 let state = h.info().unwrap();
                 info(input, state);
@@ -193,7 +208,7 @@ macro_rules! cases {
                         assert_eq!(receiver.load_bytes("bad", &bad, None), Err(Code::Io));
                     }
                 }
-                if stage % 2 == 0 {
+                if matches!(stage, 0 | 2) {
                     h.load_bytes("image", image, None).unwrap();
                 }
             }

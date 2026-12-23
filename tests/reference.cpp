@@ -52,8 +52,8 @@ void run(const std::string& mode) {
         }
         tree.settings.usePresplitting=mode.find("presplit")==0;
         if(mode=="presplit_raw") tree.settings.presplitPostPass=false;
-        if(mode=="presplit_sweep")tree.settings.useFullSweep=true;
-        if(mode=="presplit_indexed")tree.settings.presplitFactor=0.7f;
+        if(mode.find("presplit_sweep")==0)tree.settings.useFullSweep=true;
+        if(mode=="presplit_indexed" || mode=="presplit_sweep_indexed_refit")tree.settings.presplitFactor=0.7f;
         tree.settings.useHPLOC=mode=="hploc";
         if(mode.find("weighted")==0){
             tree.c_trav=mode=="weighted_free"?0.f:1.7f;
@@ -172,13 +172,13 @@ void run(const std::string& mode) {
                 for(uint32_t i=0;i<gpu.usedNodes;i++)emit(gpu.bvhNode[i]);
                 for(I i=0;i<n;i++)emit(gpu.bvh.primIdx[i]);
             }
-        } else if (mode=="settings_low_axes_indexed" || mode=="indexed" || mode=="neon_indexed" || mode=="bonsai_indexed" || mode=="presplit_indexed" || mode=="indexed_refit" || mode=="indexed_opacity") {
+        } else if (mode=="settings_low_axes_indexed" || mode=="indexed" || mode=="neon_indexed" || mode=="bonsai_indexed" || mode=="presplit_indexed" || mode=="presplit_sweep_indexed_refit" || mode=="indexed_refit" || mode=="indexed_opacity") {
             // Nonidentity index order also checks primitive identifiers.
             for (I i=0;i<3*n;i++) indices.push_back(3*n-1-i);
             tree.Build(vertices.data(),indices.data(),n);
         } else if (mode=="quick" || mode=="quick_force") tree.BuildQuick(vertices.data(),n);
         else tree.Build(vertices.data(),n);
-        if (mode=="refit" || mode=="indexed_refit" || mode=="bonsai_refit") {
+        if (mode=="refit" || mode=="indexed_refit" || mode=="bonsai_refit" || mode=="presplit_sweep_refit" || mode=="presplit_sweep_indexed_refit") {
             for(auto& v:vertices)v.z+=F(0.375);
             tree.Refit();
         }

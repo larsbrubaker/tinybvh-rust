@@ -93,8 +93,4 @@ impl Bvh<'_> {
     pub(crate) fn protocol_primitive_count(&self) -> u64 {
         self.tri_count
     }
-
-    pub(crate) fn has_split_fragments(&self) -> bool {
-        self.spatial
-    }
 }

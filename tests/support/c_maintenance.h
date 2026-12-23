@@ -53,23 +53,24 @@ static void check_maintenance(FILE *out)
     uint64_t idx[192];
     for (int i = 0; i < 192; ++i) idx[i] = (63 - i / 3) * 3 + i % 3;
     for (int layout = 101; layout <= 102; ++layout)
-        for (int mode = 0; mode < 6; ++mode) {
+        for (int mode = 0; mode < 8; ++mode) {
             tbvh_bvh *tree;
             if (tbvh_create((tbvh_layout)layout, NULL, &tree)) abort();
             tbvh_build_settings s;
             tbvh_build_settings_default(&s);
             s.flags &= ~TBVH_BUILD_THREADED;
-            if (mode == 5) s.flags |= TBVH_BUILD_PRESPLIT;
+            if (mode >= 5) s.flags |= TBVH_BUILD_PRESPLIT;
+            if (mode >= 6) s.flags |= TBVH_BUILD_FULL_SWEEP;
             s.c_int = 1.25f;
             s.c_trav = 1.5f;
             s.optimize_iterations = 3;
             if (tbvh_set_build_settings(tree, &s)) abort();
             maintenance_result(out, tbvh_refit(tree));
             maintenance_result(out, tbvh_optimize(tree, 0));
-            int stride = mode == 2 || mode == 3 ? 4 : 3;
+            int stride = mode == 2 || mode == 3 || mode == 7 ? 4 : 3;
             maintenance_mesh(v, stride, 0);
             tbvh_geometryd g = {v, 192, stride * sizeof(double),
-                mode == 1 || mode == 3 ? idx : NULL, 64};
+                mode == 1 || mode == 3 || mode == 7 ? idx : NULL, 64};
             if (tbvh_buildd(tree, &g, mode == 4 ? TBVH_QUALITY_HIGH : TBVH_QUALITY_DEFAULT)) abort();
             maintenance_snapshot(out, tree);
             if (mode == 0) {

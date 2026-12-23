@@ -114,7 +114,7 @@ impl<'a> Handle<'a> {
             return Err(empty("refit")),
             _device => return Err(fail(Code::Unsupported, "tbvh_refit: this layout cannot be refitted"))
         );
-        if !binary.is_refittable() || binary.has_split_fragments() {
+        if !binary.is_refittable() {
             return Err(not_refittable());
         }
         if binary.is_tlas() {
@@ -129,7 +129,7 @@ impl<'a> Handle<'a> {
                 "tbvh_refit: the intermediate BVH was discarded or never built over triangles",
             ));
         }
-        if count != binary.primitive_indices().len() {
+        if count != binary.source_count() {
             return Err(fail(
                 Code::InvalidArgument,
                 "tbvh_refit: primitive count changed",

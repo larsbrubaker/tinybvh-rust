@@ -1,10 +1,10 @@
 use super::{Geometry, Index, Node, Triangle, VerboseBvh, VerboseNode};
-use crate::refit_order::{ready, verbose_parent};
+use crate::refit_order::{leaf_ids, ready, verbose_parent};
 
 #[inline]
 fn leaf_bounds(node: &VerboseNode, geometry: Geometry<'_>, indices: &[Index]) -> Node {
     let mut bounds = Node::empty();
-    for &id in &indices[node.span()] {
+    for &id in leaf_ids(indices, node.first_tri as usize, node.tri_count as usize) {
         for p in geometry.triangle(id) {
             bounds.grow(p, p);
         }
@@ -55,7 +55,7 @@ fn reverse(nodes: &mut [VerboseNode], mesh: &[Triangle], indices: &[Index]) -> b
             merge(nodes, i, 0);
         } else {
             let mut bounds = Node::empty();
-            for &id in &indices[node.span()] {
+            for &id in leaf_ids(indices, node.first_tri as usize, node.tri_count as usize) {
                 let [a, b, c] = mesh[id as usize];
                 bounds.grow(a, a);
                 bounds.grow(b, b);
@@ -107,17 +107,15 @@ impl<'a> VerboseBvh<'a> {
     }
 
     fn check_leaf_refit(&self) {
-        assert!(
-            self.refittable && !self.spatial,
-            "cannot refit spatial leaves"
-        );
+        assert!(self.refittable, "cannot refit spatial leaves");
         assert!(
             !self.is_over_indices(),
             "verbose refit requires non-indexed triangles"
         );
     }
 
-    /// Refit a non-indexed triangle tree without spatial splits.
+    /// Refit a non-indexed tree when the upstream refittable flag permits it.
+    /// Full-sweep presplits use whole triangles for all repeated references.
     pub fn refit(&mut self, mesh: &'a [Triangle]) {
         self.refit_with_threads(mesh, 0);
     }
@@ -125,7 +123,7 @@ impl<'a> VerboseBvh<'a> {
     /// Refit edited topology. Zero uses available native CPUs, one runs serially.
     pub fn refit_with_threads(&mut self, mesh: &'a [Triangle], threads: usize) {
         self.check_leaf_refit();
-        assert_eq!(mesh.len(), self.indices.len());
+        assert_eq!(mesh.len(), self.geometry.view().count());
         self.geometry = Geometry::Soup(mesh).into();
         self.refit_nodes(0, false, threads);
     }

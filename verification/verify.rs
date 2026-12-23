@@ -475,6 +475,26 @@ fn verbose_reports(base:usize, len:usize, parent:usize, total:usize)
     assert(!first && second);
 }
 
+// Two live slots may refer to the same triangle, even in separate
+// leaves. An equal-size replacement preserves both addresses. No
+// relationship between reference count and mesh size is required.
+fn refit_fragments<T: Copy>(ids:&[u64], old_count:usize, moved:&[T],
+    a:usize, na:usize, i:usize, b:usize, nb:usize, j:usize)
+    requires
+        a+na <= ids.len(), i < na, b+nb <= ids.len(), j < nb,
+        ids@[a+i] < old_count, ids@[a+i] == ids@[b+j],
+        moved.len() == old_count,
+{
+    let first = refit_order::leaf_ids(ids,a,na);
+    let second = refit_order::leaf_ids(ids,b,nb);
+    let x = first[i] as usize;
+    let y = second[j] as usize;
+    assert(x == y && x < moved.len());
+    let left = moved[x];
+    let right = moved[y];
+    assert(left == right);
+}
+
 fn worker_refit_order(base:usize,parent:usize,left:usize,len:usize)
     requires base<=parent<base+len, parent<left,
 {

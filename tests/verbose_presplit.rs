@@ -49,7 +49,10 @@ macro_rules! cases {
             // Soup, indexed with spare triples, indexed with only original triples.
             for compact in ["0", "1"] {
                 for indexed in ["0", "1", "2"] {
-                    for sweep in ["0", "1"] {
+                    for sweep in ["0", "1", "2"] {
+                        if sweep == "2" && indexed != "0" {
+                            continue;
+                        }
                         eprintln!("width={W} geometry={indexed} sweep={sweep} compact={compact}");
                         let result = Command::new(dir.join("oracle"))
                             .current_dir(dir)
@@ -64,8 +67,25 @@ macro_rules! cases {
                         slot.reload_owned(&bytes).unwrap();
                         for loaded in [&borrowed, slot.tree().unwrap()] {
                             let mut rays = &result.stdout[..];
-                            let verbose =
+                            let moved: Vec<b::Triangle> = (0..37)
+                                .map(|i| {
+                                    let x = (2 * i) as $float;
+                                    let z = (i % 5) as $float * 0.25;
+                                    [[x, 0., z], [x + 1.5, 0., z], [x, 1., z]]
+                                })
+                                .collect();
+                            let mut verbose =
                                 b::VerboseBvh::from_bvh_with_costs(loaded, loaded.costs());
+                            if sweep == "2" {
+                                assert_eq!(loaded.source_count(), moved.len());
+                                let slots = loaded.primitive_indices().len();
+                                if compact == "0" {
+                                    assert!(slots > moved.len());
+                                } else {
+                                    assert_eq!(slots, moved.len());
+                                }
+                                verbose.refit(&moved);
+                            }
                             snapshot(
                                 &verbose.to_bvh(),
                                 &fs::read(dir.join("retained")).unwrap(),

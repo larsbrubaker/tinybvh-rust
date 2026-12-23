@@ -92,19 +92,22 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     let faces: [[u32; 3]; 64] =
         std::array::from_fn(|i| std::array::from_fn(|j| ((63 - i) * 3 + j) as u32));
     for layout in [1, 3, 5] {
-        for mode in 0..6 {
+        for mode in 0..8 {
             let g = |phase: usize| SingleGeometry {
                 vertices: Some(&buffers[phase].0),
                 vertex_count: 192,
                 vertex_stride: 32,
-                indices: (mode == 3).then_some(&faces[..]),
+                indices: matches!(mode, 3 | 7).then_some(&faces[..]),
                 prim_count: 64,
             };
             let mut tree = SingleHandle::new(layout).unwrap();
             tree.set_kernel(kernel);
             let mut s = Settings::default();
-            if mode == 5 {
+            if mode >= 5 {
                 s.flags |= tinybvh_rust::c_api::BUILD_PRESPLIT;
+            }
+            if mode >= 6 {
+                s.flags |= tinybvh_rust::c_api::BUILD_FULL_SWEEP;
             }
             tree.set_settings(Settings {
                 flags: s.flags & !BUILD_THREADED,
@@ -118,7 +121,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
             result(input, tree.optimize(0));
             match mode {
                 1 => tree.build_indexed(meshes[0].as_flattened(), &faces, Quality::Default),
-                2 | 3 => tree.build_strided(g(0), Quality::Default),
+                2 | 3 | 7 => tree.build_strided(g(0), Quality::Default),
                 4 => tree.build(&meshes[0], Quality::High),
                 _ => tree.build(&meshes[0], Quality::Default),
             }
@@ -136,12 +139,12 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
             for phase in [1, 2] {
                 let update = match mode {
                     1 => tree.refit_indexed(meshes[phase].as_flattened(), &faces),
-                    2 | 3 => tree.refit_strided(g(phase)),
+                    2 | 3 | 7 => tree.refit_strided(g(phase)),
                     _ => tree.refit(&meshes[phase]),
                 };
                 result(input, update);
                 if update == Err(Code::NotRefittable) {
-                    assert!(mode >= 4 && phase == 1);
+                    assert!(matches!(mode, 4 | 5) && phase == 1);
                     break;
                 }
                 update.unwrap();

@@ -89,6 +89,8 @@ pub fn run(exe: &str, watertight: bool) {
     for mode in [
         "presplit",
         "presplit_sweep",
+        "presplit_sweep_refit",
+        "presplit_sweep_indexed_refit",
         "presplit_raw",
         "presplit_indexed",
         "hq",
@@ -293,11 +295,11 @@ pub fn run(exe: &str, watertight: bool) {
                     name if name.starts_with("presplit") => {
                         let options = tinybvh_rust::PresplitOptions {
                             threads,
-                            full_sweep: mode == "presplit_sweep",
+                            full_sweep: mode.starts_with("presplit_sweep"),
                             post_pass: mode != "presplit_raw",
                             ..Default::default()
                         };
-                        if mode == "presplit_indexed" {
+                        if matches!(mode, "presplit_indexed" | "presplit_sweep_indexed_refit") {
                             Bvh::build_presplit_indexed(
                                 vertices,
                                 &faces,
@@ -477,10 +479,10 @@ pub fn run(exe: &str, watertight: bool) {
                     }
                     _ => {}
                 }
-                if mode == "refit" || mode == "bonsai_refit" {
+                if matches!(mode, "refit" | "bonsai_refit" | "presplit_sweep_refit") {
                     tree.refit_with_threads(&moved, threads)
                 }
-                if mode == "indexed_refit" {
+                if matches!(mode, "indexed_refit" | "presplit_sweep_indexed_refit") {
                     tree.refit_indexed_with_threads(moved.as_flattened(), &faces, threads)
                 }
                 tree.set_watertight(watertight);

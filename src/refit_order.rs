@@ -43,3 +43,14 @@ pub(crate) fn ready(seen: &mut bool) -> bool {
 pub(crate) fn wide_defer(ids: &mut Vec<usize>, base: usize, local: usize) {
     ids.push(base + local);
 }
+
+// A leaf spans reference slots. Its IDs address the original mesh, and
+// can repeat even within the same span. Post-pass holes lie outside it.
+#[cfg_attr(verus_keep_ghost, verus_spec(span =>
+    requires first + count <= ids.len(),
+    ensures span@ == ids@.subrange(first as int, first + count),
+))]
+#[inline]
+pub(crate) fn leaf_ids<T>(ids: &[T], first: usize, count: usize) -> &[T] {
+    ids.split_at(first).1.split_at(count).0
+}

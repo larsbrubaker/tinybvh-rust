@@ -131,7 +131,8 @@ impl<'a> Bvh<'a> {
         false
     }
     /// The upstream builder's refittable flag. Presplit full-sweep trees
-    /// can report true even with duplicate references. Rust still guards refit.
+    /// can report true even with duplicate references. Refit expands each
+    /// referenced fragment to the bounds of its complete triangle.
     /// A top-level tree still requires a rebuild when its instances move.
     pub fn is_refittable(&self) -> bool {
         self.refittable
@@ -218,10 +219,12 @@ impl<'a> Bvh<'a> {
         let storage = storage.into();
         let geometry = storage.view();
         assert!(
-            !self.spatial,
+            self.refittable,
             "rebuild spatial splits after changing geometry"
         );
-        assert_eq!(geometry.count(), self.indices.len());
+        // Full sweep can split one source face into several references.
+        // Each leaf reads original face IDs, including repeated IDs.
+        assert_eq!(geometry.count(), self.source_count());
         assert!(!matches!(
             self.geometry.view(),
             Geometry::Custom(..) | Geometry::Instances(_)
@@ -239,12 +242,16 @@ impl<'a> Bvh<'a> {
     fn refit_nodes(&mut self, threads: usize, triangle: impl Fn(Index) -> Triangle + Sync) {
         let indices = &self.indices;
         let refit_leaf = |node: &mut Node| {
-            let start = node.left_first as usize;
+            let ids = crate::refit_order::leaf_ids(
+                indices,
+                node.left_first as usize,
+                node.tri_count as usize,
+            );
             // Avoid the variable-length reduction for a single primitive.
             // Write directly to the node so both precisions can vectorize.
             // Retain the initial far sentinels and right-hand tie order.
-            if node.tri_count == 1 {
-                let [a, b, c] = triangle(indices[start]);
+            if let &[id] = ids {
+                let [a, b, c] = triangle(id);
                 for k in 0..3 {
                     node.min[k] = min(min(a[k], super::FAR), min(b[k], c[k]));
                     node.max[k] = max(max(a[k], -super::FAR), max(b[k], c[k]));
@@ -252,7 +259,7 @@ impl<'a> Bvh<'a> {
                 return;
             }
             let mut bounds = Node::empty();
-            for &id in &indices[start..start + node.tri_count as usize] {
+            for &id in ids {
                 let [a, b, c] = triangle(id);
                 // Keep TinyBVH's operand order for signed zero ties.
                 for k in 0..3 {

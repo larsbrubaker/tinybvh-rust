@@ -11,7 +11,7 @@ template<class T> void emit(T x) {
     if (std::fwrite(&x, sizeof(T), 1, stdout) != 1) std::abort();
 }
 
-template<class F, class I> void run(char mode, bool sweep, bool compact) {
+template<class F, class I> void run(char mode, bool sweep, bool compact, bool refit) {
     const bool indexed = mode != '0';
     const bool paddedVertices = mode == '1';
     using B = impl::BVH<F,I>;
@@ -52,6 +52,13 @@ template<class F, class I> void run(char mode, bool sweep, bool compact) {
     if (!loaded.Load("input",none)) std::abort();
     impl::BVH_Verbose<F,I> verbose;
     verbose.ConvertFrom(loaded);
+    // Refit the same saved soup through the verbose representation. Each
+    // fragment should now cover the complete triangle in its new position.
+    if (refit) {
+        // Load allocated mutable vertices. Slice indexing gives a const view.
+        for (I i=0; i<3*n; ++i) const_cast<V&>(loaded.verts[i]).z = F(i/3 % 5) * F(.25);
+        verbose.Refit();
+    }
     loaded.ConvertFrom(verbose);
     fresh.settings.useSIMDifavailable = fresh.settings.enableThreading = false;
     fresh.ConvertFrom(verbose);
@@ -72,7 +79,7 @@ template<class F, class I> void run(char mode, bool sweep, bool compact) {
 }
 
 int main(int, char** argv) {
-    const bool sweep = argv[3][0]=='1', compact = argv[4][0]=='1';
-    if (argv[1][0]=='4') run<float,uint32_t>(argv[2][0],sweep,compact);
-    else run<double,uint64_t>(argv[2][0],sweep,compact);
+    const bool sweep = argv[3][0]!='0', compact = argv[4][0]=='1';
+    if (argv[1][0]=='4') run<float,uint32_t>(argv[2][0],sweep,compact,argv[3][0]=='2');
+    else run<double,uint64_t>(argv[2][0],sweep,compact,argv[3][0]=='2');
 }

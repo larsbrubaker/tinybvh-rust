@@ -91,10 +91,6 @@ impl Bvh<'_> {
         self.costs = costs;
     }
 
-    pub(crate) fn has_split_fragments(&self) -> bool {
-        self.spatial
-    }
-
     pub(crate) fn protocol_primitive_count(&self) -> u64 {
         u64::from(self.tri_count)
     }
