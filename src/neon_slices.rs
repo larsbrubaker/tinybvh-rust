@@ -111,17 +111,14 @@ impl Schedule<'_> {
         }
         self.run(&mut jobs, |batch| {
             for (first, dst, l, a, b) in batch {
-                let mut r = dst.len();
-                for &id in &ids[*first..*first + dst.len()] {
+                let source = &ids[*first..*first + dst.len()];
+                *l = crate::avx_scatter::scatter(source, dst, |id| {
                     let f = frags[id as usize];
                     let take_left = left(f);
-                    let (slot, next_l, next_r) = crate::hq_tasks::avx_scatter(*l, r, take_left);
-                    dst[slot] = id;
-                    *l = next_l;
-                    r = next_r;
                     let child = if take_left { &mut *a } else { &mut *b };
                     child.grow(f.min, f.max);
-                }
+                    take_left
+                });
             }
         });
         let (mut a, mut b) = (Node::empty(), Node::empty());
@@ -140,9 +137,7 @@ impl Schedule<'_> {
         }
         self.run(&mut copies, |batch| {
             for (src, left_dst, right_dst) in batch {
-                let (a, b) = src.split_at(left_dst.len());
-                left_dst.copy_from_slice(a);
-                right_dst.copy_from_slice(b);
+                crate::avx_scatter::copy_runs(src, left_dst, right_dst);
             }
         });
         (total, a, b)
@@ -231,4 +226,58 @@ fn avx_sliced_split_bins_then_packs_both_halves() {
         assert!(ids.into_iter().eq((0..N).step_by(2).chain(right)));
     }
     assert_eq!(calls.into_inner().unwrap(), [24, 24, 24, 2, 2, 2]);
+}
+
+#[test]
+fn scheduled_scatter_matches_each_mask_with_empty_and_repeated_runs() {
+    let reverse = |n: u32, body: &(dyn Fn(u32) + Sync)| (0..n).rev().for_each(body);
+    let ctx = BvhContext {
+        parallel_for: Some(&reverse),
+        ..BvhContext::serial()
+    };
+    let frags: Vec<_> = (0..10)
+        .map(|id| {
+            let mut f = Node::empty();
+            f.grow([id as f32; 3], [id as f32 + 0.5; 3]);
+            f
+        })
+        .collect();
+    for len in 0..=10 {
+        for mask in 0u32..1 << len {
+            let left = |id: u32| mask & (1 << id) != 0;
+            for count in [1, 2, 3, 7, 24] {
+                // A second occurrence tests multiplicities across slice boundaries.
+                let input: Vec<_> = (0..len).chain((0..len).rev()).collect();
+                let mut expected: Vec<_> = input.iter().copied().filter(|&id| left(id)).collect();
+                let cut = expected.len();
+                for s in 0..count {
+                    let range = s * input.len() / count..(s + 1) * input.len() / count;
+                    expected.extend(input[range].iter().rev().copied().filter(|&id| !left(id)));
+                }
+                let mut ids = input;
+                let (n, a, b) = Schedule {
+                    count,
+                    pool: Pool::Caller(&ctx),
+                }
+                .partition(&mut ids, &frags, |f| left(f.min[0] as u32));
+                assert_eq!(n, cut);
+                assert_eq!(ids, expected, "len {len}, mask {mask:b}, slices {count}");
+                for (run, bounds) in [(&ids[..cut], a), (&ids[cut..], b)] {
+                    let mut reference = Node::empty();
+                    for &id in run {
+                        let f = frags[id as usize];
+                        reference.grow(f.min, f.max);
+                    }
+                    assert_eq!(
+                        bounds.min.map(f32::to_bits),
+                        reference.min.map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        bounds.max.map(f32::to_bits),
+                        reference.max.map(f32::to_bits)
+                    );
+                }
+            }
+        }
+    }
 }

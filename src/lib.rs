@@ -24,6 +24,7 @@ mod presplit_leaf;
 mod spawn_rules;
 pub use context::BvhContext;
 mod arm_stack;
+mod avx_scatter;
 mod decode_order;
 mod error_buffer;
 mod fit_count;

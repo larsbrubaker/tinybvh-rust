@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 verus! {
-proof fn join<T>(a: Seq<T>, b: Seq<T>)
+pub(crate) proof fn join<T>(a: Seq<T>, b: Seq<T>)
     ensures (a+b).to_multiset() == a.to_multiset().add(b.to_multiset()),
     decreases b.len(),
 {
