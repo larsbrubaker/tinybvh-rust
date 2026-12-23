@@ -317,7 +317,9 @@ cargo run --release --example amd_hwrt_bvh8 -- --units 17 --mouse 640 360 --out 
 
 ### Render the scene loader’s default OBJ view
 
-The upstream [scene example](examples/gltf.rs) starts with an OBJ file. The pinned sources omit `dragon.obj`, so this port uses Suzanne. Supply `--obj mesh.obj` for another triangulated mesh. The loader accepts positions, UVs and vertex normals with positive or relative indices. Authored normals control smooth shading. Faces without them use the geometric normal. OBJ materials are still unsupported. The background is black unless you supply the upstream sky cache with `--sky fairytale.jpeg.bin`.
+The upstream [scene example](examples/gltf.rs) starts with an OBJ file. The pinned sources omit `dragon.obj`, so this port uses Suzanne. Supply `--obj mesh.obj` for another triangulated mesh. The loader accepts positions, UVs and vertex normals with positive or relative indices. Authored normals control smooth shading. Faces without them use the geometric normal.
+
+Use `mtllib` and `usemtl` for diffuse colors, diffuse maps, normal maps and bump maps. Place the MTL and image files alongside the OBJ. The [texture loader](examples/gltf/texture.rs) reads TGA, uncompressed 24/32-bit BMP, binary PGM/PPM and TinyScene LDR caches. The upstream example treats pixels with an RGB sum of five or less as transparent and traces up to eight surfaces. The background is black unless you supply the upstream sky cache with `--sky fairytale.jpeg.bin`.
 
 ```sh
 cargo run --release --example gltf -- --save-camera target/camera.bin > scene.ppm

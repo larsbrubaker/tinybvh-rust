@@ -34,7 +34,25 @@ int main() {
         vec({t.Nx,t.Ny,t.Nz});
         vec(t.vN0); vec(t.vN1); vec(t.vN2); vec(t.alpha);
         emit(t.u0); emit(t.v0); emit(t.u1); emit(t.v1); emit(t.u2); emit(t.v2);
-        vec(t.T); vec(t.B);
+        vec(t.T); vec(t.B); emit(uint32_t(t.material));
+    }
+    emit(uint32_t(scene.materials.size()));
+    for (auto m: scene.materials) {
+        vec(m->color.value);
+        for (int id: {int(m->color.textureID), int(m->normals.textureID)}) {
+            emit(uint32_t(id >= 0));
+            if (id < 0) continue;
+            auto tex = scene.textures[id];
+            emit(tex->width); emit(tex->height);
+            int count = tex->PixelsNeeded(tex->width, tex->height, MIPLEVELCOUNT);
+            for (int j=0; j<count; ++j) emit(tex->idata[j]);
+        }
+    }
+    if (!scene.materials.empty()) {
+        Ray through({-1.0625f, 13, -7}, {1, 0, 0});
+        vec(Trace(through)); vec(through.O); emit(through.hit.t);
+        scene.tlas->Intersect(through);
+        emit(through.hit.prim); emit(through.hit.t);
     }
     for (int y=0; y<SCRHEIGHT; y+=5) for (int x=0; x<SCRWIDTH; x+=5) {
         float u=float(x)/SCRWIDTH, v=float(y)/SCRHEIGHT;
@@ -47,10 +65,10 @@ int main() {
             bvhvec3 albedo, n, smooth;
             float alpha;
             GetShadingData(ray, albedo, alpha, n, smooth);
-            vec(n); vec(smooth);
+            vec(n); vec(smooth); vec(albedo); emit(alpha);
         }
         Ray primary(eye,ray.D);
-        vec(Trace(primary));
+        vec(Trace(primary)); vec(primary.O); emit(primary.hit.t);
     }
     std::vector<uint32_t> pixels(SCRWIDTH * SCRHEIGHT);
     Tick(1.f/60, window, pixels.data());

@@ -1,25 +1,24 @@
-//! TinyScene LoadGeometryFromOBJ for triangulated meshes without materials.
-use super::{invalid, math::*};
+//! TinyScene LoadGeometryFromOBJ for triangulated meshes with MTL references.
+use super::{invalid, material::Material, math::*};
 #[path = "obj_index.rs"]
 mod obj_index;
-use std::io;
+use std::{fs, io, path::Path};
 use tinybvh_rust::Triangle;
 
 pub struct Mesh {
     pub positions: Vec<Triangle>,
+    pub materials: Vec<Material>,
     pub faces: Vec<Face>,
 }
 
 // The renderer uses the normals. The oracle also checks the interpolation
 // limits and the texture basis before any material is applied.
 pub struct Face {
+    pub material: Option<usize>,
     pub normal: V,
     pub corners: [V; 3],
-    #[allow(dead_code)]
     pub uv: [[f32; 2]; 3],
-    #[allow(dead_code)]
     pub tangent: V,
-    #[allow(dead_code)]
     pub bitangent: V,
     pub alpha: V,
 }
@@ -60,6 +59,14 @@ fn basis(e1: V, e2: V, normal: V, uv: [[f32; 2]; 3]) -> (V, V) {
 
 impl Mesh {
     pub fn parse(obj: &str) -> io::Result<Self> {
+        Self::parse_at(obj, None)
+    }
+    pub fn load(path: &Path) -> io::Result<Self> {
+        Self::parse_at(&fs::read_to_string(path)?, path.parent())
+    }
+    fn parse_at(obj: &str, dir: Option<&Path>) -> io::Result<Self> {
+        let mut materials = Vec::new();
+        let mut material = None;
         let mut points = Vec::new();
         let mut tex = Vec::new();
         let mut normals = Vec::new();
@@ -71,6 +78,14 @@ impl Mesh {
             let mut fields = line.split('#').next().unwrap().split_whitespace();
             match fields.next() {
                 None | Some("g" | "o" | "s") => continue,
+                Some("mtllib") => {
+                    let name = fields.next().ok_or_else(invalid)?;
+                    Material::read(dir.ok_or_else(invalid)?, name, &mut materials)?;
+                }
+                Some("usemtl") => {
+                    let name = fields.next().ok_or_else(invalid)?;
+                    material = materials.iter().position(|m| m.name == name);
+                }
                 Some("v") => points.push(vector::<3>(&mut fields)?),
                 Some("vt") => tex.push(vector::<2>(&mut fields)?),
                 Some("vn") => {
@@ -128,6 +143,7 @@ impl Mesh {
                     let (tangent, bitangent) = basis(e1, e2, normal, uv);
                     positions.push(t);
                     faces.push(Face {
+                        material,
                         normal,
                         corners,
                         uv,
@@ -139,7 +155,7 @@ impl Mesh {
                 _ => {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
-                        "expected triangulated OBJ without materials",
+                        "expected triangulated OBJ with MTL references",
                     ))
                 }
             }
@@ -157,6 +173,10 @@ impl Mesh {
         for (face, ids) in authored {
             faces[face].alpha = ids.map(|i| limits[i]);
         }
-        Ok(Self { positions, faces })
+        Ok(Self {
+            positions,
+            faces,
+            materials,
+        })
     }
 }

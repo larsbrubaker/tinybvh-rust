@@ -45,7 +45,10 @@ pub fn fixture(bin: &[u8]) -> io::Result<String> {
     Ok(obj)
 }
 
+mod material;
 mod obj;
+mod texel;
+mod texture;
 pub use obj::Mesh;
 
 pub fn world() -> Matrix {
@@ -157,7 +160,7 @@ pub struct Renderer<'a> {
     pub sky: Option<&'a Sky>,
 }
 impl Renderer<'_> {
-    pub fn shading(&self, r: &Ray) -> (V, V) {
+    pub fn shading(&self, r: &Ray) -> (V, V, V, bool) {
         let h = r.hit;
         let face = &self.mesh.faces[h.prim as usize];
         let [a, b, c] = face.corners;
@@ -166,25 +169,47 @@ impl Renderer<'_> {
             n = mul(n, -1.);
         }
         let interpolated = add(add(mul(b, h.u), mul(c, h.v)), mul(a, 1. - h.u - h.v));
+        let (color, opaque, interpolated) = if let Some(id) = face.material {
+            let [p, q, s] = face.uv;
+            let uv = std::array::from_fn(|i| h.u * q[i] + h.v * s[i] + (1. - h.u - h.v) * p[i]);
+            self.mesh.materials[id].sample(uv, [face.tangent, face.bitangent, interpolated])
+        } else {
+            ([1.; 3], true, interpolated)
+        };
         let mut smooth = norm(transform(world(), interpolated));
         if dot(smooth, n) < 0. {
             smooth = mul(smooth, -1.);
         }
-        (n, smooth)
+        (n, smooth, color, opaque)
     }
-    pub fn trace(&self, mut r: Ray) -> V {
+    pub fn trace(&self, r: &mut Ray) -> V {
         let sky = |d| self.sky.map_or([0.; 3], |s| s.sample(d));
-        self.tlas.intersect(&mut r);
-        if r.hit.t >= 10000. {
-            return sky(r.direction);
-        }
-        let (_, n) = self.shading(&r);
+        let mut step = 0;
+        let (n, color) = loop {
+            self.tlas.intersect(r);
+            if r.hit.t >= 10000. {
+                return sky(r.direction);
+            }
+            let (_, normal, albedo, opaque) = self.shading(r);
+            if opaque {
+                break (normal, albedo);
+            }
+            let point = add(r.origin, mul(r.direction, r.hit.t));
+            r.origin = add(point, mul(r.direction, 0.0001));
+            r.hit.t = 1e34;
+            step += 1;
+            // C++ shades the last sample even if all eight were masked.
+            if step == 8 {
+                break (normal, albedo);
+            }
+        };
         let reflection = sub(r.direction, mul(n, 2. * dot(n, r.direction)));
         let direct = (0.2 * dot(n, norm([2., 4., 5.]))).max(0.);
-        add(mul(sky(reflection), 0.8), [direct; 3])
+        let light = add(mul(sky(reflection), 0.8), [direct; 3]);
+        std::array::from_fn(|i| color[i] * light[i])
     }
     fn pixel(&self, camera: &Camera, x: usize, y: usize) -> u32 {
-        let sample = |i| self.trace(camera.ray(x, y, i));
+        let sample = |i| self.trace(&mut camera.ray(x, y, i));
         let e = mul(
             add(add(add(sample(0), sample(1)), sample(2)), sample(3)),
             0.25,

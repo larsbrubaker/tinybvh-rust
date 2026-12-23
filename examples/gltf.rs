@@ -23,7 +23,7 @@ fn main() -> io::Result<()> {
             .next()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing path"))?;
         match arg.to_str() {
-            Some("--obj") => obj = Some(fs::read_to_string(path)?),
+            Some("--obj") => obj = Some(path),
             Some("--sky") => sky = Some(Sky::load(Path::new(&path))?),
             Some("--camera") => camera = Camera::load(&fs::read(path)?)?,
             Some("--save-camera") => save = Some(path),
@@ -35,14 +35,13 @@ fn main() -> io::Result<()> {
             }
         }
     }
-    let obj = match obj {
-        Some(text) => text,
+    let mesh = match obj {
+        Some(path) => Mesh::load(Path::new(&path))?,
         None => {
             eprintln!("Using Suzanne from the pin because dragon.obj is absent");
-            fixture(&fs::read("cpp-reference/testdata/suzanne.bin")?)?
+            Mesh::parse(&fixture(&fs::read("cpp-reference/testdata/suzanne.bin")?)?)?
         }
     };
-    let mesh = Mesh::parse(&obj)?;
     let blas = Bvh::build(&mesh.positions);
     let instances = [Instance::new(&blas, world())];
     let tlas = Bvh::build_instances(&instances);

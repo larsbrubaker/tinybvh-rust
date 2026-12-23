@@ -1,5 +1,7 @@
 // The pin omits the OBJ requested by tiny_bvh_gltf.cpp. Put a deterministic
 // OBJ made from its Suzanne mesh at that path without changing Init or Tick.
+#[path = "gltf/materials.rs"]
+mod materials;
 #[path = "../examples/gltf/scene.rs"]
 mod scene;
 use scene::*;
@@ -72,6 +74,9 @@ fn original_gltf_obj_camera_queries_and_frame() {
         authored.push('\n');
     }
     check(&exe, &dir.join("authored"), &authored);
+    let textured = dir.join("textured");
+    let mapped = materials::fixture(&textured.join("testdata"), &authored);
+    check(&exe, &textured, &mapped);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -84,12 +89,33 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
         data.join("fairytale.jpeg"),
     )
     .unwrap();
+    let mesh = Mesh::load(&data.join("dragon.obj")).unwrap();
     assert!(Command::new(exe)
         .current_dir(dir)
         .status()
         .unwrap()
         .success());
 
+    if !mesh.materials.is_empty() {
+        // Exercise cache reads even if the original images are unavailable.
+        for name in [
+            "cut.tga",
+            "normal.tga",
+            "color.ppm",
+            "relief.pgm",
+            "tile.bmp",
+        ] {
+            fs::remove_file(data.join(name)).unwrap();
+        }
+        let cached = Mesh::load(&data.join("dragon.obj")).unwrap();
+        for (a, b) in mesh.materials.iter().zip(&cached.materials) {
+            for (x, y) in [(&a.diffuse, &b.diffuse), (&a.normals, &b.normals)] {
+                if let Some(tex) = x {
+                    assert_eq!(tex.pixels, y.as_ref().unwrap().pixels);
+                }
+            }
+        }
+    }
     let bytes = fs::read(dir.join("reference.bin")).unwrap();
     let mut oracle = Words(&bytes);
     let camera = Camera::default();
@@ -97,7 +123,6 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
     for p in [camera.eye, camera.view, camera.p1, camera.p2, camera.p3] {
         oracle.floats(p);
     }
-    let mesh = Mesh::parse(obj).unwrap();
     let blas = Bvh::build(&mesh.positions);
     let instances = [Instance::new(&blas, world())];
     oracle.floats(*instances[0].transform());
@@ -111,6 +136,21 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
         oracle.floats(face.uv.into_iter().flatten());
         oracle.floats(face.tangent);
         oracle.floats(face.bitangent);
+        oracle.word(face.material.map_or(u32::MAX, |i| i as u32));
+    }
+    oracle.word(mesh.materials.len() as u32);
+    for mat in &mesh.materials {
+        oracle.floats(mat.color);
+        for map in [&mat.diffuse, &mat.normals] {
+            oracle.word(u32::from(map.is_some()));
+            if let Some(tex) = map {
+                oracle.word(tex.width as u32);
+                oracle.word(tex.height as u32);
+                for &p in &tex.pixels {
+                    oracle.word(u32::from_ne_bytes(p));
+                }
+            }
+        }
     }
     let sky = Sky::load(&data.join("fairytale.jpeg.bin")).unwrap();
     let renderer = Renderer {
@@ -119,6 +159,22 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
         sky: Some(&sky),
     };
     let mut hits = 0;
+    let mut transparent = 0;
+    if !mesh.materials.is_empty() {
+        let mut through =
+            tinybvh_rust::Ray::new([-1.0625, 13., -7.], [1., 0., 0.], tinybvh_rust::FAR);
+        oracle.floats(renderer.trace(&mut through));
+        oracle.floats(through.origin);
+        oracle.floats([through.hit.t]);
+        assert_eq!(through.hit.t, 1e34);
+        assert_eq!(through.hit.prim as usize, mesh.positions.len() - 8);
+        tlas.intersect(&mut through);
+        oracle.word(through.hit.prim);
+        oracle.floats([through.hit.t]);
+        assert_eq!(through.hit.prim as usize, mesh.positions.len() - 9);
+        assert!(through.hit.t < 0.125);
+    }
+    let mut threshold = [0; 2];
     for y in (0..HEIGHT).step_by(5) {
         for x in (0..WIDTH).step_by(5) {
             let primary = camera.ray(x, y, 0);
@@ -131,12 +187,28 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
                 oracle.floats([r.hit.u, r.hit.v]);
                 oracle.word(r.hit.prim);
                 oracle.word(r.hit.inst);
-                let (n, smooth) = renderer.shading(&r);
+                let (n, smooth, color, opaque) = renderer.shading(&r);
                 oracle.floats(n);
                 oracle.floats(smooth);
+                oracle.floats(color);
+                oracle.floats([u8::from(opaque) as f32]);
+                if !opaque {
+                    transparent += 1;
+                }
+                let sum = color.iter().sum::<f32>() * 256.;
+                if sum == 5. || sum == 6. {
+                    threshold[sum as usize - 5] += 1;
+                }
             }
-            oracle.floats(renderer.trace(primary));
+            let mut traced = primary;
+            oracle.floats(renderer.trace(&mut traced));
+            oracle.floats(traced.origin);
+            oracle.floats([traced.hit.t]);
         }
+    }
+    if !mesh.materials.is_empty() {
+        eprintln!("{transparent} masked, {threshold:?} threshold");
+        assert!(transparent > 0 && threshold.iter().all(|&n| n > 0));
     }
     assert!(hits > 0 && hits < WIDTH * HEIGHT / 25);
     eprintln!("{hits} hits, {} probes", WIDTH * HEIGHT / 25);
@@ -164,6 +236,7 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
         }
     }
     assert!(oracle.0.is_empty());
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
