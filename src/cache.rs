@@ -301,13 +301,14 @@ impl<'b> BinaryImage<'b> {
             !indexed && obj[5] != 0 && primitives == n && !indices.contains(&((n - 1) as Index));
         padded |= converted;
         let spatial = obj[0] == 0 || presplit || fragments || indexed_fragments || converted;
-        validate(
+        let spatial = validate(
             &nodes,
             &indices,
             referenced,
             ordered,
             spatial,
             padded && referenced == n,
+            indexed && obj[5] != 0,
         )?;
         Ok(Bvh {
             pool: Some(number(obj, ALLOC)?),
@@ -344,13 +345,14 @@ fn validate(
     ordered: bool,
     spatial: bool,
     padded: bool,
-) -> Result<()> {
+    indexed: bool,
+) -> Result<bool> {
     let mut seen = vec![false; nodes.len()];
     seen[1] = true;
     let mut covered = vec![false; ids.len()];
     // Compact can reduce idxCount below the padded face count. A
     // contiguous prefix of live IDs can never exceed the number of slots.
-    require(padded || n <= ids.len())?;
+    let mut repeated = false;
     let mut present = vec![false; n.min(ids.len())];
     let mut pending = vec![0usize];
     while let Some(i) = pending.pop() {
@@ -363,7 +365,8 @@ fn validate(
             require(cache_span(start, len, ids.len()))?;
             for k in start..start + len {
                 let id = usize::try_from(ids[k]).map_err(|_| invalid())?;
-                require(!covered[k] && id < present.len() && (spatial || !present[id]))?;
+                require(!covered[k] && id < present.len())?;
+                repeated |= present[id];
                 present[id] = true;
                 covered[k] = true;
             }
@@ -377,11 +380,16 @@ fn validate(
             pending.extend([start + 1, start]);
         }
     }
-    require(
-        crate::reload_policy::valid_face_prefix(&present, padded) && (spatial || n == ids.len()),
-    )?;
+    let inferred = crate::reload_policy::indexed_padding(&present, n, indexed, repeated);
+    let spatial = spatial || inferred;
+    require(spatial || (!repeated && n == ids.len()))?;
+    require(padded || inferred || n <= ids.len())?;
+    require(crate::reload_policy::valid_face_prefix(
+        &present,
+        padded || inferred,
+    ))?;
     if seen.iter().all(|&x| x) {
-        return Ok(());
+        return Ok(spatial);
     }
     // FitLeafs retains the old children in storage. They may cover the
     // same primitives as a newly merged leaf, but cannot be reached from
@@ -415,7 +423,7 @@ fn validate(
             _ => return Err(invalid()),
         }
     }
-    Ok(())
+    Ok(spatial)
 }
 
 impl<'a> Geometry<'a> {

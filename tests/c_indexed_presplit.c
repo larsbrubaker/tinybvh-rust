@@ -34,8 +34,13 @@ static void run(int dbl, int sweep) {
     CHECK(!tbvh_set_build_settings(tree, &s));
     CHECK(!(dbl ? tbvh_buildd(tree, &gd, TBVH_QUALITY_DEFAULT)
                 : tbvh_build(tree, &g, TBVH_QUALITY_DEFAULT)));
-    for (int loaded = 0; loaded < 2; loaded++) {
-        if (loaded)
+    for (int loaded = 0; loaded < 4; loaded++) {
+        // Changing settings for the next build must not invalidate a saved tree.
+        if (loaded == 2) {
+            s.flags &= ~TBVH_BUILD_PRESPLIT;
+            CHECK(!tbvh_set_build_settings(tree, &s));
+        }
+        if (loaded & 1)
             CHECK(!(dbl ? tbvh_loadd(tree, "image", NULL) : tbvh_load(tree, "image", NULL)));
         tbvh_info info;
         CHECK(!tbvh_get_info(tree, &info));

@@ -117,10 +117,18 @@ macro_rules! cases {
             })
             .unwrap();
             h.build_strided(geometry, Quality::Default).unwrap();
-            for loaded in [false, true] {
+            let original = h.settings();
+            for stage in 0..4 {
+                if stage == 2 {
+                    h.set_settings(Settings {
+                        flags: original.flags & !BUILD_PRESPLIT,
+                        ..original
+                    })
+                    .unwrap();
+                }
                 let state = h.info().unwrap();
                 info(input, state);
-                let label = format!("{} sweep={sweep} loaded={loaded}", stringify!($layout));
+                let label = format!("{} sweep={sweep} stage={stage}", stringify!($layout));
                 let n = u32::from_ne_bytes(take(input)) as usize;
                 let (image, rest) = input.split_at(n);
                 *input = rest;
@@ -129,6 +137,10 @@ macro_rules! cases {
                 assert_eq!(state.prim_count, count as u64, "{label}");
                 let saved = h.save_bytes().unwrap();
                 assert_eq!(saved[..4 + w], image[..4 + w], "{label}");
+                let flag = 4 + w + 12 + w;
+                assert_eq!(image[flag], u8::from(stage < 2), "{label}");
+                assert_eq!(saved[flag], image[flag], "{label}");
+                assert_eq!(h.settings().flags & BUILD_PRESPLIT != 0, stage < 2);
                 let used = 4 + w + 120 + 2 * w;
                 assert_eq!(
                     saved[used..used + 3 * w],
@@ -161,10 +173,31 @@ macro_rules! cases {
                     }
                     assert_eq!(ray.hit.prim.to_ne_bytes(), take(input));
                 }
-                if !loaded {
+                if stage == 2 {
+                    let mut copy = $handle::new(Layout::$layout as i32).unwrap();
+                    copy.load_bytes("rust", &saved, None).unwrap();
+                    assert_eq!(copy.info().unwrap(), state);
+                    // A spare suffix can coexist with a repeated live ID. Dropping
+                    // an interior face or referencing past the array remains invalid.
+                    let first = start + state.node_count as usize * 8 * w;
+                    let end = first + state.index_count as usize * w;
+                    for replacement in [0 as $index, count as $index] {
+                        let mut bad = saved.clone();
+                        for slot in bad[first..end].chunks_exact_mut(w) {
+                            if slot == (1 as $index).to_ne_bytes() {
+                                slot.copy_from_slice(&replacement.to_ne_bytes());
+                            }
+                        }
+                        assert_ne!(bad, saved);
+                        let mut receiver = $handle::new(Layout::$layout as i32).unwrap();
+                        assert_eq!(receiver.load_bytes("bad", &bad, None), Err(Code::Io));
+                    }
+                }
+                if stage % 2 == 0 {
                     h.load_bytes("image", image, None).unwrap();
                 }
             }
+            h.set_settings(original).unwrap();
             // Rust-only safety cases. Upstream Save requires enough valid faces.
             for indices in [&faces[..N], &invalid[..]] {
                 h.build_strided(

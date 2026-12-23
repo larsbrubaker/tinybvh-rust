@@ -305,6 +305,24 @@ pub(crate) fn indexed_save_count(
     }
 }
 
+// Settings can be changed between Build and Save. An indexed presplit
+// cache then has no flag identifying its spare faces. Infer padding only
+// from repeated live IDs and an unused final face, never from dead slots.
+// valid_face_prefix still checks for gaps in the live ID range.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (indexed && repeated && declared > 0 &&
+            (seen.len() < declared || !seen@[declared - 1])),
+))]
+pub(crate) fn indexed_padding(
+    seen: &[bool],
+    declared: usize,
+    indexed: bool,
+    repeated: bool,
+) -> bool {
+    indexed && repeated && declared > 0 && (seen.len() < declared || !seen[declared - 1])
+}
+
 // Every original primitive must occur. Spare faces supplied to satisfy
 // triCount may form a suffix, never gaps between referenced IDs.
 #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
