@@ -189,11 +189,12 @@ impl Sweep<'_> {
         } = *self;
         let n = range.len();
         let first = node.left_first as usize;
-        node.min = [FAR; 3];
-        node.max = [-FAR; 3];
+        let mut bounds = Node::empty();
         for f in &orders[0][range.clone()] {
-            node.grow(f.min, f.max);
+            bounds.grow(f.min, f.max);
         }
+        node.min = bounds.min;
+        node.max = bounds.max;
         if n < 2 {
             return None;
         }
@@ -202,6 +203,48 @@ impl Sweep<'_> {
         } else {
             (n as Float - ratio) * node.surface_area()
         };
+        // A pair has only one possible cut. Every usable axis prices
+        // the same two singleton areas, possibly in reverse order. Strict
+        // comparisons retain the first such axis on a tie.
+        if n == 2 {
+            let start = range.start;
+            let mut chosen = None;
+            if best > 0. {
+                for (k, order) in orders.iter().enumerate() {
+                    if node.max[k] - node.min[k]
+                        <= (root.max[k] - root.min[k]) * (1e-20f32 as Float)
+                    {
+                        continue;
+                    }
+                    let mut left = Node::empty();
+                    let mut right = Node::empty();
+                    let a = order[start];
+                    let b = order[start + 1];
+                    left.grow(a.min, a.max);
+                    right.grow(b.min, b.max);
+                    if left.surface_area() + right.surface_area() < best {
+                        chosen = Some(k);
+                    }
+                    break;
+                }
+            }
+            let axis = match chosen {
+                Some(k) => k,
+                None if force => longest_axis(*node),
+                None => return None,
+            };
+            let mut children = [Node::empty(); 2];
+            for (j, child) in children.iter_mut().enumerate() {
+                let f = orders[axis][start + j];
+                ids[start + j] = f.id;
+                // Scheduled workers revisit leaves using only the X order.
+                orders[0][start + j] = f;
+                child.grow(f.min, f.max);
+                child.left_first = (first + j) as Index;
+                child.tri_count = 1;
+            }
+            return Some(children);
+        }
         let mut axis = 0;
         let mut cut = 0;
         for (k, order) in orders.iter().enumerate() {
@@ -267,10 +310,10 @@ impl Sweep<'_> {
                 continue;
             }
             let span = &mut order[range.clone()];
-            let left = crate::sweep_partition::partition(span, scratch.entries, |f| {
+            crate::sweep_partition::partition(span, scratch.entries, cut, |f| {
                 flags[f.id as usize].load(Ordering::Relaxed)
-            });
-            debug_assert_eq!(left, cut);
+            })
+            .expect("inconsistent full sweep split");
         }
         Some([
             Node {
@@ -295,7 +338,8 @@ impl Sweep<'_> {
         workers: usize,
     ) {
         let base = nodes[start].left_first as usize;
-        let mut stack = vec![start];
+        let mut stack = Vec::with_capacity(32);
+        stack.push(start);
         while let Some(i) = stack.pop() {
             let node = &mut nodes[i];
             let first = node.left_first as usize;
@@ -309,6 +353,9 @@ impl Sweep<'_> {
             nodes[i].left_first = child as Index;
             nodes[i].tri_count = 0;
             nodes.extend(children);
+            if n == 2 {
+                continue;
+            }
             if i == start && workers > 1 && n >= 5000 {
                 let (left, right) = scratch.split(cut);
                 let (a, b) = ids.split_at_mut(cut);
@@ -321,9 +368,13 @@ impl Sweep<'_> {
                 if cut > n - cut {
                     std::mem::swap(&mut first, &mut second);
                 }
-                let (w1, w2) = crate::partition::worker_split(workers);
+                // The smaller range runs first to preserve physical order.
+                // Round its proportional share down before reserving one worker per side.
+                let share = ((workers as u128 * first.1.len() as u128) / n as u128) as usize;
+                let (w1, w2) = crate::partition::split_budget(workers, share);
                 let (slot, span, other, workspace) = second;
-                let mut part = vec![nodes[slot]];
+                let mut part = Vec::with_capacity(2 * span.len());
+                part.push(nodes[slot]);
                 std::thread::scope(|s| {
                     let job = s.spawn(move || {
                         self.run(&mut part, 0, span, other, workspace, w2);

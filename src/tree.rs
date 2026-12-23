@@ -59,6 +59,7 @@ pub(super) struct BuildPool {
     // A caller-supplied pool is scoped to construction, never retained by a tree.
     pub(super) context: Option<crate::BvhContext<'static>>,
     pub(super) capacity: usize,
+    pub(super) previous_threaded: Option<bool>,
     // A non-spatial rebuild leaves the receiver's previous counter intact.
     pub(super) next_frag: Index,
     nodes: Vec<Node>,
@@ -74,9 +75,10 @@ impl BuildPool {
 
     pub(super) fn threaded_build(&self, count: usize, options: BuildOptions) -> bool {
         match options.method {
-            // A new midpoint tree retains the BVHBase default. A reused
-            // receiver restores its own prior flag in BvhSlot.
-            BuildMethod::Midpoint => true,
+            // Neither path reaches UseThreads. A fresh receiver starts
+            // with BVHBase's default even when threading is disabled.
+            BuildMethod::Midpoint => self.previous_threaded.unwrap_or(true),
+            BuildMethod::FullSweep if count < 2 => self.previous_threaded.unwrap_or(true),
             BuildMethod::Hploc => false,
             _ => self.use_threads(count, options.threads),
         }
@@ -168,11 +170,13 @@ impl<'a> Bvh<'a> {
         if !self.has_build_pool() {
             return BuildPool {
                 next_frag: self.next_frag,
+                previous_threaded: Some(self.threaded_build),
                 ..Default::default()
             };
         }
         BuildPool {
             context: None,
+            previous_threaded: Some(self.threaded_build),
             next_frag: self.next_frag,
             capacity: self.allocated_nodes(),
             nodes: self.nodes,

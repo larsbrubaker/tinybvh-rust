@@ -250,7 +250,13 @@ impl<'a> BvhSlot<'a> {
             .release_ownership()
             .map(Bvh::into_build_pool)
             .unwrap_or_default();
-        if let Contents::Inactive { next_frag, .. } = &self.0 {
+        if let Contents::Inactive {
+            next_frag,
+            threaded_build,
+            ..
+        } = &self.0
+        {
+            pool.previous_threaded = Some(*threaded_build);
             pool.next_frag = *next_frag;
         }
         pool.context = context;
@@ -272,11 +278,6 @@ impl<'a> BvhSlot<'a> {
                 tree.allocated_nodes(),
                 true,
             ));
-            // BuildQuick never calls UseThreads. ReleaseOwnership above
-            // has retained the previous receiver state.
-            if let Contents::Inactive { threaded_build, .. } = &self.0 {
-                tree.threaded_build = *threaded_build;
-            }
             tree.leaf_limit = Index::from(settings.keep_splitting);
             tree.saved_settings = Some(Box::new(settings.into()));
             tree

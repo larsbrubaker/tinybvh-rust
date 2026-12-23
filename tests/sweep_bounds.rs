@@ -10,7 +10,7 @@ fn read<const N: usize>(bytes: &mut &[u8]) -> [u8; N] {
 macro_rules! cases {
     ($input:expr, $api:path, $f:ty, $i:ty) => {{
         use $api as b;
-        for n in [1, 2, 3, 512, 4097] {
+        for n in [1, 2, 3, 512, 4097, 16385, 2, 2, 2, 2] {
             let mesh: Vec<b::Triangle> = (0..n)
                 .map(|_| {
                     std::array::from_fn(|_| {
@@ -28,6 +28,21 @@ macro_rules! cases {
                         keep_splitting,
                     },
                 );
+                if n == 16385 {
+                    for threads in [2, 3, 7] {
+                        let parallel = b::Bvh::build_with_options(
+                            &mesh,
+                            BuildOptions { method: BuildMethod::FullSweep, threads, keep_splitting },
+                        );
+                        assert_eq!(parallel.primitive_indices(), tree.primitive_indices());
+                        assert_eq!(parallel.nodes().len(), tree.nodes().len());
+                        for (a, b) in parallel.nodes().iter().zip(tree.nodes()) {
+                            assert_eq!(a.min.map(<$f>::to_bits), b.min.map(<$f>::to_bits));
+                            assert_eq!(a.max.map(<$f>::to_bits), b.max.map(<$f>::to_bits));
+                            assert_eq!((a.left_first, a.tri_count), (b.left_first, b.tri_count));
+                        }
+                    }
+                }
                 let mut word = || <$i>::from_ne_bytes(read($input));
                 assert_eq!(tree.nodes().len(), word() as usize, "{case}");
                 if keep_splitting {

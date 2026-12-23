@@ -65,7 +65,7 @@ enum Storage<'a, const M: usize> {
     Empty {
         wide: LayoutState,
         opacity_resolution: u32,
-        next_frag: Index,
+        build_state: (Index, bool),
         binary: LayoutState,
     },
     Owned {
@@ -99,7 +99,7 @@ impl<const M: usize> Default for MbvhSlot<'_, M> {
         Self {
             storage: Storage::Empty {
                 opacity_resolution: 0,
-                next_frag: 0,
+                build_state: (0, true),
                 wide: LayoutState::empty(HEADER + (3 << 24)),
                 binary: LayoutState::empty(HEADER),
             },
@@ -198,7 +198,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             None => Storage::Empty {
                 wide: source.wide_state(),
                 opacity_resolution: source.opacity_resolution(),
-                next_frag: source.next_frag(),
+                build_state: source.build_state(),
                 binary: source.binary_state(),
             },
         };
@@ -235,10 +235,13 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         self.options
     }
 
-    fn next_frag(&self) -> Index {
+    fn build_state(&self) -> (Index, bool) {
         match &self.storage {
-            Storage::Empty { next_frag, .. } => *next_frag,
-            _ => self.binary().unwrap().next_frag,
+            Storage::Empty { build_state, .. } => *build_state,
+            _ => {
+                let tree = self.binary().unwrap();
+                (tree.next_frag, tree.threaded_build)
+            }
         }
     }
 
@@ -278,7 +281,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         let empty = Storage::Empty {
             wide: self.wide_state().released(),
             opacity_resolution: self.opacity_resolution(),
-            next_frag: self.next_frag(),
+            build_state: self.build_state(),
             binary: self.binary_state().released(),
         };
         let storage = std::mem::replace(&mut self.storage, empty);
@@ -343,7 +346,9 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             _ => (Default::default(), None),
         };
         if self.owns_binary {
-            pool.next_frag = self.next_frag();
+            let (next_frag, threaded) = self.build_state();
+            pool.next_frag = next_frag;
+            pool.previous_threaded = Some(threaded);
         }
         let mut binary = Bvh::configured_with_pool(geometry, settings, pool);
         if retain {

@@ -68,6 +68,25 @@ macro_rules! cases {
                     }
                 }
             }
+            for fresh in [false, true] {
+                let settings = BuildSettings {
+                    simd: None,
+                    threads: 1,
+                    ..Default::default()
+                };
+                let mut slot = b::BvhSlot::default();
+                if !fresh {
+                    slot.rebuild(&mesh[..19], settings);
+                }
+                slot.rebuild(
+                    &mesh[..1],
+                    BuildSettings {
+                        use_full_sweep: true,
+                        ..settings
+                    },
+                );
+                check(slot.tree().unwrap(), expected, "singleton sweep", false);
+            }
             let tree = b::Bvh::build_configured_with_context(
                 &mesh,
                 BuildSettings {
@@ -116,7 +135,7 @@ fn binary_threaded_build_flag() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    assert_eq!(result.stdout.len(), 142);
+    assert_eq!(result.stdout.len(), 146);
     let mut expected = result.stdout.iter();
     single::run(&mut expected);
     double::run(&mut expected);

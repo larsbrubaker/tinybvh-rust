@@ -48,6 +48,17 @@ template<class F, class I, class V> void check() {
         b.BuildQuick(vertices.data(),n);
         record(b);
     }
+    // A singleton full sweep returns before UseThreads, preserving the
+    // receiver's previous value, including the default on a fresh tree.
+    for (bool firstBuild : {false,true}) {
+        T tree;
+        tree.settings.useSIMDifavailable=false;
+        tree.settings.enableThreading=false;
+        if (!firstBuild) tree.Build(vertices.data(),19);
+        tree.settings.useFullSweep=true;
+        tree.Build(vertices.data(),1);
+        record(tree);
+    }
     BVHContext serial;
     serial.spawn=nullptr;
     serial.barrier=nullptr;
