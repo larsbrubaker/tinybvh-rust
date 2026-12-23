@@ -25,18 +25,44 @@ impl Gpu4Bvh {
     }
     /// Use the same binary tree and primitive permutation used to build wide.
     pub fn from_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
-        let mut packed = Self::pack_wide(tree, wide);
+        Self::from_wide_with_pool(tree, wide, true)
+    }
+
+    /// Size the GPU4 pool from used wide nodes when compact, or from
+    /// all allocated wide slots otherwise. Only used blocks are uploaded.
+    pub fn from_wide_with_pool(tree: &Bvh<'_>, wide: &Mbvh<4>, compact: bool) -> Self {
+        let mut packed = Self::pack_into(tree, wide, compact, Vec::new());
         packed.cache.owns_wide = false;
         packed
     }
     pub(super) fn pack_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
-        Self::try_from_wide(tree, wide).expect("split oversized leaves before GPU conversion")
+        Self::pack_into(tree, wide, true, Vec::new())
     }
-    pub(super) fn try_from_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> std::io::Result<Self> {
+    pub(super) fn pack_into(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<4>,
+        compact: bool,
+        blocks: Vec<[u32; 4]>,
+    ) -> Self {
+        Self::try_from_wide(tree, wide, compact, blocks)
+            .expect("split oversized leaves before GPU conversion")
+    }
+    pub(super) fn try_from_wide(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<4>,
+        compact: bool,
+        mut blocks: Vec<[u32; 4]>,
+    ) -> std::io::Result<Self> {
         let nodes = wide.nodes();
-        let mut blocks = Vec::<[u32; 4]>::with_capacity(
-            4 * (nodes.len() - wide.leaf_count(0) as usize) + tree.primitive_indices().len() * 3,
-        );
+        let slots = if compact {
+            nodes.len()
+        } else {
+            wide.allocated_nodes()
+        };
+        let capacity = crate::wide_state::gpu4_pool(slots, tree.geometry.view().count(), false)
+            .ok_or_else(super::cache::invalid)?;
+        blocks.clear();
+        blocks.reserve_exact(capacity);
         let mut stack = vec![(0usize, None::<(usize, usize)>)];
         let pack = |[x, y, z]: Vec3, w: u32| [x.to_bits(), y.to_bits(), z.to_bits(), w];
         while let Some((i, parent)) = stack.pop() {

@@ -82,6 +82,18 @@ macro_rules! cases {
                     let restored = tinybvh_rust::$packed::load(&bytes).unwrap();
                     assert_eq!(restored.costs(), settings.costs);
                     assert_eq!(restored.blocks(), packed.blocks(), "{case} reload");
+                    let reserved = word(input);
+                    assert_eq!(packed.allocated_blocks(), reserved as usize, "{case} pool");
+                    assert_eq!(
+                        restored.allocated_blocks(),
+                        packed.blocks().len(),
+                        "{case} trimmed"
+                    );
+                    assert_eq!(
+                        u32::from_ne_bytes(bytes[208..212].try_into().unwrap()),
+                        reserved,
+                        "{case} allocation"
+                    );
                     assert_eq!(packed.blocks().len(), word(input) as usize, "{case}");
                     for (i, &x) in packed.blocks().as_flattened().iter().enumerate() {
                         assert_eq!(x, word(input), "{case} block {} lane {}", i / 4, i % 4);

@@ -49,6 +49,7 @@ template<class Tree, int M> void test() {
             for(unsigned i=0;i<wide.usedNodes;i++) emit(t.SAHCost(i));
             emit(wide.bvh.idxCount);
             for(unsigned i=0;i<wide.bvh.idxCount;i++) emit(wide.bvh.primIdx[i]);
+            emit(t.allocatedBlocks);
             emit(t.usedBlocks);
             for(unsigned i=0;i<t.usedBlocks;i++) emit(blocks[i]);
         };

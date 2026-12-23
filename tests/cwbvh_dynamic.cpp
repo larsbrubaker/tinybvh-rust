@@ -27,6 +27,8 @@ void snapshot(BVH8_CWBVH &cw) {
     emit(cw.bvh8.usedNodes);
     for (unsigned i = 0; i < cw.bvh8.usedNodes; i++)
         emit(cw.SAHCost(i));
+    emit(cw.allocatedBlocks);
+    emit(cw.allocatedTris);
     emit(cw.usedBlocks);
     for (unsigned i = 0; i < cw.usedBlocks; i++)
         emit(cw.bvh8Data[i]);
@@ -45,7 +47,7 @@ void snapshot(BVH8_CWBVH &cw) {
     }
 }
 int main() {
-    for (unsigned n : {1, 37, 257, 4097, 8193}) {
+    for (unsigned n : {1, 37, 127, 257, 509, 1021, 4097, 8193}) {
         BVH8_CWBVH tree;
         tree.settings.useSIMDifavailable = false;
         tree.settings.enableThreading = false;
@@ -75,18 +77,24 @@ int main() {
             bvhvec4 v, other;
         };
         std::vector<Record> records(3 * n);
-        if (n == 4097 || n == 8193) {
+        if (n == 127 || n == 1021 || n == 4097 || n == 8193) {
             for (unsigned j = 0; j < 3 * n; j++) {
                 records[j].v = vertices[j];
                 records[j].v.w = float(j);
             }
             BVH8_CWBVH::Slice slice(&records[0].v, 3 * n, sizeof(Record));
-            if (n == 4097)
+            if (n == 127)
+                tree.Build(slice);
+            else if (n == 1021)
+                tree.BuildHQ(slice, indices.data(), n);
+            else if (n == 4097)
                 tree.Build(slice, indices.data(), n);
             else
                 tree.BuildHQ(slice);
         } else if (n == 37)
             tree.Build(vertices.data(), indices.data(), n);
+        else if (n == 509)
+            tree.BuildHQ(vertices.data(), indices.data(), n);
         else if (n == 257)
             tree.BuildHQ(vertices.data(), n);
         else

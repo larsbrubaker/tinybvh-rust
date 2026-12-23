@@ -62,3 +62,70 @@ pub(crate) fn child_end(first: usize, count: u8, nodes: usize) -> usize {
     debug_assert!(end <= nodes);
     end
 }
+
+// CWBVH and GFX12 reserve enough space for every child before emitting
+// a node. GFX12 has a smaller limit because it stores byte addresses.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires used <= capacity,
+    ensures
+        r.is_some() == (capacity <= limit && used + extra <= limit),
+        r.is_some() ==> used + extra <= r.unwrap() <= limit,
+        r.is_some() ==> capacity <= r.unwrap(),
+        used + extra <= capacity <= limit ==> r == Some(capacity),
+        r.is_some() && capacity < used + extra ==> r.unwrap() ==
+            (if capacity + capacity / 2 > limit { limit as int }
+             else if capacity + capacity / 2 < used + extra { used + extra }
+             else { capacity + capacity / 2 }),
+))]
+#[inline]
+pub(crate) fn gpu_growth(
+    capacity: usize,
+    used: usize,
+    extra: usize,
+    limit: usize,
+) -> Option<usize> {
+    if capacity > limit || extra > limit - used {
+        return None;
+    }
+    let need = used + extra;
+    if need <= capacity {
+        return Some(capacity);
+    }
+    if capacity / 2 > limit - capacity {
+        return Some(limit);
+    }
+    Some(need.max(capacity + capacity / 2))
+}
+
+// GPU4 reserves four blocks per wide node and six per triangle.
+// BOX32 includes worst-case alignment padding and caps its pool at 4 GiB.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures ({
+        let n = if amd { 12 * nodes + 4 * triangles } else { 4 * nodes + 6 * triangles };
+        (r.is_some() == (n <= if amd {268435456int} else {4294967295int})) &&
+        (r.is_some() ==> r.unwrap() == n)
+    }),
+))]
+pub(crate) fn gpu4_pool(nodes: usize, triangles: usize, amd: bool) -> Option<usize> {
+    let count = nodes
+        .checked_mul(if amd { 12 } else { 4 })?
+        .checked_add(triangles.checked_mul(if amd { 4 } else { 6 })?)?;
+    if count > if amd { 268_435_456 } else { u32::MAX as usize } {
+        return None;
+    }
+    Some(count)
+}
+
+#[test]
+fn packed_pool_limits() {
+    let limit = 1 << 28;
+    assert_eq!(gpu_growth(128, 64, 64, limit), Some(128));
+    assert_eq!(gpu_growth(128, 65, 64, limit), Some(192));
+    assert_eq!(gpu_growth(limit - 1, limit - 64, 64, limit), Some(limit));
+    assert_eq!(gpu_growth(limit, limit - 63, 64, limit), None);
+    assert_eq!(gpu_growth(limit + 1, 0, 64, limit), None);
+    assert_eq!(gpu4_pool(1, limit / 4 - 3, true), Some(limit));
+    assert_eq!(gpu4_pool(1, limit / 4 - 2, true), None);
+    assert_eq!(gpu4_pool(usize::MAX, 1, false), None);
+    assert_eq!(gpu4_pool(1, usize::MAX, true), None);
+}

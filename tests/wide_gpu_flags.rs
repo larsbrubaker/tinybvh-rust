@@ -1,6 +1,7 @@
 use std::{fs, process::Command};
 use tinybvh_rust::{
     Amd4Bvh, Amd8Bvh, BonsaiOptions, BonsaiTopTree, Bvh, CwBvh, CwFormat, Gpu4Bvh, Mbvh, Triangle,
+    WideOptions,
 };
 
 #[test]
@@ -80,12 +81,17 @@ fn compare(precomputed: bool) {
         assert!(rest.is_empty());
         let mut stream = words.iter().copied().map(u32::from_ne_bytes);
         macro_rules! check {
-            ($layout:ident, $build:expr, $owner:literal, $($blocks:ident),+) => {{
+            ($layout:ident, $build:expr, $owner:literal, $nodes:ident $(, $tris:ident)?) => {{
                 let packed = $build;
                 let mut buf = Vec::new();
                 packed.save(&mut buf).unwrap();
                 let loaded = $layout::load(&buf).unwrap();
-                for t in [&packed, &loaded] {
+                let mut saved = Vec::new();
+                loaded.save(&mut saved).unwrap();
+                for (t, cache) in [(&packed, &buf), (&loaded, &saved)] {
+                    let header = |offset: usize| {
+                        u32::from_ne_bytes(cache[8 + offset..12 + offset].try_into().unwrap())
+                    };
                     let actual = [
                         t.cache_header(),
                         t.is_refittable() as u32,
@@ -98,40 +104,79 @@ fn compare(precomputed: bool) {
                     ];
                     let expected: [u32; 8] = std::array::from_fn(|_| stream.next().unwrap());
                     assert_eq!(actual, expected, "{} case {case}", stringify!($layout));
-                    assert_eq!(u32::from_ne_bytes(buf[..4].try_into().unwrap()), expected[0]);
+                    assert_eq!(u32::from_ne_bytes(cache[..4].try_into().unwrap()), expected[0]);
                     for i in 0..6 {
-                        assert_eq!(u32::from(buf[8+i]), expected[1+i]);
+                        assert_eq!(u32::from(cache[8 + i]), expected[1+i]);
                     }
+                    let allocated = stream.next().unwrap();
+                    let used = stream.next().unwrap();
+                    // The allocation pair precedes the embedded MBVH (616 bytes).
+                    let pool = $owner - 624;
+                    assert_eq!(
+                        t.allocated_blocks(), allocated as usize,
+                        "{} allocation case {case}", stringify!($layout));
+                    assert_eq!(t.$nodes().len(), used as usize);
+                    assert_eq!([header(pool), header(pool + 4)], [allocated, used]);
+                    $(
+                        let reserved = stream.next().unwrap();
+                        let written = stream.next().unwrap();
+                        assert_eq!(t.$tris().len(), written as usize);
+                        assert_eq!([header(840), header(836)], [reserved, written]);
+                    )?
                 }
-                let mut saved = Vec::new();
-                loaded.save(&mut saved).unwrap();
                 for data in [&buf, &saved] {
-                    assert_eq!(u32::from(data[8+$owner]), stream.next().unwrap(),
+                    assert_eq!(u32::from(data[8 + $owner]), stream.next().unwrap(),
                         "{} wide ownership", stringify!($layout));
                 }
-                $(
-                    assert_eq!(packed.$blocks(), loaded.$blocks());
-                    for (i, block) in packed.$blocks().iter().enumerate() {
+                for (original, restored) in [
+                    (packed.$nodes(), loaded.$nodes()),
+                    $((packed.$tris(), loaded.$tris()),)?
+                ] {
+                    assert_eq!(original, restored);
+                    for (i, block) in original.iter().enumerate() {
                         let expected: [u32; 4] = std::array::from_fn(|_| stream.next().unwrap());
                         assert_eq!(block, &expected, "{} case {case} block {i}", stringify!($layout));
                     }
-                )+
+                }
             }};
         }
-        let wide = Mbvh::with_threads(&tree, 0, 1);
+        // Leave spare nodes so GPU4's compact flag selects different bounds.
+        let wide = Mbvh::from_bvh_with_pool(
+            &tree,
+            WideOptions {
+                threads: 1,
+                ..Default::default()
+            },
+            true,
+            false,
+        );
+        assert!(wide.allocated_nodes() > wide.nodes().len());
         check!(Gpu4Bvh, Gpu4Bvh::from_wide(&tree, &wide), 824, blocks);
+        check!(
+            Gpu4Bvh,
+            Gpu4Bvh::from_wide_with_pool(&tree, &wide, false),
+            824,
+            blocks
+        );
         if case == 0 {
             assert!(!tree.has_ordered_nodes());
         }
         tree.split_leaves(3);
         let eight = Mbvh::with_threads(&tree, 3, 1);
+        let format = CwFormat {
+            precomputed,
+            avx2_order: false,
+        };
         check!(
             CwBvh,
-            CwFormat {
-                precomputed,
-                avx2_order: false
-            }
-            .from_wide(&tree, &eight, 1),
+            format.from_wide(&tree, &eight, 1),
+            832,
+            node_blocks,
+            triangle_blocks
+        );
+        check!(
+            CwBvh,
+            format.from_wide_with_pool(&tree, &eight, 1, false),
             832,
             node_blocks,
             triangle_blocks
@@ -139,6 +184,12 @@ fn compare(precomputed: bool) {
         tree.split_leaves(2);
         let gfx = Mbvh::with_threads(&tree, 2, 1);
         check!(Amd8Bvh, Amd8Bvh::from_wide(&tree, &gfx), 824, blocks);
+        check!(
+            Amd8Bvh,
+            Amd8Bvh::from_wide_with_pool(&tree, &gfx, false),
+            824,
+            blocks
+        );
         tree.split_leaves(1);
         let amd = Mbvh::with_threads(&tree, 0, 1);
         check!(Amd4Bvh, Amd4Bvh::from_wide(&tree, &amd), 824, blocks);

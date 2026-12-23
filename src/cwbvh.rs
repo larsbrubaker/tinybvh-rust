@@ -298,12 +298,24 @@ impl CwBvh {
         avx2: bool,
         threads: usize,
     ) -> Self {
+        Self::pack_with_pool(tree, wide, transformed, avx2, threads, true)
+    }
+    pub(super) fn pack_with_pool(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<8>,
+        transformed: bool,
+        avx2: bool,
+        threads: usize,
+        compact: bool,
+    ) -> Self {
         let stride = if transformed { 4 } else { 3 };
         let src = wide.nodes();
-        let mut nodes = vec![[0; 4]; 5];
+        let mut nodes = Vec::with_capacity(128.max(tree.geometry.view().count() / 2));
+        nodes.resize(5, [0; 4]);
         let mut order = Vec::with_capacity(tree.primitive_indices().len());
         let mut stack = vec![(0usize, 0usize)];
         while let Some((id, base)) = stack.pop() {
+            super::gpu_cache::reserve_children(&mut nodes, 45, u32::MAX as usize);
             let n = &src[id];
             let exp = sub(n.max, n.min).map(exponent);
             let scale = exp.map(|e| f32::from_bits((254 - e as u32) << 23));
@@ -351,6 +363,9 @@ impl CwBvh {
                 nodes[block][lane] = u32::from_le_bytes(bytes[..4].try_into().unwrap());
                 nodes[block][lane + 1] = u32::from_le_bytes(bytes[4..].try_into().unwrap());
             }
+        }
+        if compact {
+            nodes.shrink_to_fit();
         }
         let triangles = if transformed {
             crate::parallel::map_chunks(&order, threads, |ids, output| {

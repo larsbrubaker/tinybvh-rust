@@ -53,8 +53,20 @@ impl Amd4Bvh {
         packed
     }
     pub(super) fn pack_wide(tree: &Bvh<'_>, wide: &Mbvh<4>) -> Self {
+        Self::pack_into(tree, wide, true, Vec::new())
+    }
+    pub(super) fn pack_into(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<4>,
+        _compact: bool,
+        mut blocks: Vec<Block>,
+    ) -> Self {
         let nodes = wide.nodes();
-        let mut blocks = Vec::<Block>::new();
+        let capacity =
+            crate::wide_state::gpu4_pool(nodes.len(), tree.geometry.view().count(), true)
+                .expect("AMD device offset exceeds 32 bits");
+        blocks.clear();
+        blocks.reserve_exact(capacity);
         let mut pending = vec![(0usize, None::<(usize, usize)>)];
         while let Some((index, parent)) = pending.pop() {
             let base = blocks.len().next_multiple_of(8);

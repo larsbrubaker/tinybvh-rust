@@ -159,19 +159,30 @@ impl Amd8Bvh {
     }
     /// Each leaf in the corresponding wide tree must contain one or two triangles.
     pub fn from_wide(tree: &Bvh<'_>, wide: &Mbvh<8>) -> Self {
-        let mut packed = Self::pack_wide(tree, wide);
+        Self::from_wide_with_pool(tree, wide, true)
+    }
+    /// Match CWBVH8_AMD_HW::ConvertFrom. Disable compact to retain spare blocks.
+    pub fn from_wide_with_pool(tree: &Bvh<'_>, wide: &Mbvh<8>, compact: bool) -> Self {
+        let mut packed = Self::pack_into(tree, wide, compact, Vec::new());
         packed.cache.owns_wide = false;
         packed
     }
     pub(super) fn pack_wide(tree: &Bvh<'_>, wide: &Mbvh<8>) -> Self {
+        Self::pack_into(tree, wide, true, Vec::new())
+    }
+    pub(super) fn pack_into(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<8>,
+        compact: bool,
+        mut blocks: Vec<Block>,
+    ) -> Self {
         let nodes = wide.nodes();
-        let mut blocks = vec![[0; 4]; 8];
+        blocks.clear();
+        blocks.reserve_exact(128.max(tree.geometry.view().count() / 2));
+        blocks.resize(8, [0; 4]);
         let mut stack = vec![(0usize, 0usize, u32::MAX)];
         while let Some((idx, base, parent)) = stack.pop() {
-            assert!(
-                blocks.len() + 64 <= 1 << 28,
-                "AMD device offset exceeds 32 bits"
-            );
+            super::gpu_cache::reserve_children(&mut blocks, 64, 1 << 28);
             let node = &nodes[idx];
             let exp: [u32; 3] =
                 std::array::from_fn(|d| exponent(node.max[d] as f64 - node.min[d] as f64));
@@ -278,6 +289,9 @@ impl Amd8Bvh {
                 empty.copy_from_slice(&[u32::MAX, 4095, 0])
             }
             blocks[base..base + 8].copy_from_slice(words.as_chunks::<4>().0);
+        }
+        if compact {
+            blocks.shrink_to_fit();
         }
         Self {
             blocks,

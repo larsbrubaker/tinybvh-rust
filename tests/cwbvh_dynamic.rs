@@ -59,7 +59,7 @@ fn compare(format: CwFormat) {
         .0
         .iter()
         .map(|x| u32::from_ne_bytes(*x));
-    for n in [1, 37, 257, 4097, 8193] {
+    for n in [1, 37, 127, 257, 509, 1021, 4097, 8193] {
         let geometry = mesh(n);
         let vertices = geometry.as_flattened();
         let indices: Vec<_> = (0..3 * n as u32).rev().collect();
@@ -76,7 +76,7 @@ fn compare(format: CwFormat) {
         let cfg = BuildSettings {
             simd: None,
             threads: if n == 8193 { 4 } else { 1 },
-            use_spatial_splits: matches!(n, 257 | 8193),
+            use_spatial_splits: matches!(n, 257 | 509 | 1021 | 8193),
             costs: if n == 1 {
                 SahCosts::default()
             } else {
@@ -88,9 +88,9 @@ fn compare(format: CwFormat) {
             ..Default::default()
         };
         let mut tree = match n {
-            37 => DynamicCwBvh::build_indexed(vertices, faces, cfg, format),
-            4097 => DynamicCwBvh::build_strided(slice, Some(faces), cfg, format),
-            8193 => DynamicCwBvh::build_strided(slice, None, cfg, format),
+            37 | 509 => DynamicCwBvh::build_indexed(vertices, faces, cfg, format),
+            1021 | 4097 => DynamicCwBvh::build_strided(slice, Some(faces), cfg, format),
+            127 | 8193 => DynamicCwBvh::build_strided(slice, None, cfg, format),
             _ => DynamicCwBvh::build(&geometry, cfg, format),
         };
         for pass in 0..3 {
@@ -137,6 +137,13 @@ fn compare(format: CwFormat) {
             }
             let packed = tree.packed();
             assert_eq!(packed.costs(), cfg.costs);
+            check(packed.allocated_blocks() as u32, "node capacity");
+            let mut bytes = Vec::new();
+            packed.save(&mut bytes).unwrap();
+            check(
+                u32::from_ne_bytes(bytes[848..852].try_into().unwrap()),
+                "triangle capacity",
+            );
             for blocks in [packed.node_blocks(), packed.triangle_blocks()] {
                 check(blocks.len() as u32, "blocks");
                 for &word in blocks.iter().flatten() {

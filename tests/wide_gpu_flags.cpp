@@ -5,6 +5,7 @@
 #include "tiny_bvh.h"
 #include <cstdio>
 #include <cstdlib>
+#include <type_traits>
 #include <vector>
 using namespace tinybvh;
 
@@ -13,6 +14,12 @@ template<class T> void dump(const T& t) {
         t.mayHaveHoles(), t.hasOrderedNodes(), t.isOverAABBs(), t.isOverIndices(),
         t.hasOpacityMicroMaps()};
     if (fwrite(fields, sizeof(fields), 1, stdout) != 1) std::abort();
+    uint32_t pool[] = {t.allocatedBlocks, t.usedBlocks};
+    if (fwrite(pool, sizeof(pool), 1, stdout) != 1) std::abort();
+    if constexpr (std::is_same_v<T, BVH8_CWBVH>) {
+        uint32_t triangles[] = {t.allocatedTris, t.usedTriBlocks};
+        if (fwrite(triangles, sizeof(triangles), 1, stdout) != 1) std::abort();
+    }
 }
 
 template<class T> void roundtrip(T& t, const char *path) {
@@ -44,30 +51,41 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> maps(tree.triCount, 1);
     tree.SetOpacityMicroMaps(maps.data(), 1);
     MBVH<4> wide;
+    wide.settings.minimizeMemUse = false;
     wide.ConvertFrom(tree);
-    BVH4_GPU four;
-    four.ConvertFrom(wide);
-    roundtrip(four, argv[2]);
-    if (fwrite(four.bvh4Data, 16, four.usedBlocks, stdout) != four.usedBlocks) return 3;
+    if (wide.allocatedNodes <= wide.usedNodes) return 4;
+    for (bool compact : {true, false}) {
+        BVH4_GPU four;
+        if (compact) four.ConvertFrom(wide);
+        else four.ConvertFrom(wide, false);
+        roundtrip(four, argv[2]);
+        if (fwrite(four.bvh4Data, 16, four.usedBlocks, stdout) != four.usedBlocks) return 3;
+    }
 
     tree.SplitLeafs(3);
     MBVH<8> eight;
     eight.leafPrimLimit = 3;
     eight.ConvertFrom(tree, true);
-    BVH8_CWBVH cw;
-    cw.ConvertFrom(eight, true);
-    roundtrip(cw, argv[2]);
-    if (fwrite(cw.bvh8Data, 16, cw.usedBlocks, stdout) != cw.usedBlocks) return 3;
-    if (fwrite(cw.bvh8Tris, 16, cw.usedTriBlocks, stdout) != cw.usedTriBlocks) return 3;
+    for (bool compact : {true, false}) {
+        BVH8_CWBVH cw;
+        if (compact) cw.ConvertFrom(eight);
+        else cw.ConvertFrom(eight, false);
+        roundtrip(cw, argv[2]);
+        if (fwrite(cw.bvh8Data, 16, cw.usedBlocks, stdout) != cw.usedBlocks) return 3;
+        if (fwrite(cw.bvh8Tris, 16, cw.usedTriBlocks, stdout) != cw.usedTriBlocks) return 3;
+    }
 
     tree.SplitLeafs(2);
     MBVH<8> gfx;
     gfx.leafPrimLimit = 2;
     gfx.ConvertFrom(tree);
-    CWBVH8_AMD_HW gfx12;
-    gfx12.ConvertFrom(gfx);
-    roundtrip(gfx12, argv[2]);
-    if (fwrite(gfx12.bvh8Data, 16, gfx12.usedBlocks, stdout) != gfx12.usedBlocks) return 3;
+    for (bool compact : {true, false}) {
+        CWBVH8_AMD_HW gfx12;
+        if (compact) gfx12.ConvertFrom(gfx);
+        else gfx12.ConvertFrom(gfx, false);
+        roundtrip(gfx12, argv[2]);
+        if (fwrite(gfx12.bvh8Data, 16, gfx12.usedBlocks, stdout) != gfx12.usedBlocks) return 3;
+    }
 
     tree.SplitLeafs(1);
     MBVH<4> hardware;

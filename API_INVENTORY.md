@@ -77,6 +77,20 @@ The layouts share 21 declarations each. BVH4_CPU adds two bundle queries.
 | `Intersect`, `IsOccluded`, `IntersectOctant`, `IsOccludedOctant` | 4 | [Kernel tests](tests/simd_reference.rs) exercise runtime octant dispatch. [Direct queries](tests/direct_octants.rs) compare all eight sign triples against the C++ templates for both widths and precisions. |
 | `IntersectBundle`, `IsOccludedBundle` | 2 for BVH4 only | [Packet comparisons](tests/support/packets.rs) use the default 64 rays. [Alternate sizes](tests/bundle_sizes.rs) compare 8, 24, 72 and 256 rays. AVX2 reference runs require native x86 support. |
 
+## Packed GPU layouts
+
+BVH4_GPU, BVH4_AMD_HW (BOX32), CWBVH8_AMD_HW (GFX12) and BVH8_CWBVH share 15 public declarations each. The two host traversal implementations and the CWBVH slot permutation bring the total to 65. The comparisons below target single precision.
+
+| C++ operations | Count across layouts | Rust coverage and limits |
+| --- | ---: | --- |
+| `Build`, `BuildHQ` | 32 | [GPU4 and AMD](tests/gpu_wide_dynamic.rs) and [CWBVH](tests/cwbvh_dynamic.rs) compare direct, indexed and strided inputs. [Weighted trees](tests/gpu.rs) include spatial splits. |
+| `ConvertFrom` | 4 | [External conversions](tests/wide_gpu_flags.rs) check compact and noncompact node budgets on the three layouts with a compact flag. BOX32 always sizes its pool from used nodes and triangles. Each comparison checks the full upload and the wide ownership byte. |
+| `Optimize`, `SAHCost` | 8 | [Dynamic GPU4 and AMD](src/gpu_wide_dynamic.rs) and [dynamic CWBVH](src/cwbvh_dynamic.rs) retain the binary and wide trees. Tests compare subtree costs and reserved blocks before and after optimization. |
+| `Save`, `Load` | 12 | [Native reloads](tests/gpu_reload.rs), [binary conversions](tests/support/cache_convert.rs) and [capacity checks](tests/wide_gpu_flags.rs) cover saved blocks and metadata. Loading a native cache discards spare blocks. |
+| Move assignment | 4 | Rust moves transfer the owned buffers. Moved-from C++ objects and allocator callbacks need separate review. |
+| `Intersect`, `IsOccluded` | 4 | [Host rays](tests/gpu.rs) cover GPU4 and CWBVH. GPU4 uses edge triangles. The pin's optional BVH4_GPU_COMPRESSED_TRIS conversion refers to undefined `t` at tiny_bvh_base.h:6420. The AMD layouts expose no host query methods. |
+| `SlotPermutation` | 1 | [Slot comparisons](tests/slot.rs) cover CWBVH ordering and quantization. |
+
 ## Counting rules
 
 Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. The scalar C++17 pass counts public methods declared directly on the listed types and their public nested records, including explicit assignment operators and overloads. It counts template declarations once across precisions and widths. It excludes implicit methods, constructors, destructors, inherited members and vector operators. The C header scan includes exported functions and inline helpers. These counts measure review scope. They cannot establish a completion percentage.

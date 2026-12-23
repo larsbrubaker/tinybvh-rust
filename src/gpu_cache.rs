@@ -9,6 +9,17 @@ use crate::{BuildSettings, SahCosts};
 use std::io::{Result, Write};
 
 type Block = [u32; 4];
+
+// Apply the reference growth policy before assigning any child offsets.
+// Vec's default geometric growth would change the saved capacity field.
+pub(super) fn reserve_children(blocks: &mut Vec<Block>, extra: usize, limit: usize) {
+    let capacity = crate::wide_state::gpu_growth(blocks.capacity(), blocks.len(), extra, limit)
+        .expect("GPU block address overflow");
+    if capacity > blocks.capacity() {
+        blocks.reserve_exact(capacity - blocks.len());
+    }
+}
+
 const FOUR: u32 = 6;
 const CW: u32 = 7;
 const AMD: u32 = 10;
@@ -18,7 +29,6 @@ const GFX12: u32 = 11;
 pub(super) struct Metadata {
     pub(super) info: PackedInfo,
     pub(super) root: Node,
-    wide_nodes: Option<usize>,
     opacity_resolution: u32,
     pub(super) owns_wide: bool,
 }
@@ -33,7 +43,6 @@ impl Metadata {
         Self {
             info,
             root: tree.nodes()[0],
-            wide_nodes: Some(wide.nodes().len()),
             opacity_resolution: wide.opacity_resolution,
             owns_wide: true,
         }
@@ -42,6 +51,7 @@ impl Metadata {
         &self,
         mut out: impl Write,
         layout: u32,
+        allocated: usize,
         blocks: &[Block],
         triangles: &[Block],
     ) -> Result<()> {
@@ -50,11 +60,6 @@ impl Metadata {
             .write_base(&mut obj, layout, self.root, self.opacity_resolution)?;
         let offset = if layout == CW { 208 } else { 200 };
         let count = u32::try_from(blocks.len()).map_err(|_| invalid())?;
-        let allocated = match (layout, self.wide_nodes) {
-            (FOUR, Some(n)) => 4 * n as u64 + 6 * self.info.triangles as u64,
-            (AMD, Some(n)) => 12 * n as u64 + 4 * self.info.triangles as u64,
-            _ => count as u64,
-        };
         put32(
             &mut obj,
             offset,
@@ -109,7 +114,6 @@ impl Metadata {
             Self {
                 info,
                 root,
-                wide_nodes: None,
                 opacity_resolution: 0,
                 owns_wide: obj[if layout == CW { 832 } else { 824 }] != 0,
             },
@@ -130,7 +134,8 @@ fn claim(seen: &mut [bool], start: usize, len: usize) -> Result<()> {
 impl Gpu4Bvh {
     /// Save a BVH4_GPU cache with uncompressed triangle blocks.
     pub fn save(&self, out: impl Write) -> Result<()> {
-        self.cache.write(out, FOUR, &self.blocks, &[])
+        self.cache
+            .write(out, FOUR, self.allocated_blocks(), &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
         if bytes.starts_with(&HEADER.to_ne_bytes()) {
@@ -167,7 +172,8 @@ impl Gpu4Bvh {
 impl Amd4Bvh {
     /// Save a BVH4_AMD_HW cache. Addresses remain relative to the buffer.
     pub fn save(&self, out: impl Write) -> Result<()> {
-        self.cache.write(out, AMD, &self.blocks, &[])
+        self.cache
+            .write(out, AMD, self.allocated_blocks(), &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
         if bytes.starts_with(&HEADER.to_ne_bytes()) {
@@ -221,7 +227,13 @@ impl Amd4Bvh {
 impl CwBvh {
     /// Save a BVH8_CWBVH cache, including the separate triangle stream.
     pub fn save(&self, out: impl Write) -> Result<()> {
-        self.cache.write(out, CW, &self.nodes, &self.triangles)
+        self.cache.write(
+            out,
+            CW,
+            self.allocated_blocks(),
+            &self.nodes,
+            &self.triangles,
+        )
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
         CwFormat::default().load(bytes)
@@ -289,7 +301,8 @@ impl CwBvh {
 impl Amd8Bvh {
     /// Write a TinyBVH CWBVH8_AMD_HW cache with relative GFX12 addresses.
     pub fn save(&self, out: impl Write) -> Result<()> {
-        self.cache.write(out, GFX12, &self.blocks, &[])
+        self.cache
+            .write(out, GFX12, self.allocated_blocks(), &self.blocks, &[])
     }
     /// Check the graph, record boundaries and triangle references before
     /// exposing the buffer. Use trusted caches for GPU submissions.
@@ -404,8 +417,13 @@ fn check_record(words: &[u32], pairs: u32, ids: &mut [bool]) -> Result<()> {
 // original settings in their cache header. Leaf restrictions apply only
 // to the intermediate BVH2 and MBVH.
 macro_rules! packed_build {
-    ($layout:ident, $id:ident, $width:literal, $split:literal, $merge:literal, $pack:expr $(, $runtime:ident)?) => {
+    ($layout:ident, $id:ident, $buffer:ident, $width:literal, $split:literal, $merge:literal, $pack:expr $(, $runtime:ident)?) => {
         impl $layout {
+            /// Reserved 16-byte node blocks, including unused space. For CWBVH
+            /// the separate triangle stream is excluded. Reload trims the pool.
+            pub fn allocated_blocks(&self) -> usize {
+                self.$buffer.capacity()
+            }
             /// First word of this layout's native cache.
             pub fn cache_header(&self) -> u32 {
                 HEADER + (($id - 1) << 24)
@@ -552,18 +570,19 @@ macro_rules! packed_build {
         }
     };
 }
-packed_build!(Gpu4Bvh, FOUR, 4, 0, 0, |tree, wide, _| {
-    Gpu4Bvh::try_from_wide(tree, wide)
+packed_build!(Gpu4Bvh, FOUR, blocks, 4, 0, 0, |tree, wide, _| {
+    Gpu4Bvh::try_from_wide(tree, wide, true, Vec::new())
 });
-packed_build!(Amd4Bvh, AMD, 4, 1, 0, |tree, wide, _| Ok(
+packed_build!(Amd4Bvh, AMD, blocks, 4, 1, 0, |tree, wide, _| Ok(
     Amd4Bvh::pack_wide(tree, wide)
 ));
-packed_build!(Amd8Bvh, GFX12, 8, 2, 2, |tree, wide, _| Ok(
+packed_build!(Amd8Bvh, GFX12, blocks, 8, 2, 2, |tree, wide, _| Ok(
     Amd8Bvh::pack_wide(tree, wide)
 ));
 packed_build!(
     CwBvh,
     CW,
+    nodes,
     8,
     3,
     3,
@@ -584,7 +603,25 @@ impl CwFormat {
     /// Convert an external MBVH8 with up to three primitives per leaf.
     /// The binary tree must supply the corresponding primitive permutation.
     pub fn from_wide(self, tree: &Bvh<'_>, wide: &Mbvh<8>, threads: usize) -> CwBvh {
-        let mut packed = CwBvh::pack(tree, wide, self.precomputed, self.avx2_order, threads);
+        self.from_wide_with_pool(tree, wide, threads, true)
+    }
+
+    /// As in BVH8_CWBVH::ConvertFrom, compact trims unused node blocks.
+    pub fn from_wide_with_pool(
+        self,
+        tree: &Bvh<'_>,
+        wide: &Mbvh<8>,
+        threads: usize,
+        compact: bool,
+    ) -> CwBvh {
+        let mut packed = CwBvh::pack_with_pool(
+            tree,
+            wide,
+            self.precomputed,
+            self.avx2_order,
+            threads,
+            compact,
+        );
         packed.cache.owns_wide = false;
         packed
     }
