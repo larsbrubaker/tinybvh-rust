@@ -34,11 +34,15 @@ impl Node {
         self.tri_count > 0
     }
     pub(super) fn empty() -> Self {
-        Self {
+        // One constant copy avoids two small pattern fills per empty
+        // box in the inner spatial clipping loop on Apple Silicon.
+        const EMPTY: Node = Node {
             min: [FAR; 3],
             max: [-FAR; 3],
-            ..Self::default()
-        }
+            left_first: 0,
+            tri_count: 0,
+        };
+        EMPTY
     }
     pub(super) fn grow(&mut self, lo: Vec3, hi: Vec3) {
         for i in 0..3 {

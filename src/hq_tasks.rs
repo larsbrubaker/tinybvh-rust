@@ -216,3 +216,49 @@ fn avx_scatter_endpoints() {
         assert_eq!(avx_scatter(end - 1, end, side).0, end - 1);
     }
 }
+
+// ClipFragToBins visits all polygon edges, including last to first.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    requires j < n,
+    ensures
+        next < n,
+        next as int == (j + 1) % (n as int),
+        (next == 0) == (j + 1 == n),
+))]
+pub(crate) fn next_vertex(j: usize, n: usize) -> usize {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if j + 1 == n {
+            assert(n as int % (n as int) == 0) by (nonlinear_arith)
+                requires n > 0;
+        } else {
+            assert((j + 1) % (n as int) == j + 1) by (nonlinear_arith)
+                requires 0 <= j < j + 1 < n;
+        }
+    }
+    if j + 1 == n {
+        0
+    } else {
+        j + 1
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+// Each edge emits its start vertex on the right if outside, followed by
+// one intersection if it crosses. A quadrilateral from the previous cut
+// has two adjacent vertices on that plane. Nondecreasing planes put
+// both inside. The arithmetic here assumes those classifications.
+fn clip_size(a: bool, b: bool, c: bool, d: bool) {
+    let tri = (!a as usize) + (!b as usize) + (!c as usize)
+        + ((a != b) as usize) + ((b != c) as usize) + ((c != a) as usize);
+    assert(tri <= 4);
+    let quad = (!a as usize) + (!b as usize) + (!c as usize) + (!d as usize)
+        + ((a != b) as usize) + ((b != c) as usize) + ((c != d) as usize) + ((d != a) as usize);
+    assert(quad <= 6);
+    if (a && b) || (b && c) || (c && d) || (d && a) {
+        assert(quad <= 4);
+    }
+}
+}

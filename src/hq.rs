@@ -101,23 +101,34 @@ struct Grid {
     axis: usize,
     base: Float,
     step: Float,
+    inverse: Float,
 }
 impl Grid {
     fn new(n: Node, k: usize, count: usize) -> Self {
+        let step = (n.max[k] - n.min[k]) / (count as f32 * 0.9999f32) as Float;
         Self {
             count,
             axis: k,
             base: n.min[k],
-            step: (n.max[k] - n.min[k]) / (count as f32 * 0.9999f32) as Float,
+            step,
+            inverse: 1. / step,
         }
     }
     fn bin(&self, p: Vec3) -> usize {
-        (((p[self.axis] - self.base) * (1. / self.step)) as usize).min(self.count - 1)
+        (((p[self.axis] - self.base) * self.inverse) as usize).min(self.count - 1)
     }
     // Clip once per plane in increasing order. Only the right polygon
     // survives to the next bin. The first cut discards the portion below it.
     fn insert(&self, f: Fragment, g: Geometry<'_>, bins: &mut [Bin]) {
-        let k = self.axis;
+        match self.axis {
+            0 => self.insert_axis::<0>(f, g, bins),
+            1 => self.insert_axis::<1>(f, g, bins),
+            2 => self.insert_axis::<2>(f, g, bins),
+            _ => unreachable!("a triangle has three axes"),
+        }
+    }
+    fn insert_axis<const K: usize>(&self, f: Fragment, g: Geometry<'_>, bins: &mut [Bin]) {
+        let k = K;
         let (start, end) = (self.bin(f.bounds.min), self.bin(f.bounds.max));
         bins[start].enter += 1;
         bins[end].exit += 1;
@@ -125,16 +136,35 @@ impl Grid {
             bins[start].bounds = union(bins[start].bounds, f.bounds);
             return;
         }
-        let mut poly = [[0.; 3]; 6];
-        poly[..3].copy_from_slice(&g.triangle(f.id));
+        let [a, b, c] = g.triangle(f.id);
+        // Only the first n entries are live. Swap buffers so that every
+        // plane reads the previous result in exactly its emitted order.
+        let mut poly = &mut [a, b, c, [0.; 3], [0.; 3], [0.; 3]];
+        let mut next = &mut [[0.; 3]; 6];
         let mut n = 3;
         for plane in start..=end + 1 {
             let pos = self.base + self.step * plane as Float;
+            // Unclipped bounds enclose the original triangle. A plane
+            // strictly below it passes every vertex to the right. At the
+            // far plane equality belongs to the left. Previously clipped
+            // fragments can have original vertices outside their bounds.
+            if plane == start && !f.clipped && pos < f.bounds.min[k] {
+                continue;
+            }
+            if plane == end + 1 && !f.clipped && f.bounds.max[k] <= pos {
+                let mut left = Node::empty();
+                for &a in &poly[..n] {
+                    left.grow(a, a);
+                }
+                if area(left) > 0. {
+                    bins[end].bounds = union(bins[end].bounds, left);
+                }
+                break;
+            }
             let mut left = Node::empty();
-            let mut next = [[0.; 3]; 6];
             let mut count = 0;
             for j in 0..n {
-                let (a, b) = (poly[j], poly[(j + 1) % n]);
+                let (a, b) = (poly[j], poly[crate::hq_tasks::next_vertex(j, n)]);
                 let inside = a[k] <= pos;
                 if inside {
                     left.grow(a, a);
@@ -162,7 +192,7 @@ impl Grid {
                 break;
             }
             n = count;
-            poly = next;
+            std::mem::swap(&mut poly, &mut next);
         }
     }
 }
@@ -714,3 +744,7 @@ fn prepare(g: Geometry<'_>, capacity: usize, workers: usize) -> (Node, Vec<Fragm
 
 #[path = "hq_api.rs"]
 mod api;
+
+#[cfg(test)]
+#[path = "hq_clip_test.rs"]
+mod clip_test;
