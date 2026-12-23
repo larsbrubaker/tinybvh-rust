@@ -104,12 +104,26 @@ macro_rules! cases {
             let (image, rest) = input.split_at(n);
             *input = rest;
             let payload = 6 * ($stride + usize::from(indexed) * size_of::<$index>());
-            for len in [n, n - 1, n - payload, n - payload - 4, n - payload - 8] {
+            let header = if $stride == 24 { 476 } else { 408 };
+            let end = n - payload - 8;
+            let mut empty = image.to_vec();
+            empty[end..end + 4].fill(0);
+            let lengths = [n, n - 1, end + 8, end + 4, end, header, header + 1, end - 1];
+            let normal = lengths.map(|len| (&image[..len], false));
+            let missing = [1, 4, 7, 8].map(|size| (&empty[..end + size], true));
+            for (image, zero_count) in normal.into_iter().chain(missing) {
+                let len = image.len();
                 if $disk {
                     std::fs::write($prefix, &image[..len]).unwrap();
                 }
-                for mode in 0..4 {
-                    if mode == 3 && len != n && len != n - payload - 8 {
+                for mode in 0..5 {
+                    if zero_count && mode != 3 {
+                        continue;
+                    }
+                    if len < end && !matches!(mode, 1 | 2 | 4) {
+                        continue;
+                    }
+                    if !zero_count && mode == 3 && len != n && len != end {
                         continue;
                     }
                     let mut h = $handle::new(Layout::$layout as i32).unwrap();
@@ -126,8 +140,8 @@ macro_rules! cases {
                         ..Default::default()
                     };
                     h.build_strided(g, Quality::Default).unwrap();
-                    g.prim_count = if mode == 1 { 1 } else { 2 };
-                    g.indices = (indexed ^ (mode == 2)).then_some(&faces);
+                    g.prim_count = if matches!(mode, 1 | 4) { 1 } else { 2 };
+                    g.indices = (indexed ^ matches!(mode, 2 | 4)).then_some(&faces);
                     let geometry = (mode != 3).then_some(g);
                     let result = if $disk {
                         h.load($prefix, geometry)
@@ -136,7 +150,7 @@ macro_rules! cases {
                     };
                     let status = result.err().unwrap_or(Code::Success);
                     let label = format!(
-                        "{} indexed={indexed} missing={} mode={mode} disk={}",
+                        "{} indexed={indexed} missing={} zero={zero_count} mode={mode} disk={}",
                         stringify!($layout),
                         n - len,
                         $disk
@@ -151,7 +165,7 @@ macro_rules! cases {
                     // A wrong count fails before replacement. A wrong
                     // index kind or missing geometry clears the old tree.
                     let expected = match mode {
-                        1 => 1,
+                        1 | 4 => 1,
                         2 => 0,
                         3 if len != n => 0,
                         _ => 2,

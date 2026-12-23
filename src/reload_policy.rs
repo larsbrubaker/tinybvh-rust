@@ -44,6 +44,42 @@ pub(crate) fn action(
     }
 }
 
+// Before reading nodes, assume embedded vertices are available. Only
+// the missing-geometry decision must wait for the trailer.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (!tlas && (supplied.is_none() || supplied.unwrap() == (count, indexed))),
+))]
+pub(crate) fn needs_payload(
+    supplied: Option<(usize, bool)>,
+    count: usize,
+    indexed: bool,
+    tlas: bool,
+) -> bool {
+    matches!(action(supplied, count, indexed, true, tlas), Action::Decode)
+}
+
+// The C++ reader initializes the four-byte vertex count to zero. A short
+// read can only leave it zero if every available byte in that field is zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (forall |i: int| 0 <= i < 4 && i < bytes.len() ==> #[trigger] bytes@[i] == 0),
+))]
+pub(crate) fn no_vertices(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= 4, i <= bytes.len(),
+            forall |j: int| 0 <= j < i ==> #[trigger] bytes@[j] == 0,
+        decreases 4 - i,
+    ))]
+    while i < 4 && i < bytes.len() {
+        if bytes[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 // As in the C++ slice overload, a partial final triple is not a face.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures

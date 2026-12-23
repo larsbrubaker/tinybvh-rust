@@ -155,12 +155,15 @@ struct BinaryImage<'b> {
 
 impl<'b> BinaryImage<'b> {
     fn read(mut bytes: &'b [u8], external: bool) -> Result<Self> {
-        require(u32_word(&mut bytes)? == HEADER)?;
-        let n = number(take(&mut bytes, 1, W)?, 0)?;
-        let image = object(&mut bytes, 1, n, OBJECT)?;
+        Self::header(&mut bytes)?.payload(bytes, external)
+    }
+
+    fn header(bytes: &mut &'b [u8]) -> Result<Self> {
+        require(u32_word(bytes)? == HEADER)?;
+        let n = number(take(bytes, 1, W)?, 0)?;
+        let image = object(bytes, 1, n, OBJECT)?;
         let obj = &image[..];
         let used = number(obj, USED)?;
-        let slots = number(obj, INDICES)?;
         let indexed = obj[FACES..FACES + 8].iter().any(|&x| x != 0);
         require(
             n > 0
@@ -173,58 +176,53 @@ impl<'b> BinaryImage<'b> {
                 && obj[3] <= 1
                 && obj[5] <= 1,
         )?;
-        let raw = take(&mut bytes, used, 8 * W)?;
-        let ids = take(&mut bytes, slots, W)?;
-        // BVH::Load skips the trailer when the caller provides vertices.
-        // Without an override, an absent trailer means no file geometry.
-        // Keep this distinction until the receiver selects Keep/Clear/Decode.
-        if external || bytes.is_empty() {
-            return Ok(Self {
-                image,
-                n,
-                indexed,
-                vertices: 0,
-                raw,
-                ids,
-                embedded: None,
-            });
+        Ok(Self {
+            image,
+            n,
+            indexed,
+            vertices: 0,
+            raw: &[],
+            ids: &[],
+            embedded: None,
+        })
+    }
+
+    fn payload(mut self, mut bytes: &'b [u8], external: bool) -> Result<Self> {
+        let obj = &self.image[..];
+        self.raw = take(&mut bytes, number(obj, USED)?, 8 * W)?;
+        self.ids = take(&mut bytes, number(obj, INDICES)?, W)?;
+        // BVH::Load initializes vertCount to zero before a possibly short
+        // read. Zero ends a file-geometry load regardless of idxEntries.
+        if external || crate::reload_policy::no_vertices(bytes) {
+            return Ok(self);
         }
+        let indexed = self.indexed;
+        let n = self.n;
         let vertices = u32_word(&mut bytes)? as usize;
         let entries = u32_word(&mut bytes)? as usize;
         let xyz = take(&mut bytes, vertices, VERTEX)?;
         let faces = take(&mut bytes, entries, W)?;
         require(
             entries
-                == if indexed && vertices != 0 {
+                == if indexed {
                     n.checked_mul(3).ok_or_else(invalid)?
                 } else {
                     0
                 },
         )?;
-        let embedded = if vertices == 0 {
-            None
-        } else {
-            let mut records = VertexSlice::new(xyz, vertices, VERTEX).ok_or_else(invalid)?;
-            records.embedded = true;
-            // ConvertFrom(verbose) can copy the complete vertex slice but
-            // leave vertIdx null. Unused triples still round-trip on Save.
-            if !indexed {
-                records.triangles = crate::reload_policy::unindexed_count(vertices, n, obj[5] != 0);
-            }
-            Some(Geometry::Strided(
-                records,
-                indexed.then_some(Faces::Bytes(faces)),
-            ))
-        };
-        Ok(Self {
-            image,
-            n,
-            indexed,
-            vertices,
-            raw,
-            ids,
-            embedded,
-        })
+        let mut records = VertexSlice::new(xyz, vertices, VERTEX).ok_or_else(invalid)?;
+        records.embedded = true;
+        // ConvertFrom(verbose) can copy the complete vertex slice but
+        // leave vertIdx null. Unused triples still round-trip on Save.
+        if !indexed {
+            records.triangles = crate::reload_policy::unindexed_count(vertices, n, obj[5] != 0);
+        }
+        self.vertices = vertices;
+        self.embedded = Some(Geometry::Strided(
+            records,
+            indexed.then_some(Faces::Bytes(faces)),
+        ));
+        Ok(self)
     }
 
     fn is_tlas(&self) -> bool {

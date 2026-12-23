@@ -6,7 +6,7 @@ use super::{
     VertexSlice,
 };
 use crate::{
-    reload_policy::{action, Action},
+    reload_policy::{action, needs_payload, Action},
     BuildSettings, SahCosts,
 };
 
@@ -292,24 +292,31 @@ impl<'a> BvhSlot<'a> {
     // C handles accept only the current ABI. Limit file reads to the
     // fixed header, binary nodes and primitive permutation. No allocation
     // is sized from an untrusted count before reading actual bytes.
-    pub(crate) fn read_external_prefix(mut reader: impl std::io::Read) -> Result<Vec<u8>> {
-        use super::{number, require, ALLOC, HEADER, INDICES, OBJECT, TRIS, USED, W};
+    pub(crate) fn read_external_prefix(
+        mut reader: impl std::io::Read,
+        supplied: (usize, bool),
+    ) -> Result<Vec<u8>> {
+        use super::{number, INDICES, OBJECT, USED, W};
         use std::io::Read;
         let mut data = vec![0; 4 + W + OBJECT];
-        reader.read_exact(&mut data)?;
-        require(data.starts_with(&HEADER.to_ne_bytes()))?;
-        let header = &data[4 + W..];
-        let n = number(&data, 4)?;
-        let used = number(header, USED)?;
+        let (prefix, object) = data.split_at_mut(4 + W);
+        reader.read_exact(prefix)?;
         require(
-            n > 0
-                && n == number(header, TRIS)?
-                && used >= 2
-                && used % 2 == 0
-                && used <= number(header, ALLOC)?,
+            prefix.starts_with(&super::HEADER.to_ne_bytes()) && number(prefix, 4)? == supplied.0,
         )?;
-        let len = crate::reload_policy::tree_bytes(used, number(header, INDICES)?, W)
-            .ok_or_else(invalid)?;
+        reader.read_exact(object)?;
+        let mut bytes = &data[..];
+        let file = BinaryImage::header(&mut bytes)?;
+        require(bytes.is_empty())?;
+        if !needs_payload(Some(supplied), file.n, file.indexed, file.is_tlas()) {
+            return Ok(data);
+        }
+        let len = crate::reload_policy::tree_bytes(
+            number(&file.image, USED)?,
+            number(&file.image, INDICES)?,
+            W,
+        )
+        .ok_or_else(invalid)?;
         let got = reader.take(len as u64).read_to_end(&mut data)?;
         require(got == len)?;
         Ok(data)
@@ -370,7 +377,11 @@ impl<'a> BvhSlot<'a> {
         supplied: Option<(usize, bool)>,
         resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Storage<'a>>,
     ) -> Result<()> {
-        let file = BinaryImage::read(bytes, supplied.is_some())?;
+        let mut remaining = bytes;
+        let mut file = BinaryImage::header(&mut remaining)?;
+        if needs_payload(supplied, file.n, file.indexed, file.is_tlas()) {
+            file = file.payload(remaining, supplied.is_some())?;
+        }
         let (opacity, watertight) = self.options();
         match action(
             supplied,
@@ -492,13 +503,25 @@ fn external_reload_needs_exactly_the_tree_and_ids() {
     let tree = Bvh::build(&mesh);
     tree.save(&mut bytes, true).unwrap();
     let end = bytes.len() - 6 * super::VERTEX - 8;
+    // The file path must stop at the same point as BVH::Load.
+    let count_end = 4 + super::W;
+    let object_end = count_end + super::OBJECT;
+    let mut wrong_count = &bytes[..];
+    assert!(BvhSlot::read_external_prefix(&mut wrong_count, (1, true)).is_err());
+    assert_eq!(wrong_count, &bytes[count_end..]);
+    let mut wrong_kind = &bytes[..];
+    assert_eq!(
+        BvhSlot::read_external_prefix(&mut wrong_kind, (2, true)).unwrap(),
+        bytes[..object_end]
+    );
+    assert_eq!(wrong_kind, &bytes[object_end..]);
     let mut reader = &bytes[..];
     assert_eq!(
-        BvhSlot::read_external_prefix(&mut reader).unwrap(),
+        BvhSlot::read_external_prefix(&mut reader, (2, false)).unwrap(),
         bytes[..end]
     );
     assert_eq!(reader, &bytes[end..]);
-    assert!(BvhSlot::read_external_prefix(&bytes[..end - 1]).is_err());
+    assert!(BvhSlot::read_external_prefix(&bytes[..end - 1], (2, false)).is_err());
     let mut slot = BvhSlot::default();
     for cut in 0..=bytes.len() {
         let input = &bytes[..cut];

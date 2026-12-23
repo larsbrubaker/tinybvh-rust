@@ -94,8 +94,9 @@ impl<'a> Handle<'a> {
         let supplied = self.cache_geometry(geometry)?;
         let path = path.as_ref();
         let name = path.as_os_str().as_encoded_bytes();
-        let data = if supplied.is_some() {
-            std::fs::File::open(path).and_then(BvhSlot::read_external_prefix)
+        let data = if let (Some(_), Some(g)) = (&supplied, geometry) {
+            let expected = (geometry_count(g), g.indices.is_some());
+            std::fs::File::open(path).and_then(|f| BvhSlot::read_external_prefix(f, expected))
         } else {
             std::fs::read(path)
         }
@@ -199,17 +200,21 @@ fn decode_packed<'a, const M: usize>(
     Ok((Box::new(DynamicCpuBvh::from_packed(cpu)), count))
 }
 
+fn geometry_count(g: ProtocolGeometry<'_>) -> usize {
+    if g.prim_count == 0 {
+        g.vertex_count / 3
+    } else {
+        g.prim_count
+    }
+}
+
 fn check_count(
     name: &[u8],
     count: usize,
     geometry: Option<ProtocolGeometry<'_>>,
 ) -> Result<(), Code> {
     if let Some(g) = geometry {
-        let expected = if g.prim_count == 0 {
-            g.vertex_count / 3
-        } else {
-            g.prim_count
-        };
+        let expected = geometry_count(g);
         if count != expected {
             return Err(load_diagnostic(
                 name,

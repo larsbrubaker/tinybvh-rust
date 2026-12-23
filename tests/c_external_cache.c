@@ -46,14 +46,26 @@ static void run(int dbl, int indexed, const char *prefix) {
         d[1][i] = d[2][i];
         d[2][i] = tmp;
     }
-    const uint32_t lengths[] = {n, n - 1, n - payload, n - payload - 4, n - payload - 8};
-    for (unsigned cut = 0; cut < 5; ++cut) {
+    const uint32_t header = dbl ? 4 + 8 + 464 : 4 + 4 + 400;
+    const uint32_t end = n - payload - 8;
+    const uint32_t lengths[] = {n, n - 1, end + 8, end + 4, end,
+                                header, header + 1, end - 1, end + 1, end + 4, end + 7, end + 8};
+    for (unsigned cut = 0; cut < sizeof(lengths) / sizeof(*lengths); ++cut) {
         uint32_t len = lengths[cut];
+        // A zero vertex count ends a geometry-free load before any
+        // index payload is consumed, even if an index count remains.
+        const int empty = cut >= 8;
+        if (empty) memset(image + end, 0, 4);
         FILE *out = fopen(prefix, "wb");
         CHECK(out && fwrite(image, 1, len, out) == len && !fclose(out));
-        for (unsigned mode = 0; mode < 4; ++mode) {
+        for (unsigned mode = 0; mode < 5; ++mode) {
+            if (empty && mode != 3) continue;
+            // Truncated trees are used only where the C++ loader returns
+            // before reading nodes, on an incompatible count or index kind.
+            if (len < end && mode != 1 && mode != 2 && mode != 4)
+                continue;
             // Only request embedded records if complete or both counts absent.
-            if (mode == 3 && cut != 0 && cut != 4)
+            if (!empty && mode == 3 && cut != 0 && cut != 4)
                 continue;
             CHECK(!tbvh_create(dbl ? TBVH_LAYOUT_BVH_DOUBLE : TBVH_LAYOUT_BVH, NULL, &tree));
             s.c_int = 4;
@@ -63,8 +75,8 @@ static void run(int dbl, int indexed, const char *prefix) {
             gd.indices = NULL;
             CHECK(!(dbl ? tbvh_buildd(tree, &gd, TBVH_QUALITY_DEFAULT)
                         : tbvh_build(tree, &g, TBVH_QUALITY_DEFAULT)));
-            g.prim_count = gd.prim_count = mode == 1 ? 1 : 2;
-            g.indices = (indexed ^ (mode == 2)) ? f : NULL;
+            g.prim_count = gd.prim_count = (mode == 1 || mode == 4) ? 1 : 2;
+            g.indices = (indexed ^ (mode == 2 || mode == 4)) ? f : NULL;
             gd.indices = g.indices ? fd : NULL;
             int32_t status = dbl ? tbvh_loadd(tree, prefix, mode == 3 ? NULL : &gd)
                                  : tbvh_load(tree, prefix, mode == 3 ? NULL : &g);
