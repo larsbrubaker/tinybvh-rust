@@ -12,26 +12,38 @@ spec fn packed(a: bool, b: bool, c: bool, d: bool) -> u32 {
     (if d { 0x1000000u32 } else { 0u32 })
 }
 
-// Express the little-endian layout explicitly to connect both production
-// byte encodings to the low-bit assumption in rank_hit.
-fn encode(a: bool, b: bool, c: bool, d: bool, double: bool) -> (mask: u32)
+// Express the little-endian layout explicitly to connect the production
+// byte encoding to the low-bit assumption in rank_hit.
+fn encode(a: bool, b: bool, c: bool, d: bool) -> (mask: u32)
     ensures mask & 0x01010101u32 == packed(a,b,c,d),
 {
-    let x = slab_byte(a, double) as u32;
-    let y = slab_byte(b, double) as u32;
-    let z = slab_byte(c, double) as u32;
-    let w = slab_byte(d, double) as u32;
+    let x = slab_byte(a) as u32;
+    let y = slab_byte(b) as u32;
+    let z = slab_byte(c) as u32;
+    let w = slab_byte(d) as u32;
     let mask = x | (y << 8) | (z << 16) | (w << 24);
     assert((mask & 0x01010101u32) == ((if a {1u32} else {0u32}) |
         (if b {256u32} else {0u32}) | (if c {65536u32} else {0u32}) |
         (if d {16777216u32} else {0u32}))) by(bit_vector)
         requires
             mask == x | (y << 8) | (z << 16) | (w << 24),
-            x == (if !a {0u32} else if double {255u32} else {1u32}),
-            y == (if !b {0u32} else if double {255u32} else {1u32}),
-            z == (if !c {0u32} else if double {255u32} else {1u32}),
-            w == (if !d {0u32} else if double {255u32} else {1u32});
+            x == (if !a {0u32} else {255u32}),
+            y == (if !b {0u32} else {255u32}),
+            z == (if !c {0u32} else {255u32}),
+            w == (if !d {0u32} else {255u32});
     mask
+}
+
+// Fixed-order f32 shadows combine two independently packed masks.
+proof fn combine(ordered: u32, overlap: u32, lane: u32)
+    requires lane < 4,
+    ensures ((ordered & overlap) & (1u32 << (lane * 8)) != 0) ==
+        ((ordered & (1u32 << (lane * 8)) != 0) && (overlap & (1u32 << (lane * 8)) != 0)),
+{
+    let bit = 1u32 << (lane * 8);
+    assert(((ordered & overlap) & bit != 0) ==
+        ((ordered & bit != 0) && (overlap & bit != 0))) by(bit_vector)
+        requires bit == 1u32 << ((lane * 8) as u32), lane < 4;
 }
 
 // Each rank word selects the child used for both the slab predicate

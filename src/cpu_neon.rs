@@ -1,7 +1,7 @@
 // BVH4_CPU::IntersectOctant and IsOccludedOctant on ARM. Keep the
 // selected child in a register and stack only its deferred siblings.
 // The compiler can vectorize the four independent slab comparisons.
-use super::{leaf, read, CpuBvh, Float, Ray, Vec3, EMPTY, LEAF, LEAF_LINES, MASK, S};
+use super::{leaf, read, CpuBvh, Float, Ray, Vec3, LEAF, LEAF_LINES, MASK, S};
 
 impl<const M: usize> CpuBvh<'_, M> {
     pub(super) fn neon<const ANY: bool, const OCT: usize>(
@@ -11,6 +11,9 @@ impl<const M: usize> CpuBvh<'_, M> {
         inv: Vec3,
     ) -> i32 {
         debug_assert_eq!(M, 4);
+        if ray.hit.t.is_nan() || ray.hit.t < 0. {
+            return 0;
+        }
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
         stack.clear();
         let mut addr = 0u32;
@@ -31,19 +34,20 @@ impl<const M: usize> CpuBvh<'_, M> {
                 let far: [Float; 4] =
                     std::array::from_fn(|i| a[i].min(b[i]).min(c[i].min(ray.hit.t)));
                 let word = |i: usize| u32::from_ne_bytes(read(data, Self::CHILD + 4 * i));
-                let hit: [bool; 4] = std::array::from_fn(|i| near[i] <= far[i]);
-                // With fixed shadow order the compiler knows the lane at each
-                // use. Closest-hit selects lanes dynamically, so keep the four
-                // predicates in one word instead of indexing a boolean array.
-                let mask =
-                    u32::from_le_bytes(hit.map(|x| crate::octant_sort::slab_byte(x, S == 8)));
-                let active = |lane: usize| {
-                    if ANY {
-                        hit[lane] & (word(lane) & EMPTY == 0)
-                    } else {
-                        crate::octant_sort::active(mask, lane, word(lane))
-                    }
+                // ARM FMAX/FMIN propagate unordered operands. Rust max/min
+                // can discard a NaN, so require each slab to be ordered too.
+                let ordered = |i: usize| (x[i] <= a[i]) & (y[i] <= b[i]) & (z[i] <= c[i]);
+                let pack =
+                    |lanes: [bool; 4]| u32::from_le_bytes(lanes.map(crate::octant_sort::slab_byte));
+                let mask = if ANY && S == 4 {
+                    // Separate masks keep both four-wide comparisons vectorized
+                    // when shadow traversal consumes fixed lanes on ARM.
+                    pack(std::array::from_fn(ordered))
+                        & pack(std::array::from_fn(|i| near[i] <= far[i]))
+                } else {
+                    pack(std::array::from_fn(|i| (near[i] <= far[i]) & ordered(i)))
                 };
+                let active = |lane: usize| crate::octant_sort::active(mask, lane, word(lane));
                 // Closest-hit ranks run far to near. Shadows visit lanes
                 // zero through three regardless of octant.
                 let [l0, l1, l2, l3]: [usize; 4] = std::array::from_fn(|i| {

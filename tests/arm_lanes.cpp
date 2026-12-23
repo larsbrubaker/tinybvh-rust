@@ -7,11 +7,22 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <vector>
 using namespace tinybvh;
 
 template<class T> void emit(T x) {
     if (std::fwrite(&x, sizeof(x), 1, stdout) != 1) std::abort();
+}
+
+// The checked dispatcher diagnoses NaN rays. Exercise the public direct
+// kernels for that limit, using the same octant as the finite probes.
+template<int O = 0, class Tree, class R> void direct(int oct, Tree& tree, R& ray) {
+    if (oct == O) {
+        constexpr bool x = O & 1, y = O & 2, z = O & 4;
+        emit(uint8_t(tree.template IsOccludedOctant<x,y,z>(ray)));
+        emit(int32_t(tree.template IntersectOctant<x,y,z>(ray)));
+    } else if constexpr (O < 7) direct<O + 1>(oct, tree, ray);
 }
 
 template<class F, class I, class V> void run(const char* path) {
@@ -36,6 +47,7 @@ template<class F, class I, class V> void run(const char* path) {
     if (std::fwrite(bytes.data(),1,bytes.size(),stdout) != bytes.size()) std::abort();
 
     std::array<unsigned,4> order{0,1,2,3};
+    bool first = true;
     do {
         auto& n = data.root;
         for (int rank=0; rank<4; ++rank) {
@@ -43,13 +55,23 @@ template<class F, class I, class V> void run(const char* path) {
             for (int oct=0; oct<8; ++oct)
                 n.perm[rank] |= (order[rank] ^ (oct & 3) ^ (oct >> 2)) << (2*oct);
         }
+        // Probe all six slab operands independently on the first permutation.
+        // Masked-out triangles still intersect, so only the bound can reject them.
+        for (int plane=-1; plane<(first ? 12 : 0); ++plane)
         for (int mask=0; mask<16; ++mask) for (int depth=0; depth<2; ++depth) {
             for (int j=0; j<4; ++j) {
-                const F x = (mask & (1<<j)) ? -1 : 7;
+                const F x = (plane >= 0 || (mask & (1<<j))) ? -1 : 7;
                 const F z = depth ? F(j)/4 : 0;
                 n.xmin[j] = x; n.xmax[j] = x+4;
                 n.ymin[j] = -1; n.ymax[j] = 3;
                 n.zmin[j] = n.zmax[j] = z;
+                if (plane >= 0) {
+                    F* faces[] = {n.xmin,n.xmax,n.ymin,n.ymax,n.zmin,n.zmax};
+                    const F nan = std::numeric_limits<F>::quiet_NaN();
+                    const F inf = std::numeric_limits<F>::infinity();
+                    if (!(mask & (1<<j))) faces[plane % 6][j] = depth ? -nan : nan;
+                    else if (plane >= 6) faces[plane - 6][j] = (plane & 1) ? inf : -inf;
+                }
                 n.child[j] = Tree::LEAF_BIT | ((sizeof(Node)+j*sizeof(Leaf))/64);
                 for (int k=0; k<4; ++k)
                     data.leaves[j].SetData(V(x,-1,z),V(4,0,0),V(0,4,0),I(4*j+k),k);
@@ -57,18 +79,22 @@ template<class F, class I, class V> void run(const char* path) {
             if (std::fwrite(&data,sizeof(data),1,stdout) != 1) std::abort();
             for (int oct=0; oct<8; ++oct) {
                 const V d((oct&1)?0.125:-0.125,(oct&2)?0.25:-0.25,(oct&4)?1:-1);
-                for (F limit : {F(4),F(8)}) {
+                for (F limit : {F(4),F(8),std::numeric_limits<F>::quiet_NaN()}) {
                     impl::Ray<F,I> ray(V(-4*d.x,-4*d.y,-4*d.z),d,limit);
                     ray.instIdx = 73;
                     ray.hit.prim = 81; ray.hit.inst = 42;
                     ray.hit.u = F(-0.5); ray.hit.v = F(0.25);
-                    emit(uint8_t(tree.IsOccluded(ray)));
-                    emit(int32_t(tree.Intersect(ray)));
+                    if (limit != limit) direct(oct,tree,ray);
+                    else {
+                        emit(uint8_t(tree.IsOccluded(ray)));
+                        emit(int32_t(tree.Intersect(ray)));
+                    }
                     emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v);
                     emit(ray.hit.prim); emit(ray.hit.inst);
                 }
             }
         }
+        first = false;
     } while (std::next_permutation(order.begin(),order.end()));
     tree.bvh4Data = nullptr;
 }

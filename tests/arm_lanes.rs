@@ -23,7 +23,9 @@ macro_rules! check {
         let payload = read!(u32) as usize;
         let mut cache = take(&mut $data, n).to_vec();
         let mut orders = [const { std::collections::BTreeSet::new() }; 8];
-        for _ in 0..24 {
+        // First permutation with ordinary bounds, six NaN cases and six
+        // open intervals, followed by the other 23 ordinary permutations.
+        for plane in (-1..12).chain(std::iter::repeat_n(-1, 23)) {
             for mask in 0u32..16 {
                 for varied in [false, true] {
                     let bytes = take(&mut $data, payload);
@@ -44,7 +46,7 @@ macro_rules! check {
                                 magnitude
                             }
                         });
-                        for limit in [4., 8.] {
+                        for limit in [4., 8., <$f>::NAN] {
                             let mut ray = Ray::new(d.map(|x| -4. * x), d, limit);
                             ray.inst_idx = 73;
                             ray.hit.prim = 81;
@@ -76,7 +78,8 @@ macro_rules! check {
                                     h.inst
                                 ),
                                 expected,
-                                "mask={mask} oct={oct} order={lanes:?}"
+                                "width={} plane={plane} mask={mask} oct={oct} order={lanes:?}",
+                                stringify!($f)
                             );
                             // Exercise the safe ARM implementation on other hosts too.
                             // Strict limits retain the first equal-distance child.

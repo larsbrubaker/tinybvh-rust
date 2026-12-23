@@ -26,23 +26,20 @@ pub(crate) fn permutation_lane(word: u32, oct: usize) -> usize {
     ((word >> (2 * oct)) & 3) as usize
 }
 
-// Only bit zero is consumed. On Apple Silicon the all-ones form lets
-// LLVM narrow the f64 comparisons without extracting each boolean.
+// A full byte mask lets LLVM narrow ARM vector comparisons together.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(byte =>
-    ensures byte == (if !hit { 0u8 } else if double { 255u8 } else { 1u8 }),
+    ensures byte == (if hit { 255u8 } else { 0u8 }),
 ))]
-pub(crate) fn slab_byte(hit: bool, double: bool) -> u8 {
-    if !hit {
-        0
-    } else if double {
+pub(crate) fn slab_byte(hit: bool) -> u8 {
+    if hit {
         255
     } else {
-        1
+        0
     }
 }
 
-// ARM closest-hit traversal packs one slab result per little-endian byte.
+// ARM traversal packs one slab result per little-endian byte.
 // EMPTY children can have arbitrary bounds when loading an existing cache.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(hit =>
