@@ -18,6 +18,18 @@ pub enum HandlePart {
     Indices(usize),
     /// Per-primitive bounds for splitting.
     Fragments(usize),
+    /// One priority per original triangle.
+    PresplitPriorities(usize),
+    /// One piece count per possible fragment, including spare slots.
+    PresplitCounts(usize),
+    /// H-PLOC leaves followed by temporary interior nodes.
+    HplocTree(usize),
+    /// Low and high 32-bit words of each Morton key.
+    HplocKeys(usize),
+    /// Distance between adjacent Morton codes.
+    HplocDeltas(usize),
+    /// H-PLOC cluster lists, radix scratch, parents and list sizes.
+    HplocClusters(usize),
     /// Next sibling pair for a scheduled binary build.
     NodeCounter,
     /// Full sweep partition flags, one per input primitive.
@@ -41,6 +53,12 @@ impl HandlePart {
             | Self::Nodes(n)
             | Self::Indices(n)
             | Self::Fragments(n)
+            | Self::PresplitPriorities(n)
+            | Self::PresplitCounts(n)
+            | Self::HplocTree(n)
+            | Self::HplocKeys(n)
+            | Self::HplocDeltas(n)
+            | Self::HplocClusters(n)
             | Self::SweepFlags(n)
             | Self::SweepIndices(n)
             | Self::SweepCosts(n)
@@ -51,8 +69,8 @@ impl HandlePart {
 }
 
 /// Supply the actual handle storage and TLAS reference lists. Rust object
-/// sizes can differ from the C++ objects. Binary Quick, scalar binned
-/// and full sweep triangle builds without presplitting also request
+/// sizes can differ from the C++ objects. Binary Quick, H-PLOC, scalar binned
+/// and full sweep triangle builds, including presplitting, also request
 /// nodes, indices, fragments and applicable scheduling and sweep storage.
 /// Other builders and auxiliary scratch still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
@@ -111,6 +129,7 @@ pub(crate) trait Pool:
     + Provide<crate::double::Node>
     + Provide<u32>
     + Provide<u64>
+    + Provide<usize>
     + Provide<std::sync::atomic::AtomicUsize>
     + Provide<std::sync::atomic::AtomicBool>
     + Provide<f32>

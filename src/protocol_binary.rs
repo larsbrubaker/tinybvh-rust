@@ -135,6 +135,8 @@ pub(super) struct BinaryBuffers {
     nodes: Buffer<Node>,
     indices: Buffer<Index>,
     pub(super) fragments: Buffer<Node>,
+    pub(super) hploc: Option<Box<super::hploc::Workspace>>,
+    pub(super) presplit: Option<Node>,
     pub(super) counter: Option<super::scheduled::Counter>,
     pub(super) sweep: Option<Box<super::sweep::Workspace>>,
     count: usize,
@@ -144,6 +146,8 @@ impl BinaryBuffers {
     fn reserve(header: &Buffer<Header>, count: usize) -> Option<Box<Self>> {
         Some(Box::new(Self {
             sweep: None,
+            hploc: None,
+            presplit: None,
             counter: None,
             nodes: header.buffer(HandlePart::Nodes(count.checked_mul(2)?))?,
             indices: header.buffer(HandlePart::Indices(count))?,
@@ -188,28 +192,62 @@ impl<'a> ProtocolBinary<'a> {
     ) -> Result<(), Code> {
         let geometry = input.geometry();
         let count = geometry.count();
-        let scheduled = header.context.is_some_and(|ctx| {
-            super::tree::BuildPool::scheduled(&ctx).use_threads(count, settings.threads)
-        });
-        let scalar = settings.presplit_factor.is_none()
-            && (settings.use_full_sweep
-                || (!settings.use_hploc
-                    && !settings.use_spatial_splits
-                    && super::SIMD_BUILD.zip(settings.simd).is_none()));
+        let hploc = settings.use_hploc && !settings.use_full_sweep;
+        let scalar = settings.use_full_sweep
+            || hploc
+            || (!settings.use_spatial_splits && super::SIMD_BUILD.zip(settings.simd).is_none());
+        let factor = settings.presplit_factor.filter(|_| !quick && scalar);
+        let mut capacity = count;
+        if let Some(factor) = factor {
+            // PrepareBuild narrows the budget to signed int before reserving
+            // nodes. Reject invalid casts before detaching the existing tree.
+            let extra = count as f32 * factor;
+            capacity = count.saturating_add(extra as usize);
+            if !(0.0..2147483648.).contains(&extra) || capacity > Index::MAX as usize / 3 {
+                return Err(crate::c_api::fail(
+                    Code::InvalidArgument,
+                    "presplit budget outside the supported index range",
+                ));
+            }
+        }
         self.recover_buffers();
-        if !quick && !scalar {
+        // The ordinary handle uses the native parallel presplit preparer.
+        // Explicit contexts mirror the reference's serial presplit phase.
+        if !quick && (!scalar || (factor.is_some() && header.context.is_none())) {
             self.buffers = None;
             input.rebuild(&mut self.slot, settings, quick, header.context);
             return Ok(());
         }
-        if self.buffers.as_ref().is_none_or(|b| b.count < count) {
+        if self.buffers.as_ref().is_none_or(|b| b.count < capacity) {
             self.buffers = None;
             self.buffers = Some(
-                BinaryBuffers::reserve(header, count).ok_or_else(|| header.allocation_failed())?,
+                BinaryBuffers::reserve(header, capacity)
+                    .ok_or_else(|| header.allocation_failed())?,
             );
         }
         let mut storage = self.buffers.take().unwrap();
-        if !quick && scheduled {
+        let mut actual = count;
+        if let Some(factor) = factor {
+            let root = super::hq::presplit::prepare_supplied(
+                geometry,
+                factor,
+                capacity,
+                storage.fragments.vector(),
+                header,
+            )
+            .ok_or_else(|| header.allocation_failed())?;
+            actual = root.tri_count as usize;
+            storage.presplit = Some(root);
+        }
+        let scheduled = header.context.is_some_and(|ctx| {
+            super::tree::BuildPool::scheduled(&ctx).use_threads(actual, settings.threads)
+        });
+        if !quick && hploc {
+            storage.hploc = Some(
+                super::hploc::Workspace::reserve(header, actual)
+                    .ok_or_else(|| header.allocation_failed())?,
+            );
+        } else if !quick && scheduled {
             let mut counter: super::scheduled::Counter = header
                 .buffer(HandlePart::NodeCounter)
                 .ok_or_else(|| header.allocation_failed())?;
@@ -218,9 +256,11 @@ impl<'a> ProtocolBinary<'a> {
                 .push(std::sync::atomic::AtomicUsize::new(2));
             storage.counter = Some(counter);
         }
-        if !quick && settings.use_full_sweep && count > 1 && header.context.is_some() {
+        if !quick && settings.use_full_sweep && actual > 1 && header.context.is_some() {
             let fragments = storage.fragments.vector();
-            let root = super::tree::prepare_into(geometry, fragments);
+            let root = storage
+                .presplit
+                .unwrap_or_else(|| super::tree::prepare_into(geometry, fragments));
             let ctx = header.context.filter(|_| scheduled);
             storage.sweep = Some(
                 super::sweep::Workspace::prepare(header, root, fragments, ctx)

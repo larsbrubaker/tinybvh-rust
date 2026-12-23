@@ -135,6 +135,7 @@ static void deep(tbvh_layout layout, const char *path) {
     tbvh_destroy(h);
 }
 
+#include "support/c_presplit_alloc.h"
 extern void wide_loads(const char *, const char *);
 int main(int argc, char **argv) {
     if (argc != 6) abort();
@@ -147,6 +148,7 @@ int main(int argc, char **argv) {
         facesd[j] = faces[j] = 3 * (N - 1 - i) + k;
     }
     for (int wide=0;wide<2;++wide) for (int defer=0;defer<2;++defer) cases(wide,defer);
+    for (int wide=0;wide<2;++wide) presplit_cases(wide);
     const tbvh_layout layouts[] = { TBVH_LAYOUT_BVH4_CPU, TBVH_LAYOUT_BVH8_CPU,
         TBVH_LAYOUT_BVH4_GPU, TBVH_LAYOUT_BVH8_CWBVH, TBVH_LAYOUT_BVH4_AMD_HW,
         TBVH_LAYOUT_CWBVH8_AMD_HW };

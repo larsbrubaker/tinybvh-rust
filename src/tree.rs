@@ -285,7 +285,8 @@ impl<'a> Bvh<'a> {
     ) -> Self {
         let source = source.into();
         let geometry = source.view();
-        let count = geometry.count();
+        let prepared = pool.supplied.as_deref_mut().and_then(|b| b.presplit.take());
+        let count = prepared.map_or_else(|| geometry.count(), |root| root.tri_count as usize);
         let next_frag = pool.next_frag;
         let threaded_build = pool.threaded_build(count, options);
         let (nodes, indices) =
@@ -303,7 +304,7 @@ impl<'a> Bvh<'a> {
                     .as_deref_mut()
                     .map(|s| std::mem::take(s.fragments.vector()))
                     .unwrap_or_default();
-                let root = prepare_into(geometry, &mut fragments);
+                let root = prepared.unwrap_or_else(|| prepare_into(geometry, &mut fragments));
                 build_fragments(root, fragments, options, costs, bins, pool, 2 * count)
             };
         BoundsBvh {
@@ -558,13 +559,14 @@ pub(super) fn build_fragments(
     nodes.extend([root, Node::default()]);
     indices.extend(0..n);
     if method == BuildMethod::Hploc {
-        super::hploc::build(
-            std::mem::take(&mut fragments),
-            root,
-            &mut indices,
-            &mut nodes,
-            workers,
-        );
+        if let Some(storage) = retained {
+            let scratch = storage.hploc.take().expect("reserved H-PLOC workspace");
+            scratch.build(&fragments, root, &mut indices, &mut nodes, workers);
+            *storage.fragments.vector() = fragments;
+        } else {
+            super::hploc::build(fragments, root, &mut indices, &mut nodes, workers);
+        }
+        return (nodes, indices);
     } else if method == BuildMethod::FullSweep {
         super::sweep::build(
             &mut fragments,

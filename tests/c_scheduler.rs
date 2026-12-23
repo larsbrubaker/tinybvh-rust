@@ -7,6 +7,8 @@ mod allocation;
 mod cpu;
 #[path = "support/c_load_schedule.rs"]
 mod load;
+#[path = "support/c_presplit_alloc.rs"]
+mod presplit;
 
 fn oracle(paths: &[std::path::PathBuf]) -> Vec<u8> {
     let exe = format!("target/c-scheduler-{}", std::process::id());
@@ -258,6 +260,7 @@ fn handles_copy_callbacks_and_reuse_them_after_serial_builds() {
         u64,
         input
     );
+    presplit::check(&mut input);
     load::compare(&paths, &mut input);
     assert!(input.is_empty());
     std::fs::remove_dir_all(dir).unwrap();

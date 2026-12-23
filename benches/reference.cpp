@@ -193,12 +193,29 @@ void run(unsigned threads,bool native){
         start=Clock::now();
         sweep.Build(triangles.data(),n);
         double sweepTime=ms(start);
+        Tree hp, presplit;
+        hp.settings.enableThreading=threads>1;
+        hp.settings.useSIMDifavailable=false;
+        hp.settings.useHPLOC=true;
+        start=Clock::now();
+        hp.Build(triangles.data(),n);
+        double hpTime=ms(start);
+        presplit.settings.enableThreading=threads>1;
+        presplit.settings.useSIMDifavailable=false;
+        presplit.settings.usePresplitting=true;
+        presplit.settings.presplitFactor=0.3f;
+        presplit.settings.presplitPostPass=true;
+        start=Clock::now();
+        presplit.Build(triangles.data(),n);
+        double presplitTime=ms(start);
         // Canonicalize schedule-dependent node addresses outside the timer.
         if(repeat==5){
             sweep.settings.enableThreading=false;
             sweep.Compact();
+            presplit.settings.enableThreading=false;
+            presplit.Compact();
         }
-        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact,verboseRefit,refit4,refit8,sweepTime);
+        std::fprintf(stderr,"TIMING %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f\n",build,closest,any,four,eight,optimize,hq,refit,fit,compact,verboseRefit,refit4,refit8,sweepTime,hpTime,presplitTime);
         if(repeat==5)for(unsigned i=0;i<m;i++){
             auto& h=out[i].hit;
             for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
@@ -206,7 +223,7 @@ void run(unsigned threads,bool native){
             std::fwrite(&shadow[i],1,1,stdout);
             std::fwrite(&costs[i],4,1,stdout);
         }
-        if(repeat==5)for(auto* bvh:{&quick,&spatial,&animated,&fitted,&sweep}){
+        if(repeat==5)for(auto* bvh:{&quick,&spatial,&animated,&fitted,&sweep,&hp,&presplit}){
             for(I i=0;i<bvh->usedNodes;i++)if(i!=1){
                 const auto& node=bvh->bvhNode[i];
                 std::fwrite(&node.aabbMin,sizeof(F),3,stdout);

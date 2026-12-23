@@ -223,3 +223,71 @@ fn native_workers_publish_the_complete_permutation_before_releasing_scratch() {
         ]
     );
 }
+
+#[test]
+fn invalid_presplit_budget_does_not_consume_the_previous_tree() {
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    let mut h = DoubleHandle::new(Layout::Double as i32).unwrap();
+    h.build(&mesh, Quality::Quick).unwrap();
+    for factor in [f32::NAN, -1., f32::INFINITY, 2147483648.] {
+        h.set_settings(Settings {
+            flags: BUILD_PRESPLIT,
+            presplit_factor: factor,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(h.build(&mesh, Quality::Default), Err(Code::InvalidArgument));
+        let mut ray = tinybvh_rust::double::Ray::new([0.25, 0.25, 2.], [0., 0., -1.], 5.);
+        h.intersect(&mut ray).unwrap();
+        assert_eq!(ray.hit.t, 2.);
+    }
+}
+
+#[test]
+fn short_presplit_and_hploc_buffers_are_returned_without_growth() {
+    use HandlePart::*;
+    // Each triangle spans the split plane at x=2, so there are four
+    // actual fragments and capacity for five.
+    let mesh = [
+        [[0., 0., 0.], [3., 0., 0.], [0., 1., 0.]],
+        [[1., 0., 1.], [4., 0., 1.], [1., 1., 1.]],
+    ];
+    for part in [
+        PresplitPriorities(2),
+        PresplitCounts(5),
+        HplocTree(8),
+        HplocKeys(8),
+        HplocDeltas(4),
+        HplocClusters(16),
+    ] {
+        let pool = short(part);
+        let mut h = SingleHandle::new_with_allocator(
+            tinybvh_rust::c_api::Layout::Bvh as i32,
+            &BvhContext::serial(),
+            pool.clone(),
+        )
+        .unwrap();
+        h.set_settings(Settings {
+            flags: BUILD_PRESPLIT | BUILD_HPLOC,
+            presplit_factor: 1.5,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            h.build(&mesh, Quality::Default),
+            Err(Code::OutOfMemory),
+            "{part:?}"
+        );
+        assert_eq!(h.info(), Err(Code::InvalidHandle));
+        drop(h);
+        assert_eq!(
+            pool.released
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|&&p| p == part)
+                .count(),
+            1
+        );
+    }
+}

@@ -397,3 +397,22 @@ pub(crate) fn bonsai_counter(original: u32, emitted: u32, threaded: bool) -> u32
         emitted
     }
 }
+
+// Float conversion may round the available split budget up. Clamp again
+// in integer space before adding the original piece to the request.
+#[inline]
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    requires remaining < usize::MAX,
+    ensures
+        r.0 >= 1, r.1 <= remaining,
+        r.0 + r.1 == remaining + 1,
+        r.0 == 1 + if wanted < remaining { wanted as int } else { remaining as int },
+))]
+pub(crate) fn presplit_share(remaining: usize, wanted: usize) -> (usize, usize) {
+    let extra = if wanted < remaining {
+        wanted
+    } else {
+        remaining
+    };
+    (1 + extra, remaining - extra)
+}

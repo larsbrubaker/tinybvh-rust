@@ -134,3 +134,30 @@ pub(crate) fn publish<T: Copy>(out: &mut [T], base: usize, ids: &[T]) {
     let (span, _) = tail.split_at_mut(ids.len());
     span.copy_from_slice(ids);
 }
+
+// H-PLOC reuses the final 3*N index words as pairs. After the current
+// interior node is popped, pending = prior branches - emitted leaves.
+#[inline]
+#[cfg_attr(verus_keep_ghost,verus_spec(next =>
+    requires top + 2 <= old(stack)@.len(),
+    ensures next == top + 2,
+        final(stack)@ == old(stack)@.update(top as int, right).update(top as int + 1, left),
+        final(stack)@[next as int-1] == left,
+        final(stack)@[next as int-2] == right,
+))]
+pub(crate) fn hploc_children<T: Copy>(stack: &mut [T], top: usize, right: T, left: T) -> usize {
+    stack[top] = right;
+    stack[top + 1] = left;
+    top + 2
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+proof fn hploc_capacity(n:nat, branches:nat, leaves:nat, pending:nat)
+    requires branches+1 < n, pending+leaves == branches,
+    ensures pending+2 <= (3*n)/2,
+            pending+2+leaves == (branches+1)+1,
+{
+    assert(pending+2 <= n);
+}
+}
