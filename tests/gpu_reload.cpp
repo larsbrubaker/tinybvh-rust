@@ -12,10 +12,10 @@ template<class T> void check(const char* path) {
     auto receiver = T::Load("initial");
     auto source = T::Load("binary");
     if (receiver.triCount != 17 || source.triCount != 37 || !source.Save(path)) std::abort();
-    uint32_t maps[37]{};
-    receiver.SetOpacityMicroMaps(maps, 1);
+    uint32_t maps[37 * 2]{};
+    receiver.SetOpacityMicroMaps(maps, 7);
     auto record = [&](bool ok) {
-        uint32_t state[] = {ok, receiver.hasOpacityMicroMaps(), receiver.triCount};
+        uint32_t state[] = {ok, receiver.hasOpacityMicroMaps(), receiver.triCount, receiver.opmapN};
         if (fwrite(state, sizeof(state), 1, stdout)!=1) std::abort();
         if constexpr (std::is_same_v<T,BVH8_CWBVH>) {
             if (fwrite(receiver.bvh8Data,16,receiver.usedBlocks,stdout)!=receiver.usedBlocks) std::abort();

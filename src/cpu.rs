@@ -566,8 +566,14 @@ impl<const M: usize> CpuBvh<'_, M> {
 
     /// Save the self-contained BVH4_CPU or BVH8_CPU traversal blocks.
     pub fn save(&self, out: impl std::io::Write) -> std::io::Result<()> {
-        self.info
-            .write(out, M, self.root, &self.data, self.data.capacity())
+        self.info.write(
+            out,
+            M,
+            self.root,
+            &self.data,
+            self.data.capacity(),
+            self.opacity.map_or(0, Opacity::resolution),
+        )
     }
 }
 impl<'a, const M: usize> CpuBvh<'a, M> {

@@ -46,18 +46,18 @@ fn reject_pool_overflow(used: usize, allocated: usize)
 
 
 // MBVH::ReleaseOwnership and its nested BVH::ReleaseOwnership release
-// buffers but leave both map flags and ownBVH unchanged. Take those
+// buffers but leave both map resolutions and ownBVH unchanged. Take those
 // three retained values as the input to the first subsequent Build.
-fn rebuild_after_release(owns:bool, wide:bool, binary:bool) {
+fn rebuild_after_release(owns:bool, wide:u32, binary:u32) {
     let (outer, inner) = after_rebuild(owns, wide, binary);
-    assert(wide ==> outer);
-    assert(inner ==> outer);
+    assert(wide != 0 ==> outer == wide);
+    assert(inner != 0 ==> outer != 0);
     if owns {
         assert(inner == binary);
-        assert(!wide ==> outer == binary);
+        assert(wide == 0 ==> outer == binary);
     } else {
         // Build drops the nested reference even when its map was present.
-        assert(!inner && outer == wide);
+        assert(inner == 0 && outer == wide);
     }
 
     // Build now owns the nested BVH. Repeating release and build cannot
@@ -68,7 +68,7 @@ fn rebuild_after_release(owns:bool, wide:bool, binary:bool) {
 
 // DropReference resets both layouts. No attachment can survive that reset.
 fn rebuild_after_drop_reference() {
-    let maps = after_rebuild(true, false, false);
-    assert(maps == (false, false));
+    let maps = after_rebuild(true, 0, 0);
+    assert(maps == (0, 0));
 }
 }

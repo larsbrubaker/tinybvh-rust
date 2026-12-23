@@ -67,6 +67,9 @@ impl<'a> Opacity<'a> {
             stride,
         })
     }
+    pub(super) fn resolution(self) -> u32 {
+        self.n
+    }
     pub(super) fn covers(&self, triangles: usize) -> bool {
         self.data.len() / self.stride >= triangles
     }

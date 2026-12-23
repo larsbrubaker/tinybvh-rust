@@ -132,3 +132,35 @@ fn both_layers_match_through_moves_borrows_and_rebuilds() {
     double::run::<8>(&mut bytes);
     assert!(bytes.is_empty());
 }
+
+// After a borrowed binary is detached, CopyBasePropertiesFrom keeps the
+// wide receiver's map. The binary layer of the next Build starts unmapped.
+#[test]
+fn gpu_cache_inherits_wide_resolution_after_release() {
+    use tinybvh_rust::{Bvh, Gpu4Bvh, MbvhSlot, WideOptions};
+    let mesh: Vec<_> = (0..37)
+        .map(|i| {
+            let x = i as f32;
+            [[x, 0., 0.], [x + 0.5, 0., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    let mut binary = Bvh::build_with_threads(&mesh, 1);
+    binary.set_opacity_micro_maps(&[1; 74], 8);
+    let mut slot = MbvhSlot::<4>::from_bvh(&binary, WideOptions::default());
+    drop(slot.release_ownership().unwrap());
+    let mut receiver = MbvhSlot::reference_from(&slot);
+    for expected in [8u32, 8, 0] {
+        if expected == 0 {
+            receiver.drop_reference();
+        }
+        receiver.rebuild(&mesh, BuildSettings::default());
+        let tree = receiver.binary().unwrap();
+        assert!(!tree.has_opacity_micro_maps());
+        let gpu = Gpu4Bvh::from_wide(tree, receiver.wide().unwrap());
+        let mut saved = Vec::new();
+        gpu.save(&mut saved).unwrap();
+        assert_eq!(&saved[188..192], &expected.to_ne_bytes());
+        assert_eq!(&saved[192..200], &[0; 8]);
+        drop(receiver.release_ownership().unwrap());
+    }
+}

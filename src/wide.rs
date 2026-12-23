@@ -64,7 +64,7 @@ pub struct Mbvh<const M: usize> {
     refittable: bool,
     over_aabbs: bool,
     indexed: bool,
-    pub(super) has_opacity: bool,
+    pub(super) opacity_resolution: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -220,7 +220,7 @@ impl<const M: usize> Mbvh<M> {
     /// Records whether maps were attached at conversion. The source tree
     /// retains the maps, as it does the primitive permutation.
     pub fn has_opacity_micro_maps(&self) -> bool {
-        self.has_opacity
+        self.opacity_resolution != 0
     }
     pub fn nodes(&self) -> &[WideNode<M>] {
         &self.nodes
@@ -573,7 +573,7 @@ impl<const M: usize> Mbvh<M> {
             refittable: tree.is_refittable(),
             over_aabbs: tree.is_over_aabbs(),
             indexed: tree.is_over_indices(),
-            has_opacity: tree.has_opacity_micro_maps(),
+            opacity_resolution: tree.opacity.map_or(0, super::triangle::Opacity::resolution),
         })
     }
 

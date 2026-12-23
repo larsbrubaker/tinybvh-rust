@@ -508,7 +508,11 @@ impl Bvh<'_> {
         obj[4] = u8::from(self.is_over_aabbs());
         obj[5] = u8::from(self.is_over_indices());
         obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
-        settings(&mut obj, self.costs);
+        settings(
+            &mut obj,
+            self.costs,
+            self.opacity.map_or(0, super::triangle::Opacity::resolution),
+        );
         put32(&mut obj, 120, 1);
         let presplit = self
             .saved_settings
@@ -532,6 +536,10 @@ impl Bvh<'_> {
         };
         put(&mut obj, VERTS + 8 + W, stride)?;
         obj[FACES] = u8::from(faces.is_some());
+        // ownsGeometry describes the source of this tree's vertices.
+        // include_geometry independently selects the file payload.
+        obj[FACES + 8] =
+            u8::from(matches!(self.geometry.view(), Geometry::Strided(v, _) if v.embedded));
         put(&mut obj, NEXT, self.nodes.len())?;
         if self.spatial && presplit.is_none() && self.tri_count as usize == n {
             put(&mut obj, NEXT + W, self.indices.len())?;
@@ -589,7 +597,8 @@ fn read_costs(obj: &[u8]) -> crate::SahCosts {
         intersection: field(intersect),
     }
 }
-fn settings(obj: &mut [u8], costs: crate::SahCosts) {
+fn settings(obj: &mut [u8], costs: crate::SahCosts, resolution: u32) {
+    put32(obj, crate::reload_policy::opacity_offset(W), resolution);
     // Default scalar BVHBuildSettings. Runtime allocator, scheduler and
     // opacity map pointers are restored by C++ Load, never serialized.
     let s = 12 + W;
@@ -647,10 +656,11 @@ impl PackedInfo {
         root: Node,
         lines: &[super::CacheLine],
         allocated: usize,
+        resolution: u32,
     ) -> Result<()> {
         let layout = Self::layout(lanes)?;
         let mut obj = [0; CPU_SIZE];
-        self.write_base(&mut obj, layout, root)?;
+        self.write_base(&mut obj, layout, root, resolution)?;
         obj[CPU_SIZE - 16] = u8::from(self.rebuildable);
         let count = u32::try_from(lines.len()).map_err(|_| invalid())?;
         put32(
@@ -682,8 +692,14 @@ impl PackedInfo {
             .collect();
         Ok((info, root, lines))
     }
-    pub fn write_base(&self, obj: &mut [u8], layout: u32, root: Node) -> Result<()> {
-        settings(obj, self.costs);
+    pub fn write_base(
+        &self,
+        obj: &mut [u8],
+        layout: u32,
+        root: Node,
+        resolution: u32,
+    ) -> Result<()> {
+        settings(obj, self.costs, resolution);
         obj[0] = u8::from(!self.spatial);
         obj[1] = u8::from(self.rebuildable);
         obj[3] = u8::from(self.ordered);

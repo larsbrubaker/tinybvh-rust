@@ -19,7 +19,7 @@ pub(super) struct Metadata {
     pub(super) info: PackedInfo,
     pub(super) root: Node,
     wide_nodes: Option<usize>,
-    opacity: bool,
+    opacity_resolution: u32,
     pub(super) owns_wide: bool,
 }
 impl Metadata {
@@ -34,7 +34,7 @@ impl Metadata {
             info,
             root: tree.nodes()[0],
             wide_nodes: Some(wide.nodes().len()),
-            opacity: wide.has_opacity_micro_maps(),
+            opacity_resolution: wide.opacity_resolution,
             owns_wide: true,
         }
     }
@@ -46,7 +46,8 @@ impl Metadata {
         triangles: &[Block],
     ) -> Result<()> {
         let mut obj = vec![0; if layout == CW { 848 } else { 832 }];
-        self.info.write_base(&mut obj, layout, self.root)?;
+        self.info
+            .write_base(&mut obj, layout, self.root, self.opacity_resolution)?;
         let offset = if layout == CW { 208 } else { 200 };
         let count = u32::try_from(blocks.len()).map_err(|_| invalid())?;
         let allocated = match (layout, self.wide_nodes) {
@@ -109,7 +110,7 @@ impl Metadata {
                 info,
                 root,
                 wide_nodes: None,
-                opacity: false,
+                opacity_resolution: 0,
                 owns_wide: obj[if layout == CW { 832 } else { 824 }] != 0,
             },
             blocks,
@@ -410,13 +411,13 @@ macro_rules! packed_build {
                 HEADER + (($id - 1) << 24)
             }
             /// Replace the upload buffers from a native cache with a matching
-            /// layout and triangle count. Keep the caller's opacity flag.
+            /// layout and triangle count. Keep the caller's opacity resolution.
             /// Failed reads leave the current buffers intact.
             pub fn reload(&mut self, bytes: &[u8], expected_triangles: u32) -> Result<()> {
                 require(bytes.get(..4) == Some(self.cache_header().to_ne_bytes().as_slice())
                     && bytes.get(4..8) == Some(expected_triangles.to_ne_bytes().as_slice()))?;
                 let mut next = Self::load(bytes)?;
-                next.cache.opacity = self.cache.opacity;
+                next.cache.opacity_resolution = self.cache.opacity_resolution;
                 $(next.$runtime = self.$runtime;)?
                 *self = next;
                 Ok(())
@@ -445,7 +446,7 @@ macro_rules! packed_build {
             /// Records whether maps were attached at conversion. The blocks
             /// do not include caller-owned maps, so a fresh load clears it.
             pub fn has_opacity_micro_maps(&self) -> bool {
-                self.cache.opacity
+                self.cache.opacity_resolution != 0
             }
             pub(super) fn prepare_wide(tree: &mut Bvh<'_>, threads: usize) -> u32 {
                 if !tree.has_ordered_nodes() {

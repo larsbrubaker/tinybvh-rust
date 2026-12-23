@@ -64,6 +64,7 @@ impl LayoutState {
 enum Storage<'a, const M: usize> {
     Empty {
         wide: LayoutState,
+        opacity_resolution: u32,
         binary: LayoutState,
     },
     Owned {
@@ -96,6 +97,7 @@ impl<const M: usize> Default for MbvhSlot<'_, M> {
         assert!(M == 4 || M == 8);
         Self {
             storage: Storage::Empty {
+                opacity_resolution: 0,
                 wide: LayoutState::empty(HEADER + (3 << 24)),
                 binary: LayoutState::empty(HEADER),
             },
@@ -193,6 +195,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             Some((wide, binary)) => Storage::Alias { wide, binary },
             None => Storage::Empty {
                 wide: source.wide_state(),
+                opacity_resolution: source.opacity_resolution(),
                 binary: source.binary_state(),
             },
         };
@@ -229,6 +232,15 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         self.options
     }
 
+    fn opacity_resolution(&self) -> u32 {
+        match &self.storage {
+            Storage::Empty {
+                opacity_resolution, ..
+            } => *opacity_resolution,
+            _ => self.wide().unwrap().opacity_resolution,
+        }
+    }
+
     pub fn wide_state(&self) -> LayoutState {
         match &self.storage {
             Storage::Empty { wide, .. } => *wide,
@@ -255,6 +267,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         self.layers()?;
         let empty = Storage::Empty {
             wide: self.wide_state().released(),
+            opacity_resolution: self.opacity_resolution(),
             binary: self.binary_state().released(),
         };
         let storage = std::mem::replace(&mut self.storage, empty);
@@ -300,9 +313,10 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
     fn replace(&mut self, geometry: Geometry<'a>, settings: BuildSettings) {
         let (wide_map, retain) = after_rebuild(
             self.owns_binary,
-            self.wide_state().has_opacity_micro_maps,
-            self.binary_map.is_some(),
+            self.opacity_resolution(),
+            self.binary_map.map_or(0, Opacity::resolution),
         );
+        let retain = retain != 0;
         if retain {
             let map = self.binary_map.unwrap();
             assert!(
@@ -340,7 +354,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             settings.minimize_mem_use,
             old.as_mut(),
         );
-        wide.has_opacity = wide_map;
+        wide.opacity_resolution = wide_map;
         *self = Self {
             storage: Storage::Owned { binary, wide },
             options,

@@ -8,12 +8,12 @@ use vstd::prelude::*;
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        r.1 == (owns_binary && binary_map),
-        r.0 == (wide_map || r.1),
+        r.1 == (if owns_binary { binary_map } else { 0 }),
+        r.0 == (if wide_map != 0 { wide_map } else { r.1 }),
 ))]
-pub(crate) fn after_rebuild(owns_binary: bool, wide_map: bool, binary_map: bool) -> (bool, bool) {
-    let retained = owns_binary && binary_map;
-    (wide_map || retained, retained)
+pub(crate) fn after_rebuild(owns_binary: bool, wide_map: u32, binary_map: u32) -> (u32, u32) {
+    let retained = if owns_binary { binary_map } else { 0 };
+    (if wide_map != 0 { wide_map } else { retained }, retained)
 }
 
 // ConvertFrom reserves two spare slots unless the compact count is exact.

@@ -54,7 +54,7 @@ fn native_reload_preserves_upload_state() {
         let mut stream = words.iter().copied().map(u32::from_ne_bytes);
         let receiver = || {
             let mut tree = Bvh::load(&initial).unwrap();
-            tree.set_opacity_micro_maps(&[0; 37], 1);
+            tree.set_opacity_micro_maps(&[0; 37 * 2], 7);
             tree
         };
         macro_rules! check {
@@ -68,6 +68,8 @@ fn native_reload_preserves_upload_state() {
                     let mut saved=Vec::new();
                     tree.save(&mut saved).unwrap();
                     assert_eq!(u32::from_ne_bytes(saved[4..8].try_into().unwrap()),stream.next().unwrap());
+                    // BVHBase::opmapN follows both three-component bounds.
+                    assert_eq!(u32::from_ne_bytes(saved[188..192].try_into().unwrap()),stream.next().unwrap(),$name);
                     $(for block in tree.$blocks(){
                         let expected:[u32;4]=std::array::from_fn(|_|stream.next().unwrap());
                         assert_eq!(*block,expected,$name);

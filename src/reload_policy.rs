@@ -313,3 +313,16 @@ pub(crate) fn valid_face_prefix(seen: &[bool], padded: bool) -> bool {
     }
     true
 }
+
+// The native BVHBase image puts opmapN after the two root bounds.
+// The next pointer is caller-owned and must stay clear in our output.
+#[cfg_attr(verus_keep_ghost, verus_spec(offset =>
+    requires width == 4 || width == 8,
+    ensures
+        offset == 120 + 5 * width + 16 + 6 * width,
+        width == 4 ==> offset + 4 <= 184,
+        width == 8 ==> offset + 4 <= 232,
+))]
+pub(crate) fn opacity_offset(width: usize) -> usize {
+    136 + 11 * width
+}
