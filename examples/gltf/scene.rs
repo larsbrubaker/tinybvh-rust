@@ -11,7 +11,7 @@ use std::{
     io::{self, ErrorKind},
     path::Path,
 };
-use tinybvh_rust::{Bvh, Ray, Triangle, FAR};
+use tinybvh_rust::{Bvh, Ray, FAR};
 
 pub const WIDTH: usize = 1600;
 pub const HEIGHT: usize = 800;
@@ -45,68 +45,8 @@ pub fn fixture(bin: &[u8]) -> io::Result<String> {
     Ok(obj)
 }
 
-pub struct Mesh {
-    pub positions: Vec<Triangle>,
-    pub normals: Vec<V>,
-}
-impl Mesh {
-    // Accept triangulated, position-only faces. Reject unsupported records
-    // rather than silently dropping authored materials or vertex normals.
-    pub fn parse(obj: &str) -> io::Result<Self> {
-        let mut points = Vec::<V>::new();
-        let mut positions = Vec::new();
-        let mut normals = Vec::new();
-        for line in obj.lines() {
-            let mut fields = line.split('#').next().unwrap().split_whitespace();
-            match fields.next() {
-                None | Some("g" | "o" | "s") => continue,
-                Some("v") => {
-                    let mut p = [0f32; 3];
-                    for x in &mut p {
-                        *x = fields
-                            .next()
-                            .ok_or_else(invalid)?
-                            .parse()
-                            .map_err(|_| invalid())?;
-                        if !x.is_finite() {
-                            return Err(invalid());
-                        }
-                    }
-                    // ts_transform_point adds the zero translation even for identity.
-                    points.push(add(p, [0.; 3]));
-                }
-                Some("f") => {
-                    let mut t = [[0.; 3]; 3];
-                    for v in &mut t {
-                        let id: usize = fields
-                            .next()
-                            .ok_or_else(invalid)?
-                            .parse()
-                            .map_err(|_| invalid())?;
-                        *v = *points
-                            .get(id.checked_sub(1).ok_or_else(invalid)?)
-                            .ok_or_else(invalid)?;
-                    }
-                    normals.push(norm(cross(sub(t[1], t[0]), sub(t[2], t[0]))));
-                    positions.push(t);
-                }
-                _ => {
-                    return Err(io::Error::new(
-                        ErrorKind::Unsupported,
-                        "expected position-only triangle OBJ",
-                    ))
-                }
-            }
-            if fields.next().is_some() {
-                return Err(invalid());
-            }
-        }
-        if positions.is_empty() {
-            return Err(invalid());
-        }
-        Ok(Self { positions, normals })
-    }
-}
+mod obj;
+pub use obj::Mesh;
 
 pub fn world() -> Matrix {
     let (s, c) = PI.sin_cos();
@@ -219,15 +159,13 @@ pub struct Renderer<'a> {
 impl Renderer<'_> {
     pub fn shading(&self, r: &Ray) -> (V, V) {
         let h = r.hit;
-        let face = self.mesh.normals[h.prim as usize];
-        let mut n = norm(transform(world(), face));
+        let face = &self.mesh.faces[h.prim as usize];
+        let [a, b, c] = face.corners;
+        let mut n = norm(transform(world(), face.normal));
         if dot(n, r.direction) > 0. {
             n = mul(n, -1.);
         }
-        let interpolated = add(
-            add(mul(face, h.u), mul(face, h.v)),
-            mul(face, 1. - h.u - h.v),
-        );
+        let interpolated = add(add(mul(b, h.u), mul(c, h.v)), mul(a, 1. - h.u - h.v));
         let mut smooth = norm(transform(world(), interpolated));
         if dot(smooth, n) < 0. {
             smooth = mul(smooth, -1.);

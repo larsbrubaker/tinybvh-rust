@@ -2,6 +2,8 @@
 #![feature(proc_macro_hygiene)]
 #[path="../demo/scene/src/opacity.rs"]
 mod scene_opacity;
+#[path="../examples/gltf/obj_index.rs"]
+mod obj_index;
 #[path="../demo/scene/src/mixed.rs"]
 mod mixed;
 #[path="../demo/scene/src/host.rs"]

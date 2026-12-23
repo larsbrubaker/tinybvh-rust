@@ -317,7 +317,7 @@ cargo run --release --example amd_hwrt_bvh8 -- --units 17 --mouse 640 360 --out 
 
 ### Render the scene loader’s default OBJ view
 
-The upstream [scene example](examples/gltf.rs) starts with an OBJ file. The pinned sources omit `dragon.obj`, so this port uses Suzanne. Supply `--obj mesh.obj` for another triangulated mesh with position-only faces. The background is black unless you supply the upstream sky cache with `--sky fairytale.jpeg.bin`.
+The upstream [scene example](examples/gltf.rs) starts with an OBJ file. The pinned sources omit `dragon.obj`, so this port uses Suzanne. Supply `--obj mesh.obj` for another triangulated mesh. The loader accepts positions, UVs and vertex normals with positive or relative indices. Authored normals control smooth shading. Faces without them use the geometric normal. OBJ materials are still unsupported. The background is black unless you supply the upstream sky cache with `--sky fairytale.jpeg.bin`.
 
 ```sh
 cargo run --release --example gltf -- --save-camera target/camera.bin > scene.ppm

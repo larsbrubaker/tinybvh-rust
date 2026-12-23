@@ -27,15 +27,7 @@ impl Words<'_> {
 fn original_gltf_obj_camera_queries_and_frame() {
     let root = std::env::current_dir().unwrap();
     let dir = root.join(format!("target/gltf-{}", std::process::id()));
-    let data = dir.join("testdata");
-    fs::create_dir_all(&data).unwrap();
-    let obj = fixture(&fs::read("cpp-reference/testdata/suzanne.bin").unwrap()).unwrap();
-    fs::write(data.join("dragon.obj"), &obj).unwrap();
-    fs::copy(
-        "cpp-reference/testdata/fairytale.jpeg",
-        data.join("fairytale.jpeg"),
-    )
-    .unwrap();
+    fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("reference");
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
@@ -54,8 +46,46 @@ fn original_gltf_obj_camera_queries_and_frame() {
             .unwrap()
             .success()
     );
+    let plain = fixture(&fs::read("cpp-reference/testdata/suzanne.bin").unwrap()).unwrap();
+    check(&exe, &dir.join("plain"), &plain);
+    // Reuse normal indices across faces. Include relative indices, mirrored
+    // normals, different UV seams, and a collapsed UV edge.
+    let mut authored = String::from("vn 0.875 -0.25 0.5\nvn -0.125 1 0.25\nvn 0.25 0.5 -0.75\nvt -0.25 0.25\nvt 1 0.75\nvt 0.5 1\n");
+    let mut face = 0;
+    for line in plain.lines() {
+        if let Some(corners) = line.strip_prefix("f ") {
+            let indices = match face % 5 {
+                0 => ["//1", "//2", "//3"],
+                1 => ["/1/-1", "/2/-2", "/3/-3"],
+                2 => ["/-2/2", "/-2/1", "/-1/3"],
+                3 => ["/1", "/3", "/2"],
+                _ => ["", "", ""],
+            };
+            authored.push('f');
+            for (id, suffix) in corners.split_whitespace().zip(indices) {
+                authored.push_str(&format!(" {id}{suffix}"));
+            }
+            face += 1;
+        } else {
+            authored.push_str(line);
+        }
+        authored.push('\n');
+    }
+    check(&exe, &dir.join("authored"), &authored);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
+    let data = dir.join("testdata");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("dragon.obj"), obj).unwrap();
+    fs::copy(
+        "cpp-reference/testdata/fairytale.jpeg",
+        data.join("fairytale.jpeg"),
+    )
+    .unwrap();
     assert!(Command::new(exe)
-        .current_dir(&dir)
+        .current_dir(dir)
         .status()
         .unwrap()
         .success());
@@ -67,15 +97,20 @@ fn original_gltf_obj_camera_queries_and_frame() {
     for p in [camera.eye, camera.view, camera.p1, camera.p2, camera.p3] {
         oracle.floats(p);
     }
-    let mesh = Mesh::parse(&obj).unwrap();
+    let mesh = Mesh::parse(obj).unwrap();
     let blas = Bvh::build(&mesh.positions);
     let instances = [Instance::new(&blas, world())];
     oracle.floats(*instances[0].transform());
     let tlas = Bvh::build_instances(&instances);
     oracle.word(mesh.positions.len() as u32);
-    for (tri, n) in mesh.positions.iter().zip(&mesh.normals) {
+    for (tri, face) in mesh.positions.iter().zip(&mesh.faces) {
         oracle.floats(tri.iter().flatten().copied());
-        oracle.floats(*n);
+        oracle.floats(face.normal);
+        oracle.floats(face.corners.into_iter().flatten());
+        oracle.floats(face.alpha);
+        oracle.floats(face.uv.into_iter().flatten());
+        oracle.floats(face.tangent);
+        oracle.floats(face.bitangent);
     }
     let sky = Sky::load(&data.join("fairytale.jpeg.bin")).unwrap();
     let renderer = Renderer {
@@ -129,5 +164,38 @@ fn original_gltf_obj_camera_queries_and_frame() {
         }
     }
     assert!(oracle.0.is_empty());
-    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn obj_indices_use_independent_stream_lengths_at_each_face() {
+    let prefix = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 -0.875\nvt 1 0\nvt 0 1\n";
+    let mesh = Mesh::parse(&format!(
+        "{prefix}f -3/-2/-1 -2/-1/-1 -1/-2/-1\nv 0 0 1\nvn 1 0 0\nvt 0 0\n"
+    ))
+    .unwrap();
+    assert_eq!(mesh.positions[0][2], [0., 1., 0.]);
+    assert_eq!(mesh.faces[0].uv[1], [0., 1.]);
+    assert_eq!(mesh.faces[0].normal, [0., 0., -1.]);
+    assert_eq!(mesh.faces[0].corners, [[0., 0., -0.875]; 3]);
+    let d = 0.125_f32;
+    assert_eq!(
+        mesh.faces[0].alpha,
+        [0.875_f32.acos() * (1. + 0.03632 * d * d); 3]
+    );
+    for f in [
+        "0 2 3",
+        "-4 2 3",
+        "4 2 3",
+        "1//1 2 3",
+        "1//0 2//1 3//1",
+        "1/-3 2/2 3/1",
+        "1//-2 2//1 3//1",
+        "1/ 2/ 3/",
+        "1///1 2///1 3///1",
+        "1 2",
+        "1 2 3 1",
+        "-9223372036854775808 2 3",
+    ] {
+        assert!(Mesh::parse(&format!("{prefix}f {f}")).is_err(), "{f}");
+    }
 }

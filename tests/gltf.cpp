@@ -32,6 +32,9 @@ int main() {
     for (auto& t: mesh->triangles) {
         vec(t.vertex0); vec(t.vertex1); vec(t.vertex2);
         vec({t.Nx,t.Ny,t.Nz});
+        vec(t.vN0); vec(t.vN1); vec(t.vN2); vec(t.alpha);
+        emit(t.u0); emit(t.v0); emit(t.u1); emit(t.v1); emit(t.u2); emit(t.v2);
+        vec(t.T); vec(t.B);
     }
     for (int y=0; y<SCRHEIGHT; y+=5) for (int x=0; x<SCRWIDTH; x+=5) {
         float u=float(x)/SCRWIDTH, v=float(y)/SCRHEIGHT;
