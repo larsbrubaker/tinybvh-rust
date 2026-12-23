@@ -708,36 +708,26 @@ fn binned<const SIGNED: bool, const AVX: bool, const SLICED: bool>(
     {
         return None;
     }
-    let (mut i, mut j) = (0, ids.len());
+    let mut i;
     let mut a = Node::empty();
     let mut b = a;
     if AVX && SLICED {
         (i, a, b) = schedule
             .unwrap()
             .partition(ids, frags, |f| bin(f, axis) <= pos);
-    } else if AVX {
-        // Forward partition. Even a right-side fragment swaps with the
-        // first unassigned slot, determining later leaf and tie order.
-        for k in 0..ids.len() {
-            let f = frags[ids[k] as usize];
+    } else {
+        // Accumulate the boxes in each kernel's actual visitation order.
+        let classify = |id: u32| {
+            let f = frags[id as usize];
             let left = bin(f, axis) <= pos;
             grow::<SIGNED>(if left { &mut a } else { &mut b }, f.min, f.max);
-            let (slot, next) = crate::partition::avx_step(i, k, ids.len(), left);
-            ids.swap(k, slot);
-            i = next;
-        }
-    } else {
-        while i < j {
-            let f = frags[ids[i] as usize];
-            if bin(f, axis) <= pos {
-                grow::<SIGNED>(&mut a, f.min, f.max);
-                i += 1;
-            } else {
-                grow::<SIGNED>(&mut b, f.min, f.max);
-                j -= 1;
-                ids.swap(i, j);
-            }
-        }
+            left
+        };
+        i = if AVX {
+            crate::partition::avx_partition_ids(ids, classify)
+        } else {
+            crate::partition::partition_ids(ids, classify)
+        };
     }
     if force && (i == 0 || i == ids.len()) {
         i = ids.len() / 2;

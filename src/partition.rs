@@ -336,18 +336,9 @@ pub(crate) fn octant_key(bits: u32, lane: u32) -> u32 {
 mod bundle;
 pub(crate) use bundle::{bundle_lane, bundle_mask, remaining_packets};
 
-// Before processing k, the left prefix ends at or before k. Its end is
-// a valid swap target and advancing it preserves the next iteration's bound.
-#[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires prefix <= k, k < len,
-    ensures r.0 == prefix, r.0 < len, r.1 <= k + 1, r.1 <= len,
-            left ==> r.1 == prefix + 1, !left ==> r.1 == prefix,
-))]
-#[inline]
-pub(crate) fn avx_step(prefix: usize, k: usize, len: usize, left: bool) -> (usize, usize) {
-    debug_assert!(prefix <= k && k < len);
-    (prefix, if left { prefix + 1 } else { prefix })
-}
+#[path = "avx_partition.rs"]
+mod avx;
+pub(crate) use avx::avx_partition_ids;
 
 // The counting sort replaces each nonempty cell count by its write cursor.
 // The cell node stores the original count and offset as 32-bit fields.
@@ -593,7 +584,8 @@ pub(crate) fn forced_partition_ids<T: Copy, F: Fn(T) -> bool>(
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires i <= j < old(ids)@.len(),
-    ensures final(ids)@.len() == old(ids)@.len(),
+    ensures final(ids)@ == old(ids)@.update(i as int, old(ids)@[j as int]).update(j as int, old(ids)@[i as int]),
+        final(ids)@.len() == old(ids)@.len(),
         final(ids)@.to_multiset() == old(ids)@.to_multiset(),
 ))]
 fn swap_ids<T: Copy>(ids: &mut [T], i: usize, j: usize) {
