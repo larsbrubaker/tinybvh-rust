@@ -165,12 +165,15 @@ fn native_binned_simd_follows_the_callers_subtree_order() {
         let ids = tree.primitive_indices();
         assert_eq!(ids.len(), word() as usize, "{label}");
         assert_eq!(ids.len(), n, "{label}");
+        let mut image = Vec::new();
+        tree.save(&mut image, false).unwrap();
         for flag in [
             tree.is_refittable(),
             tree.has_ordered_nodes(),
             tree.may_have_holes(),
             tree.is_over_indices(),
             tree.is_over_aabbs(),
+            image[20] != 0, // header + count + BVHBase::threadedBuild
         ] {
             assert_eq!(flag as u32, word(), "{label}");
         }

@@ -70,6 +70,25 @@ impl BuildPool {
         }
     }
 
+    pub(super) fn threaded_build(&self, count: usize, options: BuildOptions) -> bool {
+        match options.method {
+            // A new midpoint tree retains the BVHBase default. A reused
+            // receiver restores its own prior flag in BvhSlot.
+            BuildMethod::Midpoint => true,
+            BuildMethod::Hploc => false,
+            _ => self.use_threads(count, options.threads),
+        }
+    }
+
+    pub(super) fn use_threads(&self, count: usize, threads: usize) -> bool {
+        crate::spawn_rules::threaded(
+            count,
+            threads != 1,
+            self.context.is_none_or(|c| c.spawn.is_some()),
+            self.context.is_none_or(|c| c.barrier.is_some()),
+        )
+    }
+
     pub(super) fn buffers(mut self, requested: usize) -> (Vec<Node>, Vec<Index>) {
         self.nodes.clear();
         self.indices.clear();
@@ -88,6 +107,9 @@ pub struct Bvh<'a> {
     // C++ pool differs from Rust Vec capacity and never exposes spare nodes.
     pub(super) pool: Option<usize>,
     pub(super) reusable_pool: bool,
+    // BVHBase::threadedBuild records the builder's choice. It is distinct
+    // from the enableThreading setting and the actual number of workers.
+    pub(super) threaded_build: bool,
     pub(super) indices: Vec<Index>,
     pub(super) ordered: bool,
     // CopyBasePropertiesFrom copies this flag independently of vertIdx.
@@ -234,12 +256,14 @@ impl<'a> Bvh<'a> {
         let geometry = source.view();
         let (root, fragments) = prepare(geometry);
         let count = fragments.len();
+        let threaded_build = pool.threaded_build(count, options);
         let (nodes, indices) =
             build_fragments(root, fragments, options, costs, bins, pool, 2 * count);
         BoundsBvh {
             nodes,
             indices,
             costs,
+            threaded_build,
             leaf_limit: Index::from(options.keep_splitting),
         }
         .attach(source)
@@ -286,6 +310,7 @@ impl<'a> Bvh<'a> {
             })
             .collect();
         let costs = settings.costs;
+        let threaded_build = pool.threaded_build(boxes.len(), settings.bounds_options());
         let (nodes, indices) = build_fragments(
             root,
             fragments,
@@ -299,6 +324,7 @@ impl<'a> Bvh<'a> {
             nodes,
             indices,
             costs,
+            threaded_build,
             leaf_limit: Index::from(settings.keep_splitting),
         }
     }
@@ -307,6 +333,7 @@ impl<'a> Bvh<'a> {
 /// A bounds-only tree has a primitive order and no built-in triangle intersections.
 #[derive(Debug)]
 pub struct BoundsBvh {
+    threaded_build: bool,
     pub(super) leaf_limit: Index,
     pub(super) costs: crate::SahCosts,
     pub(super) nodes: Vec<Node>,
@@ -315,6 +342,7 @@ pub struct BoundsBvh {
 impl BoundsBvh {
     pub(super) fn detach(tree: Bvh<'_>) -> Self {
         Self {
+            threaded_build: tree.threaded_build,
             leaf_limit: tree.leaf_limit,
             costs: tree.costs,
             nodes: tree.nodes,
@@ -394,6 +422,7 @@ impl BoundsBvh {
             opacity: None,
             ordered: true,
             costs: self.costs,
+            threaded_build: self.threaded_build,
             saved_settings: None,
             pool: None,
             reusable_pool: true,
@@ -445,12 +474,7 @@ pub(super) fn build_fragments(
     // PrepareBuild can increase triCount. Only the final fragment count
     // determines UseThreads, irrespective of the reserved split budget.
     if let Some(ctx) = pool.context {
-        if crate::spawn_rules::threaded(
-            fragments.len(),
-            threads != 1,
-            ctx.spawn.is_some(),
-            ctx.barrier.is_some(),
-        ) {
+        if pool.use_threads(fragments.len(), threads) {
             match method {
                 BuildMethod::FullSweep => {
                     return super::sweep::scheduled(root, fragments, keep_splitting, costs, ctx)

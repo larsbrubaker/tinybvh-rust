@@ -17,6 +17,7 @@ enum Contents<'a> {
         bounds: Option<BoundsBvh>,
         cleared: Option<(Vec3, Vec3)>,
         flags: [bool; 6],
+        threaded_build: bool,
         costs: SahCosts,
         opacity: Option<Opacity<'a>>,
         watertight: bool,
@@ -43,6 +44,7 @@ impl Default for BvhSlot<'_> {
         Self(Contents::Inactive {
             bounds: None,
             cleared: None,
+            threaded_build: true,
             flags: [true, true, false, true, false, false],
             costs: SahCosts::default(),
             opacity: None,
@@ -152,6 +154,7 @@ impl<'a> BvhSlot<'a> {
                 tree.is_over_aabbs(),
                 tree.is_over_indices(),
             ],
+            threaded_build: tree.threaded_build,
             costs: tree.costs(),
             opacity: tree.opacity,
             watertight: tree.watertight,
@@ -263,6 +266,11 @@ impl<'a> BvhSlot<'a> {
                 tree.allocated_nodes(),
                 true,
             ));
+            // BuildQuick never calls UseThreads. ReleaseOwnership above
+            // has retained the previous receiver state.
+            if let Contents::Inactive { threaded_build, .. } = &self.0 {
+                tree.threaded_build = *threaded_build;
+            }
             tree.leaf_limit = Index::from(settings.keep_splitting);
             tree.saved_settings = Some(Box::new(settings.into()));
             tree
@@ -373,6 +381,7 @@ impl<'a> BvhSlot<'a> {
                         super::point(&file.image, super::INDICES + 4 * super::W + 16),
                     )),
                     flags: std::array::from_fn(|i| file.image[i] != 0),
+                    threaded_build: file.image[8 + super::W] != 0,
                     costs: read_costs(&file.image),
                     opacity,
                     watertight,

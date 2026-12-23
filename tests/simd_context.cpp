@@ -91,6 +91,7 @@ int main() {
         emit(I(b.mayHaveHoles()));
         emit(I(b.isOverIndices()));
         emit(I(b.isOverAABBs()));
+        emit(I(b.threadedBuild));
         for (I i = 0; i < b.usedNodes; ++i)
             if (i != 1) {
                 const auto &node = b.bvhNode[i];

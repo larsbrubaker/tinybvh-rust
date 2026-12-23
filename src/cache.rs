@@ -314,6 +314,7 @@ impl<'b> BinaryImage<'b> {
         Ok(Bvh {
             pool: Some(number(obj, ALLOC)?),
             reusable_pool: false,
+            threaded_build: obj[8 + W] != 0,
             geometry: storage,
             nodes,
             indices,
@@ -507,6 +508,7 @@ impl Bvh<'_> {
         obj[3] = u8::from(self.ordered);
         obj[4] = u8::from(self.is_over_aabbs());
         obj[5] = u8::from(self.is_over_indices());
+        obj[8 + W] = u8::from(self.threaded_build);
         obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
         settings(
             &mut obj,

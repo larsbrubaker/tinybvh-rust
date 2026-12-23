@@ -278,18 +278,11 @@ impl<'a> Bvh<'a> {
         };
         // PrepareSIMDBuild decides before presplitting. The horizontal
         // binning threshold later uses the expanded fragment count.
-        let threaded = context.filter(|c| {
-            crate::spawn_rules::threaded(
-                count,
-                threads != 1,
-                c.spawn.is_some(),
-                c.barrier.is_some(),
-            )
-        });
+        let threaded_build = pool.use_threads(count, threads);
+        let threaded = context.filter(|_| threaded_build);
         // The threading decision precedes presplitting. A subtree with
         // just one remaining worker must still partition in slice order.
-        let native_slices =
-            context.is_none() && crate::spawn_rules::threaded(count, threads != 1, true, true);
+        let native_slices = context.is_none() && threaded_build;
         let (mut root, mut fragments) =
             prepare_bounds::<SIGNED>(geometry, count, workers, threaded.as_ref());
         let hq = options.spatial_splits && bonsai.is_some();
@@ -399,6 +392,7 @@ impl<'a> Bvh<'a> {
             watertight: false,
             opacity: None,
             costs,
+            threaded_build,
             saved_settings: None,
             pool: Some(capacity),
             reusable_pool: true,

@@ -593,14 +593,8 @@ impl<'a> Bvh<'a> {
         } else {
             spatial_workers(count, threads)
         };
-        let threaded = context.filter(|c| {
-            crate::spawn_rules::threaded(
-                count,
-                threads != 1,
-                c.spawn.is_some(),
-                c.barrier.is_some(),
-            )
-        });
+        let threaded_build = pool.use_threads(count, threads);
+        let threaded = context.filter(|_| threaded_build);
         let (root, mut src, mut jobs) = if let Some(ctx) = &threaded {
             let (root, src, jobs) = schedule::prepare(geometry, capacity, ctx);
             (root, src, Some(jobs))
@@ -656,6 +650,7 @@ impl<'a> Bvh<'a> {
             costs,
             pool: Some(slots),
             reusable_pool: true,
+            threaded_build,
             saved_settings: None,
             leaf_limit: if options.keep_splitting {
                 options.leaf_prims.max(1) as Index

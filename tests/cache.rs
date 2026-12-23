@@ -272,11 +272,23 @@ macro_rules! cases {
         let bytes = fs::read(&path).unwrap();
         let loaded = Bvh::load(&bytes).unwrap();
         assert_eq!(loaded.primitive_indices().len(), 69766);
-        let tree = Bvh::build_hq(&mesh);
+        // The Save oracle explicitly disables threading. This mesh exceeds
+        // MT_BUILD_THRESHOLD, so the setting changes BVHBase::threadedBuild.
+        let tree = Bvh::build_hq_with_threads(&mesh, 1, false);
         let mut rust = Vec::new();
         tree.save(&mut rust, true).unwrap();
         compare(&bytes, &rust, w, "bunny");
         fs::write(&path, &rust).unwrap();
+        bunny("load");
+        // Also exercise automatic workers. The compacted bunny image must
+        // match byte for byte except for the positive UseThreads decision.
+        let mut parallel = Vec::new();
+        Bvh::build_hq(&mesh).save(&mut parallel, true).unwrap();
+        let flag = 4 + w + 8 + w;
+        assert_eq!((rust[flag], parallel[flag]), (0, 1));
+        assert!(rust[..flag] == parallel[..flag]);
+        assert!(rust[flag + 1..] == parallel[flag + 1..]);
+        fs::write(&path, &parallel).unwrap();
         bunny("load");
         fs::remove_file(path).unwrap();
     }};

@@ -43,6 +43,7 @@ pub struct VerboseBvh<'a> {
     // A conversion back keeps the receiver's settings. They do not
     // configure the intermediate verbose tree or a fresh binary tree.
     binary_settings: Option<super::cache::SavedSettings>,
+    binary_threaded: bool,
     refittable: bool,
     ordered: bool,
     over_indices: bool,
@@ -144,6 +145,7 @@ impl<'a> VerboseBvh<'a> {
             pool,
             binary_pool: tree.bounded_pool(),
             binary_settings: tree.saved_settings.as_deref().cloned(),
+            binary_threaded: tree.threaded_build,
             over_indices: tree.is_over_indices(),
             geometry: tree.geometry.clone(),
             indices: tree.indices.clone(),
@@ -210,6 +212,7 @@ impl<'a> VerboseBvh<'a> {
         let nodes = Self::collapse(&self.nodes);
         Bvh {
             pool: Some(self.binary_pool.max(self.nodes.len())),
+            threaded_build: self.binary_threaded,
             reusable_pool: false,
             costs: self.costs,
             geometry: self.geometry.clone(),
@@ -446,6 +449,7 @@ impl<'a> Bvh<'a> {
             }
         }
         let mut result = source.collapse_binary(None);
+        result.threaded_build = true;
         result.pool = Some(if compact {
             source.nodes.len()
         } else {
