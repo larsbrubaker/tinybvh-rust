@@ -57,7 +57,7 @@ impl DoubleHandle<'_> {
             flags: INFO_DOUBLE | INFO_REFITTABLE,
             ..Default::default()
         };
-        let (refittable, indexed) = match &self.tree {
+        let (refittable, indexed) = match &*self.tree {
             Tree::Binary(slot) => {
                 let Some(tree) = slot.tree() else {
                     if let Some((lo, hi)) = slot.cleared_bounds() {
@@ -84,7 +84,7 @@ impl DoubleHandle<'_> {
             }
             Tree::Packed(Some(tree)) => {
                 let packed = tree.packed();
-                info.prim_count = self.packed_prim_count;
+                info.prim_count = self.header.packed_prim_count;
                 info.index_count = packed.reference_count() as u64;
                 (info.aabb_min, info.aabb_max) = packed.root_bounds();
                 if let Some(source) = tree.intermediates() {
@@ -112,7 +112,7 @@ impl DoubleHandle<'_> {
     /// layout exposes a separate triangle buffer.
     pub fn buffer(&self, which: Buffer) -> Result<DoubleBuffer<'_>, Code> {
         self.ensure_valid("tbvh_get_buffer")?;
-        let data = match (&self.tree, which) {
+        let data = match (&*self.tree, which) {
             (Tree::Binary(slot), Buffer::Nodes) => {
                 slot.tree().map(|b| DoubleBuffer::Nodes(b.nodes()))
             }

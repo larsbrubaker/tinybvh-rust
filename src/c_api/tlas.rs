@@ -63,7 +63,8 @@ impl<'a> Handle<'a> {
     ///
     /// Returning `None` or insufficient capacity reports [`Code::OutOfMemory`]
     /// without updating the instance records or replacing the previous tree.
-    /// Other allocations, including tree nodes, use the standard allocator.
+    /// The handle allocator supplies the BLAS list before this callback
+    /// runs. Tree nodes still use standard Rust storage.
     pub fn build_tlas_with_allocator(
         &mut self,
         instances: &mut [Placement],
@@ -71,7 +72,7 @@ impl<'a> Handle<'a> {
         allocate: impl FnOnce(usize) -> Option<Vec<Instance<'a>>>,
     ) -> Result<(), Code> {
         self.ensure_valid(TLAS_OP)?;
-        let Tree::Binary(slot) = &mut self.tree else {
+        let Tree::Binary(slot) = &mut *self.tree else {
             return Err(fail(
                 Code::Unsupported,
                 &format!("{TLAS_OP}: the TLAS must be {TLAS_LAYOUT}"),
@@ -84,13 +85,13 @@ impl<'a> Handle<'a> {
             ));
         }
         for (i, b) in blases.iter().enumerate() {
-            if b.broken {
+            if b.header.broken {
                 return Err(fail(
                     Code::InvalidHandle,
                     &format!("{TLAS_OP}: BLAS {i} is not a valid handle"),
                 ));
             }
-            let empty = edit_tree!(&b.tree, s => s.tree().is_none(), _cpu => false, true,
+            let empty = edit_tree!(&*b.tree, s => s.tree().is_none(), _cpu => false, true,
                 _device => return Err(fail(Code::Unsupported,
                     &format!("{TLAS_OP}: BLAS {i} has a layout that a TLAS cannot traverse"))));
             if empty {
@@ -112,22 +113,28 @@ impl<'a> Handle<'a> {
                 ),
             ));
         }
-        let settings = self.settings.to_build_settings()?;
+        let settings = self.header.settings.to_build_settings()?;
+        let oom = || {
+            crate::c_api::fail_parts(Code::OutOfMemory, &[TLAS_OP.as_bytes(), b": out of memory"])
+        };
+        let list = self.header.copy_blases(blases).ok_or_else(oom)?;
         let mut placements = allocate(instances.len())
             .filter(|v| v.capacity() >= instances.len())
-            .ok_or_else(|| fail(Code::OutOfMemory, &format!("{TLAS_OP}: out of memory")))?;
+            .ok_or_else(oom)?;
         placements.clear();
         for record in instances {
-            let mut instance = blases[record.blas_index as usize].placement(record.transform);
+            let mut instance =
+                list.as_slice()[record.blas_index as usize].placement(record.transform);
             instance.mask = record.mask;
             record.inverse = *instance.inverse();
             (record.aabb_min, record.aabb_max) = instance.bounds();
             placements.push(instance);
         }
-        slot.replace_bounds(match self.context {
+        slot.replace_bounds(match self.header.context {
             Some(ctx) => Bvh::build_owned_instances_with_context(placements, settings, &ctx),
             None => Bvh::build_owned_instances(placements, settings),
         });
+        self.blases = Some(list);
         Ok(())
     }
 }

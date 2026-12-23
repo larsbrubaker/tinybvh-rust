@@ -36,6 +36,7 @@ static void protocol_status(FILE *out, int32_t status)
 #include "c_inst_idx.h"
 #include "c_error_bytes.h"
 #include "c_tlas_alloc.h"
+#include "c_create_alloc.h"
 
 static void check_protocol(FILE *out)
 {
@@ -122,6 +123,7 @@ static void check_protocol(FILE *out)
     tbvh_set_error_callback(NULL, NULL);
     check_error_bytes(out);
     check_tlas_alloc(out);
+    check_create_alloc(out);
     check_settings(out);
     check_maintenance(out);
     check_discard(out);

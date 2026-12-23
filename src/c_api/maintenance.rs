@@ -23,12 +23,12 @@ impl<'a> Handle<'a> {
     pub fn optimize(&mut self, iterations: u32) -> Result<(), Code> {
         self.ensure_valid("tbvh_optimize")?;
         let iterations = if iterations == 0 {
-            self.settings.optimize_iterations
+            self.header.settings.optimize_iterations
         } else {
             iterations
         };
         edit_tree!(
-            &mut self.tree,
+            &mut *self.tree,
             slot => {
                 let tree = slot.tree_mut().ok_or_else(|| empty("optimize"))?;
                 if tree.is_tlas() {
@@ -38,31 +38,31 @@ impl<'a> Handle<'a> {
                     iterations,
                     8,
                     0.1,
-                    self.settings.to_build_settings()?.threads,
-                    self.context.as_ref(),
+                    self.header.settings.to_build_settings()?.threads,
+                    self.header.context.as_ref(),
                     true,
                 ).map_err(|_| {
-                    self.broken = true;
+                    self.header.broken = true;
                     fail(Code::Fatal, "Fatal error in cpp-reference/tiny_bvh_base.h, line 5065:\nBVH_Verbose::ConvertFrom( .. ), tree too deep.\n")
                 })?;
             },
             cpu => {
                 if cpu.intermediates().is_none() {
-                    self.broken = true;
+                    self.header.broken = true;
                     return Err(discarded(cpu));
                 }
-                cpu.optimize_in(iterations, 8, Some(&self.context.unwrap_or_default())).map_err(|e| {
-                    self.broken = true;
+                cpu.optimize_in(iterations, 8, Some(&self.header.context.unwrap_or_default())).map_err(|e| {
+                    self.header.broken = true;
                     crate::c_api::conversion_error(e)
                 })?;
-                if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
+                if self.header.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
                     cpu.discard_source();
                 }
             },
             return Err(empty("optimize")),
             device => {
-                let result = device.optimize(iterations, Some(&self.context.unwrap_or_default()));
-                self.broken = result == Err(Code::Fatal);
+                let result = device.optimize(iterations, Some(&self.header.context.unwrap_or_default()));
+                self.header.broken = result == Err(Code::Fatal);
                 return result
             }
         );
@@ -104,7 +104,7 @@ impl<'a> Handle<'a> {
             )
         };
         let binary = edit_tree!(
-            &self.tree,
+            &*self.tree,
             slot => slot.tree().ok_or_else(|| empty("refit"))?,
             cpu => {
                 if !cpu.packed().is_refittable() {
@@ -127,7 +127,7 @@ impl<'a> Handle<'a> {
                 "tbvh_refit: rebuild a TLAS instead",
             ));
         }
-        if matches!(&self.tree, Tree::Binary(slot) if !slot.has_vertices()) {
+        if matches!(&*self.tree, Tree::Binary(slot) if !slot.has_vertices()) {
             return Err(fail(
                 Code::NotRefittable,
                 "tbvh_refit: the intermediate BVH was discarded or never built over triangles",
@@ -144,11 +144,11 @@ impl<'a> Handle<'a> {
 
     fn update(&mut self, input: Input<'a>) -> Result<(), Code> {
         edit_tree!(
-            &mut self.tree,
+            &mut *self.tree,
             slot => {
-                let threads = usize::from(self.settings.flags & BUILD_THREADED == 0);
+                let threads = usize::from(self.header.settings.flags & BUILD_THREADED == 0);
                 slot.refit_vertices(|b| {
-                    let threads = if let Some(ctx) = &self.context {
+                    let threads = if let Some(ctx) = &self.header.context {
                         // BVH::Refit compacts an unordered source, then
                         // performs the reverse sweep on the caller.
                         if !b.has_ordered_nodes() {
@@ -166,16 +166,16 @@ impl<'a> Handle<'a> {
                 });
             },
             b => {
-                let ctx = self.context.unwrap_or_default();
+                let ctx = self.header.context.unwrap_or_default();
                 match input {
                     Input::Mesh(t) => b.refit_in(t, Some(&ctx)),
                     Input::Indexed(v, f) => b.refit_indexed_in(v, f, Some(&ctx)),
                     Input::Strided(v, f) => b.refit_strided_in(v, f, Some(&ctx)),
                 }.map_err(|e| {
-                    self.broken = true;
+                    self.header.broken = true;
                     crate::c_api::conversion_error(e)
                 })?;
-                if self.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
+                if self.header.settings.flags & BUILD_DISCARD_INTERMEDIATES != 0 {
                     b.discard_source();
                 }
             },

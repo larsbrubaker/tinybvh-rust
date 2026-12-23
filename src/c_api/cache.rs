@@ -44,7 +44,7 @@ impl<'a> Handle<'a> {
         let mut out = Vec::new();
         let empty = || fail(Code::NotBuilt, "tbvh_save: not built");
         edit_tree!(
-            &self.tree,
+            &*self.tree,
             slot => {
                 let b = slot.tree().ok_or_else(empty)?;
                 if b.is_tlas() || slot.callbacks.is_some() {
@@ -64,7 +64,7 @@ impl<'a> Handle<'a> {
             return Err(empty()),
             device => device.save_upload(&mut out)?
         );
-        self.settings.write_cache(&mut out, self.layout());
+        self.header.settings.write_cache(&mut out, self.layout());
         Ok(out)
     }
 
@@ -100,7 +100,7 @@ impl<'a> Handle<'a> {
         } else {
             std::fs::read(path)
         }
-        .map_err(|_| load_error(name, !matches!(self.tree, Tree::Binary(_))))?;
+        .map_err(|_| load_error(name, !matches!(*self.tree, Tree::Binary(_))))?;
         self.load_image(name, Source::File(&data), supplied, geometry)
     }
 
@@ -127,7 +127,7 @@ impl<'a> Handle<'a> {
                 "tbvh_load: this layout cannot be loaded",
             ));
         }
-        if matches!(self.tree, Tree::Binary(_)) {
+        if matches!(*self.tree, Tree::Binary(_)) {
             if let Some(g) = geometry {
                 return Self::strided_input(g, LOAD_OP).map(|(input, _)| Some(input));
             }
@@ -142,19 +142,20 @@ impl<'a> Handle<'a> {
         supplied: Option<Input<'a>>,
         geometry: Option<ProtocolGeometry<'a>>,
     ) -> Result<(), Code> {
-        let ctx = self.context.unwrap_or_default();
-        let packed = !matches!(self.tree, Tree::Binary(_));
+        let ctx = self.header.context.unwrap_or_default();
+        let packed = !matches!(*self.tree, Tree::Binary(_));
         let settings = Settings::from_cache(source.bytes(), self.layout())
             .ok_or_else(|| load_error(name, packed))?;
+        let kernel = self.header.kernel;
         let conversion_failed = |e| match e {
             crate::packed_load::Error::Io(_) => load_error(name, true),
             crate::packed_load::Error::Depth(depth) => {
-                self.broken = true;
+                self.header.broken = true;
                 crate::c_api::conversion_error(depth)
             }
         };
         edit_tree!(
-            &mut self.tree,
+            &mut *self.tree,
             slot => {
                 // Decode into a fresh slot to distinguish failures before
                 // release from failures which install an empty receiver.
@@ -171,25 +172,25 @@ impl<'a> Handle<'a> {
                 };
                 if result.is_ok() || next.cleared_bounds().is_some() {
                     slot.replace_cache(next);
-                    self.settings = settings;
+                    self.header.settings = settings;
                 }
                 result.map_err(|_| load_error(name, false))
             },
             dest => {
                 let (cpu, count) = decode_packed(
-                    name, source.bytes(), geometry, self.kernel, &ctx, conversion_failed,
+                    name, source.bytes(), geometry, kernel, &ctx, conversion_failed,
                 )?;
                 *dest = Some(cpu);
-                self.packed_prim_count = count as u64;
-                self.settings = settings;
+                self.header.packed_prim_count = count as u64;
+                self.header.settings = settings;
                 Ok(())
             },
             device => {
-                let next = device.load_upload(source.bytes(), self.kernel, &ctx)
+                let next = device.load_upload(source.bytes(), kernel, &ctx)
                     .map_err(conversion_failed)?;
                 check_count(name, next.info().prim_count as usize, geometry)?;
-                **device = next;
-                self.settings = settings;
+                *device = next;
+                self.header.settings = settings;
                 Ok(())
             }
         )
@@ -205,12 +206,12 @@ fn decode_packed<'a, const M: usize>(
     kernel: CpuKernel,
     ctx: &crate::BvhContext<'_>,
     conversion_failed: impl FnOnce(crate::packed_load::Error) -> Code,
-) -> Result<(Box<DynamicCpuBvh<'a, M>>, usize), Code> {
+) -> Result<(DynamicCpuBvh<'a, M>, usize), Code> {
     let mut cpu = CpuBvh::<M>::load_in(bytes, Some(ctx)).map_err(conversion_failed)?;
     let count = cpu.source_count();
     check_count(name, count, geometry)?;
     cpu.set_kernel(kernel);
-    Ok((Box::new(DynamicCpuBvh::from_packed(cpu)), count))
+    Ok((DynamicCpuBvh::from_packed(cpu), count))
 }
 
 fn geometry_count(g: ProtocolGeometry<'_>) -> usize {

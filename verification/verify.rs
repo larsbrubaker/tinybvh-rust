@@ -19,6 +19,8 @@ mod host;
 mod emission;
 #[path="../src/c_api/index_check.rs"]
 mod index_check;
+#[path="../src/c_api/storage_init.rs"]
+mod storage_init;
 #[path="../src/c_api/ray_bits.rs"]
 mod ray_bits;
 #[path="../src/decode_order.rs"]

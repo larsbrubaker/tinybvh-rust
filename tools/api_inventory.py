@@ -38,7 +38,7 @@ AREAS = {
 
 C_GROUPS = [
     ("Errors", "result_string get_last_error set_error_callback",
-     "[Diagnostics](src/c_api.rs) and [C comparisons](tests/support/c_handle.rs) cover result strings, callback ordering, thread-local messages and success after failure. [Cache errors](tests/support/c_error_bytes.rs) check raw diagnostic bytes through the truncation boundary. [Discard tests](tests/support/c_discard.h) compare fatal errors and subsequent invalid-handle results. [TLAS allocation failures](tests/support/c_tlas_alloc.rs) check rollback and retry. Other allocator failures remain open."),
+     "[Diagnostics](src/c_api.rs) and [C comparisons](tests/support/c_handle.rs) cover result strings, callback ordering, thread-local messages and success after failure. [Cache errors](tests/support/c_error_bytes.rs) check raw diagnostic bytes through the truncation boundary. [Discard tests](tests/support/c_discard.h) compare fatal errors and subsequent invalid-handle results. [TLAS allocation failures](tests/support/c_tlas_alloc.rs) check rollback and retry. Build scratch and node pool failures remain open."),
     ("Configuration", "layout_supported get_config shutdown_thread_pool abi_ok",
      "[Config](src/c_api/config.rs) reports the reference fields. [ABI tests](tests/support/c_config.rs) compare layout support, sizes and version checks. [Pool tests](tests/build_pool.rs) compare nested jobs, barriers and full sweeps before and after shutdown."),
     ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
@@ -46,7 +46,7 @@ C_GROUPS = [
     ("Instances", "instance_init instanced_init build_tlas build_tlasd",
      "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and TLAS comparisons for [double](tests/support/c_tlas_protocol.rs) and [single](tests/support/c_single_tlas.rs) handles. [Nested instances](tests/support/c_nested.rs) compare masks and instance IDs across two levels. [Active ID tests](tests/support/c_inst_idx.rs) distinguish the input instance from the prior hit. [Bounds tests](tests/tlas_storage.rs) cover missing callbacks and masked instances."),
     ("Lifetime", "context_default create destroy get_layout",
-     "[Creation](tests/c_scheduler.rs) copies scheduler hooks. Rust ownership replaces handle lifetime. Allocator equivalence remains open."),
+     "[Creation](tests/c_scheduler.rs) copies scheduler hooks. [Allocator tests](tests/support/c_create_alloc.rs) compare creation failures, BLAS list replacement and release order through destruction. [Storage checks](tests/c_allocation.rs) cover short buffers."),
     ("Settings", "build_settings_default set_build_settings get_build_settings",
      "[BuildSettings](src/lib.rs) and [configured builds](src/settings.rs). [Protocol settings](tests/support/c_settings.rs) check defaults, invalid records and all flag combinations."),
     ("Build", "build buildd build_custom set_custom_geometry build_aabbs",

@@ -39,12 +39,15 @@ macro_rules! edit_layout {
     };
 }
 
+mod allocation;
+pub use allocation::{HandleAllocator, HandlePart};
 mod config;
 mod handle;
 mod index_check;
 pub(crate) mod ray_bits;
 mod settings;
 mod single;
+mod storage_init;
 mod validation;
 pub use crate::shutdown_builtin_pool as shutdown_thread_pool;
 pub use config::*;

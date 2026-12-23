@@ -1,0 +1,196 @@
+// Caller-owned storage for the protocol handle, layout and TLAS list.
+// Keep the allocation typed until the elements have been dropped.
+use super::{fail, Code, DoubleHandle, Layout, Settings, SingleHandle};
+use crate::{BvhContext, CpuKernel};
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+
+/// Storage requests made by protocol handles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HandlePart {
+    Header,
+    Layout(Layout),
+    /// One reference per bottom-level handle, including unused entries.
+    BlasList(usize),
+}
+
+impl HandlePart {
+    /// Minimum capacity of the requested vector in elements.
+    pub fn count(self) -> usize {
+        match self {
+            Self::Header | Self::Layout(_) => 1,
+            Self::BlasList(n) => n,
+        }
+    }
+}
+
+/// Supply the actual handle storage and TLAS reference lists. Rust object
+/// sizes can differ from the C++ objects. Node pools, geometry and build
+/// scratch use separate storage.
+pub trait HandleAllocator: Send + Sync + 'static {
+    /// Return a vector with capacity for [HandlePart::count] elements or
+    /// `None` on failure. The handle clears any existing contents and
+    /// returns undersized buffers through [Self::release] before reporting failure.
+    fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>>;
+
+    /// Receive the same vector after its contents are dropped. On destruction
+    /// the layout is released first, then the BLAS list and finally the header.
+    fn release<T>(&self, _part: HandlePart, storage: Vec<T>) {
+        drop(storage);
+    }
+}
+
+pub(super) struct Header {
+    pub(super) context: Option<BvhContext<'static>>,
+    pub(super) settings: Settings,
+    pub(super) kernel: CpuKernel,
+    pub(super) broken: bool,
+    pub(super) packed_prim_count: u64,
+}
+
+pub(super) struct System;
+impl HandleAllocator for System {
+    fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+        let mut v = Vec::new();
+        v.try_reserve_exact(part.count()).ok()?;
+        Some(v)
+    }
+}
+
+// Erase the allocator without tying its lifetime to borrowed geometry.
+// A shorter-lived TLAS can safely borrow a longer-lived BLAS.
+pub(super) trait Provide<T> {
+    fn request(&self, part: HandlePart) -> Option<Vec<T>>;
+    fn recycle(&self, part: HandlePart, v: Vec<T>);
+}
+impl<T, A: HandleAllocator> Provide<T> for A {
+    fn request(&self, part: HandlePart) -> Option<Vec<T>> {
+        self.allocate(part)
+    }
+    fn recycle(&self, part: HandlePart, v: Vec<T>) {
+        self.release(part, v)
+    }
+}
+pub(super) trait Pool:
+    Send
+    + Sync
+    + Provide<Header>
+    + for<'a> Provide<super::single::Tree<'a>>
+    + for<'a> Provide<super::handle::Tree<'a>>
+    + for<'a> Provide<&'a SingleHandle<'a>>
+    + for<'a> Provide<&'a DoubleHandle<'a>>
+{
+}
+impl<A: HandleAllocator> Pool for A {}
+
+pub(super) struct Storage<T>
+where
+    dyn Pool: Provide<T>,
+{
+    values: Vec<T>,
+    owner: Option<Arc<dyn Pool>>,
+    part: HandlePart,
+}
+
+impl<T> Storage<T>
+where
+    dyn Pool: Provide<T>,
+{
+    fn request(
+        part: HandlePart,
+        owner: Option<Arc<dyn Pool>>,
+        fill: impl FnOnce(&mut Vec<T>, usize) -> bool,
+    ) -> Option<Self> {
+        let values = match &owner {
+            Some(a) => <dyn Pool as Provide<T>>::request(&**a, part)?,
+            None => System.allocate(part)?,
+        };
+        let capacity = values.capacity();
+        let mut storage = Self {
+            values,
+            owner,
+            part,
+        };
+        fill(&mut storage.values, capacity).then_some(storage)
+    }
+    pub(super) fn as_slice(&self) -> &[T] {
+        &self.values
+    }
+}
+
+impl Storage<Header> {
+    pub(super) fn copy_blases<T: Copy>(&self, blases: &[T]) -> Option<Storage<T>>
+    where
+        dyn Pool: Provide<T>,
+    {
+        Storage::request(
+            HandlePart::BlasList(blases.len()),
+            self.owner.clone(),
+            |v, n| super::storage_init::list(v, n, blases),
+        )
+    }
+}
+impl<T> Deref for Storage<T>
+where
+    dyn Pool: Provide<T>,
+{
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.values[0]
+    }
+}
+impl<T> DerefMut for Storage<T>
+where
+    dyn Pool: Provide<T>,
+{
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.values[0]
+    }
+}
+impl<T> Drop for Storage<T>
+where
+    dyn Pool: Provide<T>,
+{
+    fn drop(&mut self) {
+        if let Some(owner) = &self.owner {
+            self.values.clear();
+            <dyn Pool as Provide<T>>::recycle(
+                &**owner,
+                self.part,
+                std::mem::take(&mut self.values),
+            );
+        }
+    }
+}
+
+pub(super) fn create<T>(
+    layout: Layout,
+    tree: T,
+    context: Option<BvhContext<'static>>,
+    owner: Option<Arc<dyn Pool>>,
+) -> Result<(Storage<T>, Storage<Header>), Code>
+where
+    dyn Pool: Provide<T>,
+{
+    // Complete rollback before entering a possibly reentrant error handler.
+    let acquire = || {
+        let header = Storage::<Header>::request(HandlePart::Header, owner.clone(), |v, n| {
+            super::storage_init::single(
+                v,
+                n,
+                Header {
+                    context,
+                    settings: Settings::default(),
+                    kernel: CpuKernel::native(),
+                    broken: false,
+                    packed_prim_count: 0,
+                },
+            )
+        })?;
+        let object = Storage::request(HandlePart::Layout(layout), owner, |v, n| {
+            super::storage_init::single(v, n, tree)
+        })?;
+        Some((object, header))
+    };
+    acquire().ok_or_else(|| fail(Code::OutOfMemory, "tbvh_create: out of memory"))
+}

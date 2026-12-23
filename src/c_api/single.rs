@@ -47,12 +47,12 @@ type Handle<'a> = SingleHandle<'a>;
 type ProtocolGeometry<'a> = SingleGeometry<'a>;
 type ProtocolIndex = u32;
 
-enum Tree<'a> {
-    Binary(Box<ProtocolBinary<'a>>),
-    Pair(Box<Pair<'a>>),
-    Wide(Box<Wide<'a>>),
-    Packed(Option<Box<DynamicCpuBvh<'a, 4>>>),
-    Packed8(Option<Box<DynamicCpuBvh<'a, 8>>>),
+pub(super) enum Tree<'a> {
+    Binary(ProtocolBinary<'a>),
+    Pair(Pair<'a>),
+    Wide(Wide<'a>),
+    Packed(Option<DynamicCpuBvh<'a, 4>>),
+    Packed8(Option<DynamicCpuBvh<'a, 8>>),
 }
 
 /// Single-precision handle for the nine layouts in the C interface.
@@ -74,58 +74,38 @@ enum Tree<'a> {
 /// # Ok::<(), tinybvh_rust::c_api::Code>(())
 /// ```
 pub struct SingleHandle<'a> {
-    tree: Tree<'a>,
-    context: Option<crate::BvhContext<'static>>,
-    settings: Settings,
-    kernel: CpuKernel,
-    broken: bool,
-    packed_prim_count: u64,
+    // Rust drops fields in declaration order, as required by tbvh_destroy.
+    tree: super::allocation::Storage<Tree<'a>>,
+    blases: Option<super::allocation::Storage<&'a Handle<'a>>>,
+    header: super::allocation::Storage<super::allocation::Header>,
 }
 
-impl<'a> SingleHandle<'a> {
-    pub fn new(raw: i32) -> Result<Self, Code> {
-        let tree = match Layout::from_raw(raw) {
-            Some(layout @ (Layout::Gpu | Layout::Dobb)) => Tree::Pair(Box::new(Pair::new(layout))),
-            Some(layout @ (Layout::Gpu4 | Layout::Cw | Layout::Amd4 | Layout::Amd8)) => {
-                Tree::Wide(Box::new(Wide::new(layout)))
+#[path = "creation.rs"]
+mod creation;
+
+impl Tree<'_> {
+    fn empty(layout: Layout) -> Result<Self, Code> {
+        Ok(match layout {
+            Layout::Gpu | Layout::Dobb => Tree::Pair(Pair::new(layout)),
+            Layout::Gpu4 | Layout::Cw | Layout::Amd4 | Layout::Amd8 => {
+                Tree::Wide(Wide::new(layout))
             }
-            Some(Layout::Bvh) => Tree::Binary(Box::default()),
-            Some(Layout::Cpu4) => Tree::Packed(None),
-            Some(Layout::Cpu8) => Tree::Packed8(None),
-            Some(Layout::Double | Layout::Cpu4Double) => {
+            Layout::Bvh => Tree::Binary(ProtocolBinary::default()),
+            Layout::Cpu4 => Tree::Packed(None),
+            Layout::Cpu8 => Tree::Packed8(None),
+            Layout::Double | Layout::Cpu4Double => {
                 return Err(fail(
                     Code::WrongPrecision,
                     "tbvh_build: double precision layout; use tbvh_buildd",
                 ))
             }
-            None => {
-                return Err(fail(
-                    Code::Unsupported,
-                    &format!("tbvh_create: layout {raw} is not available"),
-                ))
-            }
-        };
-        Ok(Self {
-            tree,
-            context: None,
-            settings: Settings::default(),
-            kernel: CpuKernel::native(),
-            broken: false,
-            packed_prim_count: 0,
         })
     }
+}
 
-    /// Copy the scheduler hooks at creation, as in tbvh_create. Submitted
-    /// jobs can spawn descendants, so their hooks must have static lifetimes.
-    /// The context applies to scalar binned and full-sweep construction.
-    pub fn new_with_context(raw: i32, ctx: &crate::BvhContext<'static>) -> Result<Self, Code> {
-        let mut handle = Self::new(raw)?;
-        handle.context = Some(*ctx);
-        Ok(handle)
-    }
-
+impl<'a> SingleHandle<'a> {
     fn ensure_valid(&self, operation: &str) -> Result<(), Code> {
-        if self.broken {
+        if self.header.broken {
             return Err(fail(
                 Code::InvalidHandle,
                 &format!(
@@ -138,7 +118,7 @@ impl<'a> SingleHandle<'a> {
 
     /// Protocol layout ID, or zero after a fatal mutation.
     pub fn layout_id(&self) -> i32 {
-        if self.broken {
+        if self.header.broken {
             0
         } else {
             self.layout() as i32
@@ -147,7 +127,7 @@ impl<'a> SingleHandle<'a> {
 
     /// Original layout selected at creation.
     pub fn layout(&self) -> Layout {
-        match &self.tree {
+        match &*self.tree {
             Tree::Pair(p) => p.layout(),
             Tree::Wide(w) => w.layout(),
             Tree::Binary(_) => Layout::Bvh,
@@ -157,17 +137,17 @@ impl<'a> SingleHandle<'a> {
     }
 
     pub fn settings(&self) -> Settings {
-        self.settings
+        self.header.settings
     }
     pub fn get_settings(&self) -> Result<Settings, Code> {
         self.ensure_valid("tbvh_get_build_settings")?;
-        Ok(self.settings)
+        Ok(self.header.settings)
     }
     pub fn set_settings(&mut self, settings: Settings) -> Result<(), Code> {
         self.ensure_valid("tbvh_set_build_settings")?;
         let settings = settings.normalized()?;
         let build = settings.to_build_settings()?;
-        match &mut self.tree {
+        match &mut *self.tree {
             Tree::Binary(slot) => {
                 if let Some(tree) = slot.tree_mut() {
                     tree.set_protocol_costs(build.costs)
@@ -179,13 +159,13 @@ impl<'a> SingleHandle<'a> {
             Tree::Packed8(Some(cpu)) => cpu.set_destination_settings(build),
             Tree::Packed(None) | Tree::Packed8(None) => {}
         }
-        self.settings = settings;
+        self.header.settings = settings;
         Ok(())
     }
 
     pub fn set_kernel(&mut self, kernel: CpuKernel) {
-        self.kernel = kernel;
-        match &mut self.tree {
+        self.header.kernel = kernel;
+        match &mut *self.tree {
             Tree::Packed(Some(tree)) => tree.set_kernel(kernel),
             Tree::Packed8(Some(tree)) => tree.set_kernel(kernel),
             _ => {}
@@ -221,14 +201,17 @@ impl<'a> SingleHandle<'a> {
         self.ensure_valid("tbvh_build")?;
         let (input, _) = Self::strided_input(g, "tbvh_build")?;
         self.construct(input, quality)?;
-        if let Tree::Binary(slot) = &mut self.tree {
+        if let Tree::Binary(slot) = &mut *self.tree {
             slot.cache_faces = g.indices;
         }
         Ok(())
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
-        let mut s = self.settings.for_build(self.kernel, quality)?;
+        let mut s = self
+            .header
+            .settings
+            .for_build(self.header.kernel, quality)?;
         // The protocol accepts 128 on write. An alternating SBVH would
         // need a 129th bin at odd depths, outside the upstream scratch array.
         if quality != Quality::Quick
@@ -244,21 +227,21 @@ impl<'a> SingleHandle<'a> {
                 "tbvh_build: alternating spatial splits require at most 127 base bins",
             ));
         }
-        if quality == Quality::Quick && !matches!(self.tree, Tree::Binary(_)) {
+        if quality == Quality::Quick && !matches!(*self.tree, Tree::Binary(_)) {
             return Err(fail(
                 Code::Unsupported,
                 "tbvh_build: TBVH_QUALITY_QUICK is TBVH_LAYOUT_BVH only",
             ));
         }
-        match &mut self.tree {
+        match &mut *self.tree {
             Tree::Pair(p) => {
-                let result = p.build(input, s, quality, self.context);
-                self.broken = result == Err(Code::Fatal);
+                let result = p.build(input, s, quality, self.header.context);
+                self.header.broken = result == Err(Code::Fatal);
                 return result;
             }
             Tree::Wide(w) => {
-                let result = w.build(input, s, quality, self.kernel, self.context);
-                self.broken = result == Err(Code::Fatal);
+                let result = w.build(input, s, quality, self.header.kernel, self.header.context);
+                self.header.broken = result == Err(Code::Fatal);
                 return result;
             }
             Tree::Binary(slot) => {
@@ -269,33 +252,41 @@ impl<'a> SingleHandle<'a> {
                         "tbvh_build: TBVH_QUALITY_QUICK does not take indices",
                     ));
                 }
-                input.rebuild(slot, s, quick, self.context);
+                input.rebuild(slot, s, quick, self.header.context);
             }
             dest => {
                 // tbvh_set_build_settings also sets the inner binary's HQ bins.
                 // Both packed builders force the leaf limit and keepSplitting.
                 s.keep_splitting = true;
                 s.hq_leaf_prims = 4;
-                let binary = input.build(s, self.context);
-                self.packed_prim_count = binary.protocol_primitive_count();
+                let binary = input.build(s, self.header.context);
+                self.header.packed_prim_count = binary.protocol_primitive_count();
                 match dest {
                     Tree::Packed(tree) => {
-                        *tree = Some(pack(binary, s, self.kernel, self.context).map_err(|e| {
-                            self.broken = true;
-                            crate::c_api::conversion_error(e)
-                        })?)
+                        *tree = Some(
+                            pack(binary, s, self.header.kernel, self.header.context).map_err(
+                                |e| {
+                                    self.header.broken = true;
+                                    crate::c_api::conversion_error(e)
+                                },
+                            )?,
+                        )
                     }
                     Tree::Packed8(tree) => {
-                        *tree = Some(pack(binary, s, self.kernel, self.context).map_err(|e| {
-                            self.broken = true;
-                            crate::c_api::conversion_error(e)
-                        })?)
+                        *tree = Some(
+                            pack(binary, s, self.header.kernel, self.header.context).map_err(
+                                |e| {
+                                    self.header.broken = true;
+                                    crate::c_api::conversion_error(e)
+                                },
+                            )?,
+                        )
                     }
                     _ => unreachable!(),
                 }
             }
         }
-        if let Tree::Binary(slot) = &mut self.tree {
+        if let Tree::Binary(slot) = &mut *self.tree {
             slot.triangles_built();
         }
         Ok(())
@@ -303,7 +294,7 @@ impl<'a> SingleHandle<'a> {
 
     pub fn sah_cost(&self) -> Result<f64, Code> {
         self.ensure_valid("tbvh_get_sah_cost")?;
-        match &self.tree {
+        match &*self.tree {
             Tree::Pair(p) => return p.sah_cost(),
             Tree::Wide(w) => return w.sah_cost(),
             Tree::Binary(slot) => slot.tree().map(|b| {
@@ -311,8 +302,8 @@ impl<'a> SingleHandle<'a> {
                     .map(f64::from)
                     .map_err(super::sah_error)
             }),
-            Tree::Packed(tree) => tree.as_deref().map(packed_cost),
-            Tree::Packed8(tree) => tree.as_deref().map(packed_cost),
+            Tree::Packed(tree) => tree.as_ref().map(packed_cost),
+            Tree::Packed8(tree) => tree.as_ref().map(packed_cost),
         }
         .unwrap_or_else(|| Err(fail(Code::NotBuilt, "tbvh_get_sah_cost: not built")))
     }
@@ -321,7 +312,7 @@ impl<'a> SingleHandle<'a> {
     /// top-level packets use the first lane's visibility mask for all lanes.
     pub fn intersect_bundle(&self, rays: &mut [Ray; 64]) -> Result<i32, Code> {
         self.bundle_tree("tbvh_intersect_bundle")?.trace::<false>(
-            self.kernel,
+            self.header.kernel,
             rays,
             &mut [false; 64],
         )
@@ -333,7 +324,7 @@ impl<'a> SingleHandle<'a> {
         flags: &mut [bool; 64],
     ) -> Result<i32, Code> {
         self.bundle_tree("tbvh_is_occluded_bundle")?.trace::<true>(
-            self.kernel,
+            self.header.kernel,
             &mut { *rays },
             flags,
         )
@@ -341,7 +332,7 @@ impl<'a> SingleHandle<'a> {
 
     fn bundle_tree(&self, op: &str) -> Result<BundleTree<'_, 'a>, Code> {
         self.ensure_valid(op)?;
-        match &self.tree {
+        match &*self.tree {
             Tree::Packed(tree) => tree
                 .as_ref()
                 .map(|t| BundleTree::Cpu4(t.packed()))
@@ -365,7 +356,7 @@ impl<'a> SingleHandle<'a> {
     }
 
     fn placement(&'a self, transform: [f32; 16]) -> Instance<'a> {
-        match &self.tree {
+        match &*self.tree {
             Tree::Binary(b) => Instance::new(b.tree().expect("validated binary BLAS"), transform),
             Tree::Packed(Some(c)) => Instance::from_cpu4(c.packed(), transform),
             Tree::Packed8(Some(c)) => Instance::from_cpu8(c.packed(), transform),
@@ -375,7 +366,7 @@ impl<'a> SingleHandle<'a> {
 
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
         self.ensure_valid("tbvh_intersect")?;
-        match &self.tree {
+        match &*self.tree {
             Tree::Pair(p) => p.intersect(ray),
             Tree::Wide(w) => w.intersect(ray),
             Tree::Binary(slot) => slot
@@ -400,7 +391,7 @@ impl<'a> SingleHandle<'a> {
 
     pub fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
         self.ensure_valid("tbvh_is_occluded")?;
-        match &self.tree {
+        match &*self.tree {
             Tree::Pair(p) => p.is_occluded(ray),
             Tree::Wide(w) => w.is_occluded(ray),
             Tree::Binary(slot) => slot
@@ -433,14 +424,14 @@ fn pack<'a, const M: usize>(
     settings: crate::BuildSettings,
     kernel: CpuKernel,
     context: Option<crate::BvhContext<'static>>,
-) -> Result<Box<DynamicCpuBvh<'a, M>>, crate::convert_tasks::TooDeep> {
+) -> Result<DynamicCpuBvh<'a, M>, crate::convert_tasks::TooDeep> {
     let mut tree = DynamicCpuBvh::from_configured_binary(
         binary,
         settings,
         Some(&context.unwrap_or_default()),
     )?;
     tree.set_kernel(kernel);
-    Ok(Box::new(tree))
+    Ok(tree)
 }
 
 fn packed_cost<const M: usize>(tree: &DynamicCpuBvh<'_, M>) -> Result<f64, Code> {

@@ -4,7 +4,7 @@ use crate::{BoundsBvh, Bvh, CustomGeometry, Vec3};
 impl<'a> SingleHandle<'a> {
     fn binary_mut(&mut self, op: &str) -> Result<&mut ProtocolBinary<'a>, Code> {
         self.ensure_valid(op)?;
-        match &mut self.tree {
+        match &mut *self.tree {
             Tree::Binary(slot) => Ok(slot),
             _ => Err(fail(
                 Code::Unsupported,
@@ -32,8 +32,8 @@ impl<'a> SingleHandle<'a> {
     /// Build from callback bounds. The bounds provider is used only during
     /// construction. Install query callbacks with [Self::set_custom_geometry].
     pub fn build_custom(&mut self, source: &dyn CustomGeometry) -> Result<(), Code> {
-        let settings = self.settings;
-        let context = self.context;
+        let settings = self.header.settings;
+        let context = self.header.context;
         let slot = self.binary_mut("tbvh_build_custom")?;
         let count = source.primitive_count();
         if count == 0 {
@@ -51,8 +51,8 @@ impl<'a> SingleHandle<'a> {
     /// Build from min/max pairs. The input boxes can be dropped immediately.
     /// Traversal requires [Self::set_custom_geometry].
     pub fn build_aabbs(&mut self, boxes: &[[Vec3; 2]]) -> Result<(), Code> {
-        let settings = self.settings;
-        let context = self.context;
+        let settings = self.header.settings;
+        let context = self.header.context;
         let slot = self.binary_mut("tbvh_build_aabbs")?;
         if boxes.is_empty() {
             return Err(fail(

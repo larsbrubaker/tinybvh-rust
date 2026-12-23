@@ -8,6 +8,8 @@ mod cache_fields;
 pub(super) mod cache_protocol;
 #[path = "c_config.rs"]
 mod config;
+#[path = "c_create_alloc.rs"]
+mod create_alloc;
 #[path = "c_error_bytes.rs"]
 mod error_bytes;
 #[path = "c_gpu_cache.rs"]
@@ -195,6 +197,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     assert!(set_error_callback(None).is_some());
     error_bytes::check(input);
     tlas_alloc::check(input);
+    create_alloc::check(input);
     settings::check(input);
     maintenance::check(input, kernel);
     discard(input, kernel, &mesh);

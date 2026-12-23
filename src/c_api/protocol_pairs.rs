@@ -6,11 +6,11 @@ use crate::{
     BuildSettings, Bvh, BvhSlot, DobbBvh, DynamicGpuBvh, GpuBvh, Ray,
 };
 
-pub(super) enum Pair<'a> {
+pub(in crate::c_api) enum Pair<'a> {
     Empty(Layout),
-    Gpu(Box<DynamicGpuBvh<'a>>),
-    Loaded(Box<(GpuBvh, Info)>),
-    Dobb(Box<(Bvh<'a>, DobbBvh<'a>)>),
+    Gpu(DynamicGpuBvh<'a>),
+    Loaded((GpuBvh, Info)),
+    Dobb((Bvh<'a>, DobbBvh<'a>)),
 }
 
 fn fatal(line: u32, reason: &str) -> Code {
@@ -51,7 +51,7 @@ impl<'a> Pair<'a> {
         let packed = GpuBvh::from_cache_source(&tree)?;
         let mut info = metadata(Layout::Gpu, &tree, packed.nodes().len());
         info.flags &= !INFO_INDEXED;
-        Ok(Self::Loaded(Box::new((packed, info))))
+        Ok(Self::Loaded((packed, info)))
     }
 
     pub(super) fn layout(&self) -> Layout {
@@ -99,12 +99,12 @@ impl<'a> Pair<'a> {
         input.rebuild(&mut slot, settings, false, context);
         let mut source = slot.into_tree().expect("rebuilt binary source");
         *self = match layout {
-            Layout::Gpu => Self::Gpu(Box::new(DynamicGpuBvh::from_bvh_with_pool(
+            Layout::Gpu => Self::Gpu(DynamicGpuBvh::from_bvh_with_pool(
                 source,
                 settings.threads,
                 settings.costs,
                 false,
-            ))),
+            )),
             Layout::Dobb => {
                 let root = source.nodes()[0];
                 // Quadify splits a root leaf with more than two primitives.
@@ -120,7 +120,7 @@ impl<'a> Pair<'a> {
                     false,
                     context.as_ref(),
                 );
-                Self::Dobb(Box::new((source, oriented)))
+                Self::Dobb((source, oriented))
             }
             _ => unreachable!("pair layout"),
         };

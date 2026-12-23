@@ -7,7 +7,7 @@ use crate::{
     DynamicCwBvh, DynamicGpu4Bvh, Gpu4Bvh, Ray,
 };
 
-pub(super) enum Wide<'a> {
+pub(in crate::c_api) enum Wide<'a> {
     Empty(Layout),
     Gpu4(DynamicGpu4Bvh<'a>),
     Amd4(DynamicAmd4Bvh<'a>),

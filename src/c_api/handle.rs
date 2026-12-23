@@ -39,9 +39,13 @@ pub enum Quality {
     Quick,
 }
 
-enum Tree<'a> {
-    Binary(Box<ProtocolBinary<'a>>),
-    Packed(Option<Box<DynamicCpuBvh<'a, 4>>>),
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Both layouts live in the single caller-supplied allocation"
+)]
+pub(super) enum Tree<'a> {
+    Binary(ProtocolBinary<'a>),
+    Packed(Option<DynamicCpuBvh<'a, 4>>),
 }
 
 /// A safe double-precision handle. Geometry must outlive the handle.
@@ -49,54 +53,33 @@ enum Tree<'a> {
 /// the typed builders, input coordinates and builder options must satisfy
 /// their numerical preconditions. TLAS placement storage can be supplied separately.
 pub struct DoubleHandle<'a> {
-    tree: Tree<'a>,
-    context: Option<crate::BvhContext<'static>>,
-    settings: Settings,
-    kernel: CpuKernel,
-    broken: bool,
-    packed_prim_count: u64,
+    // Rust drops fields in declaration order, as required by tbvh_destroy.
+    tree: super::allocation::Storage<Tree<'a>>,
+    blases: Option<super::allocation::Storage<&'a Handle<'a>>>,
+    header: super::allocation::Storage<super::allocation::Header>,
 }
 
-impl<'a> DoubleHandle<'a> {
-    /// Accept the integer layout ID used by the C interface.
-    pub fn new(raw: i32) -> Result<Self, Code> {
-        let tree = match Layout::from_raw(raw) {
-            Some(Layout::Double) => Tree::Binary(Box::default()),
-            Some(Layout::Cpu4Double) => Tree::Packed(None),
-            Some(_) => {
+#[path = "creation.rs"]
+mod creation;
+
+impl Tree<'_> {
+    fn empty(layout: Layout) -> Result<Self, Code> {
+        Ok(match layout {
+            Layout::Double => Tree::Binary(ProtocolBinary::default()),
+            Layout::Cpu4Double => Tree::Packed(None),
+            _ => {
                 return Err(fail(
                     Code::WrongPrecision,
                     "tbvh_buildd: single precision layout; use tbvh_build",
                 ))
             }
-            None => {
-                return Err(fail(
-                    Code::Unsupported,
-                    &format!("tbvh_create: layout {raw} is not available"),
-                ))
-            }
-        };
-        Ok(Self {
-            tree,
-            context: None,
-            settings: Settings::default(),
-            kernel: CpuKernel::native(),
-            broken: false,
-            packed_prim_count: 0,
         })
     }
+}
 
-    /// Copy the scheduler hooks at creation, as in tbvh_create. Submitted
-    /// jobs can spawn descendants, so their hooks must have static lifetimes.
-    /// The context applies to scalar binned and full-sweep construction.
-    pub fn new_with_context(raw: i32, ctx: &crate::BvhContext<'static>) -> Result<Self, Code> {
-        let mut handle = Self::new(raw)?;
-        handle.context = Some(*ctx);
-        Ok(handle)
-    }
-
+impl<'a> DoubleHandle<'a> {
     fn ensure_valid(&self, operation: &str) -> Result<(), Code> {
-        if self.broken {
+        if self.header.broken {
             return Err(fail(
                 Code::InvalidHandle,
                 &format!(
@@ -109,7 +92,7 @@ impl<'a> DoubleHandle<'a> {
 
     /// Protocol layout ID, or zero after a fatal mutation.
     pub fn layout_id(&self) -> i32 {
-        if self.broken {
+        if self.header.broken {
             0
         } else {
             self.layout() as i32
@@ -118,7 +101,7 @@ impl<'a> DoubleHandle<'a> {
 
     /// Original layout selected at creation.
     pub fn layout(&self) -> Layout {
-        match self.tree {
+        match *self.tree {
             Tree::Binary(_) => Layout::Double,
             Tree::Packed(_) => Layout::Cpu4Double,
         }
@@ -127,19 +110,19 @@ impl<'a> DoubleHandle<'a> {
     /// Read settings with the same failure behavior as tbvh_get_build_settings.
     pub fn get_settings(&self) -> Result<Settings, Code> {
         self.ensure_valid("tbvh_get_build_settings")?;
-        Ok(self.settings)
+        Ok(self.header.settings)
     }
 
     /// Last accepted settings, including after a fatal error.
     pub fn settings(&self) -> Settings {
-        self.settings
+        self.header.settings
     }
 
     pub fn set_settings(&mut self, settings: Settings) -> Result<(), Code> {
         self.ensure_valid("tbvh_set_build_settings")?;
         let settings = settings.normalized()?;
         let build = settings.to_build_settings()?;
-        match &mut self.tree {
+        match &mut *self.tree {
             Tree::Binary(slot) => {
                 if let Some(tree) = slot.tree_mut() {
                     tree.set_protocol_costs(build.costs)
@@ -148,13 +131,13 @@ impl<'a> DoubleHandle<'a> {
             Tree::Packed(Some(cpu)) => cpu.set_destination_settings(build),
             Tree::Packed(None) => {}
         }
-        self.settings = settings;
+        self.header.settings = settings;
         Ok(())
     }
 
     pub fn set_kernel(&mut self, kernel: CpuKernel) {
-        self.kernel = kernel;
-        if let Tree::Packed(Some(tree)) = &mut self.tree {
+        self.header.kernel = kernel;
+        if let Tree::Packed(Some(tree)) = &mut *self.tree {
             tree.set_kernel(kernel);
         }
     }
@@ -188,7 +171,7 @@ impl<'a> DoubleHandle<'a> {
         self.ensure_valid("tbvh_buildd")?;
         let (input, _) = Self::strided_input(g, "tbvh_buildd")?;
         self.construct(input, quality)?;
-        if let Tree::Binary(slot) = &mut self.tree {
+        if let Tree::Binary(slot) = &mut *self.tree {
             slot.cache_faces = g.indices;
         }
         Ok(())
@@ -253,7 +236,10 @@ impl<'a> DoubleHandle<'a> {
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
-        let mut s = self.settings.for_build(self.kernel, quality)?;
+        let mut s = self
+            .header
+            .settings
+            .for_build(self.header.kernel, quality)?;
         // The protocol accepts 128 on write. An alternating SBVH would
         // need a 129th bin at odd depths, outside the upstream scratch array.
         if quality != Quality::Quick
@@ -268,7 +254,7 @@ impl<'a> DoubleHandle<'a> {
                 "tbvh_buildd: alternating spatial splits require at most 127 base bins",
             ));
         }
-        match &mut self.tree {
+        match &mut *self.tree {
             Tree::Binary(slot) => {
                 let quick = quality == Quality::Quick;
                 if quick && matches!(input, Input::Indexed(..) | Input::Strided(_, Some(_))) {
@@ -277,7 +263,7 @@ impl<'a> DoubleHandle<'a> {
                         "tbvh_build: TBVH_QUALITY_QUICK does not take indices",
                     ));
                 }
-                input.rebuild(slot, s, quick, self.context);
+                input.rebuild(slot, s, quick, self.header.context);
             }
             Tree::Packed(dest) => {
                 if quality == Quality::Quick {
@@ -290,22 +276,22 @@ impl<'a> DoubleHandle<'a> {
                 // BVH4_CPU::Build forces the leaf limit and keepSplitting.
                 s.keep_splitting = true;
                 s.hq_leaf_prims = 4;
-                let binary = input.build(s, self.context);
-                self.packed_prim_count = binary.protocol_primitive_count();
+                let binary = input.build(s, self.header.context);
+                self.header.packed_prim_count = binary.protocol_primitive_count();
                 let mut packed = DynamicCpuBvh::from_configured_binary(
                     binary,
                     s,
-                    Some(&self.context.unwrap_or_default()),
+                    Some(&self.header.context.unwrap_or_default()),
                 )
                 .map_err(|e| {
-                    self.broken = true;
+                    self.header.broken = true;
                     crate::c_api::conversion_error(e)
                 })?;
-                packed.set_kernel(self.kernel);
-                *dest = Some(Box::new(packed));
+                packed.set_kernel(self.header.kernel);
+                *dest = Some(packed);
             }
         }
-        if let Tree::Binary(slot) = &mut self.tree {
+        if let Tree::Binary(slot) = &mut *self.tree {
             slot.triangles_built();
         }
         Ok(())
@@ -313,7 +299,7 @@ impl<'a> DoubleHandle<'a> {
 
     pub fn sah_cost(&self) -> Result<f64, Code> {
         self.ensure_valid("tbvh_get_sah_cost")?;
-        if matches!(&self.tree,Tree::Packed(Some(tree)) if tree.intermediates().is_none()) {
+        if matches!(&*self.tree,Tree::Packed(Some(tree)) if tree.intermediates().is_none()) {
             return Err(fail(
                 Code::Fatal,
                 concat!(
@@ -322,7 +308,7 @@ impl<'a> DoubleHandle<'a> {
                 ),
             ));
         }
-        match &self.tree {
+        match &*self.tree {
             Tree::Binary(slot) => slot
                 .tree()
                 .map(|b| b.protocol_sah_cost().map_err(super::sah_error)),
@@ -332,7 +318,7 @@ impl<'a> DoubleHandle<'a> {
     }
 
     fn placement(&'a self, transform: [f64; 16]) -> Instance<'a> {
-        match &self.tree {
+        match &*self.tree {
             Tree::Binary(b) => Instance::new(b.tree().expect("validated binary BLAS"), transform),
             Tree::Packed(Some(c)) => Instance::from_cpu4(c.packed(), transform),
             Tree::Packed(None) => unreachable!("validated packed BLAS"),
@@ -341,7 +327,7 @@ impl<'a> DoubleHandle<'a> {
 
     pub fn intersect(&self, ray: &mut Ray) -> Result<i32, Code> {
         self.ensure_valid("tbvh_intersectd")?;
-        match &self.tree {
+        match &*self.tree {
             Tree::Binary(slot) => slot
                 .tree()
                 .ok_or_else(not_built)?
@@ -358,7 +344,7 @@ impl<'a> DoubleHandle<'a> {
 
     pub fn is_occluded(&self, ray: &Ray) -> Result<bool, Code> {
         self.ensure_valid("tbvh_is_occludedd")?;
-        match &self.tree {
+        match &*self.tree {
             Tree::Binary(slot) => slot
                 .tree()
                 .ok_or_else(not_built)?

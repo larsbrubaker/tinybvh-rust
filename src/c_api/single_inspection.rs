@@ -61,7 +61,7 @@ impl SingleHandle<'_> {
             flags: INFO_REFITTABLE,
             ..Default::default()
         };
-        match &self.tree {
+        match &*self.tree {
             Tree::Pair(p) => return Ok(p.info()),
             Tree::Wide(w) => return Ok(w.info()),
             Tree::Binary(slot) => {
@@ -90,8 +90,8 @@ impl SingleHandle<'_> {
                     info.flags |= INFO_INDEXED;
                 }
             }
-            Tree::Packed(Some(b)) => packed_info(&mut info, b, self.packed_prim_count),
-            Tree::Packed8(Some(b)) => packed_info(&mut info, b, self.packed_prim_count),
+            Tree::Packed(Some(b)) => packed_info(&mut info, b, self.header.packed_prim_count),
+            Tree::Packed8(Some(b)) => packed_info(&mut info, b, self.header.packed_prim_count),
             Tree::Packed(None) | Tree::Packed8(None) => {}
         }
         if info.prim_count > 0 {
@@ -103,7 +103,7 @@ impl SingleHandle<'_> {
     /// Borrow a nonempty buffer until the next edit to this tree.
     pub fn buffer(&self, which: Buffer) -> Result<SingleBuffer<'_>, Code> {
         self.ensure_valid("tbvh_get_buffer")?;
-        let data = match (&self.tree, which) {
+        let data = match (&*self.tree, which) {
             (Tree::Binary(slot), Buffer::Nodes) => {
                 slot.tree().map(|b| SingleBuffer::Nodes(b.nodes()))
             }
