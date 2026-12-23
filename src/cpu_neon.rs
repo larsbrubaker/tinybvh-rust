@@ -31,10 +31,19 @@ impl<const M: usize> CpuBvh<'_, M> {
                 let far: [Float; 4] =
                     std::array::from_fn(|i| a[i].min(b[i]).min(c[i].min(ray.hit.t)));
                 let word = |i: usize| u32::from_ne_bytes(read(data, Self::CHILD + 4 * i));
-                // Evaluate both predicates on all lanes before the permutation.
-                // Loaded trees may contain arbitrary bounds on EMPTY slots.
-                let hit: [bool; 4] =
-                    std::array::from_fn(|i| (near[i] <= far[i]) & (word(i) & EMPTY == 0));
+                let hit: [bool; 4] = std::array::from_fn(|i| near[i] <= far[i]);
+                // With fixed shadow order the compiler knows the lane at each
+                // use. Closest-hit selects lanes dynamically, so keep the four
+                // predicates in one word instead of indexing a boolean array.
+                let mask =
+                    u32::from_le_bytes(hit.map(|x| crate::octant_sort::slab_byte(x, S == 8)));
+                let active = |lane: usize| {
+                    if ANY {
+                        hit[lane] & (word(lane) & EMPTY == 0)
+                    } else {
+                        crate::octant_sort::active(mask, lane, word(lane))
+                    }
+                };
                 // Closest-hit ranks run far to near. Shadows visit lanes
                 // zero through three regardless of octant.
                 let [l0, l1, l2, l3]: [usize; 4] = std::array::from_fn(|i| {
@@ -45,23 +54,23 @@ impl<const M: usize> CpuBvh<'_, M> {
                     }
                 });
                 let mut push = |lane: usize| {
-                    if hit[lane] {
+                    if active(lane) {
                         stack.push((word(lane), if ANY { 0. } else { near[lane] }));
                     }
                 };
-                addr = if hit[l3] {
+                addr = if active(l3) {
                     push(l0);
                     push(l1);
                     push(l2);
                     word(l3)
-                } else if hit[l2] {
+                } else if active(l2) {
                     push(l0);
                     push(l1);
                     word(l2)
-                } else if hit[l1] {
+                } else if active(l1) {
                     push(l0);
                     word(l1)
-                } else if hit[l0] {
+                } else if active(l0) {
                     word(l0)
                 } else {
                     break;

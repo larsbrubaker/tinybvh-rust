@@ -26,6 +26,33 @@ pub(crate) fn permutation_lane(word: u32, oct: usize) -> usize {
     ((word >> (2 * oct)) & 3) as usize
 }
 
+// Only bit zero is consumed. On Apple Silicon the all-ones form lets
+// LLVM narrow the f64 comparisons without extracting each boolean.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(byte =>
+    ensures byte == (if !hit { 0u8 } else if double { 255u8 } else { 1u8 }),
+))]
+pub(crate) fn slab_byte(hit: bool, double: bool) -> u8 {
+    if !hit {
+        0
+    } else if double {
+        255
+    } else {
+        1
+    }
+}
+
+// ARM closest-hit traversal packs one slab result per little-endian byte.
+// EMPTY children can have arbitrary bounds when loading an existing cache.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(hit =>
+    requires lane < 4,
+    ensures hit == ((mask & (1u32 << (lane * 8)) != 0) && (child & 0x80000000u32 == 0)),
+))]
+pub(crate) fn active(mask: u32, lane: usize, child: u32) -> bool {
+    (mask & (1 << (lane * 8)) != 0) & (child & 0x8000_0000 == 0)
+}
+
 // TinyBVH compares integer encodings even for signed zero or NaN words.
 // Setting the two lane bits precedes reversing the magnitude for negatives.
 #[inline(always)]

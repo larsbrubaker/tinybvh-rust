@@ -1,0 +1,80 @@
+// A one-level BVH4 with explicit slab masks. Each leaf has four coincident
+// primitives, so the winning ID reveals both child order and leaf tie order.
+#define TINYBVH_IMPLEMENTATION
+#include "tiny_bvh.h"
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <vector>
+using namespace tinybvh;
+
+template<class T> void emit(T x) {
+    if (std::fwrite(&x, sizeof(x), 1, stdout) != 1) std::abort();
+}
+
+template<class F, class I, class V> void run(const char* path) {
+    using Tree = impl::BVH4_CPU<F,I>;
+    using Node = typename Tree::BVHNode;
+    using Leaf = typename Tree::BVHTri4Leaf;
+    struct alignas(64) Data { Node root; Leaf leaves[4]; } data{};
+    static_assert(sizeof(Data) == sizeof(Node) + 4*sizeof(Leaf));
+    Tree tree;
+    tree.triCount = tree.idxCount = 16;
+    tree.usedBlocks = tree.allocatedBlocks = sizeof(Data) / 64;
+    tree.aabbMin = V(-1,-1,0);
+    tree.aabbMax = V(11,3,1);
+    tree.bvh4Data = reinterpret_cast<typename Tree::CacheLine*>(&data);
+    if (!tree.Save(path)) std::abort();
+    // Only use the cache envelope to enter the Rust loader. Never compare
+    // its object bytes. The packed records replace the initial payload.
+    std::ifstream file(path, std::ios::binary);
+    std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
+    emit(uint32_t(bytes.size()));
+    emit(uint32_t(sizeof(Data)));
+    if (std::fwrite(bytes.data(),1,bytes.size(),stdout) != bytes.size()) std::abort();
+
+    std::array<unsigned,4> order{0,1,2,3};
+    do {
+        auto& n = data.root;
+        for (int rank=0; rank<4; ++rank) {
+            n.perm[rank] = 0;
+            for (int oct=0; oct<8; ++oct)
+                n.perm[rank] |= (order[rank] ^ (oct & 3) ^ (oct >> 2)) << (2*oct);
+        }
+        for (int mask=0; mask<16; ++mask) for (int depth=0; depth<2; ++depth) {
+            for (int j=0; j<4; ++j) {
+                const F x = (mask & (1<<j)) ? -1 : 7;
+                const F z = depth ? F(j)/4 : 0;
+                n.xmin[j] = x; n.xmax[j] = x+4;
+                n.ymin[j] = -1; n.ymax[j] = 3;
+                n.zmin[j] = n.zmax[j] = z;
+                n.child[j] = Tree::LEAF_BIT | ((sizeof(Node)+j*sizeof(Leaf))/64);
+                for (int k=0; k<4; ++k)
+                    data.leaves[j].SetData(V(x,-1,z),V(4,0,0),V(0,4,0),I(4*j+k),k);
+            }
+            if (std::fwrite(&data,sizeof(data),1,stdout) != 1) std::abort();
+            for (int oct=0; oct<8; ++oct) {
+                const V d((oct&1)?0.125:-0.125,(oct&2)?0.25:-0.25,(oct&4)?1:-1);
+                for (F limit : {F(4),F(8)}) {
+                    impl::Ray<F,I> ray(V(-4*d.x,-4*d.y,-4*d.z),d,limit);
+                    ray.instIdx = 73;
+                    ray.hit.prim = 81; ray.hit.inst = 42;
+                    ray.hit.u = F(-0.5); ray.hit.v = F(0.25);
+                    emit(uint8_t(tree.IsOccluded(ray)));
+                    emit(int32_t(tree.Intersect(ray)));
+                    emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v);
+                    emit(ray.hit.prim); emit(ray.hit.inst);
+                }
+            }
+        }
+    } while (std::next_permutation(order.begin(),order.end()));
+    tree.bvh4Data = nullptr;
+}
+
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    run<float,uint32_t,bvhvec3>(argv[1]);
+    run<double,uint64_t,bvhdbl3>(argv[1]);
+}

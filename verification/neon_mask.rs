@@ -1,0 +1,120 @@
+use crate::octant_sort::{active, permutation_lane, slab_byte};
+use vstd::prelude::*;
+
+verus! {
+
+// Model the low bit of each little-endian slab byte. The upper bits
+// are unconstrained, so both 0/1 and 0/255 byte encodings are covered.
+spec fn packed(a: bool, b: bool, c: bool, d: bool) -> u32 {
+    (if a { 1u32 } else { 0u32 }) |
+    (if b { 0x100u32 } else { 0u32 }) |
+    (if c { 0x10000u32 } else { 0u32 }) |
+    (if d { 0x1000000u32 } else { 0u32 })
+}
+
+// Express the little-endian layout explicitly to connect both production
+// byte encodings to the low-bit assumption in rank_hit.
+fn encode(a: bool, b: bool, c: bool, d: bool, double: bool) -> (mask: u32)
+    ensures mask & 0x01010101u32 == packed(a,b,c,d),
+{
+    let x = slab_byte(a, double) as u32;
+    let y = slab_byte(b, double) as u32;
+    let z = slab_byte(c, double) as u32;
+    let w = slab_byte(d, double) as u32;
+    let mask = x | (y << 8) | (z << 16) | (w << 24);
+    assert((mask & 0x01010101u32) == ((if a {1u32} else {0u32}) |
+        (if b {256u32} else {0u32}) | (if c {65536u32} else {0u32}) |
+        (if d {16777216u32} else {0u32}))) by(bit_vector)
+        requires
+            mask == x | (y << 8) | (z << 16) | (w << 24),
+            x == (if !a {0u32} else if double {255u32} else {1u32}),
+            y == (if !b {0u32} else if double {255u32} else {1u32}),
+            z == (if !c {0u32} else if double {255u32} else {1u32}),
+            w == (if !d {0u32} else if double {255u32} else {1u32});
+    mask
+}
+
+// Each rank word selects the child used for both the slab predicate
+// and EMPTY check. All other octant fields are unconstrained.
+fn rank_hit(mask: u32, word: u32, oct: usize, children: [u32;4],
+            a: bool, b: bool, c: bool, d: bool) -> (hit: bool)
+    requires oct < 8, (mask & 0x01010101u32) == packed(a, b, c, d),
+    ensures ({
+        let lane = ((word >> (2 * oct)) & 3u32) as int;
+        hit == ([a,b,c,d][lane] && (children[lane] & 0x80000000u32 == 0))
+    }),
+{
+    let field = 2 * oct;
+    assert(((word >> field) & 3u32) < 4) by(bit_vector);
+    let lane = permutation_lane(word, oct);
+    let shift = lane * 8;
+    let hit = active(mask, lane, children[lane]);
+    assert((mask & (1u32 << shift) != 0) ==
+           (if shift == 0 { a } else if shift == 8 { b } else if shift == 16 { c } else { d }))
+        by (bit_vector)
+        requires shift == 0 || shift == 8 || shift == 16 || shift == 24,
+            (mask & 0x01010101u32) == ((if a { 1u32 } else { 0u32 }) |
+                     (if b { 0x100u32 } else { 0u32 }) |
+                     (if c { 0x10000u32 } else { 0u32 }) |
+                     (if d { 0x1000000u32 } else { 0u32 }));
+    assert((mask & (1u32 << shift) != 0) == [a,b,c,d][lane as int]);
+    hit
+}
+
+// Positions are far to near. The highest active rank descends immediately.
+// Lower active ranks are pushed in increasing order, hence pop in decreasing
+// order unless a closer hit has since pruned their distances.
+proof fn visit(h0: bool, h1: bool, h2: bool, h3: bool) -> (out: (usize, Seq<usize>))
+    ensures
+        out.0 <= 4,
+        out.0 == 4 <==> !(h0 || h1 || h2 || h3),
+        out.0 < 4 ==> [h0,h1,h2,h3][out.0 as int],
+        forall|i: int| 0 <= i < 4 ==>
+            ([h0,h1,h2,h3][i] <==> (out.0 == i || #[trigger] out.1.contains(i as usize))),
+        forall|i: int| 0 <= i < out.1.len() ==> #[trigger] out.1[i] < out.0,
+        forall|i: int,j: int| 0 <= i < j < out.1.len() ==> #[trigger] out.1[i] < #[trigger] out.1[j],
+{
+    let mut deferred = Seq::<usize>::empty();
+    let next = if h3 {
+        if h0 { deferred = deferred.push(0); }
+        if h1 { deferred = deferred.push(1); }
+        if h2 { deferred = deferred.push(2); }
+        3
+    } else if h2 {
+        if h0 { deferred = deferred.push(0); }
+        if h1 { deferred = deferred.push(1); }
+        2
+    } else if h1 {
+        if h0 { deferred = deferred.push(0); }
+        1
+    } else if h0 { 0 } else { 4 };
+    assert forall|i: int| 0 <= i < 4 implies
+        ([h0,h1,h2,h3][i] <==> (next == i || #[trigger] deferred.contains(i as usize))) by {
+        if deferred.len() > 0 { assert(deferred.contains(deferred[0])); }
+        if deferred.len() > 1 { assert(deferred.contains(deferred[1])); }
+        if deferred.len() > 2 { assert(deferred.contains(deferred[2])); }
+    }
+    (next, deferred)
+}
+
+// Compare the packed word extraction with the byte shuffle used in
+// tiny_bvh_arm_{float,double}.h. Each output byte must come from the
+// same position inside the child lane that the scalar extraction selects.
+fn shuffle_byte(word: u32, oct: usize, byte: u32)
+    requires oct < 8, byte < 4,
+{
+    let lane = permutation_lane(word, oct);
+    let shift = 2 * oct;
+    let order = (word << (30 - shift)) >> 30;
+    assert(order == ((word >> shift) & 3u32) && order < 4)
+        by(bit_vector) requires shift <= 14, order == (word << ((30usize - shift) as usize)) >> 30;
+    assert(order == lane);
+    let indices = order * 0x04040404u32 + 0x03020100u32;
+    let offset = (indices >> (byte * 8)) & 255;
+    assert(offset == 4 * order + byte) by(bit_vector)
+        requires order < 4, byte < 4,
+            indices == order * 0x04040404u32 + 0x03020100u32,
+            offset == ((indices >> ((byte * 8) as u32)) & 255u32);
+    assert(offset == 4 * lane + byte && offset < 16);
+}
+}

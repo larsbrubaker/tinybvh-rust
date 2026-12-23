@@ -26,6 +26,7 @@ mod decode_ranges;
 #[path="../src/optimize_schedule.rs"] mod optimize_schedule;
 mod move_claims;
 #[path="../src/octant_sort.rs"] mod octant_sort;
+mod neon_mask;
 mod direct_octants;
 #[path="../src/partition.rs"]
 mod partition;

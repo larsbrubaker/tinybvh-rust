@@ -1,0 +1,141 @@
+// Verify the packed child mask for every permutation and ray octant.
+use std::{fs, process::Command};
+use tinybvh_rust::{self as single, double, CpuKernel};
+
+fn take<'a>(data: &mut &'a [u8], n: usize) -> &'a [u8] {
+    let (value, rest) = data.split_at(n);
+    *data = rest;
+    value
+}
+macro_rules! check {
+    ($data:ident, $api:ident, $f:ty, $idx:ty, $kernel:ident) => {{
+        use $api::{CpuBvh, Ray};
+        macro_rules! read {
+            ($t:ty) => {
+                <$t>::from_ne_bytes(
+                    take(&mut $data, std::mem::size_of::<$t>())
+                        .try_into()
+                        .unwrap(),
+                )
+            };
+        }
+        let n = read!(u32) as usize;
+        let payload = read!(u32) as usize;
+        let mut cache = take(&mut $data, n).to_vec();
+        let mut orders = [const { std::collections::BTreeSet::new() }; 8];
+        for _ in 0..24 {
+            for mask in 0u32..16 {
+                for varied in [false, true] {
+                    let bytes = take(&mut $data, payload);
+                    cache[n - payload..].copy_from_slice(bytes);
+                    let mut tree = CpuBvh::<4>::load(&cache).unwrap();
+                    for (oct, seen) in orders.iter_mut().enumerate() {
+                        let lanes: [u32; 4] = std::array::from_fn(|i| {
+                            let at = 24 * std::mem::size_of::<$f>() + 16 + 4 * i;
+                            let perm = u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap());
+                            (perm >> (2 * oct)) & 3
+                        });
+                        seen.insert(lanes);
+                        let d = std::array::from_fn(|i| {
+                            let magnitude = [0.125, 0.25, 1.][i];
+                            if oct & (1 << i) == 0 {
+                                -magnitude
+                            } else {
+                                magnitude
+                            }
+                        });
+                        for limit in [4., 8.] {
+                            let mut ray = Ray::new(d.map(|x| -4. * x), d, limit);
+                            ray.inst_idx = 73;
+                            ray.hit.prim = 81;
+                            ray.hit.inst = 42;
+                            ray.hit.u = -0.5;
+                            ray.hit.v = 0.25;
+                            let expected = (
+                                read!(u8) != 0,
+                                read!(i32),
+                                read!($f).to_bits(),
+                                read!($f).to_bits(),
+                                read!($f).to_bits(),
+                                read!($idx),
+                                read!($idx),
+                            );
+                            tree.set_kernel($kernel);
+                            let mut actual = ray;
+                            let shadow = tree.is_occluded(&ray);
+                            let cost = tree.intersect(&mut actual);
+                            let h = actual.hit;
+                            assert_eq!(
+                                (
+                                    shadow,
+                                    cost,
+                                    h.t.to_bits(),
+                                    h.u.to_bits(),
+                                    h.v.to_bits(),
+                                    h.prim,
+                                    h.inst
+                                ),
+                                expected,
+                                "mask={mask} oct={oct} order={lanes:?}"
+                            );
+                            // Exercise the safe ARM implementation on other hosts too.
+                            // Strict limits retain the first equal-distance child.
+                            // Within that leaf the highest tied primitive wins.
+                            let mut winner = 81;
+                            let mut distance = limit;
+                            for lane in lanes.into_iter().rev() {
+                                let z = if varied { lane as $f / 4. } else { 0. };
+                                let t = 4. + z * d[2];
+                                if mask & (1 << lane) != 0 && t < distance {
+                                    distance = t;
+                                    winner = 4 * lane + 3;
+                                }
+                            }
+                            tree.set_kernel(CpuKernel::Neon);
+                            assert_eq!(tree.is_occluded(&ray), winner != 81);
+                            tree.intersect(&mut ray);
+                            assert_eq!(ray.hit.prim, winner as $idx);
+                            assert_eq!(ray.hit.t.to_bits(), distance.to_bits());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(orders.iter().all(|seen| seen.len() == 24));
+    }};
+}
+
+#[test]
+fn masks_and_permutations() {
+    let exe = format!("target/arm-lanes-{}", std::process::id());
+    let cache = format!("{exe}.bin");
+    let mut cmd = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
+    let kernel = if cfg!(target_arch = "aarch64") {
+        CpuKernel::Neon
+    } else {
+        cmd.arg("-DTINYBVH_NO_SIMD");
+        CpuKernel::Scalar
+    };
+    assert!(cmd
+        .args([
+            "-std=c++17",
+            "-ffp-contract=off",
+            "-O2",
+            "-Icpp-reference",
+            "-pthread",
+            "tests/arm_lanes.cpp",
+            "-o",
+            &exe
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let out = Command::new(&exe).arg(&cache).output().unwrap();
+    fs::remove_file(exe).unwrap();
+    fs::remove_file(cache).unwrap();
+    assert!(out.status.success());
+    let mut data = out.stdout.as_slice();
+    check!(data, single, f32, u32, kernel);
+    check!(data, double, f64, u64, kernel);
+    assert!(data.is_empty());
+}
