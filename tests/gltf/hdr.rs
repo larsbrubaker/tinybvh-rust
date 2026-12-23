@@ -29,7 +29,14 @@ fn compare_sky(exe: &Path, dir: &Path, count: usize) {
         a.read_exact(&mut left[..n]).unwrap();
         b.read_exact(&mut right[..n]).unwrap();
         if let Some(i) = left[..n].iter().zip(&right).position(|(x, y)| x != y) {
-            panic!("cache byte {}: C++ {} Rust {}", base + i, left[i], right[i]);
+            let start = i / 4 * 4;
+            let word = |buf: &[u8]| u32::from_ne_bytes(buf[start..start + 4].try_into().unwrap());
+            panic!(
+                "{count} pixels, cache byte {}: C++ word {:08x}, Rust word {:08x}",
+                base + i,
+                word(&left),
+                word(&right)
+            );
         }
     }
     drop((a, b));

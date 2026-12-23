@@ -5,6 +5,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+// Ubuntu GCC 15.2 at -O2 skips row two of flat RGBE images in
+// stbi__hdr_load (the RLE fallback jumps into a nested loop). Disable
+// jump threading only for stb_image. Keep TinyScene and TinyBVH at -O2.
+#if defined(__GNUC__) && __GNUC__ == 15 && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("no-thread-jumps")
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#undef STB_IMAGE_IMPLEMENTATION
+#define TINYSCENE_STBIMAGE_ALREADY_IMPLEMENTED
+#pragma GCC pop_options
+#endif
 #define FENSTER_H
 #define TINYBVH_NO_SIMD
 #define TINYSCENE_IMPLEMENTATION
