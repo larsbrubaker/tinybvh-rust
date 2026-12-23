@@ -130,3 +130,35 @@ fn shuffle_byte(word: u32, oct: usize, byte: u32)
     assert(offset == 4 * lane + byte && offset < 16);
 }
 }
+
+// cpu_leaf::test checks 0 < t < limit after division on NEON. Thus all
+// four masked distances have ordered ranks. Include the finite sentinel
+// as an ordinary rank, even when a hit equals or exceeds that sentinel.
+// Compare the forward scan with the C++ minimum and highest equality bit.
+verus! {
+spec fn rank_min(x: u64, y: u64) -> u64 { if x < y { x } else { y } }
+
+fn closest_leaf_lane(dist: [u64; 4]) -> (lane: usize)
+    ensures
+        lane < 4,
+        dist[lane as int] == rank_min(
+            rank_min(dist[0], dist[2]), rank_min(dist[1], dist[3])),
+        forall |j: int| 0 <= j < 4 && dist[j] == dist[lane as int] ==> j <= lane,
+{
+    let mut lane: usize = 0;
+    let mut i: usize = 1;
+    while i < 4
+        invariant
+            1 <= i <= 4, lane < i,
+            forall |j: int| 0 <= j < i ==> dist[lane as int] <= dist[j],
+            forall |j: int| lane < j < i ==> dist[lane as int] < dist[j],
+        decreases 4 - i,
+    {
+        if dist[i] <= dist[lane] {
+            lane = i;
+        }
+        i += 1;
+    }
+    lane
+}
+}

@@ -117,8 +117,22 @@ pub(super) fn test<
     if SIMD {
         let sentinel = if S == 4 { 1e34 as Float } else { FAR };
         let dist: Quad = std::array::from_fn(|i| if valid[i] { t[i] } else { sentinel });
-        let best = min(min(dist[0], dist[1]), min(dist[2], dist[3]));
-        let lane = crate::partition::highest_lane(dist.map(|t| t == best));
+        let (best, lane) = if FUSED && !X86 && M == 4 {
+            // NEON tests t after division, so every distance is ordered
+            // (positive hit or finite sentinel). Prefer the later lane
+            // on ties to reproduce the highest bit of the equality mask.
+            let mut lane = 0;
+            for i in 1..4 {
+                if dist[i] <= dist[lane] {
+                    lane = i;
+                }
+            }
+            (dist[lane], lane)
+        } else {
+            let best = min(min(dist[0], dist[1]), min(dist[2], dist[3]));
+            let lane = crate::partition::highest_lane(dist.map(|t| t == best));
+            (best, lane)
+        };
         ray.hit = hit(lane);
         ray.hit.t = best;
     } else {

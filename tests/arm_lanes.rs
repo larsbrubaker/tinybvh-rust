@@ -23,9 +23,9 @@ macro_rules! check {
         let payload = read!(u32) as usize;
         let mut cache = take(&mut $data, n).to_vec();
         let mut orders = [const { std::collections::BTreeSet::new() }; 8];
-        // First permutation with ordinary bounds, six NaN cases and six
+        // First permutation with leaf masks, ordinary bounds, six NaN cases and six
         // open intervals, followed by the other 23 ordinary permutations.
-        for plane in (-1..12).chain(std::iter::repeat_n(-1, 23)) {
+        for plane in (-2..12).chain(std::iter::repeat_n(-1, 23)) {
             for mask in 0u32..16 {
                 for varied in [false, true] {
                     let bytes = take(&mut $data, payload);
@@ -89,9 +89,16 @@ macro_rules! check {
                             for lane in lanes.into_iter().rev() {
                                 let z = if varied { lane as $f / 4. } else { 0. };
                                 let t = 4. + z * d[2];
-                                if mask & (1 << lane) != 0 && t < distance {
+                                let triangles = if plane == -2 {
+                                    mask
+                                } else if mask & (1 << lane) != 0 {
+                                    15
+                                } else {
+                                    0
+                                };
+                                if triangles != 0 && t < distance {
                                     distance = t;
-                                    winner = 4 * lane + 3;
+                                    winner = 4 * lane + triangles.ilog2();
                                 }
                             }
                             tree.set_kernel(CpuKernel::Neon);

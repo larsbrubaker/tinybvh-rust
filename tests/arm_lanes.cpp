@@ -57,10 +57,12 @@ template<class F, class I, class V> void run(const char* path) {
         }
         // Probe all six slab operands independently on the first permutation.
         // Masked-out triangles still intersect, so only the bound can reject them.
-        for (int plane=-1; plane<(first ? 12 : 0); ++plane)
+        // At -2 all children overlap and the mask selects the triangles
+        // within each leaf. The other triangles miss the ray in X.
+        for (int plane=first ? -2 : -1; plane<(first ? 12 : 0); ++plane)
         for (int mask=0; mask<16; ++mask) for (int depth=0; depth<2; ++depth) {
             for (int j=0; j<4; ++j) {
-                const F x = (plane >= 0 || (mask & (1<<j))) ? -1 : 7;
+                const F x = (plane != -1 || (mask & (1<<j))) ? -1 : 7;
                 const F z = depth ? F(j)/4 : 0;
                 n.xmin[j] = x; n.xmax[j] = x+4;
                 n.ymin[j] = -1; n.ymax[j] = 3;
@@ -73,8 +75,11 @@ template<class F, class I, class V> void run(const char* path) {
                     else if (plane >= 6) faces[plane - 6][j] = (plane & 1) ? inf : -inf;
                 }
                 n.child[j] = Tree::LEAF_BIT | ((sizeof(Node)+j*sizeof(Leaf))/64);
-                for (int k=0; k<4; ++k)
-                    data.leaves[j].SetData(V(x,-1,z),V(4,0,0),V(0,4,0),I(4*j+k),k);
+                if (plane == -2) n.xmax[j] = 11;
+                for (int k=0; k<4; ++k) {
+                    const F left = plane == -2 && !(mask & (1<<k)) ? 7 : x;
+                    data.leaves[j].SetData(V(left,-1,z),V(4,0,0),V(0,4,0),I(4*j+k),k);
+                }
             }
             if (std::fwrite(&data,sizeof(data),1,stdout) != 1) std::abort();
             for (int oct=0; oct<8; ++oct) {
