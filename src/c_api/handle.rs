@@ -253,8 +253,7 @@ impl<'a> DoubleHandle<'a> {
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
-        let mut s = self.settings.to_build_settings()?;
-        s.use_spatial_splits |= quality == Quality::High;
+        let mut s = self.settings.for_build(self.kernel, quality)?;
         // The protocol accepts 128 on write. An alternating SBVH would
         // need a 129th bin at odd depths, outside the upstream scratch array.
         if quality != Quality::Quick

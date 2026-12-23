@@ -262,3 +262,30 @@ fn clip_size(a: bool, b: bool, c: bool, d: bool) {
     }
 }
 }
+
+// Bias the signed ordering in tinybvh_centroid_key into an unsigned one.
+// Retain the original width until the three slot bits are inserted.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires wide || bits <= 0xffff_ffff,
+    ensures wide ==> r == (if bits & 0x8000_0000_0000_0000u64 == 0 {
+        bits ^ 0x8000_0000_0000_0000u64
+    } else { !bits }),
+    !wide ==> r == (if bits & 0x8000_0000u64 == 0 {
+        bits ^ 0x8000_0000u64
+    } else { bits ^ 0xffff_ffffu64 }),
+))]
+pub(crate) fn centroid_order(bits: u64, wide: bool) -> u64 {
+    let sign = if wide {
+        0x8000_0000_0000_0000u64
+    } else {
+        0x8000_0000u64
+    };
+    if bits & sign == 0 {
+        bits ^ sign
+    } else if wide {
+        !bits
+    } else {
+        bits ^ 0xffff_ffff
+    }
+}

@@ -87,27 +87,24 @@ impl<'a> Bvh<'a> {
                 leaf_prims: s.hq_leaf_prims,
             };
             let bins = crate::partition::hq_bins(s.hq_bins, s.hq_odd_even);
-            if bins == [8, 8] {
-                Self::spatial_build_tuned::<8, 8>(
-                    g,
-                    options,
-                    s.min_spatial_overlap,
-                    s.spatial_skip_smallest_axis,
-                    bins,
-                    s.costs,
-                    pool,
-                )
-            } else {
-                Self::spatial_build_tuned::<128, 128>(
-                    g,
-                    options,
-                    s.min_spatial_overlap,
-                    s.spatial_skip_smallest_axis,
-                    bins,
-                    s.costs,
-                    pool,
-                )
-            }
+            // Double has no BuildSIMD entry point, but its ARM header
+            // specializes the SBVH BinBox reductions too.
+            let neon = matches!(s.simd, Some(crate::SimdBuilder::Neon));
+            let build = match (bins, neon) {
+                ([8, 8], false) => Self::spatial_build_tuned::<8, 8, false>,
+                ([8, 8], true) => Self::spatial_build_tuned::<8, 8, true>,
+                (_, false) => Self::spatial_build_tuned::<128, 128, false>,
+                (_, true) => Self::spatial_build_tuned::<128, 128, true>,
+            };
+            build(
+                g,
+                options,
+                s.min_spatial_overlap,
+                s.spatial_skip_smallest_axis,
+                bins,
+                s.costs,
+                pool,
+            )
         } else if let Some((build, builder)) = simd {
             build(
                 g,

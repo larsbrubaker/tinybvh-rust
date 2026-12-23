@@ -97,7 +97,9 @@ impl<const M: usize> CpuBvh<'_, M> {
         let mut steps = 0;
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
         stack.clear();
-        stack.push((0, 0.));
+        // Upstream visits the root before pruning deferred children,
+        // even when the input distance limit is negative.
+        stack.push((0, ray.hit.t));
         while let Some((addr, d)) = stack.pop() {
             if !ANY && d > ray.hit.t {
                 continue;

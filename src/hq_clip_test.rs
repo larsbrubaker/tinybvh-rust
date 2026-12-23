@@ -32,7 +32,7 @@ fn spatial_clip_matches_every_bin() {
         0,
         2,
     );
-    let mut bins = [Bin::empty(); 2];
+    let mut bins = [Bin::<false>::empty(); 2];
     grid.insert(fragment, geometry, &mut bins);
     assert_eq!(bins[0].bounds.min, [-1., 0., 0.]);
     assert_eq!(bins[0].bounds.max, [0., 2., 0.]);
@@ -98,7 +98,7 @@ fn compare_cpp() {
             count,
         );
         assert_eq!(grid.step.to_bits(), step.to_bits());
-        let mut bins = vec![Bin::empty(); count];
+        let mut bins = vec![Bin::<false>::empty(); count];
         grid.insert(
             Fragment {
                 bounds,

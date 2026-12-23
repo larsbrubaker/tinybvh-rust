@@ -1,16 +1,14 @@
 // TinyBVH SplitSmallExact and SortByCentroid.
-use super::{union, Builder, Float, Fragment, Index, Node};
+use super::{Bin, Builder, Float, Fragment, Index, Node};
 
 #[inline]
 fn centroid_key(item: &Fragment, k: usize) -> u64 {
     let b = item.bounds;
     let bits = (b.min[k] + b.max[k]).to_bits();
-    let sign = 1 << (Index::BITS - 1);
-    let key = if bits & sign == 0 { bits ^ sign } else { !bits };
-    key as u64
+    crate::hq_tasks::centroid_order(bits as u64, Index::BITS == 64)
 }
 
-impl Builder<'_> {
+impl<const NEON: bool> Builder<'_, NEON> {
     pub(super) fn exact(
         &self,
         n: Node,
@@ -23,8 +21,8 @@ impl Builder<'_> {
         // preserves its finite SAH score, so the first eligible axis
         // wins all ties. Keep the general sweep for unordered scores.
         if let [a, b] = f {
-            let x = union(Node::empty(), a.bounds);
-            let y = union(Node::empty(), b.bounds);
+            let x = Bin::<NEON>::merge(Node::empty(), a.bounds);
+            let y = Bin::<NEON>::merge(Node::empty(), b.bounds);
             let cost = split_cost.score(x, 1, y, 1);
             if cost >= best {
                 return None;
@@ -63,12 +61,12 @@ impl Builder<'_> {
             let mut right = [Node::empty(); 8];
             let mut r = Node::empty();
             for j in (1..f.len()).rev() {
-                r = union(r, f[order[j]].bounds);
+                r = Bin::<NEON>::merge(r, f[order[j]].bounds);
                 right[j] = r;
             }
             let mut l = Node::empty();
             for j in 1..f.len() {
-                l = union(l, f[order[j - 1]].bounds);
+                l = Bin::<NEON>::merge(l, f[order[j - 1]].bounds);
                 let c = split_cost.score(l, j, right[j], f.len() - j);
                 if c >= best {
                     continue;

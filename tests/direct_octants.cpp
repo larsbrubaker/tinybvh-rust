@@ -3,6 +3,8 @@
 #define TINYBVH_IMPLEMENTATION
 #include "tiny_bvh.h"
 #include <cstdio>
+#include <iterator>
+#include <limits>
 #include <vector>
 using namespace tinybvh;
 
@@ -43,7 +45,11 @@ template<class F,class I,class V,class Vertex> void run() {
     eight.Build(mesh.data(),I(count));
     uint32_t seed=0x53cdef9;
     auto rnd=[&](){seed=1664525u*seed+1013904223u;return F(seed>>16)/32768-1;};
-    for (unsigned i=0;i<1024;i++) {
+    // Each extra limit exercises all eight direction octants. A negative
+    // limit still visits the root in tinybvh_wide_intersect.
+    const F limits[] = {F(-1), -std::numeric_limits<F>::min(), F(-0.), F(0),
+                        -std::numeric_limits<F>::infinity()};
+    for (unsigned i=0;i<1024+8*std::size(limits);i++) {
         V o(0,0,8), d(0,0,-1);
         for (int k=0;k<3;k++) {
             F sign=(i>>k)&1 ? 1 : -1;
@@ -53,7 +59,7 @@ template<class F,class I,class V,class Vertex> void run() {
             if (i>=24 && i<48 && k!=int((i-24)/8)) d[k]=sign*F(0), o[k]=F(-0.);
             emit(o[k]); emit(d[k]);
         }
-        const F limit=i%9==0 ? F(0.25) : i%5==0 ? F(1) : F(8);
+        const F limit=i>=1024 ? limits[(i-1024)/8] : i%9==0 ? F(0.25) : i%5==0 ? F(1) : F(8);
         emit(limit);
         impl::Ray<F,I> ray(o,d,limit);
         // The ID of a previous hit is independent of the current object.

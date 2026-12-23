@@ -13,12 +13,21 @@ pub(super) struct Fragment {
     pub(super) clipped: bool,
 }
 #[derive(Clone, Copy)]
-struct Bin {
+struct Bin<const NEON: bool> {
     bounds: Node,
     enter: usize,
     exit: usize,
 }
-impl Bin {
+impl<const NEON: bool> Bin<NEON> {
+    // ARM specializes the BinBox helpers for both precisions. Fragment
+    // setup, forced splits and recomputed spatial bounds use ordinary
+    // vector min/max even when these helpers use NEON.
+    #[inline]
+    fn merge(mut a: Node, b: Node) -> Node {
+        super::tree::grow::<NEON>(&mut a, b.min, b.max);
+        a
+    }
+
     fn empty() -> Self {
         Self {
             bounds: Node::empty(),
@@ -119,21 +128,26 @@ impl Grid {
     }
     // Clip once per plane in increasing order. Only the right polygon
     // survives to the next bin. The first cut discards the portion below it.
-    fn insert(&self, f: Fragment, g: Geometry<'_>, bins: &mut [Bin]) {
+    fn insert<const NEON: bool>(&self, f: Fragment, g: Geometry<'_>, bins: &mut [Bin<NEON>]) {
         match self.axis {
-            0 => self.insert_axis::<0>(f, g, bins),
-            1 => self.insert_axis::<1>(f, g, bins),
-            2 => self.insert_axis::<2>(f, g, bins),
+            0 => self.insert_axis::<0, NEON>(f, g, bins),
+            1 => self.insert_axis::<1, NEON>(f, g, bins),
+            2 => self.insert_axis::<2, NEON>(f, g, bins),
             _ => unreachable!("a triangle has three axes"),
         }
     }
-    fn insert_axis<const K: usize>(&self, f: Fragment, g: Geometry<'_>, bins: &mut [Bin]) {
+    fn insert_axis<const K: usize, const NEON: bool>(
+        &self,
+        f: Fragment,
+        g: Geometry<'_>,
+        bins: &mut [Bin<NEON>],
+    ) {
         let k = K;
         let (start, end) = (self.bin(f.bounds.min), self.bin(f.bounds.max));
         bins[start].enter += 1;
         bins[end].exit += 1;
         if start == end {
-            bins[start].bounds = union(bins[start].bounds, f.bounds);
+            bins[start].bounds = Bin::<NEON>::merge(bins[start].bounds, f.bounds);
             return;
         }
         let [a, b, c] = g.triangle(f.id);
@@ -157,7 +171,7 @@ impl Grid {
                     left.grow(a, a);
                 }
                 if area(left) > 0. {
-                    bins[end].bounds = union(bins[end].bounds, left);
+                    bins[end].bounds = Bin::<NEON>::merge(bins[end].bounds, left);
                 }
                 break;
             }
@@ -185,7 +199,7 @@ impl Grid {
                 }
                 if area(left) > 0. {
                     let bin = &mut bins[plane - 1];
-                    bin.bounds = union(bin.bounds, left);
+                    bin.bounds = Bin::<NEON>::merge(bin.bounds, left);
                 }
             }
             if count == 0 {
@@ -207,8 +221,8 @@ struct Plan {
     nr: usize,
     spatial: bool,
 }
-fn sweep<const BINS: usize>(
-    bins: &[Bin; BINS],
+fn sweep<const BINS: usize, const NEON: bool>(
+    bins: &[Bin<NEON>; BINS],
     count: usize,
     axis: usize,
     split_cost: SplitCost,
@@ -218,14 +232,14 @@ fn sweep<const BINS: usize>(
     let mut r = Node::empty();
     let mut nr = 0;
     for i in (1..count).rev() {
-        r = union(r, bins[i].bounds);
+        r = Bin::<NEON>::merge(r, bins[i].bounds);
         nr += bins[i].exit;
         right[i] = (r, nr);
     }
     let mut l = Node::empty();
     let mut nl = 0;
     for pos in 0..count - 1 {
-        l = union(l, bins[pos].bounds);
+        l = Bin::<NEON>::merge(l, bins[pos].bounds);
         nl += bins[pos].enter;
         let (r, nr) = right[pos + 1];
         accept(Plan {
@@ -241,12 +255,12 @@ fn sweep<const BINS: usize>(
     }
 }
 // Only large nodes warrant additional workers before child tasks exist.
-// Merge in source order so equal extrema retain the last operand's zero sign.
-fn bin_slices<const N: usize, const BINS: usize>(
+// Scalar bins need source order to preserve the last operand on ties.
+fn bin_slices<const N: usize, const BINS: usize, const NEON: bool>(
     f: &[Fragment],
     workers: usize,
-    fill: impl Fn(&[Fragment], &mut [[Bin; BINS]; N]) + Sync,
-) -> [[Bin; BINS]; N] {
+    fill: impl Fn(&[Fragment], &mut [[Bin<NEON>; BINS]; N]) + Sync,
+) -> [[Bin<NEON>; BINS]; N] {
     let mut bins = [[Bin::empty(); BINS]; N];
     if workers <= 1 || f.len() < 50000 {
         fill(f, &mut bins);
@@ -272,7 +286,7 @@ fn bin_slices<const N: usize, const BINS: usize>(
             for (dst, src) in bins.iter_mut().flatten().zip(local.iter().flatten()) {
                 dst.enter += src.enter;
                 dst.exit += src.exit;
-                dst.bounds = union(dst.bounds, src.bounds);
+                dst.bounds = Bin::<NEON>::merge(dst.bounds, src.bounds);
             }
         }
     });
@@ -282,7 +296,7 @@ fn bin_slices<const N: usize, const BINS: usize>(
 mod schedule;
 
 #[derive(Clone, Copy)]
-struct Builder<'a> {
+struct Builder<'a, const NEON: bool> {
     ctx: Option<crate::BvhContext<'static>>,
     costs: crate::SahCosts,
     g: Geometry<'a>,
@@ -293,7 +307,7 @@ struct Builder<'a> {
     force: bool,
     leaf_prims: usize,
 }
-impl Builder<'_> {
+impl<const NEON: bool> Builder<'_, NEON> {
     fn split_cost(&self, n: Node) -> SplitCost {
         SplitCost {
             traversal: self.costs.traversal as Float,
@@ -313,7 +327,7 @@ impl Builder<'_> {
         let mut best = None;
         let mut score = f.len() as Float * self.costs.intersection as Float;
         let scale = extent.map(|x| count as Float / x);
-        let fill = |f: &[Fragment], bins: &mut [[Bin; BINS]; 3]| {
+        let fill = |f: &[Fragment], bins: &mut [[Bin<NEON>; BINS]; 3]| {
             for item in f {
                 let b = item.bounds;
                 for k in 0..3 {
@@ -321,7 +335,7 @@ impl Builder<'_> {
                     let bin = &mut bins[k][j];
                     bin.enter += 1;
                     bin.exit += 1;
-                    bin.bounds = union(bin.bounds, b);
+                    bin.bounds = Bin::<NEON>::merge(bin.bounds, b);
                 }
             }
         };
@@ -368,7 +382,8 @@ impl Builder<'_> {
         let smallest = if extent[k] < extent[2] { k } else { 2 };
         axes = crate::partition::spatial_axes(axes, smallest as u8, self.skip_smallest);
         score *= 0.985f32 as Float;
-        let parallel = sliced.map(|ctx| schedule::spatial::<BINS>(f, ctx, self.g, n, count, axes));
+        let parallel =
+            sliced.map(|ctx| schedule::spatial::<BINS, NEON>(f, ctx, self.g, n, count, axes));
         for k in 0..3 {
             if axes & (1 << k) == 0 {
                 continue;
@@ -378,7 +393,7 @@ impl Builder<'_> {
                 &parts[k]
             } else {
                 let grid = Grid::new(n, k, count);
-                local = bin_slices::<1, BINS>(f, workers, |f, bins| {
+                local = bin_slices::<1, BINS, NEON>(f, workers, |f, bins| {
                     for &item in f {
                         grid.insert(item, self.g, &mut bins[0]);
                     }
@@ -444,7 +459,7 @@ impl Plan {
     }
 }
 
-impl Builder<'_> {
+impl<const NEON: bool> Builder<'_, NEON> {
     fn partition<const BINS: usize>(
         &self,
         n: Node,
@@ -561,7 +576,7 @@ impl<'a> Bvh<'a> {
         geometry: Geometry<'a>,
         options: crate::HqOptions,
     ) -> Self {
-        Self::spatial_build_tuned::<EVEN, ODD>(
+        Self::spatial_build_tuned::<EVEN, ODD, false>(
             geometry,
             options,
             1e-3,
@@ -571,7 +586,7 @@ impl<'a> Bvh<'a> {
             Default::default(),
         )
     }
-    pub(super) fn spatial_build_tuned<const EVEN: usize, const ODD: usize>(
+    pub(super) fn spatial_build_tuned<const EVEN: usize, const ODD: usize, const NEON: bool>(
         geometry: Geometry<'a>,
         options: crate::HqOptions,
         min_overlap: f32,
@@ -607,7 +622,7 @@ impl<'a> Bvh<'a> {
         let (mut nodes, mut indices) = pool.buffers(slots);
         nodes.extend([root, Node::default()]);
         let small = std::array::from_fn(|k| (root.max[k] - root.min[k]) * 1e-7f32 as Float);
-        let builder = Builder {
+        let builder = Builder::<NEON> {
             ctx: threaded,
             costs,
             g: geometry,

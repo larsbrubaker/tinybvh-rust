@@ -52,6 +52,22 @@ impl Node {
     }
 }
 
+// NEON vmin/vmax prefer negative/positive zero respectively.
+pub(super) fn grow<const SIGNED: bool>(n: &mut Node, lo: Vec3, hi: Vec3) {
+    if !SIGNED {
+        n.grow(lo, hi);
+        return;
+    }
+    for k in 0..3 {
+        if lo[k].total_cmp(&n.min[k]).is_lt() {
+            n.min[k] = lo[k];
+        }
+        if hi[k].total_cmp(&n.max[k]).is_gt() {
+            n.max[k] = hi[k];
+        }
+    }
+}
+
 // Only an owned, previously built tree can supply construction storage.
 // The logical size is independent of allocator rounding and Vec growth.
 #[derive(Default)]

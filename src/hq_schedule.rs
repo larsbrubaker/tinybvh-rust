@@ -63,9 +63,9 @@ pub(super) fn prepare(
 }
 
 impl Jobs {
-    pub(super) fn submit<const EVEN: usize, const ODD: usize>(
+    pub(super) fn submit<const EVEN: usize, const ODD: usize, const NEON: bool>(
         &mut self,
-        builder: &Builder<'_>,
+        builder: &Builder<'_, NEON>,
         slot: usize,
         node: Node,
         work: Work<'_>,
@@ -150,19 +150,19 @@ impl Jobs {
 fn span(f: &[Fragment], i: usize, count: usize) -> &[Fragment] {
     &f[slice_start(f.len(), i, count)..slice_start(f.len(), i + 1, count)]
 }
-fn combine(dst: &mut [Bin], src: &[Bin]) {
+fn combine<const NEON: bool>(dst: &mut [Bin<NEON>], src: &[Bin<NEON>]) {
     for (d, s) in dst.iter_mut().zip(src) {
         d.enter += s.enter;
         d.exit += s.exit;
-        d.bounds = union(d.bounds, s.bounds);
+        d.bounds = Bin::<NEON>::merge(d.bounds, s.bounds);
     }
 }
 
-pub(super) fn objects<const B: usize>(
+pub(super) fn objects<const B: usize, const NEON: bool>(
     f: &[Fragment],
     ctx: &BvhContext<'_>,
-    fill: impl Fn(&[Fragment], &mut [[Bin; B]; 3]) + Sync,
-) -> [[Bin; B]; 3] {
+    fill: impl Fn(&[Fragment], &mut [[Bin<NEON>; B]; 3]) + Sync,
+) -> [[Bin<NEON>; B]; 3] {
     let count = hq_tasks::bins(f.len());
     let mut jobs: Vec<_> = (0..count).map(|i| (i, [[Bin::empty(); B]; 3])).collect();
     dispatch(&mut jobs, 1, Some(ctx), |batch| {
@@ -179,14 +179,14 @@ pub(super) fn objects<const B: usize>(
     bins
 }
 
-pub(super) fn spatial<const B: usize>(
+pub(super) fn spatial<const B: usize, const NEON: bool>(
     f: &[Fragment],
     ctx: &BvhContext<'_>,
     g: Geometry<'_>,
     n: Node,
     active: usize,
     axes: u8,
-) -> Vec<[Bin; B]> {
+) -> Vec<[Bin<NEON>; B]> {
     let count = hq_tasks::bins(f.len());
     let mut jobs: Vec<_> = (0..3 * count).map(|i| (i, [Bin::empty(); B])).collect();
     dispatch(&mut jobs, 1, Some(ctx), |batch| {

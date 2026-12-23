@@ -1,7 +1,7 @@
 //! Versioned settings from tiny_bvh_c.h. The scalar controls, including
 //! SAH costs, stay single precision for both single and double trees.
-use super::{fail, Code};
-use crate::{BonsaiOptions, BonsaiTopTree, BuildSettings, SahCosts, SimdBuilder};
+use super::{fail, Code, Quality};
+use crate::{BonsaiOptions, BonsaiTopTree, BuildSettings, CpuKernel, SahCosts, SimdBuilder};
 
 pub const BUILD_PRESPLIT: u32 = 1 << 0;
 pub const BUILD_SPATIAL_SPLITS: u32 = 1 << 1;
@@ -93,9 +93,31 @@ impl Settings {
         })
     }
 
+    pub(super) fn for_build(
+        &self,
+        kernel: CpuKernel,
+        quality: Quality,
+    ) -> Result<BuildSettings, Code> {
+        let mut s = self.to_build_settings()?;
+        s.use_spatial_splits |= quality == Quality::High;
+        s.simd = match kernel {
+            CpuKernel::Neon if self.flags & BUILD_USE_SIMD != 0 => Some(SimdBuilder::Neon),
+            CpuKernel::Avx2 if self.flags & BUILD_USE_SIMD != 0 => Some(SimdBuilder::Avx),
+            // Disabling BuildSIMD routes spatial builds to SBVH. ARM
+            // still uses its BinBox helpers within that builder. Keep
+            // this dispatch choice local to the build, not saved flags.
+            CpuKernel::Neon if s.use_spatial_splits && quality != Quality::Quick => {
+                s.binned_bvh = true;
+                Some(SimdBuilder::Neon)
+            }
+            _ => None,
+        };
+        Ok(s)
+    }
+
     /// Select active parameters for a Rust build after [Self::validate].
     /// The host chooses the available SIMD builder for single precision.
-    /// Double precision always uses scalar construction.
+    /// Double precision uses scalar construction with target-specific SBVH bin reductions.
     pub fn to_build_settings(&self) -> Result<BuildSettings, Code> {
         self.validate()?;
         let enabled = |mask| self.flags & mask != 0;

@@ -1,11 +1,8 @@
 macro_rules! edit_tree {
     ($($tokens:tt)*) => { edit_layout!([Packed, Packed8], [Pair, Wide], $($tokens)*) };
 }
-use super::{fail, Code, Layout, Quality, Settings, BUILD_USE_SIMD};
-use crate::{
-    Bvh, BvhSlot, CpuBvh, CpuKernel, DynamicCpuBvh, ProtocolBinary, Ray, SimdBuilder, Triangle,
-    Vec3,
-};
+use super::{fail, Code, Layout, Quality, Settings};
+use crate::{Bvh, BvhSlot, CpuBvh, CpuKernel, DynamicCpuBvh, ProtocolBinary, Ray, Triangle, Vec3};
 
 #[path = "protocol_pairs.rs"]
 mod pairs;
@@ -231,15 +228,7 @@ impl<'a> SingleHandle<'a> {
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
-        let mut s = self.settings.to_build_settings()?;
-        if self.settings.flags & BUILD_USE_SIMD != 0 {
-            s.simd = match self.kernel {
-                CpuKernel::Neon => Some(SimdBuilder::Neon),
-                CpuKernel::Avx2 => Some(SimdBuilder::Avx),
-                CpuKernel::Scalar | CpuKernel::Sse42 => None,
-            };
-        }
-        s.use_spatial_splits |= quality == Quality::High;
+        let mut s = self.settings.for_build(self.kernel, quality)?;
         // The protocol accepts 128 on write. An alternating SBVH would
         // need a 129th bin at odd depths, outside the upstream scratch array.
         if quality != Quality::Quick

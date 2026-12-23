@@ -476,21 +476,8 @@ fn prepare_bounds<const SIGNED: bool>(
     (root, fragments)
 }
 
-// NEON vmin/vmax prefer negative/positive zero respectively.
-fn grow<const SIGNED: bool>(n: &mut Node, lo: [f32; 3], hi: [f32; 3]) {
-    if !SIGNED {
-        n.grow(lo, hi);
-        return;
-    }
-    for k in 0..3 {
-        if lo[k].total_cmp(&n.min[k]).is_lt() {
-            n.min[k] = lo[k];
-        }
-        if hi[k].total_cmp(&n.max[k]).is_gt() {
-            n.max[k] = hi[k];
-        }
-    }
-}
+use super::tree::grow;
+
 fn tiny<const SIGNED: bool, const AVX: bool>(
     node: Node,
     frags: &[Node],

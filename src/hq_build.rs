@@ -1,7 +1,7 @@
 // BuildHQTask subdivision shared by native and caller-scheduled builders.
 use super::{merge_subtree, schedule, Builder, Fragment, Index, Node};
 
-impl Builder<'_> {
+impl<const NEON: bool> Builder<'_, NEON> {
     // Ping-pong between the two scratch arrays. Each child receives half the
     // unoccupied space, exactly as with the original absolute slice offsets.
     pub(super) fn build<const EVEN: usize, const ODD: usize>(
@@ -76,7 +76,7 @@ impl Builder<'_> {
                 // offset is meaningful only inside the submitted job.
                 let root = nodes[slot];
                 nodes[slot].left_first = 0;
-                jobs.submit::<ODD, EVEN>(self, slot, root, submitted);
+                jobs.submit::<ODD, EVEN, NEON>(self, slot, root, submitted);
                 self.build::<ODD, EVEN>(
                     nodes,
                     child + usize::from(spawn_left),

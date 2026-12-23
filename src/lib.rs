@@ -164,7 +164,8 @@ impl SahCosts {
 /// Selection and tuning for the upstream `Build` overloads.
 /// Bounds-only inputs use only costs, bins, keep_splitting and threads.
 /// `Default` follows the host's SIMD support. Use `simd: None` to request
-/// the scalar reference path on all machines. Double precision is scalar.
+/// the scalar reference path on all machines. Double precision has no
+/// BuildSIMD path. Its SBVH bins use ARM zero-sign rules with `Some(SimdBuilder::Neon)`.
 #[derive(Clone, Copy, Debug)]
 pub struct BuildSettings {
     /// Weights for construction, SAH, EPO and ray cost accumulation.

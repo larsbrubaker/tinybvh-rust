@@ -310,6 +310,31 @@ fn wide_leaf_round_trip(count:u32,offset:u32)
                  r==(0x80000000u32 | (count << 16) | offset);
 }
 
+// Compare the unsigned Rust sort key to the signed C++ XOR and shift
+// after the centroid sum. Every input bit pattern is admitted.
+fn centroid_f64(bits:u64, slot:u64)
+    requires slot < 8,
+{
+    let biased=hq_tasks::centroid_order(bits,true);
+    let key=partition::fragment_key(biased,slot);
+    assert((key ^ 0x8000000000000000u64) ==
+        (((bits ^ ((((bits as i64) >> 63) as u64) & 0x7fffffffffffffffu64)) & !7u64) | slot))
+        by(bit_vector)
+        requires slot < 8, key == ((biased & !7u64) | slot),
+                 biased == (if bits & 0x8000000000000000u64 == 0 { bits ^ 0x8000000000000000u64 } else { !bits });
+}
+fn centroid_f32(bits:u32, slot:u64)
+    requires slot < 8,
+{
+    let biased=hq_tasks::centroid_order(bits as u64,false);
+    let key=partition::fragment_key(biased,slot);
+    assert(key <= 0xffffffff && ((key as u32) ^ 0x80000000u32) ==
+        (((bits ^ ((((bits as i32) >> 31) as u32) & 0x7fffffffu32)) & !7u32) | (slot as u32)))
+        by(bit_vector)
+        requires slot < 8, key == ((biased & !7u64) | slot),
+                 biased == (if (bits as u64) & 0x80000000u64 == 0 { (bits as u64) ^ 0x80000000u64 } else { (bits as u64) ^ 0xffffffffu64 });
+}
+
 fn exact_fragment_order(a:u64,b:u64,x:u64,y:u64)
     requires x<8,y<8,
 {

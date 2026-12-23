@@ -31,7 +31,12 @@ macro_rules! check {
         eight.set_kernel($kernel);
         let mut hits = [0u8; 2];
         let mut distinct = [0u32; 2];
-        for i in 0..1024 {
+        let mut rays = Vec::new();
+        let mut expected = Vec::new();
+        let bits = |h: $api::Hit| {
+            (h.t.to_bits(), h.u.to_bits(), h.v.to_bits(), h.prim, h.inst)
+        };
+        for i in 0..1064 {
             let mut read = || <$f>::from_ne_bytes(take(&mut $input));
             let od: [[$f; 2]; 3] = std::array::from_fn(|_| [read(), read()]);
             let limit = read();
@@ -98,7 +103,8 @@ macro_rules! check {
                     field!(h.prim);
                     field!(h.inst);
                     if hint == runtime {
-                        assert_eq!(direct[j], ordinary[j]);
+                        let (blocked, steps, hit) = ordinary[j];
+                        assert_eq!((blocked, steps, bits(hit)), (shadow, cost, bits(h)));
                         if h.t < limit {
                             hits[j] |= 1 << hint;
                         }
@@ -107,12 +113,27 @@ macro_rules! check {
                     }
                 }
             }
+            rays.push(ray);
+            expected.push(ordinary);
             let before = ray;
             ray.set_hit_prim(!((i * 17) as $idx));
             assert_eq!(ray.hit.prim, <$idx>::from_ne_bytes(take(&mut $input)));
             assert_eq!(ray.hit.inst, <$idx>::from_ne_bytes(take(&mut $input)));
             assert_eq!(Ray { hit: before.hit, ..ray }, before);
             assert_eq!((ray.hit.t,ray.hit.u,ray.hit.v), (limit,0.,0.));
+        }
+        // Replay the same rays with a shared traversal stack per worker.
+        for threads in [1, 3] {
+            let shadows = [four.occluded_batch(&rays, threads), eight.occluded_batch(&rays, threads)];
+            let mut a = rays.clone();
+            let mut b = rays.clone();
+            let costs = [four.intersect_batch(&mut a, threads), eight.intersect_batch(&mut b, threads)];
+            for (j, batch) in [a, b].iter().enumerate() {
+                for (i, r) in batch.iter().enumerate() {
+                    let (shadow, cost, h) = expected[i][j];
+                    assert_eq!((shadows[j][i], costs[j][i], bits(r.hit)), (shadow, cost, bits(h)));
+                }
+            }
         }
         assert_eq!(hits, [255; 2]);
         assert!(distinct.into_iter().all(|count| count > 0));
