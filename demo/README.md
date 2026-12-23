@@ -50,9 +50,12 @@ The browser test routes requests to local fixture files. It compares all first-f
 
 ## Mixed GPU instance test
 
-From the repository root, run the analytic fixture with `cargo test --test mixed_gpu`. It builds 12 instances referencing two binary trees and two compressed trees. The device checks compare all six words of each result with that same reference. They trace 1,980 rays per combination of placement (translation or affine) and compressed triangle format (precomputed or edges).
+From the repository root, run the analytic fixture with `cargo test --test mixed_gpu`. Each scene has 12 instances. Two scenes use two binary and two compressed trees with precomputed or edge triangles. The third runs the glTF host packer on three binary trees and one compressed tree. The device checks compare all six words of each result with the reference. Each scene runs 1,980 rays with translations and another 1,980 with affine transforms.
 
 ```sh
+# Compare the pinned host packing loops without a GPU.
+cargo test --locked --manifest-path demo/scene/Cargo.toml --test host
+
 # OpenCL headers and an OpenCL device are required for this comparison.
 cargo test --release --test mixed_gpu -- --include-ignored
 
@@ -65,6 +68,8 @@ MIXED=1 node demo/app-test.cjs
 ```
 
 Set `METAL=1` on macOS to use the Metal launch configuration. Run `bash demo/build.sh` without `FRAME_TESTS` to restore the normal Pages build. The normal build omits the test fixture and its browser export.
+
+For the pinned sample’s mixed layout, call [`tinybvh_scene::host::traversal`](scene/src/host.rs) with the mesh slots and four buffers (TLAS nodes, instance order, instance records and rays). Pass the returned buffers to `MixedQuery::submit`. Supply valid binary trees plus one precomputed static tree. The helper rejects holes, static opacity maps and additional static trees. Use `host::pack` for offline comparisons only. It preserves the sample’s overwrite of earlier static triangle records.
 
 For application use, call `tinybvh_explorer::MixedQuery::submit` with the shared device, queue and [11 scene buffers](../tests/support/mixed_scene.rs). Supply validated trees with binary ordered vertices and precomputed compressed triangles. For edge triangles, use `MixedQuery::submit_with_format(device, queue, buffers, false)`. All compressed trees in a batch must share one encoding.
 

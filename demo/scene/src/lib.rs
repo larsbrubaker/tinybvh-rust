@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Static, indexed glTF path shared by the TinyScene examples.
+pub mod host;
 mod math;
 pub mod mixed;
 mod opacity;

@@ -1,6 +1,19 @@
 // Fixture for kernels/traverse_tlas.cl with BLASDesc from raytracer.cl.
 use tinybvh_rust::{BuildSettings, Bvh, CwBvh, GpuBvh, Instance, Triangle};
 
+use super::host;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Edges,
+    Precomputed,
+    Host,
+}
+
+impl Layout {
+    pub const ALL: [Self; 3] = [Self::Edges, Self::Precomputed, Self::Host];
+}
+
 const N: usize = 20;
 const LAYOUTS: [u32; 4] = [2, 3, 4, 4];
 const BLAS: [usize; 12] = [2, 0, 3, 1, 1, 3, 0, 2, 3, 1, 2, 0];
@@ -110,7 +123,7 @@ fn probes(affine: bool) -> Vec<u8> {
 
 /// In the order used by mixed_opencl.cpp. Node, triangle and instance
 /// records use the pinned little-endian GPU layout.
-pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
+pub fn scene(layout: Layout, affine: bool) -> [Vec<u8>; 11] {
     assert_eq!(u32::to_ne_bytes(1), [1, 0, 0, 0]);
 
     let meshes: Vec<Vec<Triangle>> = (0..LAYOUTS.len())
@@ -120,6 +133,13 @@ pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
         .iter()
         .map(|m| Bvh::build_with_threads(m, 1))
         .collect();
+    let precomputed = layout != Layout::Edges;
+    // The pinned host can upload only one static mesh without aliasing.
+    let kinds = if layout == Layout::Host {
+        [2, 3, 4, 2]
+    } else {
+        LAYOUTS
+    };
     let mut desc = vec![];
     let mut nodes = vec![];
     let mut indices = vec![];
@@ -127,10 +147,11 @@ pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
     let mut cw_nodes = vec![];
     let mut cw_tris = vec![];
     let mut static_blas = vec![];
+    let mut binary = Vec::new();
     // Prefix guarantees that reading from offset zero cannot accidentally
     // reproduce the coverage of the second binary BLAS.
     let mut maps = vec![0; 32];
-    for (b, &kind) in LAYOUTS.iter().enumerate() {
+    for (b, &kind) in kinds.iter().enumerate() {
         let mut d = [0, 0, 0, (b * N) as u32, NONE, 0, 0, kind];
         if kind == 4 {
             let mut source = Bvh::build_with_threads(&meshes[b], 1);
@@ -159,9 +180,18 @@ pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
                     maps.extend([if id % 2 == 0 { 0xaaaaaaaa } else { 0x55555555 }; 32]);
                 }
             }
-            nodes.extend(gpu.node_bytes());
-            indices.extend(words(trees[b].primitive_indices().iter().copied()));
-            tris.extend(gpu.vertex_bytes());
+            let data = (
+                gpu.node_bytes(),
+                words(trees[b].primitive_indices().iter().copied()),
+                gpu.vertex_bytes(),
+            );
+            if layout == Layout::Host {
+                binary.push(data);
+            } else {
+                nodes.extend(data.0);
+                indices.extend(data.1);
+                tris.extend(data.2);
+            }
         }
         desc.extend(words(d));
     }
@@ -178,7 +208,7 @@ pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
             } else {
                 [1., 0., 0., x, 0., 1., 0., y, 0., 0., 1., z, 0., 0., 0., 1.]
             };
-            if b < 2 {
+            if kinds[b] != 4 {
                 Instance::new(&trees[b], t)
             } else {
                 Instance::from_cwbvh(&static_blas[b - 2], t)
@@ -195,14 +225,51 @@ pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
     );
     let order = top.binary().primitive_indices();
     assert!(top.nodes().len() > 1 && order.iter().enumerate().any(|(i, &id)| i != id as usize));
-    [
-        top.nodes().iter().flat_map(|n| n.to_ne_bytes()).collect(),
-        words(order.iter().copied()),
-        instances
+    let top_nodes = top.nodes().iter().flat_map(|n| n.to_ne_bytes()).collect();
+    let order = words(order.iter().copied());
+    let records = instances
+        .iter()
+        .zip(BLAS)
+        .flat_map(|(item, b)| item.to_ne_bytes(b as u32))
+        .collect();
+    let probes = probes(affine);
+    if layout == Layout::Host {
+        let maps = words(maps);
+        let fat = [0u8; N * 192];
+        let mut binary = binary.iter();
+        let pool: Vec<_> = kinds
             .iter()
-            .zip(BLAS)
-            .flat_map(|(item, b)| item.to_ne_bytes(b as u32))
-            .collect(),
+            .enumerate()
+            .map(|(b, &kind)| {
+                let mesh = if kind == 4 {
+                    host::Mesh {
+                        kind,
+                        nodes: &cw_nodes,
+                        indices: &[],
+                        triangles: &cw_tris,
+                        fat: &fat,
+                        maps: &[],
+                    }
+                } else {
+                    let (nodes, indices, triangles) = binary.next().unwrap();
+                    host::Mesh {
+                        kind,
+                        nodes,
+                        indices,
+                        triangles,
+                        fat: &fat,
+                        maps: if b == 1 { &maps[128..] } else { &[] },
+                    }
+                };
+                Some(mesh)
+            })
+            .collect();
+        return host::traversal(&pool, [top_nodes, order, records, probes]).unwrap();
+    }
+    [
+        top_nodes,
+        order,
+        records,
         desc,
         nodes,
         indices,
@@ -210,6 +277,6 @@ pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
         cw_nodes,
         cw_tris,
         words(maps),
-        probes(affine),
+        probes,
     ]
 }

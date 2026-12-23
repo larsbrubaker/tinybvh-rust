@@ -4,6 +4,8 @@
 mod scene_opacity;
 #[path="../demo/scene/src/mixed.rs"]
 mod mixed;
+#[path="../demo/scene/src/host.rs"]
+mod host;
 #[path="../src/block_offsets.rs"] mod block_offsets;
 #[path="../src/convert_tasks.rs"] mod convert_tasks;
 mod emission;

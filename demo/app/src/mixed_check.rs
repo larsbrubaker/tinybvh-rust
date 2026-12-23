@@ -5,13 +5,15 @@ mod mixed_expected;
 mod mixed_scene;
 
 use super::MixedQuery;
+use mixed_scene::Layout;
 use std::sync::Arc;
+use tinybvh_demo::host;
 use wgpu::{Device, Queue};
 
 struct Case {
     query: MixedQuery,
     expected: Vec<[u32; 6]>,
-    precomputed: bool,
+    layout: Layout,
     affine: bool,
 }
 
@@ -23,20 +25,20 @@ struct Check {
 impl Check {
     fn start(device: Arc<Device>, queue: Arc<Queue>) -> Result<Self, String> {
         let mut pending = Vec::new();
-        for precomputed in [true, false] {
+        for layout in Layout::ALL {
             for affine in [false, true] {
-                let scene = mixed_scene::scene(precomputed, affine);
-                let expected = mixed_expected::expected(&scene, precomputed, affine);
+                let scene = mixed_scene::scene(layout, affine);
+                let expected = mixed_expected::expected(&scene, layout, affine);
                 let query = MixedQuery::submit_with_format(
                     device.clone(),
                     queue.clone(),
                     scene,
-                    precomputed,
+                    layout != Layout::Edges,
                 )?;
                 pending.push(Case {
                     query,
                     expected,
-                    precomputed,
+                    layout,
                     affine,
                 });
             }
@@ -59,8 +61,8 @@ impl Check {
             for (i, (a, b)) in records.iter().zip(&case.expected).enumerate() {
                 if a != b {
                     return Err(format!(
-                        "mixed ray {i} (precomputed={}, affine={}): got {a:08x?}, expected {b:08x?}",
-                        case.precomputed, case.affine
+                        "mixed ray {i} (layout={:?}, affine={}): got {a:08x?}, expected {b:08x?}",
+                        case.layout, case.affine
                     ));
                 }
             }
@@ -82,7 +84,7 @@ fn mixed_descriptors() {
         match check.poll().unwrap() {
             0 => assert!(start.elapsed().as_secs() < 120),
             n => {
-                assert_eq!(n, 7_920);
+                assert_eq!(n, 11_880);
                 break;
             }
         }

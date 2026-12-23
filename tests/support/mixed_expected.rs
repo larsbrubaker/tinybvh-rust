@@ -1,6 +1,7 @@
 // Independent oracle for mixed_scene.rs. All triangles are unit right
 // triangles in local XY planes. Invert the affine map by hand. The
 // coordinates are dyadic so the analytic answers are exact in f32.
+use super::mixed_scene::Layout;
 const PLACEMENTS: [usize; 12] = [2, 0, 3, 1, 1, 3, 0, 2, 3, 1, 2, 0];
 type Buffers = [Vec<u8>; 11];
 
@@ -18,6 +19,7 @@ fn offset(i: usize) -> [f32; 3] {
 
 struct Walk<'a> {
     buffers: &'a Buffers,
+    layout: Layout,
     distances: [[f32; 20]; 12],
     world_direction: [f32; 3],
     local_direction: [f32; 3],
@@ -41,7 +43,7 @@ impl Walk<'_> {
                     self.limit = self.limit.min(self.distances[i][prim]);
                 } else {
                     let i = word(&buffers[1], k) as usize;
-                    if PLACEMENTS[i] < 2 {
+                    if PLACEMENTS[i] < 2 || (self.layout == Layout::Host && PLACEMENTS[i] == 3) {
                         let xyz = offset(i);
                         let local = std::array::from_fn(|j| self.translated_origin[j] - xyz[j]);
                         total += self.steps(0, local, Some(i));
@@ -90,7 +92,7 @@ impl Walk<'_> {
 }
 
 /// Return distance and barycentric bits, packed ID, shadow flag and steps.
-pub fn expected(buffers: &[Vec<u8>; 11], precomputed: bool, affine: bool) -> Vec<[u32; 6]> {
+pub fn expected(buffers: &[Vec<u8>; 11], layout: Layout, affine: bool) -> Vec<[u32; 6]> {
     let mut rejected = 0;
     let mut out = Vec::new();
     assert_eq!(buffers[10].len(), 1980 * 48);
@@ -110,6 +112,7 @@ pub fn expected(buffers: &[Vec<u8>; 11], precomputed: bool, affine: bool) -> Vec
         let [dx, dy, dz] = inverse(world_direction);
         let mut walk = Walk {
             buffers,
+            layout,
             distances: [[f32::INFINITY; 20]; 12],
             world_direction,
             local_direction: [dx, dy, dz],
@@ -129,7 +132,10 @@ pub fn expected(buffers: &[Vec<u8>; 11], precomputed: bool, affine: bool) -> Vec
                 if d <= 0. || a < 0. || b < 0. || a + b > 1. {
                     continue;
                 }
-                if precomputed && blas >= 2 && a + b == 1. {
+                if a + b == 1.
+                    && (layout == Layout::Precomputed && blas >= 2
+                        || layout == Layout::Host && blas == 2)
+                {
                     continue;
                 }
                 assert!(a > 0. && b > 0.);

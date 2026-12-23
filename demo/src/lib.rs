@@ -4,7 +4,7 @@ pub use optimizer::OptimizerSweep;
 pub mod timing;
 use agg_gui::{Color, Framebuffer, GfxCtx};
 use glam::Vec3;
-pub use tinybvh_scene::mixed;
+pub use tinybvh_scene::{host, mixed};
 mod camera;
 pub mod foliage;
 mod hierarchy;
