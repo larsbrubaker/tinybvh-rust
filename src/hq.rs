@@ -639,6 +639,9 @@ impl<'a> Bvh<'a> {
             ctx.barrier();
             jobs.join(&mut nodes, &mut indices);
         }
+        // Each successful two-sided clip adds one live reference. Read
+        // that count before padding an unsplit root to its reserved size.
+        let next_frag = Index::try_from(indices.len()).expect("fragment counter overflow");
         // Upstream Compact returns immediately for a single root leaf.
         if nodes[0].is_leaf() {
             indices.resize(capacity, 0);
@@ -651,6 +654,7 @@ impl<'a> Bvh<'a> {
             pool: Some(slots),
             reusable_pool: true,
             threaded_build,
+            next_frag,
             saved_settings: None,
             leaf_limit: if options.keep_splitting {
                 options.leaf_prims.max(1) as Index

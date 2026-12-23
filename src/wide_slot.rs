@@ -65,6 +65,7 @@ enum Storage<'a, const M: usize> {
     Empty {
         wide: LayoutState,
         opacity_resolution: u32,
+        next_frag: Index,
         binary: LayoutState,
     },
     Owned {
@@ -98,6 +99,7 @@ impl<const M: usize> Default for MbvhSlot<'_, M> {
         Self {
             storage: Storage::Empty {
                 opacity_resolution: 0,
+                next_frag: 0,
                 wide: LayoutState::empty(HEADER + (3 << 24)),
                 binary: LayoutState::empty(HEADER),
             },
@@ -196,6 +198,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             None => Storage::Empty {
                 wide: source.wide_state(),
                 opacity_resolution: source.opacity_resolution(),
+                next_frag: source.next_frag(),
                 binary: source.binary_state(),
             },
         };
@@ -230,6 +233,13 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
     }
     pub fn options(&self) -> WideOptions<'a> {
         self.options
+    }
+
+    fn next_frag(&self) -> Index {
+        match &self.storage {
+            Storage::Empty { next_frag, .. } => *next_frag,
+            _ => self.binary().unwrap().next_frag,
+        }
     }
 
     fn opacity_resolution(&self) -> u32 {
@@ -268,6 +278,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         let empty = Storage::Empty {
             wide: self.wide_state().released(),
             opacity_resolution: self.opacity_resolution(),
+            next_frag: self.next_frag(),
             binary: self.binary_state().released(),
         };
         let storage = std::mem::replace(&mut self.storage, empty);
@@ -326,11 +337,14 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         }
         // Move only owned buffers into the new build. A borrowed tree
         // stays with its caller. Load has no reusable construction pool.
-        let (pool, mut old) = match self.release_ownership().map(|slot| slot.storage) {
+        let (mut pool, mut old) = match self.release_ownership().map(|slot| slot.storage) {
             Some(Storage::Owned { binary, wide }) => (binary.into_build_pool(), Some(wide)),
             Some(Storage::External { wide, .. }) => (Default::default(), Some(wide)),
             _ => (Default::default(), None),
         };
+        if self.owns_binary {
+            pool.next_frag = self.next_frag();
+        }
         let mut binary = Bvh::configured_with_pool(geometry, settings, pool);
         if retain {
             binary.opacity = self.binary_map;

@@ -44,6 +44,7 @@ pub struct VerboseBvh<'a> {
     // configure the intermediate verbose tree or a fresh binary tree.
     binary_settings: Option<super::cache::SavedSettings>,
     binary_threaded: bool,
+    binary_next_frag: Index,
     refittable: bool,
     ordered: bool,
     over_indices: bool,
@@ -146,6 +147,7 @@ impl<'a> VerboseBvh<'a> {
             binary_pool: tree.bounded_pool(),
             binary_settings: tree.saved_settings.as_deref().cloned(),
             binary_threaded: tree.threaded_build,
+            binary_next_frag: tree.next_frag,
             over_indices: tree.is_over_indices(),
             geometry: tree.geometry.clone(),
             indices: tree.indices.clone(),
@@ -213,6 +215,7 @@ impl<'a> VerboseBvh<'a> {
         Bvh {
             pool: Some(self.binary_pool.max(self.nodes.len())),
             threaded_build: self.binary_threaded,
+            next_frag: self.binary_next_frag,
             reusable_pool: false,
             costs: self.costs,
             geometry: self.geometry.clone(),
@@ -450,6 +453,7 @@ impl<'a> Bvh<'a> {
         }
         let mut result = source.collapse_binary(None);
         result.threaded_build = true;
+        result.next_frag = 0;
         result.pool = Some(if compact {
             source.nodes.len()
         } else {

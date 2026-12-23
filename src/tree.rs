@@ -59,6 +59,8 @@ pub(super) struct BuildPool {
     // A caller-supplied pool is scoped to construction, never retained by a tree.
     pub(super) context: Option<crate::BvhContext<'static>>,
     pub(super) capacity: usize,
+    // A non-spatial rebuild leaves the receiver's previous counter intact.
+    pub(super) next_frag: Index,
     nodes: Vec<Node>,
     indices: Vec<Index>,
 }
@@ -110,6 +112,9 @@ pub struct Bvh<'a> {
     // BVHBase::threadedBuild records the builder's choice. It is distinct
     // from the enableThreading setting and the actual number of workers.
     pub(super) threaded_build: bool,
+    // BVH::nextFrag is saved build state, never a bound for allocation
+    // or traversal. It can refer to an earlier tree on this receiver.
+    pub(super) next_frag: Index,
     pub(super) indices: Vec<Index>,
     pub(super) ordered: bool,
     // CopyBasePropertiesFrom copies this flag independently of vertIdx.
@@ -161,10 +166,14 @@ impl<'a> Bvh<'a> {
 
     pub(super) fn into_build_pool(self) -> BuildPool {
         if !self.has_build_pool() {
-            return BuildPool::default();
+            return BuildPool {
+                next_frag: self.next_frag,
+                ..Default::default()
+            };
         }
         BuildPool {
             context: None,
+            next_frag: self.next_frag,
             capacity: self.allocated_nodes(),
             nodes: self.nodes,
             indices: self.indices,
@@ -256,6 +265,7 @@ impl<'a> Bvh<'a> {
         let geometry = source.view();
         let (root, fragments) = prepare(geometry);
         let count = fragments.len();
+        let next_frag = pool.next_frag;
         let threaded_build = pool.threaded_build(count, options);
         let (nodes, indices) =
             build_fragments(root, fragments, options, costs, bins, pool, 2 * count);
@@ -264,6 +274,7 @@ impl<'a> Bvh<'a> {
             indices,
             costs,
             threaded_build,
+            next_frag,
             leaf_limit: Index::from(options.keep_splitting),
         }
         .attach(source)
@@ -310,6 +321,7 @@ impl<'a> Bvh<'a> {
             })
             .collect();
         let costs = settings.costs;
+        let next_frag = pool.next_frag;
         let threaded_build = pool.threaded_build(boxes.len(), settings.bounds_options());
         let (nodes, indices) = build_fragments(
             root,
@@ -325,6 +337,7 @@ impl<'a> Bvh<'a> {
             indices,
             costs,
             threaded_build,
+            next_frag,
             leaf_limit: Index::from(settings.keep_splitting),
         }
     }
@@ -333,6 +346,7 @@ impl<'a> Bvh<'a> {
 /// A bounds-only tree has a primitive order and no built-in triangle intersections.
 #[derive(Debug)]
 pub struct BoundsBvh {
+    next_frag: Index,
     threaded_build: bool,
     pub(super) leaf_limit: Index,
     pub(super) costs: crate::SahCosts,
@@ -343,6 +357,7 @@ impl BoundsBvh {
     pub(super) fn detach(tree: Bvh<'_>) -> Self {
         Self {
             threaded_build: tree.threaded_build,
+            next_frag: tree.next_frag,
             leaf_limit: tree.leaf_limit,
             costs: tree.costs,
             nodes: tree.nodes,
@@ -423,6 +438,7 @@ impl BoundsBvh {
             ordered: true,
             costs: self.costs,
             threaded_build: self.threaded_build,
+            next_frag: self.next_frag,
             saved_settings: None,
             pool: None,
             reusable_pool: true,

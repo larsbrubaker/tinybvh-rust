@@ -18,6 +18,7 @@ enum Contents<'a> {
         cleared: Option<(Vec3, Vec3)>,
         flags: [bool; 6],
         threaded_build: bool,
+        next_frag: Index,
         costs: SahCosts,
         opacity: Option<Opacity<'a>>,
         watertight: bool,
@@ -45,6 +46,7 @@ impl Default for BvhSlot<'_> {
             bounds: None,
             cleared: None,
             threaded_build: true,
+            next_frag: 0,
             flags: [true, true, false, true, false, false],
             costs: SahCosts::default(),
             opacity: None,
@@ -155,6 +157,7 @@ impl<'a> BvhSlot<'a> {
                 tree.is_over_indices(),
             ],
             threaded_build: tree.threaded_build,
+            next_frag: tree.next_frag,
             costs: tree.costs(),
             opacity: tree.opacity,
             watertight: tree.watertight,
@@ -247,6 +250,9 @@ impl<'a> BvhSlot<'a> {
             .release_ownership()
             .map(Bvh::into_build_pool)
             .unwrap_or_default();
+        if let Contents::Inactive { next_frag, .. } = &self.0 {
+            pool.next_frag = *next_frag;
+        }
         pool.context = context;
         let prior = pool.capacity;
         let mut next = if quick {
@@ -382,6 +388,7 @@ impl<'a> BvhSlot<'a> {
                     )),
                     flags: std::array::from_fn(|i| file.image[i] != 0),
                     threaded_build: file.image[8 + super::W] != 0,
+                    next_frag: super::word(&file.image, super::NEXT + super::W),
                     costs: read_costs(&file.image),
                     opacity,
                     watertight,

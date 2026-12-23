@@ -326,3 +326,20 @@ pub(crate) fn valid_face_prefix(seen: &[bool], padded: bool) -> bool {
 pub(crate) fn opacity_offset(width: usize) -> usize {
     136 + 11 * width
 }
+
+// BuildBonsaiHQ reads the atomic fragment count into F for idxCount,
+// leaving the receiver's counter at N even after a successful split.
+#[cfg_attr(verus_keep_ghost, verus_spec(counter =>
+    requires original <= emitted,
+    ensures
+        original <= counter <= emitted,
+        counter == (if threaded { original } else { emitted }),
+        counter < emitted <==> threaded && original < emitted,
+))]
+pub(crate) fn bonsai_counter(original: u32, emitted: u32, threaded: bool) -> u32 {
+    if threaded {
+        original
+    } else {
+        emitted
+    }
+}

@@ -168,6 +168,7 @@ impl<'a> Bvh<'a> {
             (geometry.count() as f32 * factor) as usize,
         )
         .expect("presplit pool overflow");
+        let next_frag = pool.next_frag;
         let threaded_build = pool.threaded_build(frags.len(), settings);
         let (mut nodes, mut indices) = build_fragments(
             root,
@@ -191,6 +192,7 @@ impl<'a> Bvh<'a> {
             costs,
             pool: Some(slots),
             threaded_build,
+            next_frag,
             reusable_pool: true,
             saved_settings: Some(Box::new(super::super::cache::SavedSettings::from(
                 crate::BuildSettings {

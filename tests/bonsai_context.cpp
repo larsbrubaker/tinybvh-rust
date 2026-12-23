@@ -143,6 +143,8 @@ int main() {
         emit(I(b.isOverIndices()));
         emit(I(b.isOverAABBs()));
         emit(I(b.threadedBuild));
+        emit(b.newNodePtr);
+        emit(b.nextFrag);
         for (I i = 0; i < b.usedNodes; ++i)
             if (i != 1) {
                 const auto &node = b.bvhNode[i];

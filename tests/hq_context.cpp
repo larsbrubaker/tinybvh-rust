@@ -86,6 +86,8 @@ template<class F, class I> static void run() {
         emit(I(b.mayHaveHoles()));
         emit(I(b.isOverIndices()));
         emit(I(b.isOverAABBs()));
+        emit(b.newNodePtr);
+        emit(b.nextFrag);
         for (I i = 0; i < b.usedNodes; ++i) if (i != 1) {
             const auto& node = b.bvhNode[i];
             for (int k = 0; k < 3; ++k) emit(node.aabbMin[k]);

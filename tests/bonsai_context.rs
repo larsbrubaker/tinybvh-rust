@@ -270,6 +270,11 @@ fn native_bonsai_follows_the_callers_subtree_order() {
         ] {
             assert_eq!(flag as u32, word(), "{label}");
         }
+        // File prefix (8 bytes), then the two native BVH build counters.
+        for (field, at) in [("newNodePtr", 272), ("nextFrag", 276)] {
+            let actual = u32::from_ne_bytes(image[at..at + 4].try_into().unwrap());
+            assert_eq!(actual, word(), "{label} {field}");
+        }
         let mut mismatch = false;
         for (i, node) in tree.nodes().iter().enumerate() {
             if i == 1 {

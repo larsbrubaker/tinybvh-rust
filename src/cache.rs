@@ -315,6 +315,7 @@ impl<'b> BinaryImage<'b> {
             pool: Some(number(obj, ALLOC)?),
             reusable_pool: false,
             threaded_build: obj[8 + W] != 0,
+            next_frag: word(obj, NEXT + W),
             geometry: storage,
             nodes,
             indices,
@@ -516,10 +517,6 @@ impl Bvh<'_> {
             self.opacity.map_or(0, super::triangle::Opacity::resolution),
         );
         put32(&mut obj, 120, 1);
-        let presplit = self
-            .saved_settings
-            .as_ref()
-            .and_then(|s| s.presplit_factor());
         put(&mut obj, ALLOC, self.allocated_nodes())?;
         put(&mut obj, USED, self.nodes.len())?;
         put(&mut obj, TRIS, file_count)?;
@@ -543,9 +540,7 @@ impl Bvh<'_> {
         obj[FACES + 8] =
             u8::from(matches!(self.geometry.view(), Geometry::Strided(v, _) if v.embedded));
         put(&mut obj, NEXT, self.nodes.len())?;
-        if self.spatial && presplit.is_none() && self.tri_count as usize == n {
-            put(&mut obj, NEXT + W, self.indices.len())?;
-        }
+        obj[NEXT + W..NEXT + 2 * W].copy_from_slice(&self.next_frag.to_ne_bytes());
         out.write_all(&HEADER.to_ne_bytes())?;
         out.write_all(&obj[TRIS..TRIS + W])?;
         out.write_all(&obj)?;

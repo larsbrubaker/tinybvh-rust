@@ -125,6 +125,14 @@ macro_rules! cases {
             ] {
                 assert_eq!(flag as $i, word(), "{label}");
             }
+            let mut image = Vec::new();
+            tree.save(&mut image, false).unwrap();
+            let width = size_of::<$i>();
+            let start = 4 + width + if width == 4 { 264 } else { 320 };
+            for (field, at) in [("newNodePtr", start), ("nextFrag", start + width)] {
+                let actual = <$i>::from_ne_bytes(image[at..at + width].try_into().unwrap());
+                assert_eq!(actual, word(), "{label} {field}");
+            }
             for (i, node) in tree.nodes().iter().enumerate() {
                 if i == 1 {
                     continue;

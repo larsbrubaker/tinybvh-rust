@@ -332,6 +332,13 @@ impl<'a> Bvh<'a> {
             fragments = clipped.iter().map(|f| f.bounds).collect();
             pieces = Some(clipped);
         }
+        // Bonsai HQ reads the atomic count into a local F. Only serial
+        // partitioning advances the member nextFrag past the input count.
+        let next_frag = if hq {
+            crate::reload_policy::bonsai_counter(count as u32, root.tri_count, threaded_build)
+        } else {
+            pool.next_frag
+        };
         let (mut nodes, mut indices) = pool.buffers(capacity);
         if let Some(ctx) = threaded {
             (nodes, indices) = match bonsai {
@@ -393,6 +400,7 @@ impl<'a> Bvh<'a> {
             opacity: None,
             costs,
             threaded_build,
+            next_frag,
             saved_settings: None,
             pool: Some(capacity),
             reusable_pool: true,
