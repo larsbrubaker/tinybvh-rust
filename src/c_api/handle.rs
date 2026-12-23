@@ -187,7 +187,11 @@ impl<'a> DoubleHandle<'a> {
     pub fn build_strided(&mut self, g: DoubleGeometry<'a>, quality: Quality) -> Result<(), Code> {
         self.ensure_valid("tbvh_buildd")?;
         let (input, _) = Self::strided_input(g, "tbvh_buildd")?;
-        self.construct(input, quality)
+        self.construct(input, quality)?;
+        if let Tree::Binary(slot) = &mut self.tree {
+            slot.cache_faces = g.indices;
+        }
+        Ok(())
     }
 
     fn strided_input(g: DoubleGeometry<'a>, op: &str) -> Result<(Input<'a>, usize), Code> {
@@ -381,6 +385,8 @@ pub struct DoubleGeometry<'a> {
     pub vertices: Option<&'a [u8]>,
     pub vertex_count: usize,
     pub vertex_stride: usize,
+    /// Builds use the first `prim_count` faces. Binary presplit caches
+    /// also save valid spare faces up to the fragment count when available.
     pub indices: Option<&'a [[u64; 3]]>,
     pub prim_count: usize,
 }

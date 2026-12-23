@@ -11,6 +11,7 @@ use std::ops::{Deref, DerefMut};
 pub(crate) struct ProtocolBinary<'a> {
     slot: BvhSlot<'a>,
     pub(crate) callbacks: Option<&'a dyn CustomGeometry>,
+    pub(crate) cache_faces: Option<&'a [[Index; 3]]>,
     original: Option<Storage<'a>>,
 }
 
@@ -36,6 +37,7 @@ impl<'a> ProtocolBinary<'a> {
     }
 
     pub(crate) fn replace_bounds(&mut self, next: Bvh<'a>) {
+        self.cache_faces = None;
         self.original = None;
         self.slot = next.into();
         self.bind();
@@ -77,6 +79,7 @@ impl<'a> ProtocolBinary<'a> {
     }
 
     pub(crate) fn triangles_built(&mut self) {
+        self.cache_faces = None;
         self.original = None;
         self.callbacks = None;
     }

@@ -32,9 +32,9 @@ template<class RayT, class Tree> void trace(const Tree& tree, int count) {
 }
 
 #if defined(BVH_USEAVX2) || defined(BVH_USENEON)
-static void builder(const Scene& scene, bool force, bool strided, int mode) {
+static void builder(const Scene& scene, bool force, bool strided, int mode, bool threaded = false) {
     BVH tree;
-    tree.settings.enableThreading = false;
+    tree.settings.enableThreading = threaded;
     tree.settings.keepSplitting = force;
     tree.settings.binnedBVH = mode == 0 || mode == 6 || mode == 7;
     if (mode >= 1 && mode <= 4) tree.settings.bonsaiTopTree = mode - 1;
@@ -73,6 +73,14 @@ static void builder(const Scene& scene, bool force, bool strided, int mode) {
         else tree.Build(scene.verts.data(), scene.triCount);
     } else if (ids) tree.BuildSIMD(scene.verts.data(), ids, scene.triCount);
     else tree.BuildSIMD(scene.verts.data(), scene.triCount);
+    if (threaded) {
+        // Record the original permutation before removing allocation order.
+        emit(uint32_t(tree.usedNodes));
+        emit(uint32_t(tree.idxCount));
+        for (uint32_t i=0;i<tree.idxCount;++i) emit(tree.primIdx[i]);
+        tree.settings.enableThreading = false;
+        tree.Compact();
+    }
     emit(uint32_t(tree.usedNodes));
     for (uint32_t i=0; i<tree.usedNodes; ++i) if (i!=1) {
         const auto& n = tree.bvhNode[i];
@@ -239,6 +247,8 @@ int main() {
     bunny.verts.resize(bunny.triCount * 3);
     if (fread(bunny.verts.data(),16,bunny.verts.size(),file)!=bunny.verts.size()) std::abort();
     fclose(file);
-    for (int mode : {1,6,7,8,9,10,13,14,15,16,17,18,19,20}) builder(bunny,false,false,mode);
+    for (bool threaded : {false, true})
+        for (int mode : {1,6,7,8,9,10,13,14,15,16,17,18,19,20})
+            builder(bunny,false,false,mode,threaded);
 #endif
 }

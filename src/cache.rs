@@ -261,7 +261,7 @@ impl<'b> BinaryImage<'b> {
         let fragments = !indexed && primitives < n && n <= number(obj, ALLOC)? / 2;
         require(primitives == n || fragments)?;
         let mut referenced = primitives;
-        let padded = presplit && !indexed && primitives == n;
+        let padded = presplit && primitives == n;
         if let Some(f) = face_list {
             for i in 0..f.len() {
                 for id in f.get(i) {
@@ -292,8 +292,8 @@ impl<'b> BinaryImage<'b> {
             .collect();
         let indices: Vec<_> = ids.as_chunks::<W>().0.iter().map(|b| word(b, 0)).collect();
         let ordered = obj[3] != 0;
-        // Indexed Save uses the original face count. Extra reference slots
-        // still reveal presplit trees after conversion drops their settings.
+        // A short embedded index slice stores the original face count.
+        // Extra slots still reveal splits after conversion drops settings.
         let indexed_fragments = indexed && slots > n && slots <= number(obj, ALLOC)? / 2;
         let spatial = obj[0] == 0 || presplit || fragments || indexed_fragments;
         validate(
@@ -447,16 +447,50 @@ impl Bvh<'_> {
     /// Write a binary BVH cache readable by TinyBVH 1.9.2's 64-bit threaded
     /// build. Pointer fields and padding are cleared. Only the indexed flag
     /// uses a nonzero pointer marker, which C++ Load replaces before use.
-    pub fn save(&self, mut out: impl Write, include_geometry: bool) -> Result<()> {
+    /// External caches record the fragment count. For indexed presplit
+    /// meshes, embed geometry to reload without spare face records.
+    pub fn save(&self, out: impl Write, include_geometry: bool) -> Result<()> {
+        self.save_with_faces(out, include_geometry, None)
+    }
+
+    pub(crate) fn save_with_faces(
+        &self,
+        mut out: impl Write,
+        include_geometry: bool,
+        supplied: Option<&[[Index; 3]]>,
+    ) -> Result<()> {
         let (vertices, faces) = self.geometry.view().source()?;
         let n = self.geometry.view().count();
+        let fragments = self.tri_count as usize;
+        // A handle can provide more index records than its build count.
+        // Keep unused records out of construction and traversal.
+        let faces = faces.map(|active| {
+            supplied
+                .filter(|f| {
+                    fragments > n
+                        && f.get(n..fragments).is_some_and(|extra| {
+                            extra
+                                .iter()
+                                .flatten()
+                                .all(|&id| usize::try_from(id).is_ok_and(|k| k < vertices))
+                        })
+                })
+                .map(Faces::Native)
+                .unwrap_or(active)
+        });
+        let file_count = match faces {
+            Some(f) => {
+                crate::reload_policy::indexed_save_count(n, f.len(), fragments, include_geometry)
+            }
+            None => fragments,
+        };
         let count = if include_geometry {
             u32::try_from(vertices).map_err(|_| invalid())?
         } else {
             0
         };
         let entries = if include_geometry && faces.is_some() {
-            u32::try_from(n)
+            u32::try_from(file_count)
                 .ok()
                 .and_then(|n| n.checked_mul(3))
                 .ok_or_else(invalid)?
@@ -478,13 +512,6 @@ impl Bvh<'_> {
             .and_then(|s| s.presplit_factor());
         put(&mut obj, ALLOC, self.allocated_nodes())?;
         put(&mut obj, USED, self.nodes.len())?;
-        // Upstream indexed Save reads triCount * 3 face indices even when
-        // presplitting increased triCount. Keep the actual face count there.
-        let file_count = if faces.is_some() {
-            n
-        } else {
-            self.tri_count as usize
-        };
         put(&mut obj, TRIS, file_count)?;
         put(&mut obj, INDICES, self.indices.len())?;
         put32(&mut obj, INDICES + W + 4, 8);
@@ -539,7 +566,7 @@ impl Bvh<'_> {
                 out.write_all(&b)?;
             }
             if let Some(f) = faces {
-                for i in 0..n {
+                for i in 0..file_count {
                     for index in f.get(i) {
                         out.write_all(&index.to_ne_bytes())?;
                     }

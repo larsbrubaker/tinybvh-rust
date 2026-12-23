@@ -53,7 +53,7 @@ impl<'a> Handle<'a> {
                         "tbvh_save: a TLAS or custom geometry cannot be saved",
                     ));
                 }
-                b.save(&mut out, true)
+                b.save_with_faces(&mut out, true, slot.cache_faces)
                     .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode binary cache"))?;
             },
             cpu => {

@@ -81,6 +81,8 @@ pub struct SingleGeometry<'a> {
     pub vertices: Option<&'a [u8]>,
     pub vertex_count: usize,
     pub vertex_stride: usize,
+    /// Builds use the first `prim_count` faces. Binary presplit caches
+    /// also save valid spare faces up to the fragment count when available.
     pub indices: Option<&'a [[u32; 3]]>,
     pub prim_count: usize,
 }

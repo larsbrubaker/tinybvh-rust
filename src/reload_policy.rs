@@ -245,3 +245,26 @@ fn tree_byte_limits() {
         assert_eq!(tree_bytes(usize::MAX, 0, width), None);
     }
 }
+
+// An indexed Save can embed one face per fragment only if the caller
+// supplied enough records. External geometry needs no such reads.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires active <= available,
+    ensures
+        !embed ==> r == fragments,
+        embed ==> active <= r <= available,
+        active <= fragments <= available ==> r == fragments,
+        embed && fragments > available ==> r == active,
+))]
+pub(crate) fn indexed_save_count(
+    active: usize,
+    available: usize,
+    fragments: usize,
+    embed: bool,
+) -> usize {
+    if !embed || (active <= fragments && fragments <= available) {
+        fragments
+    } else {
+        active
+    }
+}

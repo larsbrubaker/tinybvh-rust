@@ -93,14 +93,33 @@ pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
             })
         })
         .collect();
-    for mode in [1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20] {
-        let opts = options(kernel, mode, false, 4);
-        let tree = if mode >= 14 {
-            Bvh::build_configured(&triangles, configured(mode, opts))
-        } else {
-            Bvh::build_simd(&triangles, opts)
-        };
-        check(input, &tree, opts, mode, false);
+    // AVX uses a different partition order when threading is enabled.
+    for threads in [1, 4] {
+        for mode in [1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20] {
+            let opts = options(kernel, mode, false, threads);
+            let mut tree = if mode >= 14 {
+                Bvh::build_configured(&triangles, configured(mode, opts))
+            } else {
+                Bvh::build_simd(&triangles, opts)
+            };
+            if threads > 1 {
+                assert_eq!(tree.nodes().len(), input.count(), "mode {mode} node count");
+                assert_eq!(
+                    tree.primitive_indices().len(),
+                    input.count(),
+                    "mode {mode} slots"
+                );
+                for (i, &id) in tree.primitive_indices().iter().enumerate() {
+                    assert_eq!(
+                        id as usize,
+                        input.count(),
+                        "mode {mode} threaded primitive {i}"
+                    );
+                }
+                tree.compact_with_threads(1);
+            }
+            check(input, &tree, opts, mode, false);
+        }
     }
 }
 

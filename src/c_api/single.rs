@@ -223,7 +223,11 @@ impl<'a> SingleHandle<'a> {
     pub fn build_strided(&mut self, g: SingleGeometry<'a>, quality: Quality) -> Result<(), Code> {
         self.ensure_valid("tbvh_build")?;
         let (input, _) = Self::strided_input(g, "tbvh_build")?;
-        self.construct(input, quality)
+        self.construct(input, quality)?;
+        if let Tree::Binary(slot) = &mut self.tree {
+            slot.cache_faces = g.indices;
+        }
+        Ok(())
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
