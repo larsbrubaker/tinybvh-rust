@@ -1,7 +1,9 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-cargo build --locked --manifest-path app/Cargo.toml --target-dir target --lib --target wasm32-unknown-unknown --release
+features=""
+if [[ "${FRAME_TESTS:-0}" == 1 ]]; then features=frame-tests; fi
+cargo build --features "$features" --locked --manifest-path app/Cargo.toml --target-dir target --lib --target wasm32-unknown-unknown --release
 bindgen=wasm-bindgen
 if ! command -v "$bindgen" >/dev/null; then
     bindgen="$HOME/Library/Caches/.wasm-pack/wasm-bindgen-cargo-install-0.2.130/wasm-bindgen"

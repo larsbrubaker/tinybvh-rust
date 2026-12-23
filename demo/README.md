@@ -47,3 +47,23 @@ FRAMES=1 METAL=1 node demo/app-test.cjs
 ```
 
 The browser test routes requests to local fixture files. It compares all first-frame RGBA bytes or ASCII output before the UI overlays and separately compares navigation images. Set `CONTROLS=1` for theme switching and scrolling checks. The Retina test checks the open menu independently on a 2× GPU surface.
+
+## Mixed GPU instance test
+
+From the repository root, run the analytic fixture with `cargo test --test mixed_gpu`. It builds 12 instances referencing two binary trees and two compressed trees. The device checks compare all six words of each result with that same reference.
+
+```sh
+# OpenCL headers and an OpenCL device are required for this comparison.
+cargo test --release --test mixed_gpu -- --include-ignored
+
+# Run on AGG GUI’s native headless WebGPU device.
+cargo test --locked --manifest-path demo/app/Cargo.toml --target-dir demo/target --lib mixed_descriptors -- --ignored
+
+# Use the browser test build with Playwright and Chromium installed.
+FRAME_TESTS=1 bash demo/build.sh
+MIXED=1 node demo/app-test.cjs
+```
+
+Set `METAL=1` on macOS to use the Metal launch configuration. Run `bash demo/build.sh` without `FRAME_TESTS` to restore the normal Pages build. The normal build omits the test fixture and its browser export.
+
+For application use, call `tinybvh_explorer::MixedQuery::submit` with the shared device, queue and [11 scene buffers](../tests/support/mixed_scene.rs). Supply validated trees with binary ordered vertices and precomputed compressed triangles. The [packer](scene/src/mixed.rs) checks record lengths, descriptor bases and instance references. It trusts internal node links and triangle IDs. Poll the returned query on successive frames until it returns a result. The six words are the f32 bits for distance, u and v, followed by the packed ID, shadow flag and traversal count.

@@ -35,6 +35,20 @@ const assert=require('node:assert/strict');
  await page.goto('http://localhost/');
  await page.waitForFunction(w=>document.querySelector('canvas').width===w,1200*scale);
  }
+ if(process.env.MIXED||process.env.FRAMES){
+ const count=await page.evaluate(async()=>{
+   const api=await import('./pkg/tinybvh_explorer.js');
+   const start=performance.now();
+   while(performance.now()-start<120000){
+     const n=api.check_mixed();
+     if(n)return n;
+     await new Promise(resolve=>setTimeout(resolve,20));
+   }
+   throw Error('mixed WebGPU readback timed out');
+ });
+ assert.equal(count,1980);
+ console.log('Mixed WebGPU traversal matched',count,'rays');
+ }
  const first=await snap('initial');
  await page.mouse.click(1020,85);const menu=await snap('menu');assert(!first.equals(menu));
  await page.mouse.click(1020,160);const next=await snap('scene');assert(!next.equals(first));

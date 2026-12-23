@@ -284,6 +284,12 @@ Run `cargo run --release --example gpu2` for the native build and query stages. 
 The OpenCL kernel uses different floating-point operations. Select `CwKernel::OpenClFused` with `set_kernel` to reproduce the [Apple M5 captures](tests/data/README.md) for both triangle formats. The Rust and WebAssembly color conversion also matches all 2,048 pixels from the OpenCL `Finalize` kernel on inputs around each 8-bit threshold.
 **Five 1280 × 720 frames matched on Apple M5.** The browser runs Generate, Extend, Shade and Connect in strips of up to 64 rows. At full resolution the path and shadow buffers occupy 16.25 MiB. The test reads the visible canvas after each sample and checks all 4,608,000 pixels against the original OpenCL kernels with deterministic shadow accumulation. The upstream parallel shadow pass can lose contributions when two workers update the same pixel. The [reference procedure](tests/data/README.md#camera-and-lighting) explains how to reproduce both schedules.
 
+### Query mixed GPU instances
+
+The explorer’s [`MixedQuery`](demo/app/src/gpu.rs) can trace one batch through binary and compressed trees on the same WebGPU device. It uses eight storage buffers and returns distance, barycentrics, packed IDs, shadow flags and traversal counts. It lives in the demo so the core crate stays dependency-free.
+
+The [mixed-layout test](demo/README.md#mixed-gpu-instance-test) checks **1,980 rays** against an independent Rust calculation and the pinned OpenCL kernels. The scene includes overlapping instances, opacity maps and 60 exact edge cases. On a triangle’s hypotenuse the binary kernel accepts the hit and the compressed OpenCL kernel rejects it.
+
 ### Render the Sponza wavefront example
 
 [![Open Example 18, Sponza after four samples per pixel](https://raw.githubusercontent.com/larsbrubaker/tinybvh-rust/main/README_SPONZA.png)](https://larsbrubaker.github.io/tinybvh-rust/?model=wavefront)

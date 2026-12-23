@@ -3709,6 +3709,7 @@ dependencies = [
  "rayon",
  "rfd",
  "tinybvh-demo",
+ "tinybvh-rust",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

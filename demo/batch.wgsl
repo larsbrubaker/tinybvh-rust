@@ -242,12 +242,16 @@ fn wideTriangle(j:u32,o:vec3f,d:vec3f,hit:Hit)->Hit{
     }
     let denom=dot3(c.xyz,d);
     if denom==0.{return hit;}
-    let t=quotient(-(dot3(c.xyz,o)+c.w),denom);
-    if !(t>0.&&t<hit.t){return hit;}
+    let s=-(dot3(c.xyz,o)+c.w);
+    // The compressed OpenCL kernel tests the scaled limit before division.
+    if openCl&&!(s*denom>0.&&abs(s)<hit.t*abs(denom)){return hit;}
+    let t=quotient(s,denom);
+    if !openCl&&!(t>0.&&t<hit.t){return hit;}
     let p=o+min(t*d,vec3f(3.4028234e38f));
     let u=dot3(a.xyz,p)+a.w;
     let v=dot3(b.xyz,p)+b.w;
-    if u>=0.&&v>=0.&&u+v<=1.{return Hit(t,u,v,tris[j+3u].w);}
+    // The C++ host accepts the hypotenuse, traverse_cwbvh.cl excludes it.
+    if u>=0.&&v>=0.&&select(u+v<=1.,u+v<1.,openCl){return Hit(t,u,v,tris[j+3u].w);}
     return hit;
 }
 
@@ -263,6 +267,12 @@ fn batch_wide(@builtin(global_invocation_id) id:vec3u){
 }
 
 fn traceWide(ray:Ray,shadow:bool)->Hit{
+    return traceWideAt(ray,shadow,0u,0u);
+}
+
+// BLASDesc offsets count nodes and triangles. Child references are
+// relative to this BLAS, with triangle references already in float4 rows.
+fn traceWideAt(ray:Ray,shadow:bool,nodeBase:u32,triBase:u32)->Hit{
     let o=ray.origin.xyz;
     let d=ray.direction.xyz;
     let inv=ray.inv.xyz;
@@ -273,7 +283,7 @@ fn traceWide(ray:Ray,shadow:bool)->Hit{
     var sp=1u;
     while sp>0u{
         sp--;
-        let base=stack[sp]*5u;
+        let base=(nodeBase+stack[sp])*5u;
         let head=wide[base];
         let refs=wide[base+1u].xy;
         let mask=head.w>>24u;
@@ -310,7 +320,7 @@ fn traceWide(ray:Ray,shadow:bool)->Hit{
         while hits!=0u{
             let i=firstLeadingBit(hits);
             hits^=1u<<i;
-            hit=wideTriangle(refs.y+stride*i,o,d,hit);
+            hit=wideTriangle(triBase*stride+refs.y+stride*i,o,d,hit);
             if shadow&&hit.t<ray.hit.t{return hit;}
         }
     }

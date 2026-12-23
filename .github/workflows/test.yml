@@ -87,6 +87,8 @@ jobs:
           submodules: true
           persist-credentials: false
       - uses: ./tinybvh-rust/.github/actions/build-demo
+        env:
+          FRAME_TESTS: "1"
       - name: Compare WebGPU hit records and shadow flags with C++
         working-directory: tinybvh-rust
         env:
@@ -96,7 +98,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.59.1
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium --only-shell
           export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
-          node demo/app-test.cjs
+          MIXED=1 node demo/app-test.cjs
           bash demo/reference/build.sh
           python3 -m http.server 8743 --bind 127.0.0.1 --directory demo/target/reference-site &
           server=$!

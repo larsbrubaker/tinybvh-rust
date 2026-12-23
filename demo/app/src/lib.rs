@@ -1,5 +1,11 @@
 mod assets;
 mod gpu;
+pub use gpu::MixedQuery;
+#[cfg(any(
+    all(test, not(target_arch = "wasm32")),
+    all(feature = "frame-tests", target_arch = "wasm32")
+))]
+mod mixed_check;
 mod platform;
 mod scene;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -21,6 +27,8 @@ pub fn app(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>, initial: Option<S
         agg_gui::ThemePreference::System,
     ));
     agg_gui::widgets::set_scroll_visibility(agg_gui::widgets::ScrollBarVisibility::AlwaysVisible);
+    #[cfg(all(feature = "frame-tests", target_arch = "wasm32"))]
+    mixed_check::register(device.clone(), queue.clone());
     let mut explorer = Explorer::new(Gpu { device, queue });
     if let Some(name) = initial {
         if let Some(i) = MODELS.iter().position(|v| v.0 == name) {

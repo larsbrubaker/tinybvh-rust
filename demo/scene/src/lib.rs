@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Static, indexed glTF path shared by the TinyScene examples.
 mod math;
+pub mod mixed;
 mod opacity;
 use image::RgbaImage;
 use math::*;

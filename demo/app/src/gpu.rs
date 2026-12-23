@@ -279,3 +279,68 @@ impl Compute {
         self.read(e, 10)
     }
 }
+
+/// A descriptor-based TLAS batch on the explorer's native or browser WebGPU device.
+/// Keep the device alive while a mapped readback is pending.
+pub struct MixedQuery {
+    gpu: Gpu,
+    job: Readback,
+}
+
+impl MixedQuery {
+    /// Submit trusted TinyBVH buffers in this order: TLAS nodes, instance order,
+    /// instances, BLAS descriptors, binary nodes, indices, ordered vertices,
+    /// compressed nodes, precomputed triangles, opacity maps, rays.
+    /// Each ray uses three float4 rows: origin and closest limit, direction and
+    /// shadow limit, then reciprocal direction and an unused word.
+    pub fn submit(
+        device: Arc<Device>,
+        queue: Arc<Queue>,
+        buffers: [Vec<u8>; 11],
+    ) -> Result<Self, String> {
+        let data = tinybvh_demo::mixed::pack(buffers).ok_or("invalid mixed scene buffers")?;
+        let limits = device.limits();
+        let groups = (data[2].len() / 64).div_ceil(64) as u32;
+        if groups > limits.max_compute_workgroups_per_dimension
+            || data.iter().any(|b| {
+                b.len() as u64 > limits.max_buffer_size
+                    || b.len() as u64 > limits.max_storage_buffer_binding_size
+            })
+        {
+            return Err("mixed scene exceeds WebGPU device limits".into());
+        }
+        let gpu = Gpu { device, queue };
+        let mut compute = Compute::new(
+            &gpu,
+            [BATCH, MATH, DRAGON, include_str!("../../mixed.wgsl")].join("\n"),
+        );
+        for (id, bytes) in data.iter().enumerate() {
+            compute.upload(id as u32, bytes);
+        }
+        compute.pipe(
+            "checkMixed",
+            &[("stride", 4.), ("openCl", 1.), ("portableFma", 1.)],
+        );
+        let mut encoder = compute.encoder();
+        compute.run(
+            &mut encoder,
+            "checkMixed",
+            &[0, 1, 2, 3, 4, 5, 6, 7],
+            groups,
+            1,
+        );
+        Ok(Self {
+            gpu,
+            job: compute.read(encoder, 2),
+        })
+    }
+
+    /// Poll until ready and consume the result once. Each record contains the
+    /// distance and barycentric bits, packed ID, shadow flag and traversal cost.
+    pub fn poll(&self) -> Option<Result<Vec<[u32; 6]>, String>> {
+        Some(self.job.poll(&self.gpu)?.and_then(|words| {
+            tinybvh_demo::mixed::unpack(cast_slice(&words))
+                .ok_or_else(|| "short mixed readback".into())
+        }))
+    }
+}
