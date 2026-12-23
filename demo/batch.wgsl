@@ -320,7 +320,8 @@ fn traceWideAt(ray:Ray,shadow:bool,nodeBase:u32,triBase:u32)->Hit{
         while hits!=0u{
             let i=firstLeadingBit(hits);
             hits^=1u<<i;
-            hit=wideTriangle(triBase*stride+refs.y+stride*i,o,d,hit);
+            // traverse_tlas.cl uses four rows per descriptor offset even for 3-row edges.
+            hit=wideTriangle(triBase*4u+refs.y+stride*i,o,d,hit);
             if shadow&&hit.t<ray.hit.t{return hit;}
         }
     }

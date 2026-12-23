@@ -1,5 +1,5 @@
 // Independent oracle for mixed_scene.rs. All triangles are unit right
-// triangles in XY planes and all placements are pure translations. The
+// triangles in local XY planes. Invert the affine map by hand. The
 // coordinates are dyadic so the analytic answers are exact in f32.
 const PLACEMENTS: [usize; 12] = [2, 0, 3, 1, 1, 3, 0, 2, 3, 1, 2, 0];
 type Buffers = [Vec<u8>; 11];
@@ -19,7 +19,9 @@ fn offset(i: usize) -> [f32; 3] {
 struct Walk<'a> {
     buffers: &'a Buffers,
     distances: [[f32; 20]; 12],
-    direction: [f32; 3],
+    world_direction: [f32; 3],
+    local_direction: [f32; 3],
+    translated_origin: [f32; 3],
     limit: f32,
 }
 
@@ -41,7 +43,7 @@ impl Walk<'_> {
                     let i = word(&buffers[1], k) as usize;
                     if PLACEMENTS[i] < 2 {
                         let xyz = offset(i);
-                        let local = std::array::from_fn(|j| origin[j] - xyz[j]);
+                        let local = std::array::from_fn(|j| self.translated_origin[j] - xyz[j]);
                         total += self.steps(0, local, Some(i));
                     } else {
                         self.limit = self.distances[i].iter().copied().fold(self.limit, f32::min);
@@ -50,9 +52,13 @@ impl Walk<'_> {
             }
             return total;
         }
-        let (nodes, start) = match instance {
-            None => (&buffers[0], 0),
-            Some(i) => (&buffers[4], word(&buffers[3], PLACEMENTS[i] * 8)),
+        let (nodes, start, direction) = match instance {
+            None => (&buffers[0], 0, self.world_direction),
+            Some(i) => (
+                &buffers[4],
+                word(&buffers[3], PLACEMENTS[i] * 8),
+                self.local_direction,
+            ),
         };
         let base = (start + node) as usize * 16;
         // Evaluate both children with the same incoming limit. A deferred
@@ -62,7 +68,7 @@ impl Walk<'_> {
             let (mut near, mut far) = (0f32, self.limit);
             for (axis, &o) in origin.iter().enumerate() {
                 let lo = base + side * 8 + axis;
-                let distance = |i| (f32::from_bits(word(nodes, i)) - o) / self.direction[axis];
+                let distance = |i| (f32::from_bits(word(nodes, i)) - o) / direction[axis];
                 let (a, b) = (distance(lo), distance(lo + 4));
                 near = near.max(a.min(b));
                 far = far.min(a.max(b));
@@ -84,17 +90,30 @@ impl Walk<'_> {
 }
 
 /// Return distance and barycentric bits, packed ID, shadow flag and steps.
-pub fn expected(buffers: &[Vec<u8>; 11]) -> Vec<[u32; 6]> {
+pub fn expected(buffers: &[Vec<u8>; 11], precomputed: bool, affine: bool) -> Vec<[u32; 6]> {
     let mut rejected = 0;
     let mut out = Vec::new();
     assert_eq!(buffers[10].len(), 1980 * 48);
     for ray in buffers[10].as_chunks::<48>().0 {
         let [x, y, z, far, dx, dy, dz, shadow] =
             std::array::from_fn(|i| f32::from_bits(word(ray, i)));
+        let origin = [x, y, z];
+        let world_direction = [dx, dy, dz];
+        let inverse = |[a, b, c]: [f32; 3]| {
+            if affine {
+                [2. * c - 0.25 * a, 0.5 * a, -b]
+            } else {
+                [a, b, c]
+            }
+        };
+        let [x, y, z] = inverse(origin);
+        let [dx, dy, dz] = inverse(world_direction);
         let mut walk = Walk {
             buffers,
             distances: [[f32::INFINITY; 20]; 12],
-            direction: [dx, dy, dz],
+            world_direction,
+            local_direction: [dx, dy, dz],
+            translated_origin: [x, y, z],
             limit: far,
         };
         let (mut t, mut u, mut v, mut id, mut blocked) = (far, 0f32, 0f32, 0, false);
@@ -110,7 +129,7 @@ pub fn expected(buffers: &[Vec<u8>; 11]) -> Vec<[u32; 6]> {
                 if d <= 0. || a < 0. || b < 0. || a + b > 1. {
                     continue;
                 }
-                if blas >= 2 && a + b == 1. {
+                if precomputed && blas >= 2 && a + b == 1. {
                     continue;
                 }
                 assert!(a > 0. && b > 0.);
@@ -132,7 +151,7 @@ pub fn expected(buffers: &[Vec<u8>; 11]) -> Vec<[u32; 6]> {
                 blocked |= d < shadow;
             }
         }
-        let steps = walk.steps(0, [x, y, z], None);
+        let steps = walk.steps(0, origin, None);
         assert_eq!(walk.limit.to_bits(), t.to_bits());
         out.push([
             t.to_bits(),

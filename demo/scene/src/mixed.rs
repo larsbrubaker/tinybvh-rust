@@ -55,11 +55,28 @@ fn word(bytes: &[u8], slot: usize) -> u32 {
     u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap())
 }
 
+// traverse_tlas.cl advances the descriptor base by four float4 rows per
+// unit, even when traverse_cwbvh.cl reads only three rows per triangle.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (64 * base + (if precomputed { 64int } else { 48int }) <= bytes),
+))]
+fn triangle_fits(bytes: usize, base: usize, precomputed: bool) -> bool {
+    let size = if precomputed { 64 } else { 48 };
+    bytes >= size && base <= (bytes - size) / 64
+}
+
+/// Pack a scene using precomputed compressed triangles.
+pub fn pack(buffers: [Vec<u8>; 11]) -> Option<[Vec<u8>; 8]> {
+    pack_with_format(buffers, true)
+}
+
 /// Accept little-endian builder output in the same order as the OpenCL probe.
 /// Validate record sizes, descriptor bases and instance references. The tree's
 /// internal links and triangle IDs must already be valid for the supplied arrays.
-pub fn pack(buffers: [Vec<u8>; 11]) -> Option<[Vec<u8>; 8]> {
-    let strides = [64, 4, 192, 32, 64, 4, 48, 80, 64, 4, 48];
+/// Edge triangles may have padding rows between trees for descriptor alignment.
+pub fn pack_with_format(buffers: [Vec<u8>; 11], precomputed: bool) -> Option<[Vec<u8>; 8]> {
+    let alignment = if precomputed { 64 } else { 16 };
+    let strides = [64, 4, 192, 32, 64, 4, 48, 80, alignment, 4, 48];
     for (bytes, stride) in buffers.iter().zip(strides) {
         if !bytes.len().is_multiple_of(stride) || bytes.len() > u32::MAX as usize {
             return None;
@@ -96,7 +113,8 @@ pub fn pack(buffers: [Vec<u8>; 11]) -> Option<[Vec<u8>; 8]> {
                     return None;
                 }
             }
-            4 if offset(5) < wide.len() / 80 && offset(6) < cw.len() / 64 => {}
+            4 if offset(5) < wide.len() / 80 && triangle_fits(cw.len(), offset(6), precomputed) => {
+            }
             _ => return None,
         }
     }
@@ -185,6 +203,26 @@ mod tests {
             [[12, 13, 14, 15, 11, 7], [28, 29, 30, 31, 27, 23]]
         );
         assert!(unpack(&bytes[..127]).is_none());
+    }
+
+    #[test]
+    fn wide_triangle_bases_use_four_rows_even_for_edges() {
+        let mut b = scene();
+        b[3][56] = 1;
+        // Three edge rows, one padding row, then three more edge rows.
+        b[8].resize(112, 0);
+        b[8][64] = 42;
+        assert_eq!(pack_with_format(b.clone(), false).unwrap()[5], b[8]);
+        assert!(pack(b.clone()).is_none());
+        b[8].resize(128, 0);
+        assert_eq!(pack_with_format(b.clone(), true), pack(b.clone()));
+        assert!(pack(b.clone()).is_some());
+        b[8].truncate(113);
+        assert!(pack_with_format(b.clone(), false).is_none());
+        b[8].truncate(96);
+        assert!(pack_with_format(b.clone(), false).is_none());
+        b[3][56..60].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(pack_with_format(b, false).is_none());
     }
 
     #[test]

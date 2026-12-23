@@ -8,34 +8,66 @@ use super::MixedQuery;
 use std::sync::Arc;
 use wgpu::{Device, Queue};
 
-struct Check {
+struct Case {
     query: MixedQuery,
     expected: Vec<[u32; 6]>,
+    precomputed: bool,
+    affine: bool,
+}
+
+struct Check {
+    pending: Vec<Case>,
+    checked: usize,
 }
 
 impl Check {
     fn start(device: Arc<Device>, queue: Arc<Queue>) -> Result<Self, String> {
-        let scene = mixed_scene::scene();
-        let expected = mixed_expected::expected(&scene);
-        Ok(Self {
-            query: MixedQuery::submit(device, queue, scene)?,
-            expected,
-        })
-    }
-    fn poll(&self) -> Result<usize, String> {
-        let Some(records) = self.query.poll() else {
-            return Ok(0);
-        };
-        let records = records?;
-        if records.len() != self.expected.len() {
-            return Err(format!("unexpected record count {}", records.len()));
-        }
-        for (i, (a, b)) in records.iter().zip(&self.expected).enumerate() {
-            if a != b {
-                return Err(format!("mixed ray {i}: got {a:08x?}, expected {b:08x?}"));
+        let mut pending = Vec::new();
+        for precomputed in [true, false] {
+            for affine in [false, true] {
+                let scene = mixed_scene::scene(precomputed, affine);
+                let expected = mixed_expected::expected(&scene, precomputed, affine);
+                let query = MixedQuery::submit_with_format(
+                    device.clone(),
+                    queue.clone(),
+                    scene,
+                    precomputed,
+                )?;
+                pending.push(Case {
+                    query,
+                    expected,
+                    precomputed,
+                    affine,
+                });
             }
         }
-        Ok(records.len())
+        Ok(Self {
+            pending,
+            checked: 0,
+        })
+    }
+
+    fn poll(&mut self) -> Result<usize, String> {
+        while let Some(case) = self.pending.last() {
+            let Some(records) = case.query.poll() else {
+                return Ok(0);
+            };
+            let records = records?;
+            if records.len() != case.expected.len() {
+                return Err(format!("unexpected record count {}", records.len()));
+            }
+            for (i, (a, b)) in records.iter().zip(&case.expected).enumerate() {
+                if a != b {
+                    return Err(format!(
+                        "mixed ray {i} (precomputed={}, affine={}): got {a:08x?}, expected {b:08x?}",
+                        case.precomputed, case.affine
+                    ));
+                }
+            }
+            self.checked += records.len();
+            self.pending.pop();
+        }
+        Ok(self.checked)
     }
 }
 
@@ -44,13 +76,13 @@ impl Check {
 #[ignore = "requires a compute device"]
 fn mixed_descriptors() {
     let gpu = agg_gui_wgpu::HeadlessGpu::shared().unwrap();
-    let check = Check::start(gpu.device().clone(), gpu.queue().clone()).unwrap();
+    let mut check = Check::start(gpu.device().clone(), gpu.queue().clone()).unwrap();
     let start = std::time::Instant::now();
     loop {
         match check.poll().unwrap() {
             0 => assert!(start.elapsed().as_secs() < 120),
             n => {
-                assert_eq!(n, 1980);
+                assert_eq!(n, 7_920);
                 break;
             }
         }
@@ -80,7 +112,7 @@ pub fn check_mixed() -> Result<usize, String> {
             };
             *slot = Some(Check::start(gpu.device, gpu.queue)?);
         }
-        let n = slot.as_ref().unwrap().poll()?;
+        let n = slot.as_mut().unwrap().poll()?;
         if n > 0 {
             *slot = None;
         }

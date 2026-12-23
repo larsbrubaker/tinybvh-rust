@@ -46,7 +46,7 @@ const assert=require('node:assert/strict');
    }
    throw Error('mixed WebGPU readback timed out');
  });
- assert.equal(count,1980);
+ assert.equal(count,7920);
  console.log('Mixed WebGPU traversal matched',count,'rays');
  }
  const first=await snap('initial');

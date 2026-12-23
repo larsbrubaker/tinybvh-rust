@@ -35,7 +35,7 @@ static std::string section(const std::string& src, const char* begin, const char
     return src.substr(a, b - a);
 }
 
-static std::string source() {
+static std::string source(bool precomputed) {
     // OpenCL 1.2 requires kernel arguments in place of the mutable global
     // pointers in raytracer.cl and explicit global matrix pointer types.
     const std::string args = R"(
@@ -54,7 +54,8 @@ static std::string source() {
     }
     for (auto name : {"float4 traverse_tlas(", "bool isoccluded_tlas("})
         top.insert(top.find(name) + std::strlen(name), args + ", ");
-    return std::string("#pragma OPENCL FP_CONTRACT OFF\n#define CWBVH_COMPRESSED_TRIS\n") +
+    return std::string("#pragma OPENCL FP_CONTRACT OFF\n") +
+        (precomputed ? "#define CWBVH_COMPRESSED_TRIS\n" : "") +
         section(ray, "struct Ray", "struct FatTri") +
         section(ray, "struct BLASDesc", "// buffers") +
         section(ray, "// Low-level CWBVH", "#include") + tools +
@@ -106,7 +107,8 @@ static void execute(cl_context ctx, cl_command_queue queue, cl_kernel kernel) {
     if (std::fwrite(out.data(), 4, out.size(), stdout) != out.size()) std::exit(2);
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 2 || (argc == 2 && std::strcmp(argv[1], "--edges"))) return 2;
     cl_platform_id platform;
     cl_device_id dev;
     check(clGetPlatformIDs(1, &platform, nullptr));
@@ -117,7 +119,7 @@ int main() {
     cl_int e;
     auto ctx = clCreateContext(nullptr, 1, &dev, nullptr, nullptr, &e); check(e);
     auto queue = clCreateCommandQueue(ctx, dev, 0, &e); check(e);
-    const auto text = source();
+    const auto text = source(argc == 1);
     const char* code = text.c_str();
     auto program = clCreateProgramWithSource(ctx, 1, &code, nullptr, &e); check(e);
     e = clBuildProgram(program, 1, &dev, "-cl-std=CL1.2", nullptr, nullptr);

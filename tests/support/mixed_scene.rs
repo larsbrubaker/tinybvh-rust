@@ -28,7 +28,24 @@ fn words(data: impl IntoIterator<Item = u32>) -> Vec<u8> {
     data.into_iter().flat_map(u32::to_le_bytes).collect()
 }
 
-fn probes() -> Vec<u8> {
+// Permute axes, reflect, shear and scale. Apply the same linear map
+// to the instance translations and rays so all overlapping pairs survive.
+fn world([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [2. * y, -z, 0.5 * x + 0.25 * y]
+}
+
+fn encode(mut ray: [f32; 12], affine: bool) -> Vec<u8> {
+    if affine {
+        let o = world([ray[0], ray[1], ray[2]]);
+        let d = world([ray[4], ray[5], ray[6]]);
+        ray[..3].copy_from_slice(&o);
+        ray[4..7].copy_from_slice(&d);
+        ray[8..11].copy_from_slice(&d.map(|v| 1. / v));
+    }
+    words(ray.map(f32::to_bits))
+}
+
+fn probes(affine: bool) -> Vec<u8> {
     let mut rays = vec![];
     for (i, &b) in BLAS.iter().enumerate() {
         let [tx, ty, tz] = translation(i);
@@ -60,7 +77,7 @@ fn probes() -> Vec<u8> {
                     1. / dz,
                     0.,
                 ];
-                rays.extend(words(ray.map(f32::to_bits)));
+                rays.extend(encode(ray, affine));
             }
         }
     }
@@ -85,7 +102,7 @@ fn probes() -> Vec<u8> {
                 1.,
                 0.,
             ];
-            rays.extend(words(ray.map(f32::to_bits)));
+            rays.extend(encode(ray, affine));
         }
     }
     rays
@@ -93,7 +110,7 @@ fn probes() -> Vec<u8> {
 
 /// In the order used by mixed_opencl.cpp. Node, triangle and instance
 /// records use the pinned little-endian GPU layout.
-pub fn scene() -> [Vec<u8>; 11] {
+pub fn scene(precomputed: bool, affine: bool) -> [Vec<u8>; 11] {
     assert_eq!(u32::to_ne_bytes(1), [1, 0, 0, 0]);
 
     let meshes: Vec<Vec<Triangle>> = (0..LAYOUTS.len())
@@ -117,9 +134,15 @@ pub fn scene() -> [Vec<u8>; 11] {
         let mut d = [0, 0, 0, (b * N) as u32, NONE, 0, 0, kind];
         if kind == 4 {
             let mut source = Bvh::build_with_threads(&meshes[b], 1);
-            let cw = CwBvh::from_bvh_precomputed(&mut source, 1);
-            assert_eq!(cw.triangle_stride(), 4);
-            // Offsets count logical nodes and triangles, not float4 rows.
+            let cw = if precomputed {
+                CwBvh::from_bvh_precomputed(&mut source, 1)
+            } else {
+                CwBvh::from_bvh(&mut source, 1)
+            };
+            assert_eq!(cw.triangle_stride(), if precomputed { 4 } else { 3 });
+            // traverse_tlas.cl always addresses groups of four float4s,
+            // even for three-row edge triangles. Twenty triangles align.
+            assert_eq!(cw_tris.len() % 64, 0);
             d[5] = (cw_nodes.len() / 80) as u32;
             d[6] = (cw_tris.len() / 64) as u32;
             cw_nodes.extend(words(cw.node_blocks().iter().flatten().copied()));
@@ -147,7 +170,14 @@ pub fn scene() -> [Vec<u8>; 11] {
         .enumerate()
         .map(|(i, &b)| {
             let [x, y, z] = translation(i);
-            let t = [1., 0., 0., x, 0., 1., 0., y, 0., 0., 1., z, 0., 0., 0., 1.];
+            let t = if affine {
+                let [a, b, c] = world([x, y, z]);
+                [
+                    0., 2., 0., a, 0., 0., -1., b, 0.5, 0.25, 0., c, 0., 0., 0., 1.,
+                ]
+            } else {
+                [1., 0., 0., x, 0., 1., 0., y, 0., 0., 1., z, 0., 0., 0., 1.]
+            };
             if b < 2 {
                 Instance::new(&trees[b], t)
             } else {
@@ -180,6 +210,6 @@ pub fn scene() -> [Vec<u8>; 11] {
         cw_nodes,
         cw_tris,
         words(maps),
-        probes(),
+        probes(affine),
     ]
 }

@@ -50,7 +50,7 @@ The browser test routes requests to local fixture files. It compares all first-f
 
 ## Mixed GPU instance test
 
-From the repository root, run the analytic fixture with `cargo test --test mixed_gpu`. It builds 12 instances referencing two binary trees and two compressed trees. The device checks compare all six words of each result with that same reference.
+From the repository root, run the analytic fixture with `cargo test --test mixed_gpu`. It builds 12 instances referencing two binary trees and two compressed trees. The device checks compare all six words of each result with that same reference. They trace 1,980 rays per combination of placement (translation or affine) and compressed triangle format (precomputed or edges).
 
 ```sh
 # OpenCL headers and an OpenCL device are required for this comparison.
@@ -66,4 +66,6 @@ MIXED=1 node demo/app-test.cjs
 
 Set `METAL=1` on macOS to use the Metal launch configuration. Run `bash demo/build.sh` without `FRAME_TESTS` to restore the normal Pages build. The normal build omits the test fixture and its browser export.
 
-For application use, call `tinybvh_explorer::MixedQuery::submit` with the shared device, queue and [11 scene buffers](../tests/support/mixed_scene.rs). Supply validated trees with binary ordered vertices and precomputed compressed triangles. The [packer](scene/src/mixed.rs) checks record lengths, descriptor bases and instance references. It trusts internal node links and triangle IDs. Poll the returned query on successive frames until it returns a result. The six words are the f32 bits for distance, u and v, followed by the packed ID, shadow flag and traversal count.
+For application use, call `tinybvh_explorer::MixedQuery::submit` with the shared device, queue and [11 scene buffers](../tests/support/mixed_scene.rs). Supply validated trees with binary ordered vertices and precomputed compressed triangles. For edge triangles, use `MixedQuery::submit_with_format(device, queue, buffers, false)`. All compressed trees in a batch must share one encoding.
+
+The upstream `tri8Offset` counts 64-byte blocks in both modes. An edge triangle takes 48 bytes, so pad each tree to a 64-byte boundary before appending the next. For example, after 20 edge triangles the next tree starts at offset 15 (960 bytes). The [packer](scene/src/mixed.rs) checks record lengths, descriptor bases and instance references. It trusts internal node links and triangle IDs. Poll the returned query on successive frames until it returns a result. The six words are the f32 bits for distance, u and v, followed by the packed ID, shadow flag and traversal count.

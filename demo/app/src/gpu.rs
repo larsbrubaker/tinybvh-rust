@@ -298,7 +298,21 @@ impl MixedQuery {
         queue: Arc<Queue>,
         buffers: [Vec<u8>; 11],
     ) -> Result<Self, String> {
-        let data = tinybvh_demo::mixed::pack(buffers).ok_or("invalid mixed scene buffers")?;
+        Self::submit_with_format(device, queue, buffers, true)
+    }
+
+    /// Like [`Self::submit`], with one encoding for all compressed trees.
+    /// Pass false for two edges and a vertex (three float4 rows per triangle).
+    /// In both modes tri8Offset counts groups of four rows, as in traverse_tlas.cl.
+    pub fn submit_with_format(
+        device: Arc<Device>,
+        queue: Arc<Queue>,
+        buffers: [Vec<u8>; 11],
+        precomputed: bool,
+    ) -> Result<Self, String> {
+        let data = tinybvh_demo::mixed::pack_with_format(buffers, precomputed)
+            .ok_or("invalid mixed scene buffers")?;
+        let stride = if precomputed { 4. } else { 3. };
         let limits = device.limits();
         let groups = (data[2].len() / 64).div_ceil(64) as u32;
         if groups > limits.max_compute_workgroups_per_dimension
@@ -319,7 +333,7 @@ impl MixedQuery {
         }
         compute.pipe(
             "checkMixed",
-            &[("stride", 4.), ("openCl", 1.), ("portableFma", 1.)],
+            &[("stride", stride), ("openCl", 1.), ("portableFma", 1.)],
         );
         let mut encoder = compute.encoder();
         compute.run(

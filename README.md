@@ -288,7 +288,7 @@ The OpenCL kernel uses different floating-point operations. Select `CwKernel::Op
 
 The explorer’s [`MixedQuery`](demo/app/src/gpu.rs) can trace one batch through binary and compressed trees on the same WebGPU device. It uses eight storage buffers and returns distance, barycentrics, packed IDs, shadow flags and traversal counts. It lives in the demo so the core crate stays dependency-free.
 
-The [mixed-layout test](demo/README.md#mixed-gpu-instance-test) checks **1,980 rays** against an independent Rust calculation and the pinned OpenCL kernels. The scene includes overlapping instances, opacity maps and 60 exact edge cases. On a triangle’s hypotenuse the binary kernel accepts the hit and the compressed OpenCL kernel rejects it.
+The [mixed-layout test](demo/README.md#mixed-gpu-instance-test) checks **7,920 rays** against an independent Rust calculation and the pinned OpenCL kernels. It covers overlapping instances, opacity maps, translations and a transform with reflection, shear and nonuniform scale. On the hypotenuse of a triangle, binary and edge-encoded trees accept the hit. Precomputed compressed triangles exclude that edge.
 
 ### Render the Sponza wavefront example
 
