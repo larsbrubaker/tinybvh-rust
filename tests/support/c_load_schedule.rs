@@ -76,7 +76,9 @@ pub(super) fn compare(paths: &[PathBuf], input: &mut &[u8]) {
         ..BvhContext::serial()
     };
     let (deep, paths) = paths.split_last().unwrap();
-    for (i, pair) in paths.chunks_exact(2).enumerate() {
+    let (pairs, remainder) = paths.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for (i, pair) in pairs.iter().enumerate() {
         let mut bytes = *input;
         let single = std::fs::read(&pair[0]).unwrap();
         let double = std::fs::read(&pair[1]).unwrap();
