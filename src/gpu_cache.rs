@@ -138,9 +138,9 @@ impl Gpu4Bvh {
             .write(out, FOUR, self.allocated_blocks(), &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        if bytes.starts_with(&HEADER.to_ne_bytes()) {
-            return Self::convert_cache(bytes, Self::pack_default);
-        }
+        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+    }
+    fn load_native(bytes: &[u8]) -> Result<Self> {
         let (cache, blocks, _) = Metadata::read(bytes, FOUR)?;
         let mut used = vec![false; blocks.len()];
         let mut ids = vec![false; cache.info.triangles];
@@ -176,9 +176,9 @@ impl Amd4Bvh {
             .write(out, AMD, self.allocated_blocks(), &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        if bytes.starts_with(&HEADER.to_ne_bytes()) {
-            return Self::convert_cache(bytes, Self::pack_default);
-        }
+        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+    }
+    fn load_native(bytes: &[u8]) -> Result<Self> {
         let (cache, blocks, _) = Metadata::read(bytes, AMD)?;
         let mut used = vec![false; blocks.len()];
         let mut ids = vec![false; cache.info.triangles];
@@ -236,7 +236,7 @@ impl CwBvh {
         )
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        CwFormat::default().load(bytes)
+        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
     }
     fn load_native(bytes: &[u8]) -> Result<Self> {
         let (cache, nodes, triangles) = Metadata::read(bytes, CW)?;
@@ -307,9 +307,9 @@ impl Amd8Bvh {
     /// Check the graph, record boundaries and triangle references before
     /// exposing the buffer. Use trusted caches for GPU submissions.
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        if bytes.starts_with(&HEADER.to_ne_bytes()) {
-            return Self::convert_cache(bytes, Self::pack_default);
-        }
+        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+    }
+    fn load_native(bytes: &[u8]) -> Result<Self> {
         let (cache, blocks, _) = Metadata::read(bytes, GFX12)?;
         require(blocks.len().is_multiple_of(8) && blocks.len() <= 1 << 28)?;
         let mut used = vec![false; blocks.len() / 8];
@@ -508,13 +508,25 @@ macro_rules! packed_build {
             fn pack_default(tree: &Bvh<'_>, wide: &Mbvh<$width>, threads: usize) -> Result<Self> {
                 ($pack)(tree, wide, threads)
             }
+            /// Use the caller's loop for BVH2 conversion when enabled in the file.
+            /// Native packed caches bypass the scheduler.
+            pub fn load_with_context(bytes: &[u8], ctx: &crate::BvhContext<'_>) -> Result<Self> {
+                Self::load_in(bytes, Some(ctx)).map_err(crate::packed_load::Error::into_io)
+            }
+            pub(crate) fn load_in(bytes: &[u8], ctx: Option<&crate::BvhContext<'_>>) -> crate::packed_load::Result<Self> {
+                Self::convert_cache(bytes, ctx, Self::pack_default)
+            }
             fn convert_cache(
                 bytes: &[u8],
+                ctx: Option<&crate::BvhContext<'_>>,
                 pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
-            ) -> Result<Self> {
+            ) -> crate::packed_load::Result<Self> {
+                if !bytes.starts_with(&HEADER.to_ne_bytes()) {
+                    return Ok(Self::load_native(bytes)?);
+                }
                 let mut tree = Bvh::load(bytes)?;
                 let threads = tree.conversion_threads();
-                let mut result = Self::collapse(&mut tree, threads, SahCosts::default(), pack)?;
+                let mut result = Self::collapse(&mut tree, threads, SahCosts::default(), pack, ctx)?;
                 result.cache.info.saved_settings = tree.conversion_settings();
                 Ok(result)
             }
@@ -542,7 +554,7 @@ macro_rules! packed_build {
                 pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
             ) -> Self {
                 let mut tree = Self::configured_source(g, settings);
-                let mut packed = Self::collapse(&mut tree, settings.threads, settings.costs, pack)
+                let mut packed = Self::collapse(&mut tree, settings.threads, settings.costs, pack, None)
                     .expect("tree exceeds packed layout limits");
                 packed.cache.info.saved_settings = Some(Box::new(settings.into()));
                 packed
@@ -552,17 +564,19 @@ macro_rules! packed_build {
                 threads: usize,
                 costs: SahCosts,
                 pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
-            ) -> Result<Self> {
+                ctx: Option<&crate::BvhContext<'_>>,
+            ) -> crate::packed_load::Result<Self> {
+                tree.ensure_ordered(threads, ctx);
                 let leaf_limit = Self::prepare_wide(tree, threads);
-                let wide = Mbvh::<$width>::from_bvh_configured(
+                let wide = Mbvh::<$width>::convert_using(
                     tree,
                     WideOptions {
                         costs,
                         threads,
                         leaf_limit,
                         ..Default::default()
-                    },
-                );
+                    }, true, true, None, ctx
+                )?;
                 let mut packed = pack(tree, &wide, threads)?;
                 packed.cache.info.costs = costs;
                 Ok(packed)
@@ -629,10 +643,20 @@ impl CwFormat {
     /// Apply the selected order and encoding when converting a BVH2 cache.
     /// Native compressed caches already encode those choices.
     pub fn load(self, bytes: &[u8]) -> Result<CwBvh> {
-        if !bytes.starts_with(&HEADER.to_ne_bytes()) {
-            return CwBvh::load_native(bytes);
-        }
-        CwBvh::convert_cache(bytes, |tree, wide, threads| {
+        self.load_in(bytes, None)
+            .map_err(crate::packed_load::Error::into_io)
+    }
+    /// Apply this encoding and the caller's scheduler to BVH2 conversion.
+    pub fn load_with_context(self, bytes: &[u8], ctx: &crate::BvhContext<'_>) -> Result<CwBvh> {
+        self.load_in(bytes, Some(ctx))
+            .map_err(crate::packed_load::Error::into_io)
+    }
+    pub(crate) fn load_in(
+        self,
+        bytes: &[u8],
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> crate::packed_load::Result<CwBvh> {
+        CwBvh::convert_cache(bytes, ctx, |tree, wide, threads| {
             Ok(CwBvh::pack(
                 tree,
                 wide,

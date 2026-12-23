@@ -9,9 +9,14 @@ impl Pair<'_> {
             "tbvh_save: this layout cannot be saved",
         ))
     }
-    pub(super) fn load_upload(&self, bytes: &[u8], _: CpuKernel) -> std::io::Result<Self> {
+    pub(super) fn load_upload(
+        &self,
+        bytes: &[u8],
+        _: CpuKernel,
+        _: &crate::BvhContext<'_>,
+    ) -> crate::packed_load::Result<Self> {
         debug_assert_eq!(self.layout(), Layout::Gpu);
-        Self::load_gpu(bytes)
+        Ok(Self::load_gpu(bytes)?)
     }
 }
 
@@ -30,18 +35,23 @@ impl Wide<'_> {
         }
         .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode packed cache"))
     }
-    pub(super) fn load_upload(&self, bytes: &[u8], kernel: CpuKernel) -> std::io::Result<Self> {
+    pub(super) fn load_upload(
+        &self,
+        bytes: &[u8],
+        kernel: CpuKernel,
+        ctx: &crate::BvhContext<'_>,
+    ) -> crate::packed_load::Result<Self> {
         Ok(match self.layout() {
-            Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load(bytes)?),
+            Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load_in(bytes, Some(ctx))?),
             Layout::Cw => Self::LoadedCw(
                 CwFormat {
                     precomputed: false,
                     avx2_order: kernel == CpuKernel::Avx2,
                 }
-                .load(bytes)?,
+                .load_in(bytes, Some(ctx))?,
             ),
-            Layout::Amd4 => Self::LoadedAmd4(Amd4Bvh::load(bytes)?),
-            Layout::Amd8 => Self::LoadedAmd8(Amd8Bvh::load(bytes)?),
+            Layout::Amd4 => Self::LoadedAmd4(Amd4Bvh::load_in(bytes, Some(ctx))?),
+            Layout::Amd8 => Self::LoadedAmd8(Amd8Bvh::load_in(bytes, Some(ctx))?),
             _ => unreachable!("wide GPU layout"),
         })
     }

@@ -342,7 +342,10 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         let tasks_for = |limit| {
             crate::convert_tasks::count(
                 wide.nodes().len(),
-                limit != 1 && ctx.is_some_and(|c| c.parallel_for.is_some()),
+                crate::convert_tasks::pool_available(
+                    limit,
+                    ctx.is_some_and(|c| c.parallel_for.is_some()),
+                ),
             )
         };
         let layout = match ctx {
@@ -579,18 +582,46 @@ impl<const M: usize> CpuBvh<'_, M> {
 impl<'a, const M: usize> CpuBvh<'a, M> {
     /// Read native traversal blocks or collapse a BVH2 cache with embedded geometry.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
+        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+    }
+
+    /// Convert BVH2 caches with the caller's scheduler and the saved threading
+    /// flag. Native packed files require no conversion or callbacks.
+    pub fn load_with_context(bytes: &[u8], ctx: &crate::BvhContext<'_>) -> std::io::Result<Self> {
+        Self::load_in(bytes, Some(ctx)).map_err(crate::packed_load::Error::into_io)
+    }
+
+    pub(crate) fn load_in(
+        bytes: &[u8],
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> crate::packed_load::Result<Self> {
         if bytes.starts_with(&super::cache::HEADER.to_ne_bytes()) {
             super::cache::require(matches!(M, 4 | 8))?;
             let mut tree = Bvh::load(bytes)?;
             let threads = tree.conversion_threads();
             let minimize = tree.memory_settings().1;
-            let wide = Self::cpu_wide(&mut tree, threads, Default::default(), minimize);
-            let mut result =
-                Self::pack_into(&tree, &wide, threads, None, Default::default(), Vec::new());
+            tree.ensure_ordered(threads, ctx);
+            tree.split_leaves(4);
+            let options = super::WideOptions {
+                leaf_limit: 4,
+                quads: true,
+                threads,
+                ..Default::default()
+            };
+            let wide = Mbvh::convert_using(&tree, options, true, minimize, None, ctx)?;
+            let mut result = Self::pack_using(
+                &tree,
+                &wide,
+                PackThreads::new(threads),
+                None,
+                Default::default(),
+                Vec::new(),
+                ctx,
+            );
             result.info.saved_settings = tree.conversion_settings();
             return Ok(result);
         }
-        Self::load_native(bytes)
+        Ok(Self::load_native(bytes)?)
     }
 
     /// Replace this tree from a native packed cache with the expected triangle

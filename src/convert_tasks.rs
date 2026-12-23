@@ -148,3 +148,39 @@ pub(crate) fn push_children<T>(work: &mut Vec<T>, left: T, right: T, bounded: bo
     work.push(left);
     true
 }
+
+// A cache stores enableThreading as a byte. Zero workers in the Rust
+// interface selects automatic scheduling, one forces serial execution.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(limit =>
+    ensures limit == if flag == 0 { 1usize } else { 0usize },
+))]
+pub(crate) fn cache_threads(flag: u8) -> usize {
+    if flag == 0 {
+        1
+    } else {
+        0
+    }
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(enabled =>
+    ensures enabled == (limit != 1 && has_loop),
+))]
+pub(crate) fn pool_available(limit: usize, has_loop: bool) -> bool {
+    limit != 1 && has_loop
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+fn saved_collapse_tasks(flag: u8, has_loop: bool, nodes: usize) {
+    let limit = cache_threads(flag);
+    let available = pool_available(limit, has_loop);
+    let tasks = count(nodes, available);
+    assert((tasks > 1) == (flag != 0 && has_loop && nodes >= 8192));
+    assert(tasks <= 32);
+    if flag == 0 || !has_loop {
+        assert(tasks == 1);
+    }
+}
+}

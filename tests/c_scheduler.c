@@ -1,6 +1,7 @@
 #include "tiny_bvh_c.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { N = 50000, V = N * 3 };
 static _Alignas(16) float points[V][8];
@@ -79,7 +80,63 @@ static void cases(int wide) {
     }
     tbvh_destroy(h);
 }
-int main(void) {
+static void blocks(tbvh_bvh *h, tbvh_buffer which) {
+    const void *data;
+    size_t bytes;
+    check(tbvh_get_buffer(h, which, &data, &bytes));
+    event((uint32_t)bytes);
+    emit(data, bytes);
+}
+
+static void conversion(tbvh_layout layout, const char *path) {
+    tbvh_context ctx;
+    tbvh_context_default(&ctx);
+    ctx.parallel_for = reverse;
+    tbvh_bvh *h;
+    check(tbvh_create(layout, &ctx, &h));
+    if (layout == TBVH_LAYOUT_BVH4_CPU_DOUBLE) check(tbvh_loadd(h, path, NULL));
+    else check(tbvh_load(h, path, NULL));
+    event(UINT32_MAX);
+    blocks(h, TBVH_BUFFER_NODES);
+    if (layout == TBVH_LAYOUT_BVH8_CWBVH) blocks(h, TBVH_BUFFER_TRIANGLES);
+    tbvh_destroy(h);
+}
+
+// A worker can throw on the first subtree. Record the submitted loop size
+// without depending on how many other jobs a pool might already have started.
+static void failing_loop(uint32_t n, void (*body)(uint32_t, void*), void* data, void* user) {
+    (void)user;
+    event(n);
+    while (n) body(--n, data);
+}
+
+static void rejected(tbvh_result code) {
+    if (!code) abort();
+    event(code);
+    const char *msg = tbvh_get_last_error();
+    emit(msg, strlen(msg) + 1);
+}
+
+static void deep(tbvh_layout layout, const char *path) {
+    tbvh_context ctx;
+    tbvh_context_default(&ctx);
+    ctx.parallel_for = failing_loop;
+    tbvh_bvh *h;
+    check(tbvh_create(layout, &ctx, &h));
+    tbvh_result result = tbvh_load(h, path, NULL);
+    event(UINT32_MAX);
+    rejected(result);
+    event(tbvh_get_layout(h));
+    tbvh_info info;
+    rejected(tbvh_get_info(h, &info));
+    rejected(tbvh_load(h, path, NULL));
+    tbvh_destroy(h);
+}
+
+extern void wide_loads(const char *, const char *);
+int main(int argc, char **argv) {
+    if (argc != 6) abort();
+
     for (uint32_t j = 0; j < V; ++j) {
         const uint32_t i = j / 3, k = j % 3;
         pointsd[j][0] = points[j][0] = (i % 23) * 2 + (k == 1);
@@ -89,4 +146,15 @@ int main(void) {
     }
     cases(0);
     cases(1);
+    const tbvh_layout layouts[] = { TBVH_LAYOUT_BVH4_CPU, TBVH_LAYOUT_BVH8_CPU,
+        TBVH_LAYOUT_BVH4_GPU, TBVH_LAYOUT_BVH8_CWBVH, TBVH_LAYOUT_BVH4_AMD_HW,
+        TBVH_LAYOUT_CWBVH8_AMD_HW };
+    for (int i = 1; i <= 4; i += 2) {
+        for (size_t j = 0; j < sizeof layouts / sizeof layouts[0]; ++j)
+            conversion(layouts[j], argv[i]);
+        conversion(TBVH_LAYOUT_BVH4_CPU_DOUBLE, argv[i + 1]);
+        wide_loads(argv[i], argv[i+1]);
+    }
+    deep(TBVH_LAYOUT_BVH4_CPU, argv[5]);
+    deep(TBVH_LAYOUT_BVH4_GPU, argv[5]);
 }

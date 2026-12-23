@@ -91,15 +91,8 @@ impl<'a> Bvh<'a> {
     // Static Load copies BVHBuildSettings but keeps the destination's
     // default SAH costs and separate HQ tuning fields.
     pub(super) fn conversion_threads(&self) -> usize {
-        if self
-            .saved_settings
-            .as_ref()
-            .is_some_and(|s| s.build[41] == 0)
-        {
-            1
-        } else {
-            0
-        }
+        let flag = self.saved_settings.as_ref().map_or(1, |s| s.build[41]);
+        crate::convert_tasks::cache_threads(flag)
     }
 
     pub(super) fn conversion_settings(self) -> Option<Box<SavedSettings>> {

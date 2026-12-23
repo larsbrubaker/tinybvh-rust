@@ -172,15 +172,25 @@ impl<const M: usize> Mbvh<M> {
     /// Collapse a BVH2 cache with embedded geometry. Keep the returned
     /// binary tree alongside the wide nodes for leaf indices and vertices.
     pub fn load(bytes: &[u8]) -> std::io::Result<(Self, Bvh<'_>)> {
+        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+    }
+    /// Load the binary source and use the supplied loop for compaction and
+    /// collapse when threading was enabled in the saved build settings.
+    pub fn load_with_context<'a>(
+        bytes: &'a [u8],
+        ctx: &crate::BvhContext<'_>,
+    ) -> std::io::Result<(Self, Bvh<'a>)> {
+        Self::load_in(bytes, Some(ctx)).map_err(crate::packed_load::Error::into_io)
+    }
+    fn load_in<'a>(
+        bytes: &'a [u8],
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> crate::packed_load::Result<(Self, Bvh<'a>)> {
         super::cache::require(matches!(M, 4 | 8))?;
         let mut tree = Bvh::load(bytes)?;
         let threads = tree.conversion_threads();
-        // Unlike a borrowed conversion, static Load owns the binary source.
-        // MBVH::ConvertFrom compacts unordered sources before assigning spans.
-        if !tree.has_ordered_nodes() {
-            tree.compact_with_threads(threads);
-        }
-        let wide = Self::from_bvh_with_pool(
+        tree.ensure_ordered(threads, ctx);
+        let wide = Self::convert_using(
             &tree,
             WideOptions {
                 threads,
@@ -188,7 +198,9 @@ impl<const M: usize> Mbvh<M> {
             },
             true,
             tree.memory_settings().1,
-        );
+            None,
+            ctx,
+        )?;
         Ok((wide, tree))
     }
     /// Both widths use LAYOUT_MBVH (4). Static load reads a BVH2 cache.
@@ -266,7 +278,7 @@ impl<const M: usize> Mbvh<M> {
         Self::convert_using(tree, options, compact, minimize_mem_use, None, Some(ctx))
     }
 
-    fn convert_using(
+    pub(super) fn convert_using(
         tree: &Bvh<'_>,
         options: WideOptions<'_>,
         compact: bool,
@@ -398,7 +410,8 @@ impl<const M: usize> Mbvh<M> {
         let weight = |i: usize| {
             probabilities.map_or_else(|| super::tree::max(0., source[i].surface_area()), |p| p[i])
         };
-        let scheduled = ctx.filter(|c| threads != 1 && c.parallel_for.is_some());
+        let scheduled =
+            ctx.filter(|c| crate::convert_tasks::pool_available(threads, c.parallel_for.is_some()));
         let threads = if ctx.is_some() { 1 } else { threads };
         let mut plans = vec![Plan::<M>::EMPTY; source.len()];
         let mut order = Vec::with_capacity(source.len());

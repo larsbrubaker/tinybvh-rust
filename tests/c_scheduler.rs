@@ -1,7 +1,12 @@
 use std::{cell::RefCell, process::Command};
 use tinybvh_rust::{c_api::*, BvhContext};
 
-fn oracle() -> Vec<u8> {
+#[path = "support/c_packed.rs"]
+mod cpu;
+#[path = "support/c_load_schedule.rs"]
+mod load;
+
+fn oracle(paths: &[std::path::PathBuf]) -> Vec<u8> {
     let exe = format!("target/c-scheduler-{}", std::process::id());
     let obj = format!("{exe}.o");
     assert!(
@@ -29,7 +34,7 @@ fn oracle() -> Vec<u8> {
                 "-pthread",
                 "-ffp-contract=off",
                 "-Icpp-reference",
-                "cpp-reference/tiny_bvh_c.cpp",
+                "tests/c_scheduler.cpp",
                 &obj,
                 "-o",
                 &exe
@@ -38,7 +43,7 @@ fn oracle() -> Vec<u8> {
             .unwrap()
             .success()
     );
-    let output = Command::new(&exe).output().unwrap();
+    let output = Command::new(&exe).args(paths).output().unwrap();
     std::fs::remove_file(obj).unwrap();
     std::fs::remove_file(exe).unwrap();
     assert!(
@@ -179,7 +184,10 @@ macro_rules! cases {
 
 #[test]
 fn handles_copy_callbacks_and_reuse_them_after_serial_builds() {
-    let bytes = oracle();
+    let dir = std::env::temp_dir().join(format!("load-scheduler-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let paths = load::sources(&dir);
+    let bytes = oracle(&paths);
     let mut input = bytes.as_slice();
     cases!(
         SingleHandle,
@@ -199,5 +207,7 @@ fn handles_copy_callbacks_and_reuse_them_after_serial_builds() {
         u64,
         input
     );
+    load::compare(&paths, &mut input);
     assert!(input.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }
