@@ -39,7 +39,7 @@ macro_rules! edit_layout {
     };
 }
 
-mod allocation;
+pub(crate) mod allocation;
 pub use allocation::{HandleAllocator, HandlePart};
 mod config;
 mod handle;

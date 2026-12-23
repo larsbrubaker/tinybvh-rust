@@ -57,7 +57,8 @@ pub(super) enum Tree<'a> {
 
 /// Single-precision handle for the nine layouts in the C interface.
 /// The input slices remain borrowed for the lifetime of the handle.
-/// A rejected build leaves the previous tree queryable.
+/// Validation errors leave the previous tree queryable. An allocation
+/// failure inside the builder invalidates the handle.
 ///
 /// ```
 /// use tinybvh_rust::{c_api::{Layout, Quality, SingleHandle, SingleInstance}, Ray};
@@ -252,7 +253,7 @@ impl<'a> SingleHandle<'a> {
                         "tbvh_build: TBVH_QUALITY_QUICK does not take indices",
                     ));
                 }
-                input.rebuild(slot, s, quick, self.header.context);
+                slot.build_input(input, s, quick, &mut self.header)?;
             }
             dest => {
                 // tbvh_set_build_settings also sets the inner binary's HQ bins.

@@ -19,9 +19,9 @@ impl<'a> Handle<'a> {
         Self::create(raw, Some(*ctx), None)
     }
 
-    /// Supply handle and TLAS list storage and copy the scheduler hooks.
+    /// Supply [HandleAllocator] storage and copy the scheduler hooks.
     /// A rejected layout allocation releases the header before reporting
-    /// [Code::OutOfMemory]. Tree nodes and build scratch use separate storage.
+    /// [Code::OutOfMemory].
     pub fn new_with_allocator<A: HandleAllocator>(
         raw: i32,
         ctx: &BvhContext<'static>,

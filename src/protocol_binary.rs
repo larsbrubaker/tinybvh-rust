@@ -1,14 +1,20 @@
 // Keep the geometry used to build the hierarchy separate from callbacks
 // installed afterwards. An unindexed triangle tree may temporarily use
 // callbacks for queries and return to its original triangles on clear.
+use super::Node;
 use super::{
     geometry::{Faces, Geometry, Storage},
     Bvh, BvhSlot, CustomGeometry, Index, Triangle, Vec3, VertexSlice,
+};
+use crate::c_api::{
+    allocation::{Header, Storage as Buffer},
+    Code, HandlePart,
 };
 use std::ops::{Deref, DerefMut};
 
 #[derive(Default)]
 pub(crate) struct ProtocolBinary<'a> {
+    buffers: Option<Box<BinaryBuffers>>,
     slot: BvhSlot<'a>,
     pub(crate) callbacks: Option<&'a dyn CustomGeometry>,
     pub(crate) cache_faces: Option<&'a [[Index; 3]]>,
@@ -30,15 +36,14 @@ impl DerefMut for ProtocolBinary<'_> {
 
 impl<'a> ProtocolBinary<'a> {
     pub(crate) fn replace_cache(&mut self, next: BvhSlot<'a>) {
-        *self = Self {
-            slot: next,
-            ..Default::default()
-        };
+        *self = Self::default();
+        self.slot = next;
     }
 
     pub(crate) fn replace_bounds(&mut self, next: Bvh<'a>) {
         self.cache_faces = None;
         self.original = None;
+        self.release_buffers();
         self.slot = next.into();
         self.bind();
     }
@@ -93,8 +98,8 @@ pub(crate) enum ProtocolInput<'a> {
 }
 
 impl<'a> ProtocolInput<'a> {
-    fn geometry(self) -> Geometry<'a> {
-        match self {
+    fn geometry(&self) -> Geometry<'a> {
+        match *self {
             Self::Mesh(mesh) => Geometry::Soup(mesh),
             Self::Indexed(vertices, faces) => Geometry::Indexed(vertices, faces),
             Self::Strided(vertices, faces) => Geometry::Strided(vertices, faces.map(Faces::Native)),
@@ -108,7 +113,7 @@ impl<'a> ProtocolInput<'a> {
         quick: bool,
         context: Option<crate::BvhContext<'static>>,
     ) {
-        slot.construct_in(self.geometry(), settings, quick, context);
+        slot.construct_in(self.geometry(), settings, quick, context, None);
     }
 
     pub(crate) fn build(
@@ -121,5 +126,92 @@ impl<'a> ProtocolInput<'a> {
             .map(super::tree::BuildPool::scheduled)
             .unwrap_or_default();
         Bvh::configured_with_pool(self.geometry(), settings, pool)
+    }
+}
+
+// The live tree owns the node and permutation vectors until replacement.
+// Fragments stay here between builds. Return all three to the same allocator.
+pub(super) struct BinaryBuffers {
+    nodes: Buffer<Node>,
+    indices: Buffer<Index>,
+    fragments: Buffer<Node>,
+    count: usize,
+}
+
+impl BinaryBuffers {
+    fn reserve(header: &Buffer<Header>, count: usize) -> Option<Box<Self>> {
+        Some(Box::new(Self {
+            nodes: header.buffer(HandlePart::Nodes(count.checked_mul(2)?))?,
+            indices: header.buffer(HandlePart::Indices(count))?,
+            fragments: header.buffer(HandlePart::Fragments(count))?,
+            count,
+        }))
+    }
+
+    pub(super) fn attach<'p>(&'p mut self, pool: &mut super::tree::BuildPool<'p>) {
+        pool.nodes = std::mem::take(self.nodes.vector());
+        pool.indices = std::mem::take(self.indices.vector());
+        pool.fragments = Some(self.fragments.vector());
+    }
+}
+
+impl Drop for ProtocolBinary<'_> {
+    fn drop(&mut self) {
+        self.release_buffers();
+    }
+}
+
+impl<'a> ProtocolBinary<'a> {
+    fn recover_buffers(&mut self) {
+        if let Some(storage) = &mut self.buffers {
+            let tree = self.slot.tree_mut().expect("live binary storage");
+            *storage.nodes.vector() = std::mem::take(&mut tree.nodes);
+            *storage.indices.vector() = std::mem::take(&mut tree.indices);
+        }
+    }
+
+    fn release_buffers(&mut self) {
+        self.recover_buffers();
+        self.buffers = None;
+    }
+
+    pub(crate) fn build_input(
+        &mut self,
+        input: ProtocolInput<'a>,
+        settings: crate::BuildSettings,
+        quick: bool,
+        header: &mut Buffer<Header>,
+    ) -> Result<(), Code> {
+        let geometry = input.geometry();
+        let count = geometry.count();
+        let scheduled = header.context.is_some_and(|ctx| {
+            super::tree::BuildPool::scheduled(&ctx).use_threads(count, settings.threads)
+        });
+        let scalar = !settings.use_full_sweep
+            && !settings.use_hploc
+            && !settings.use_spatial_splits
+            && settings.presplit_factor.is_none()
+            && super::SIMD_BUILD.zip(settings.simd).is_none()
+            && !scheduled;
+        self.recover_buffers();
+        if !quick && !scalar {
+            self.buffers = None;
+            input.rebuild(&mut self.slot, settings, quick, header.context);
+            return Ok(());
+        }
+        if self.buffers.as_ref().is_none_or(|b| b.count < count) {
+            self.buffers = None;
+            self.buffers = Some(
+                BinaryBuffers::reserve(header, count).ok_or_else(|| header.allocation_failed())?,
+            );
+        }
+        self.slot.construct_in(
+            geometry,
+            settings,
+            quick,
+            header.context,
+            self.buffers.as_deref_mut(),
+        );
+        Ok(())
     }
 }

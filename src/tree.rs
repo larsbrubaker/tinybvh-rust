@@ -71,17 +71,18 @@ pub(super) fn grow<const SIGNED: bool>(n: &mut Node, lo: Vec3, hi: Vec3) {
 // Only an owned, previously built tree can supply construction storage.
 // The logical size is independent of allocator rounding and Vec growth.
 #[derive(Default)]
-pub(super) struct BuildPool {
+pub(super) struct BuildPool<'p> {
+    pub(super) fragments: Option<&'p mut Vec<Node>>,
     // A caller-supplied pool is scoped to construction, never retained by a tree.
     pub(super) context: Option<crate::BvhContext<'static>>,
     pub(super) capacity: usize,
     pub(super) previous_threaded: Option<bool>,
     // A non-spatial rebuild leaves the receiver's previous counter intact.
     pub(super) next_frag: Index,
-    nodes: Vec<Node>,
-    indices: Vec<Index>,
+    pub(super) nodes: Vec<Node>,
+    pub(super) indices: Vec<Index>,
 }
-impl BuildPool {
+impl BuildPool<'_> {
     pub(super) fn scheduled(ctx: &crate::BvhContext<'static>) -> Self {
         Self {
             context: Some(*ctx),
@@ -182,7 +183,7 @@ impl<'a> Bvh<'a> {
         }
     }
 
-    pub(super) fn into_build_pool(self) -> BuildPool {
+    pub(super) fn into_build_pool<'p>(self) -> BuildPool<'p> {
         if !self.has_build_pool() {
             return BuildPool {
                 next_frag: self.next_frag,
@@ -191,6 +192,7 @@ impl<'a> Bvh<'a> {
             };
         }
         BuildPool {
+            fragments: None,
             context: None,
             previous_threaded: Some(self.threaded_build),
             next_frag: self.next_frag,
@@ -279,11 +281,16 @@ impl<'a> Bvh<'a> {
         options: BuildOptions,
         costs: crate::SahCosts,
         bins: u32,
-        pool: BuildPool,
+        mut pool: BuildPool,
     ) -> Self {
         let source = source.into();
         let geometry = source.view();
-        let (root, fragments) = prepare(geometry);
+        let mut fragments = pool
+            .fragments
+            .as_deref_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        let root = prepare_into(geometry, &mut fragments);
         let count = fragments.len();
         let next_frag = pool.next_frag;
         let threaded_build = pool.threaded_build(count, options);
@@ -492,7 +499,7 @@ pub(super) fn build_fragments(
     options: BuildOptions,
     costs: crate::SahCosts,
     bins: u32,
-    pool: BuildPool,
+    mut pool: BuildPool,
     slots: usize,
 ) -> (Vec<Node>, Vec<Index>) {
     let n = root.tri_count;
@@ -535,6 +542,7 @@ pub(super) fn build_fragments(
     } else {
         crate::parallel::workers(threads)
     };
+    let retained = pool.fragments.take();
     let (mut nodes, mut indices) = pool.buffers(slots);
     nodes.extend([root, Node::default()]);
     indices.extend(0..n);
@@ -568,6 +576,9 @@ pub(super) fn build_fragments(
             force: keep_splitting,
         }
         .run(&mut nodes, 0, &mut indices, workers, 0, 0);
+        if let Some(storage) = retained {
+            *storage = fragments;
+        }
     }
     (nodes, indices)
 }
@@ -590,7 +601,7 @@ pub(super) fn longest_axis(n: Node) -> usize {
         1
     }
 }
-pub(super) fn prepare(geometry: Geometry<'_>) -> (Node, Vec<Node>) {
+fn prepare_into(geometry: Geometry<'_>, fragments: &mut Vec<Node>) -> Node {
     let count = geometry.count();
     assert!(count > 0 && count <= Index::MAX as usize / 3);
     let n = count as Index;
@@ -598,14 +609,13 @@ pub(super) fn prepare(geometry: Geometry<'_>) -> (Node, Vec<Node>) {
         tri_count: n,
         ..Node::empty()
     };
-    let fragments: Vec<_> = (0..n)
-        .map(|id| {
-            let f = geometry.fragment(id);
-            root.grow(f.min, f.max);
-            f
-        })
-        .collect();
-    (root, fragments)
+    fragments.clear();
+    fragments.extend((0..n).map(|id| {
+        let f = geometry.fragment(id);
+        root.grow(f.min, f.max);
+        f
+    }));
+    root
 }
 pub(super) fn forced(fragments: &[Node], node: Node, ids: &mut [Index]) -> (Node, Node, Index) {
     let k = longest_axis(node);

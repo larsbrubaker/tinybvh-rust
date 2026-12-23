@@ -18,7 +18,7 @@ fn index(part: HandlePart) -> usize {
     match part {
         HandlePart::Header => 0,
         HandlePart::Layout(_) => 1,
-        HandlePart::BlasList(_) => unreachable!(),
+        _ => unreachable!(),
     }
 }
 

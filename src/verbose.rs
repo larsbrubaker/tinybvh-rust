@@ -226,7 +226,21 @@ impl<'a> VerboseBvh<'a> {
     }
 
     fn collapse_binary(&self, saved_settings: Option<Box<super::cache::SavedSettings>>) -> Bvh<'a> {
-        let nodes = Self::collapse(&self.nodes);
+        self.collapse_into(
+            saved_settings,
+            Vec::with_capacity(self.nodes.len()),
+            Vec::new(),
+        )
+    }
+
+    fn collapse_into(
+        &self,
+        saved_settings: Option<Box<super::cache::SavedSettings>>,
+        nodes: Vec<Node>,
+        mut indices: Vec<Index>,
+    ) -> Bvh<'a> {
+        let nodes = Self::collapse_nodes(&self.nodes, nodes);
+        indices.clone_from(&self.indices);
         Bvh {
             pool: Some(self.binary_pool.max(self.nodes.len())),
             threaded_build: self.binary_threaded,
@@ -234,7 +248,7 @@ impl<'a> VerboseBvh<'a> {
             reusable_pool: false,
             costs: self.costs,
             geometry: self.geometry.clone(),
-            indices: self.indices.clone(),
+            indices,
             nodes,
             refittable: self.refittable,
             tri_count: self.tri_count,
@@ -248,7 +262,10 @@ impl<'a> VerboseBvh<'a> {
         }
     }
     fn collapse(source: &[VerboseNode]) -> Vec<Node> {
-        let mut nodes = Vec::with_capacity(source.len());
+        Self::collapse_nodes(source, Vec::with_capacity(source.len()))
+    }
+    fn collapse_nodes(source: &[VerboseNode], mut nodes: Vec<Node>) -> Vec<Node> {
+        nodes.clear();
         nodes.extend([Node::default(); 2]);
         let mut stack = vec![(0, 0)];
         while let Some((i, dst)) = stack.pop() {

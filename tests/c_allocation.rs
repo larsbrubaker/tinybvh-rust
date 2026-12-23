@@ -94,3 +94,62 @@ fn failed_list_and_placement_replacement_keep_the_previous_tree() {
         ]
     );
 }
+
+#[test]
+fn binary_maintenance_returns_original_storage() {
+    #[derive(Default)]
+    struct Trace(Mutex<Vec<(HandlePart, usize)>>);
+    impl HandleAllocator for Trace {
+        fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+            let data = Vec::with_capacity(part.count());
+            self.0.lock().unwrap().push((part, data.as_ptr() as usize));
+            Some(data)
+        }
+        fn release<T>(&self, part: HandlePart, data: Vec<T>) {
+            self.0
+                .lock()
+                .unwrap()
+                .retain(|p| *p != (part, data.as_ptr() as usize));
+        }
+    }
+    let pool = Arc::new(Trace::default());
+    let mesh: Vec<_> = (0..16)
+        .map(|i| {
+            let x = i as f64 * 2.;
+            [[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    let mut h = DoubleHandle::new_with_allocator(
+        Layout::Double as i32,
+        &BvhContext::serial(),
+        pool.clone(),
+    )
+    .unwrap();
+    h.build(&mesh, Quality::Quick).unwrap();
+    h.optimize(1).unwrap();
+    h.refit(&mesh).unwrap();
+    drop(h);
+    assert_eq!(*pool.0.lock().unwrap(), vec![]);
+}
+
+#[test]
+fn undersized_binary_storage_breaks_the_handle() {
+    for part in [
+        HandlePart::Nodes(2),
+        HandlePart::Indices(1),
+        HandlePart::Fragments(1),
+    ] {
+        let pool = short(part);
+        let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+        let mut h = SingleHandle::new_with_allocator(
+            Layout::Bvh as i32,
+            &BvhContext::serial(),
+            pool.clone(),
+        )
+        .unwrap();
+        assert_eq!(h.build(&mesh, Quality::Quick), Err(Code::OutOfMemory));
+        assert_eq!(h.layout_id(), 0);
+        assert_eq!(h.build(&mesh, Quality::Quick), Err(Code::InvalidHandle));
+        assert!(pool.released.lock().unwrap().contains(&part));
+    }
+}

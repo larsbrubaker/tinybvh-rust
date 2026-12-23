@@ -567,7 +567,12 @@ impl Bvh<'_> {
         // Never allocate from a capacity supplied by a cache header.
         let allocated = self.allocated_nodes();
         let reusable_pool = self.reusable_pool;
-        *self = tree.collapse_binary(settings);
+        // Convert back into the receiver's buffers, including caller storage.
+        *self = tree.collapse_into(
+            settings,
+            std::mem::take(&mut self.nodes),
+            std::mem::take(&mut self.indices),
+        );
         self.pool = Some(allocated.max(self.allocated_nodes()));
         self.reusable_pool = reusable_pool;
         Ok(())

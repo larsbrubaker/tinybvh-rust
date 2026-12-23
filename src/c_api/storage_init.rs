@@ -46,3 +46,13 @@ pub(super) fn list<T: Copy>(storage: &mut Vec<T>, capacity: usize, source: &[T])
     proof! { assert(storage@ =~= source@); }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures
+        ok == (capacity >= required),
+        final(storage)@.len() == 0,
+))]
+pub(super) fn empty<T>(storage: &mut Vec<T>, capacity: usize, required: usize) -> bool {
+    storage.clear();
+    capacity >= required
+}

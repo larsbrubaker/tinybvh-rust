@@ -2,6 +2,8 @@ use super::{read, CpuKernel, Ray, Triangle};
 use std::sync::{Arc, Mutex};
 use tinybvh_rust::c_api::*;
 
+#[path = "c_build_alloc.rs"]
+mod build_alloc;
 #[path = "cache_fields.rs"]
 mod cache_fields;
 #[path = "c_cache_protocol.rs"]
@@ -198,6 +200,7 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
     error_bytes::check(input);
     tlas_alloc::check(input);
     create_alloc::check(input);
+    build_alloc::check(input);
     settings::check(input);
     maintenance::check(input, kernel);
     discard(input, kernel, &mesh);

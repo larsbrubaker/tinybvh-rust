@@ -12,6 +12,12 @@ pub enum HandlePart {
     Layout(Layout),
     /// One reference per bottom-level handle, including unused entries.
     BlasList(usize),
+    /// Binary node slots, including the unused second slot.
+    Nodes(usize),
+    /// Primitive permutation in the selected index width.
+    Indices(usize),
+    /// Per-primitive bounds for splitting.
+    Fragments(usize),
 }
 
 impl HandlePart {
@@ -19,14 +25,15 @@ impl HandlePart {
     pub fn count(self) -> usize {
         match self {
             Self::Header | Self::Layout(_) => 1,
-            Self::BlasList(n) => n,
+            Self::BlasList(n) | Self::Nodes(n) | Self::Indices(n) | Self::Fragments(n) => n,
         }
     }
 }
 
 /// Supply the actual handle storage and TLAS reference lists. Rust object
-/// sizes can differ from the C++ objects. Node pools, geometry and build
-/// scratch use separate storage.
+/// sizes can differ from the C++ objects. Binary Quick and serial scalar
+/// binned triangle builds also request nodes, indices and fragments.
+/// Other builders and auxiliary scratch still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
     /// Return a vector with capacity for [HandlePart::count] elements or
     /// `None` on failure. The handle clears any existing contents and
@@ -40,8 +47,8 @@ pub trait HandleAllocator: Send + Sync + 'static {
     }
 }
 
-pub(super) struct Header {
-    pub(super) context: Option<BvhContext<'static>>,
+pub(crate) struct Header {
+    pub(crate) context: Option<BvhContext<'static>>,
     pub(super) settings: Settings,
     pub(super) kernel: CpuKernel,
     pub(super) broken: bool,
@@ -59,7 +66,7 @@ impl HandleAllocator for System {
 
 // Erase the allocator without tying its lifetime to borrowed geometry.
 // A shorter-lived TLAS can safely borrow a longer-lived BLAS.
-pub(super) trait Provide<T> {
+pub(crate) trait Provide<T> {
     fn request(&self, part: HandlePart) -> Option<Vec<T>>;
     fn recycle(&self, part: HandlePart, v: Vec<T>);
 }
@@ -71,10 +78,18 @@ impl<T, A: HandleAllocator> Provide<T> for A {
         self.release(part, v)
     }
 }
-pub(super) trait Pool:
+#[allow(
+    private_bounds,
+    reason = "Only the protocol can request private layout types. The builders use typed node and index buffers."
+)]
+pub(crate) trait Pool:
     Send
     + Sync
     + Provide<Header>
+    + Provide<crate::Node>
+    + Provide<crate::double::Node>
+    + Provide<u32>
+    + Provide<u64>
     + for<'a> Provide<super::single::Tree<'a>>
     + for<'a> Provide<super::handle::Tree<'a>>
     + for<'a> Provide<&'a SingleHandle<'a>>
@@ -83,7 +98,7 @@ pub(super) trait Pool:
 }
 impl<A: HandleAllocator> Pool for A {}
 
-pub(super) struct Storage<T>
+pub(crate) struct Storage<T>
 where
     dyn Pool: Provide<T>,
 {
@@ -113,12 +128,27 @@ where
         };
         fill(&mut storage.values, capacity).then_some(storage)
     }
+    pub(crate) fn vector(&mut self) -> &mut Vec<T> {
+        &mut self.values
+    }
     pub(super) fn as_slice(&self) -> &[T] {
         &self.values
     }
 }
 
 impl Storage<Header> {
+    pub(crate) fn allocation_failed(&mut self) -> Code {
+        self.broken = true;
+        fail(Code::OutOfMemory, "Fatal error in cpp-reference/tiny_bvh_base.h, line 2439:\nBVHBase::AlignedAlloc( .. ), out of memory.\n")
+    }
+    pub(crate) fn buffer<T>(&self, part: HandlePart) -> Option<Storage<T>>
+    where
+        dyn Pool: Provide<T>,
+    {
+        Storage::request(part, self.owner.clone(), |v, n| {
+            super::storage_init::empty(v, n, part.count())
+        })
+    }
     pub(super) fn copy_blases<T: Copy>(&self, blases: &[T]) -> Option<Storage<T>>
     where
         dyn Pool: Provide<T>,

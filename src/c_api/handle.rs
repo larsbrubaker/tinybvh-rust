@@ -263,7 +263,7 @@ impl<'a> DoubleHandle<'a> {
                         "tbvh_build: TBVH_QUALITY_QUICK does not take indices",
                     ));
                 }
-                input.rebuild(slot, s, quick, self.header.context);
+                slot.build_input(input, s, quick, &mut self.header)?;
             }
             Tree::Packed(dest) => {
                 if quality == Quality::Quick {

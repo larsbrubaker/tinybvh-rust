@@ -236,12 +236,12 @@ impl Bvh<'_> {
 #[path = "settings.rs"]
 mod settings;
 const SIMD_BUILD: Option<settings::SimdBuild> = Some(configured_simd);
-fn configured_simd(
-    g: geometry::Geometry<'_>,
+fn configured_simd<'a>(
+    g: geometry::Geometry<'a>,
     settings: SimdBuildOptions,
     costs: crate::SahCosts,
     pool: tree::BuildPool,
-) -> Bvh<'_> {
+) -> Bvh<'a> {
     Bvh::simd_weighted(g, settings, costs, pool)
 }
 

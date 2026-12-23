@@ -229,7 +229,7 @@ impl<'a> BvhSlot<'a> {
         self.construct(Geometry::Strided(vertices, None), settings, true)
     }
     fn construct(&mut self, geometry: Geometry<'a>, settings: BuildSettings, quick: bool) {
-        self.construct_in(geometry, settings, quick, None)
+        self.construct_in(geometry, settings, quick, None, None)
     }
 
     pub(in super::super) fn construct_in(
@@ -238,6 +238,7 @@ impl<'a> BvhSlot<'a> {
         settings: BuildSettings,
         quick: bool,
         context: Option<crate::BvhContext<'static>>,
+        buffers: Option<&mut super::super::protocol_binary::BinaryBuffers>,
     ) {
         let (opacity, watertight) = self.options();
         if let Some(map) = opacity {
@@ -260,6 +261,9 @@ impl<'a> BvhSlot<'a> {
             pool.next_frag = *next_frag;
         }
         pool.context = context;
+        if let Some(buffers) = buffers {
+            buffers.attach(&mut pool);
+        }
         let prior = pool.capacity;
         let mut next = if quick {
             let mut tree = Bvh::build_in(
