@@ -94,8 +94,12 @@ impl<'a> Handle<'a> {
         let supplied = self.cache_geometry(geometry)?;
         let path = path.as_ref();
         let name = path.as_os_str().as_encoded_bytes();
-        let data = std::fs::read(path)
-            .map_err(|_| load_error(name, !matches!(self.tree, Tree::Binary(_))))?;
+        let data = if supplied.is_some() {
+            std::fs::File::open(path).and_then(BvhSlot::read_external_prefix)
+        } else {
+            std::fs::read(path)
+        }
+        .map_err(|_| load_error(name, !matches!(self.tree, Tree::Binary(_))))?;
         self.load_image(name, Source::File(&data), supplied, geometry)
     }
 

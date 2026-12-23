@@ -113,11 +113,12 @@ impl<'a> Bvh<'a> {
     /// Borrow embedded triangle data from a TinyBVH binary cache. The nodes
     /// and primitive permutation are decoded into owned, editable vectors.
     pub fn load(bytes: &'a [u8]) -> Result<Self> {
-        Self::decode(bytes, |g| g.ok_or_else(invalid))
+        BinaryImage::read(bytes, false)?.decode(|g| g.map(Storage::from).ok_or_else(invalid))
     }
     /// Use caller-supplied triangles instead of the optional file geometry.
+    /// Only the prefix through the last primitive ID is required.
     pub fn load_with_mesh(bytes: &[u8], mesh: &'a [Triangle]) -> Result<Self> {
-        Self::decode(bytes, |_| Ok(Geometry::Soup(mesh)))
+        Self::decode_external(bytes, Geometry::Soup(mesh))
     }
     /// Use caller-supplied indexed triangles. Their order must match the cache.
     pub fn load_indexed(
@@ -125,7 +126,7 @@ impl<'a> Bvh<'a> {
         vertices: &'a [Vec3],
         faces: &'a [[Index; 3]],
     ) -> Result<Self> {
-        Self::decode(bytes, |_| Ok(Geometry::Indexed(vertices, faces)))
+        Self::decode_external(bytes, Geometry::Indexed(vertices, faces))
     }
     /// Load a cache over caller-supplied interleaved vertices.
     pub fn load_strided(
@@ -133,15 +134,10 @@ impl<'a> Bvh<'a> {
         vertices: VertexSlice<'a>,
         faces: Option<&'a [[Index; 3]]>,
     ) -> Result<Self> {
-        Self::decode(bytes, |_| {
-            Ok(Geometry::Strided(vertices, faces.map(Faces::Native)))
-        })
+        Self::decode_external(bytes, Geometry::Strided(vertices, faces.map(Faces::Native)))
     }
-    fn decode<'b>(
-        bytes: &'b [u8],
-        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Geometry<'a>>,
-    ) -> Result<Self> {
-        BinaryImage::read(bytes)?.decode(|g| resolve(g).map(Storage::from))
+    fn decode_external(bytes: &[u8], geometry: Geometry<'a>) -> Result<Self> {
+        BinaryImage::read(bytes, true)?.decode(|_| Ok(geometry.into()))
     }
 }
 
@@ -158,7 +154,7 @@ struct BinaryImage<'b> {
 }
 
 impl<'b> BinaryImage<'b> {
-    fn read(mut bytes: &'b [u8]) -> Result<Self> {
+    fn read(mut bytes: &'b [u8], external: bool) -> Result<Self> {
         require(u32_word(&mut bytes)? == HEADER)?;
         let n = number(take(&mut bytes, 1, W)?, 0)?;
         let image = object(&mut bytes, 1, n, OBJECT)?;
@@ -179,6 +175,20 @@ impl<'b> BinaryImage<'b> {
         )?;
         let raw = take(&mut bytes, used, 8 * W)?;
         let ids = take(&mut bytes, slots, W)?;
+        // BVH::Load skips the trailer when the caller provides vertices.
+        // Without an override, an absent trailer means no file geometry.
+        // Keep this distinction until the receiver selects Keep/Clear/Decode.
+        if external || bytes.is_empty() {
+            return Ok(Self {
+                image,
+                n,
+                indexed,
+                vertices: 0,
+                raw,
+                ids,
+                embedded: None,
+            });
+        }
         let vertices = u32_word(&mut bytes)? as usize;
         let entries = u32_word(&mut bytes)? as usize;
         let xyz = take(&mut bytes, vertices, VERTEX)?;

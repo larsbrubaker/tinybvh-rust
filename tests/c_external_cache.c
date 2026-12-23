@@ -1,0 +1,111 @@
+#include "tiny_bvh_c.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(expr)                                                                                \
+    do {                                                                                           \
+        if (!(expr))                                                                               \
+            abort();                                                                               \
+    } while (0)
+#define EMIT(value) CHECK(fwrite(&(value), sizeof(value), 1, stdout) == 1)
+
+static void run(int dbl, int indexed, const char *prefix) {
+    _Alignas(16) float v[6][4] = {{0}, {1}, {0, 1}, {2}, {3}, {2, 1}};
+    double d[6][3] = {{0}, {1}, {0, 1}, {2}, {3}, {2, 1}};
+    uint32_t f[6] = {0, 1, 2, 3, 4, 5};
+    uint64_t fd[6] = {0, 1, 2, 3, 4, 5};
+    tbvh_geometry g = {v[0], 6, 0, indexed ? f : NULL, 2};
+    tbvh_geometryd gd = {d[0], 6, 0, indexed ? fd : NULL, 2};
+    tbvh_bvh *tree;
+    CHECK(!tbvh_create(dbl ? TBVH_LAYOUT_BVH_DOUBLE : TBVH_LAYOUT_BVH, NULL, &tree));
+    tbvh_build_settings s;
+    tbvh_build_settings_default(&s);
+    s.flags = 0;
+    s.c_int = 2.5f;
+    CHECK(!tbvh_set_build_settings(tree, &s));
+    CHECK(!(dbl ? tbvh_buildd(tree, &gd, TBVH_QUALITY_DEFAULT)
+                : tbvh_build(tree, &g, TBVH_QUALITY_DEFAULT)));
+    CHECK(!tbvh_save(tree, "source"));
+    tbvh_destroy(tree);
+    unsigned char image[4096];
+    FILE *in = fopen("source", "rb");
+    CHECK(in);
+    uint32_t n = (uint32_t)fread(image, 1, sizeof(image), in);
+    CHECK(feof(in) && !fclose(in));
+    EMIT(n);
+    CHECK(fwrite(image, 1, n, stdout) == n);
+    const uint32_t payload = 6 * (dbl ? 24 : 16) + (indexed ? 6 * (dbl ? 8 : 4) : 0);
+    CHECK(n > payload + 8);
+    // Supply the opposite winding while preserving all primitive bounds.
+    for (int i = 0; i < 3; ++i) {
+        float temp = v[1][i];
+        v[1][i] = v[2][i];
+        v[2][i] = temp;
+        double tmp = d[1][i];
+        d[1][i] = d[2][i];
+        d[2][i] = tmp;
+    }
+    const uint32_t lengths[] = {n, n - 1, n - payload, n - payload - 4, n - payload - 8};
+    for (unsigned cut = 0; cut < 5; ++cut) {
+        uint32_t len = lengths[cut];
+        FILE *out = fopen(prefix, "wb");
+        CHECK(out && fwrite(image, 1, len, out) == len && !fclose(out));
+        for (unsigned mode = 0; mode < 4; ++mode) {
+            // Only request embedded records if complete or both counts absent.
+            if (mode == 3 && cut != 0 && cut != 4)
+                continue;
+            CHECK(!tbvh_create(dbl ? TBVH_LAYOUT_BVH_DOUBLE : TBVH_LAYOUT_BVH, NULL, &tree));
+            s.c_int = 4;
+            CHECK(!tbvh_set_build_settings(tree, &s));
+            g.prim_count = gd.prim_count = 1;
+            g.indices = NULL;
+            gd.indices = NULL;
+            CHECK(!(dbl ? tbvh_buildd(tree, &gd, TBVH_QUALITY_DEFAULT)
+                        : tbvh_build(tree, &g, TBVH_QUALITY_DEFAULT)));
+            g.prim_count = gd.prim_count = mode == 1 ? 1 : 2;
+            g.indices = (indexed ^ (mode == 2)) ? f : NULL;
+            gd.indices = g.indices ? fd : NULL;
+            int32_t status = dbl ? tbvh_loadd(tree, prefix, mode == 3 ? NULL : &gd)
+                                 : tbvh_load(tree, prefix, mode == 3 ? NULL : &g);
+            EMIT(status);
+            if (status) {
+                const char *err = tbvh_get_last_error();
+                CHECK(fwrite(err, strlen(err) + 1, 1, stdout) == 1);
+            }
+            tbvh_info info;
+            CHECK(!tbvh_get_info(tree, &info));
+            EMIT(info);
+            CHECK(!tbvh_get_build_settings(tree, &s));
+            EMIT(s);
+            if (info.prim_count) {
+                if (dbl) {
+                    tbvh_rayd ray;
+                    tbvh_rayd_init(&ray, .25, .5, -1, 0, 0, 1, 10);
+                    int32_t cost = tbvh_intersectd(tree, &ray);
+                    EMIT(cost);
+                    EMIT(ray.hit.t);
+                    EMIT(ray.hit.u);
+                    EMIT(ray.hit.v);
+                    EMIT(ray.hit.prim);
+                } else {
+                    tbvh_ray ray;
+                    tbvh_ray_init(&ray, .25, .5, -1, 0, 0, 1, 10);
+                    int32_t cost = tbvh_intersect(tree, &ray);
+                    EMIT(cost);
+                    EMIT(ray.hit.t);
+                    EMIT(ray.hit.u);
+                    EMIT(ray.hit.v);
+                    EMIT(ray.hit.prim);
+                }
+            }
+            tbvh_destroy(tree);
+        }
+    }
+}
+int main(int argc, char **argv) {
+    CHECK(argc == 2);
+    for (int dbl = 0; dbl < 2; ++dbl)
+        for (int indexed = 0; indexed < 2; ++indexed)
+            run(dbl, indexed, argv[1]);
+}

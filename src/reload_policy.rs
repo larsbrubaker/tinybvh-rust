@@ -221,3 +221,27 @@ pub(crate) fn cache_layout(raw: i32) -> Option<u32> {
         _ => None,
     }
 }
+
+// A binary node has eight words. The permutation has one per slot.
+// Compute the byte limit before asking a reader for the payload.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires width == 4 || width == 8,
+    ensures
+        r.is_some() == ((8 * nodes + slots) * width <= usize::MAX),
+        r.is_some() ==> r.unwrap() == (8 * nodes + slots) * width,
+))]
+pub(crate) fn tree_bytes(nodes: usize, slots: usize, width: usize) -> Option<usize> {
+    let total = nodes.checked_mul(8)?.checked_add(slots)?;
+    total.checked_mul(width)
+}
+
+#[test]
+fn tree_byte_limits() {
+    for width in [4, 8] {
+        let words = usize::MAX / width;
+        assert_eq!(tree_bytes(words / 8, words % 8, width), Some(words * width));
+        assert_eq!(tree_bytes(words / 8, words % 8 + 1, width), None);
+        assert_eq!(tree_bytes(1, usize::MAX, width), None);
+        assert_eq!(tree_bytes(usize::MAX, 0, width), None);
+    }
+}

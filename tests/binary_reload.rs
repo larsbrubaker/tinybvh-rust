@@ -18,6 +18,10 @@ macro_rules! cases {
             let external = read("external");
             let presplit = read("presplit");
             let tlas = read("tlas");
+            let soup_bare=read("soup-bare");
+            let soup_part=read("soup-part");
+            let indexed_bare=read("indexed-bare");
+            let indexed_part=read("indexed-part");
             let maps: Vec<_> = (0..74)
                 .map(|i| if i < 37 && i % 2 == 1 { u32::MAX } else { 0 })
                 .collect();
@@ -60,7 +64,7 @@ macro_rules! cases {
             let mut expected = result.stdout.as_slice();
             let mut held = b::BvhSlot::default();
             let empty = b::BvhSlot::default();
-            for stage in 0..32 {
+            for stage in 0..44 {
                 let ok = match stage {
                     0 => dst.reload_with_mesh(&soup, &mesh[..36]),
                     1 => dst.reload_indexed(&indexed, &vertices, &faces[..36]),
@@ -81,7 +85,7 @@ macro_rules! cases {
                     16 => dst.reload(&soup),
                     17 => dst.reload_with_mesh(&presplit,&padded),
                     18 => dst.reload(&saved_padded),
-                    19 | 26 | 31 => dst.reload_strided(&soup, extra, None),
+                    19 | 26 | 31 | 43 => dst.reload_strided(&soup, extra, None),
                     20 => dst.reload(&indexed),
                     21..=23 | 27 | 28 | 30 => Ok(()),
                     24 => {
@@ -102,12 +106,23 @@ macro_rules! cases {
                         dst = held.release_ownership().unwrap().into();
                         Ok(())
                     }
+                    32 => dst.reload_with_mesh(&soup_bare,&mesh),
+                    33 => dst.reload_indexed(&indexed_bare,&vertices,&faces[..36]),
+                    34 => dst.reload_with_mesh(&indexed_bare,&mesh),
+                    35 => dst.reload_indexed(&indexed_bare,&vertices,&faces),
+                    36 => dst.reload(&soup_bare),
+                    37 => dst.reload_with_mesh(&soup_part,&mesh),
+                    38 => dst.reload_strided(&indexed_part,strided,Some(&faces)),
+                    39 => dst.reload_strided(&soup_part,strided,None),
+                    40 => dst.reload_owned(&indexed_bare),
+                    41 => dst.reload_indexed(&indexed_part,&vertices,&faces),
+                    42 => dst.reload_indexed(&soup_part,&vertices,&faces),
                     _ => unreachable!(),
                 }
                 .is_ok();
                 assert_eq!(
                     ok,
-                    matches!(stage, 4 | 5 | 7 | 9..=12 | 14 | 16..=31),
+                    matches!(stage, 4 | 5 | 7 | 9..=12 | 14 | 16..=32 | 35 | 37..=39 | 41 | 43),
                     "stage {stage}"
                 );
                 // A scoped borrow is the non-owning alias. Dropping it leaves
@@ -119,7 +134,7 @@ macro_rules! cases {
                 };
                 assert_eq!(
                     dst.tree().is_none(),
-                    matches!(stage, 3 | 6 | 8 | 15 | 22 | 24 | 25 | 29),
+                    matches!(stage, 3 | 6 | 8 | 15 | 22 | 24 | 25 | 29 | 34 | 36 | 40 | 42),
                     "stage {stage}"
                 );
                 assert_eq!(dst.has_opacity_micro_maps(),stage != 22);
@@ -159,7 +174,7 @@ macro_rules! cases {
                         row.push(tree.is_occluded(&ray) as u8);
                         row.extend(tree.intersect(&mut ray).to_ne_bytes());
                         if i == 1 && !matches!(stage,14|17|18) {
-                            let u = if matches!(stage, 5 | 7 | 10 | 12 | 13) {
+                            let u = if matches!(stage, 5 | 7 | 10 | 12 | 13 | 32 | 33 | 35 | 37 | 38 | 41) {
                                 0.25
                             } else {
                                 0.125
@@ -187,6 +202,27 @@ macro_rules! cases {
                 expected = rest;
             }
             assert!(expected.is_empty());
+            // An external load still needs all node and ID bytes. An
+            // embedded load additionally needs all declared geometry.
+            for (bare,full,has_faces) in [(&soup_bare,&soup,false),(&indexed_bare,&indexed,true)] {
+                assert_eq!(bare,&full[..bare.len()]);
+                for end in bare.len()..full.len() {
+                    let src=&full[..end];
+                    assert!(b::Bvh::load(src).is_err());
+                    let tree=if has_faces {
+                        b::Bvh::load_indexed(src,&vertices,&faces)
+                    } else {
+                        b::Bvh::load_with_mesh(src,&mesh)
+                    }.unwrap_or_else(|e|panic!("external load at {end}: {e}"));
+                    let mut ray=b::Ray::new([2.125,0.25,3.],[0.,0.,-1.],7.);
+                    tree.intersect(&mut ray);
+                    assert_eq!((ray.hit.prim,ray.hit.u),(1,0.25));
+                }
+            }
+            assert!(b::Bvh::load_strided(&indexed_part,strided,Some(&faces)).is_ok());
+            assert!(b::Bvh::load_strided(&soup_part,strided,None).is_ok());
+            assert!(b::Bvh::load_with_mesh(&soup_bare[..soup_bare.len()-1],&mesh).is_err());
+            assert!(b::Bvh::load_indexed(&indexed_bare[..indexed_bare.len()-1],&vertices,&faces).is_err());
             // Only the unused suffix is padding. Dropping an interior ID
             // or referencing an ID outside the geometry is still invalid.
             let padded_tree=b::Bvh::load(&saved_padded).unwrap();

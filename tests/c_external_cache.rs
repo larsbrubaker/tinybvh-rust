@@ -1,0 +1,216 @@
+use std::process::Command;
+use tinybvh_rust::{c_api::*, CpuKernel};
+
+#[path = "support/kernels.rs"]
+#[allow(dead_code)]
+mod kernels;
+
+fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str) -> Vec<u8> {
+    let exe = format!("target/c-external-cache-{}", std::process::id());
+    let obj = format!("{exe}.o");
+    assert!(
+        Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args([
+                "-std=c11",
+                "-O2",
+                "-ffp-contract=off",
+                "-Icpp-reference",
+                "-c",
+                "tests/c_external_cache.c",
+                "-o",
+                &obj
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args(kernels::flags(kernel))
+            .args([
+                "-std=c++17",
+                "-O2",
+                "-pthread",
+                "-ffp-contract=off",
+                "-Icpp-reference",
+                "cpp-reference/tiny_bvh_c.cpp",
+                &obj,
+                "-o",
+                &exe
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let out = Command::new(std::fs::canonicalize(&exe).unwrap())
+        .current_dir(dir)
+        .arg(prefix)
+        .output()
+        .unwrap();
+
+    std::fs::remove_file(obj).unwrap();
+    std::fs::remove_file(exe).unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+#[path = "support/c_settings.rs"]
+#[allow(dead_code)]
+mod settings;
+
+fn take<const N: usize>(input: &mut &[u8]) -> [u8; N] {
+    let (a, b) = input.split_first_chunk().unwrap();
+    *input = b;
+    *a
+}
+fn info(input: &mut &[u8], actual: Info) {
+    for v in [actual.layout, actual.flags] {
+        assert_eq!(v, u32::from_ne_bytes(take(input)));
+    }
+    for v in [actual.prim_count, actual.index_count, actual.node_count] {
+        assert_eq!(v, u64::from_ne_bytes(take(input)));
+    }
+    for v in actual.aabb_min.into_iter().chain(actual.aabb_max) {
+        assert_eq!(v.to_ne_bytes(), take(input));
+    }
+}
+#[repr(align(16))]
+struct Aligned([u8; 144]);
+
+macro_rules! cases {
+    ($input:expr,$prefix:ident,$disk:ident,$handle:ident,$geometry:ident,$layout:ident,$ray:path,$float:ty,$index:ty,$stride:expr) => {{
+        let input = &mut $input;
+        let mut data = Aligned([0; 144]);
+        let positions: [[$float; 3]; 6] = [
+            [0.; 3],
+            [0., 1., 0.],
+            [1., 0., 0.],
+            [2., 0., 0.],
+            [3., 0., 0.],
+            [2., 1., 0.],
+        ];
+        for (buf, p) in data.0.chunks_mut($stride).zip(positions) {
+            for (v, x) in buf.chunks_mut(size_of::<$float>()).zip(p) {
+                v.copy_from_slice(&x.to_ne_bytes())
+            }
+        }
+        let faces: [[$index; 3]; 2] = [[0, 1, 2], [3, 4, 5]];
+        for indexed in [false, true] {
+            let n = u32::from_ne_bytes(take(input)) as usize;
+            let (image, rest) = input.split_at(n);
+            *input = rest;
+            let payload = 6 * ($stride + usize::from(indexed) * size_of::<$index>());
+            for len in [n, n - 1, n - payload, n - payload - 4, n - payload - 8] {
+                if $disk {
+                    std::fs::write($prefix, &image[..len]).unwrap();
+                }
+                for mode in 0..4 {
+                    if mode == 3 && len != n && len != n - payload - 8 {
+                        continue;
+                    }
+                    let mut h = $handle::new(Layout::$layout as i32).unwrap();
+                    h.set_settings(Settings {
+                        flags: 0,
+                        c_int: 4.,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                    let mut g = $geometry {
+                        vertices: Some(&data.0),
+                        vertex_count: 6,
+                        prim_count: 1,
+                        ..Default::default()
+                    };
+                    h.build_strided(g, Quality::Default).unwrap();
+                    g.prim_count = if mode == 1 { 1 } else { 2 };
+                    g.indices = (indexed ^ (mode == 2)).then_some(&faces);
+                    let geometry = (mode != 3).then_some(g);
+                    let result = if $disk {
+                        h.load($prefix, geometry)
+                    } else {
+                        h.load_bytes($prefix, &image[..len], geometry)
+                    };
+                    let status = result.err().unwrap_or(Code::Success);
+                    let label = format!(
+                        "{} indexed={indexed} missing={} mode={mode} disk={}",
+                        stringify!($layout),
+                        n - len,
+                        $disk
+                    );
+                    assert_eq!(status as i32, i32::from_ne_bytes(take(input)), "{label}");
+                    if status != Code::Success {
+                        let end = input.iter().position(|b| *b == 0).unwrap();
+                        assert_eq!(last_error_bytes(), &input[..end], "{label}");
+                        *input = &input[end + 1..];
+                    }
+                    let state = h.info().unwrap();
+                    // A wrong count fails before replacement. A wrong
+                    // index kind or missing geometry clears the old tree.
+                    let expected = match mode {
+                        1 => 1,
+                        2 => 0,
+                        3 if len != n => 0,
+                        _ => 2,
+                    };
+                    assert_eq!(state.prim_count, expected, "{label}");
+                    info(input, state);
+                    settings::snapshot(input, h.get_settings().unwrap());
+                    if state.prim_count > 0 {
+                        let mut r = <$ray>::new([0.25, 0.5, -1.], [0., 0., 1.], 10.);
+                        assert_eq!(
+                            h.intersect(&mut r).unwrap(),
+                            i32::from_ne_bytes(take(input)),
+                            "{label}"
+                        );
+                        for v in [r.hit.t, r.hit.u, r.hit.v] {
+                            assert_eq!(v.to_ne_bytes(), take(input), "{label}")
+                        }
+                        assert_eq!(r.hit.prim.to_ne_bytes(), take(input), "{label}");
+                    }
+                }
+            }
+        }
+    }};
+}
+
+#[test]
+fn caller_geometry_overrides_cache_trailer() {
+    let dir = std::env::temp_dir().join(format!("external-cache-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("prefix");
+    let prefix = path.to_str().unwrap();
+    let data = oracle(CpuKernel::native(), &dir, prefix);
+    for disk in [false, true] {
+        let mut bytes = &data[..];
+        cases!(
+            bytes,
+            prefix,
+            disk,
+            SingleHandle,
+            SingleGeometry,
+            Bvh,
+            tinybvh_rust::Ray,
+            f32,
+            u32,
+            16
+        );
+        cases!(
+            bytes,
+            prefix,
+            disk,
+            DoubleHandle,
+            DoubleGeometry,
+            Double,
+            tinybvh_rust::double::Ray,
+            f64,
+            u64,
+            24
+        );
+        assert!(bytes.is_empty());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

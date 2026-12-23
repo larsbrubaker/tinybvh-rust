@@ -135,6 +135,36 @@ template<class F, class I, class V> void check() {
     snapshot(true,held);                        // 29
     record(true);                               // 30
     record(dst.Load("soup",extra));             // 31
+
+    // Only shorten the optional geometry trailer. The full object, node
+    // array and primitive permutation are present in every file.
+    auto prefix = [&](const char* file, const char* output, B& src, size_t trailer) {
+        const size_t bytes = sizeof(uint32_t) + sizeof(I) + sizeof(B)
+            + src.usedNodes * sizeof(*src.bvhNode) + src.idxCount * sizeof(I) + trailer;
+        std::vector<char> data(bytes);
+        FILE* in = std::fopen(file, "rb");
+        if (!in || std::fread(data.data(), 1, bytes, in) != bytes) std::abort();
+        std::fclose(in);
+        FILE* out = std::fopen(output, "wb");
+        if (!out || std::fwrite(data.data(), 1, bytes, out) != bytes) std::abort();
+        std::fclose(out);
+    };
+    prefix("soup", "soup-bare", soup, 0);
+    prefix("soup", "soup-part", soup, 8 + sizeof(V) + 1);
+    prefix("indexed", "indexed-bare", indexed, 0);
+    prefix("indexed", "indexed-part", indexed, 8 + v.size() * sizeof(V) + sizeof(I) + 1);
+    record(dst.Load("soup-bare",swapped.data(),n));             // 32
+    record(dst.Load("indexed-bare",v.data(),faces.data(),n-1)); // 33 early mismatch
+    record(dst.Load("indexed-bare",v.data(),n));                // 34 late mismatch
+    record(dst.Load("indexed-bare",v.data(),faces.data(),n));   // 35
+    record(dst.Load("soup-bare",none));                         // 36 no embedded data
+    record(dst.Load("soup-part",swapped.data(),n));             // 37
+    record(dst.Load("indexed-part",strided,faces.data(),n));    // 38
+    record(dst.Load("soup-part",strided));                      // 39
+    record(dst.Load("indexed-bare",none));                      // 40
+    record(dst.Load("indexed-part",v.data(),faces.data(),n));   // 41
+    record(dst.Load("soup-part",v.data(),faces.data(),n));      // 42 late mismatch
+    record(dst.Load("soup",extra));                             // 43 recover
 }
 
 int main(int, char** argv) {

@@ -274,6 +274,32 @@ impl<'a> BvhSlot<'a> {
         self.0 = Contents::Loaded(next);
     }
 
+    // C handles accept only the current ABI. Limit file reads to the
+    // fixed header, binary nodes and primitive permutation. No allocation
+    // is sized from an untrusted count before reading actual bytes.
+    pub(crate) fn read_external_prefix(mut reader: impl std::io::Read) -> Result<Vec<u8>> {
+        use super::{number, require, ALLOC, HEADER, INDICES, OBJECT, TRIS, USED, W};
+        use std::io::Read;
+        let mut data = vec![0; 4 + W + OBJECT];
+        reader.read_exact(&mut data)?;
+        require(data.starts_with(&HEADER.to_ne_bytes()))?;
+        let header = &data[4 + W..];
+        let n = number(&data, 4)?;
+        let used = number(header, USED)?;
+        require(
+            n > 0
+                && n == number(header, TRIS)?
+                && used >= 2
+                && used % 2 == 0
+                && used <= number(header, ALLOC)?,
+        )?;
+        let len = crate::reload_policy::tree_bytes(used, number(header, INDICES)?, W)
+            .ok_or_else(invalid)?;
+        let got = reader.take(len as u64).read_to_end(&mut data)?;
+        require(got == len)?;
+        Ok(data)
+    }
+
     /// Load nodes and borrow the geometry embedded in the file.
     pub fn reload(&mut self, bytes: &'a [u8]) -> Result<()> {
         self.replace(bytes, None, |g| g.map(Storage::from).ok_or_else(invalid))
@@ -329,7 +355,7 @@ impl<'a> BvhSlot<'a> {
         supplied: Option<(usize, bool)>,
         resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Storage<'a>>,
     ) -> Result<()> {
-        let file = BinaryImage::read(bytes)?;
+        let file = BinaryImage::read(bytes, supplied.is_some())?;
         let (opacity, watertight) = self.options();
         match action(
             supplied,
@@ -437,4 +463,44 @@ fn detach_respects_reload_failure_phases_and_new_external_slices() {
     slot.tree_mut().unwrap().refit_strided(records, None);
     slot.free_geometry();
     assert!(slot.tree().is_some() && !slot.has_embedded_geometry());
+}
+
+#[test]
+fn external_reload_needs_exactly_the_tree_and_ids() {
+    let mesh = [
+        [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+        [[2., 0., 0.], [3., 0., 0.], [2., 1., 0.]],
+    ];
+    let mut bytes = Vec::new();
+    let tree = Bvh::build(&mesh);
+    tree.save(&mut bytes, true).unwrap();
+    let end = bytes.len() - 6 * super::VERTEX - 8;
+    let mut reader = &bytes[..];
+    assert_eq!(
+        BvhSlot::read_external_prefix(&mut reader).unwrap(),
+        bytes[..end]
+    );
+    assert_eq!(reader, &bytes[end..]);
+    assert!(BvhSlot::read_external_prefix(&bytes[..end - 1]).is_err());
+    let mut slot = BvhSlot::default();
+    for cut in 0..=bytes.len() {
+        let input = &bytes[..cut];
+        assert_eq!(
+            slot.reload_with_mesh(input, &mesh).is_ok(),
+            cut >= end,
+            "external prefix {cut}"
+        );
+        assert_eq!(
+            Bvh::load(input).is_ok(),
+            cut == bytes.len(),
+            "embedded prefix {cut}"
+        );
+    }
+    let mut damaged = bytes[..end].to_vec();
+    damaged[end - super::W..].fill(0xff);
+    assert!(slot.reload_with_mesh(&damaged, &mesh).is_err());
+    assert_eq!(
+        slot.tree().unwrap().primitive_indices(),
+        tree.primitive_indices()
+    );
 }
