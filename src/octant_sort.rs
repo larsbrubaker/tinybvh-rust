@@ -26,6 +26,17 @@ pub(crate) fn permutation_lane(word: u32, oct: usize) -> usize {
     ((word >> (2 * oct)) & 3) as usize
 }
 
+// Scalar BVH8 shadows store one hit bit in the low bit of each byte.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires bits != 0,
+    ensures r.0 == bits.trailing_zeros() / 8, r.0 < 8,
+            r.1 == bits & ((bits - 1u64) as u64),
+))]
+pub(crate) fn next_shadow_lane(bits: u64) -> (usize, u64) {
+    ((bits.trailing_zeros() / 8) as usize, bits & (bits - 1))
+}
+
 // A full byte mask lets LLVM narrow ARM vector comparisons together.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(byte =>

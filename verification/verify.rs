@@ -28,6 +28,7 @@ mod move_claims;
 #[path="../src/octant_sort.rs"] mod octant_sort;
 mod neon_mask;
 mod arm_slab;
+mod eight_lanes;
 mod direct_octants;
 #[path="../src/partition.rs"]
 mod partition;

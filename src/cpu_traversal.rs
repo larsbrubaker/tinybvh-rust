@@ -116,26 +116,9 @@ impl<const M: usize> CpuBvh<'_, M> {
             // Gather a complete axis at once before applying the lane permutation.
             // Fixed-width contiguous reads let LLVM vectorize the slab products.
             let data = &data[..Self::NODE_LINES];
-            let axis = |k: usize| {
-                let plane = |side: usize| -> [Float; M] {
-                    std::array::from_fn(|i| {
-                        let pos = ((2 * k + side) * M + i) * S;
-                        let x = Float::from_ne_bytes(read(data, pos));
-                        if FUSED {
-                            x.mul_add(inv[k], -offset[k])
-                        } else {
-                            x * inv[k] - offset[k]
-                        }
-                    })
-                };
-                let pair = (plane(0), plane(1));
-                if octant & (1 << k) != 0 {
-                    pair
-                } else {
-                    (pair.1, pair.0)
-                }
-            };
-            let ((x, a), (y, b), (z, c)) = (axis(0), axis(1), axis(2));
+            let (x, a) = planes::<M, FUSED>(data, 0, octant, inv[0], offset[0]);
+            let (y, b) = planes::<M, FUSED>(data, 1, octant, inv[1], offset[1]);
+            let (z, c) = planes::<M, FUSED>(data, 2, octant, inv[2], offset[2]);
             let near: [Float; M] = std::array::from_fn(|i| {
                 if X86 && M == 4 {
                     max(max(0., x[i]), max(y[i], z[i]))
@@ -151,6 +134,21 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             });
             let word = |i: usize| u32::from_ne_bytes(read(data, Self::CHILD + i * 4));
+            if M == 8 && S == 4 && ANY && !X86 {
+                // The scalar shadow walk skips only strictly disjoint intervals.
+                // Keep unordered lanes and visit candidates in increasing lane
+                // order on push, giving the highest lane the first pop.
+                let mut mask = u64::from_le_bytes(std::array::from_fn(|lane| {
+                    let miss = near[lane] > far[lane];
+                    u8::from(!miss)
+                }));
+                while mask != 0 {
+                    let (lane, rest) = crate::octant_sort::next_shadow_lane(mask);
+                    mask = rest;
+                    stack.push((word(lane), near[lane]));
+                }
+                continue;
+            }
             if X86 && M == 8 && !ANY {
                 // One or two hits use exact distances. Larger sets use the
                 // upstream bitonic sort keys, with the lower lane winning ties.
@@ -201,7 +199,7 @@ impl<const M: usize> CpuBvh<'_, M> {
                         j -= 1;
                     }
                 }
-                if M == 8 && !ANY {
+                if M == 8 && !ANY && j < stack.len() {
                     stack.insert(j, (child, enter));
                 } else {
                     stack.push((child, enter));
@@ -212,6 +210,40 @@ impl<const M: usize> CpuBvh<'_, M> {
             0
         } else {
             steps
+        }
+    }
+}
+
+// Inline the three axes. In double-precision BVH8 each plane occupies a
+// whole cache line, so select the line before loading its eight values.
+#[inline(always)]
+fn planes<const M: usize, const FUSED: bool>(
+    data: &[super::CacheLine],
+    k: usize,
+    octant: usize,
+    inv: Float,
+    offset: Float,
+) -> ([Float; M], [Float; M]) {
+    let plane = |side: usize| -> [Float; M] {
+        std::array::from_fn(|i| {
+            let pos = ((2 * k + side) * M + i) * S;
+            let x = Float::from_ne_bytes(read(data, pos));
+            if FUSED {
+                x.mul_add(inv, -offset)
+            } else {
+                x * inv - offset
+            }
+        })
+    };
+    let side = usize::from(octant & (1 << k) == 0);
+    if M * S == 64 {
+        (plane(side), plane(side ^ 1))
+    } else {
+        let pair = (plane(0), plane(1));
+        if side == 0 {
+            pair
+        } else {
+            (pair.1, pair.0)
         }
     }
 }
