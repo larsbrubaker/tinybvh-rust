@@ -59,12 +59,12 @@ fn basis(e1: V, e2: V, normal: V, uv: [[f32; 2]; 3]) -> (V, V) {
 
 impl Mesh {
     pub fn parse(obj: &str) -> io::Result<Self> {
-        Self::parse_at(obj, None)
+        Self::parse_at(obj, None, false)
     }
-    pub fn load(path: &Path) -> io::Result<Self> {
-        Self::parse_at(&fs::read_to_string(path)?, path.parent())
+    pub fn load(path: &Path, cache_textures: bool) -> io::Result<Self> {
+        Self::parse_at(&fs::read_to_string(path)?, path.parent(), cache_textures)
     }
-    fn parse_at(obj: &str, dir: Option<&Path>) -> io::Result<Self> {
+    fn parse_at(obj: &str, dir: Option<&Path>, cache_textures: bool) -> io::Result<Self> {
         let mut materials = Vec::new();
         let mut material = None;
         let mut points = Vec::new();
@@ -80,7 +80,12 @@ impl Mesh {
                 None | Some("g" | "o" | "s") => continue,
                 Some("mtllib") => {
                     let name = fields.next().ok_or_else(invalid)?;
-                    Material::read(dir.ok_or_else(invalid)?, name, &mut materials)?;
+                    Material::read(
+                        dir.ok_or_else(invalid)?,
+                        name,
+                        &mut materials,
+                        cache_textures,
+                    )?;
                 }
                 Some("usemtl") => {
                     let name = fields.next().ok_or_else(invalid)?;

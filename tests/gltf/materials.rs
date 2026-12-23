@@ -2,9 +2,39 @@ use std::{fmt::Write, fs, path::Path};
 
 // Each image has asymmetric rows and color channels. File alpha deliberately
 // disagrees with the RGB cutout threshold in tiny_bvh_gltf.cpp.
-pub fn fixture(data: &Path, source: &str) -> String {
+pub fn fixture(data: &Path, source: &str, options: bool) -> String {
     fs::create_dir_all(data).unwrap();
-    fs::write(data.join("surface.mtl"),"newmtl plain\nKd 0.125 0.25 0.875\nd 0.1\nnewmtl masked\nmap_Kd cut.tga\nnorm normal.tga\nnewmtl raised\nmap_Kd color.ppm\nbump relief.pgm\nbump_height 2.25\nnewmtl bitmap\nmap_Kd tile.bmp\n").unwrap();
+    // All 13 options understood by the pinned tinyobj parser. TinyScene
+    // ignores their values, including -bm in favor of bump_height. A
+    // second map_Kd with no filename leaves the previous diffuse map set.
+    let maps = if options {
+        "map_Kd -blendu off -blendv on -clamp on -boost 2.5 cut.tga
+norm -type sphere -imfchan g -texres 64 normal.tga
+map_bump -bm 1 ignored.pgm
+newmtl raised
+map_Kd -o -1 2 -3 -s 3 2 1 -t 1 2 3 color.ppm
+map_Bump -bm 7.25 -mm 0.5 0.6 relief.pgm
+bump_height 2.25
+newmtl bitmap
+map_Kd -colorspace\tsRGB tile.bmp
+map_Kd -o 1 2 missing.ppm
+"
+    } else {
+        "map_Kd cut.tga
+norm normal.tga
+newmtl raised
+map_Kd color.ppm
+bump relief.pgm
+bump_height 2.25
+newmtl bitmap
+map_Kd tile.bmp
+"
+    };
+    fs::write(
+        data.join("surface.mtl"),
+        format!("newmtl plain\nKd 0.125 0.25 0.875\nd 0.1\nnewmtl masked\n{maps}"),
+    )
+    .unwrap();
     let mut cut = vec![0; 18];
     cut[2] = 10;
     cut[12] = 16;

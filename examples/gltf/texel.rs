@@ -38,3 +38,21 @@ fn flat_addresses_and_rgb_boundaries() {
     assert_eq!(offset(0, 2, usize::MAX, usize::MAX), None);
     assert_eq!(offset(1, 1, usize::MAX, usize::MAX), None);
 }
+
+// PixelsNeeded halves each dimension independently. In particular, a
+// thin image can have empty trailing levels. Check the sum before slicing
+// an LDR cache whose dimensions came from the file header.
+#[cfg_attr(verus_keep_ghost, verus_spec(count =>
+    ensures ({
+        let n = w * h + (w / 2) * (h / 2) + (w / 4) * (h / 4)
+            + (w / 8) * (h / 8) + (w / 16) * (h / 16);
+        count.is_some() == (n <= usize::MAX) && (count.is_some() ==> count.unwrap() == n)
+    }),
+))]
+pub(super) fn mip_pixels(w: usize, h: usize) -> Option<usize> {
+    let n = w.checked_mul(h)?;
+    let n = n.checked_add((w / 2).checked_mul(h / 2)?)?;
+    let n = n.checked_add((w / 4).checked_mul(h / 4)?)?;
+    let n = n.checked_add((w / 8).checked_mul(h / 8)?)?;
+    n.checked_add((w / 16).checked_mul(h / 16)?)
+}

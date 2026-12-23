@@ -17,7 +17,14 @@ template<class T> void emit(T v) {
 }
 void vec(bvhvec3 v) { emit(v.x); emit(v.y); emit(v.z); }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1) {
+        for (int i = 1; i < argc; ++i) {
+            tinyscene::Texture texture(argv[i], tinyscene::Texture::LINEARIZED);
+            if (!texture.idata) return 5;
+        }
+        return 0;
+    }
     out = fopen("reference.bin", "wb");
     if (!out) return 1;
     Init();

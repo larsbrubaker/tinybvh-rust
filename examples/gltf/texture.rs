@@ -2,7 +2,13 @@
 //! the caller requested FLIPPED or LINEARIZED. The packed ARGB words expose
 //! blue first to GetShadingData on little-endian hosts.
 use super::{invalid, math::norm};
-use std::{fs, io, path::Path};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
+
+const CACHE_VERSION: u32 = 0x10001001;
 
 pub(super) struct Image {
     pub width: usize,
@@ -40,14 +46,19 @@ fn short(bytes: &[u8], at: usize) -> usize {
 }
 
 impl Texture {
-    pub fn load(path: &Path) -> io::Result<Self> {
-        if path.extension().is_some_and(|e| e.len() == 3) {
+    pub fn load(path: &Path, cache_textures: bool) -> io::Result<Self> {
+        let eligible = (5..1000).contains(&path.as_os_str().len())
+            && path.extension().is_some_and(|e| e.len() == 3);
+        if eligible {
             if let Ok(bytes) = fs::read(path.with_extension("bin")) {
-                if bytes.len() >= 28 && word(&bytes, 0) == 0x10001001 && word(&bytes, 12) == 1 {
+                if bytes.len() >= 28
+                    && word(&bytes, 0) == CACHE_VERSION as usize
+                    && word(&bytes, 12) == 1
+                {
                     let width = word(&bytes, 4);
                     let height = word(&bytes, 8);
                     area(width, height)?;
-                    let count: usize = (0..5).map(|i| (width >> i) * (height >> i)).sum();
+                    let count = super::texel::mip_pixels(width, height).ok_or_else(invalid)?;
                     let pixels = bytes[28..]
                         .as_chunks::<4>()
                         .0
@@ -62,7 +73,33 @@ impl Texture {
                 }
             }
         }
-        Self::decode(&fs::read(path)?)
+        let image = Self::decode(&fs::read(path)?)?;
+        if eligible && cache_textures {
+            // Preserve unrelated .bin files, including glTF geometry.
+            match fs::File::create_new(path.with_extension("bin")) {
+                Ok(mut file) => image.write_cache(&mut file)?,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(image)
+    }
+
+    fn write_cache(&self, out: &mut impl Write) -> io::Result<()> {
+        // Texture::Load writes the fresh LDR flags before normal mapping.
+        // MIPlevels remains one even though five levels follow the header.
+        for word in [
+            CACHE_VERSION,
+            self.width as u32,
+            self.height as u32,
+            1,
+            0,
+            4,
+            1,
+        ] {
+            out.write_all(&word.to_le_bytes())?;
+        }
+        out.write_all(self.pixels.as_flattened())
     }
 
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {

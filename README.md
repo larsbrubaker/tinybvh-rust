@@ -320,6 +320,8 @@ The upstream [scene example](examples/gltf.rs) starts with an OBJ file. The pinn
 
 Use `mtllib` and `usemtl` for diffuse colors, diffuse maps, normal maps and bump maps. Place the MTL and image files alongside the OBJ. The [texture loader](examples/gltf/texture.rs) reads sequential JPEG, PNG, TGA, uncompressed 24/32-bit BMP, binary PGM/PPM and TinyScene LDR caches. The upstream example treats pixels with an RGB sum of five or less as transparent and traces up to eight surfaces.
 
+Add `--cache-textures` to write TinyScene LDR caches beside the OBJ textures. For example, `stone.png` produces `stone.bin`. Only three-character extensions qualify. Existing files are preserved. The loader reads matching caches automatically, so remove a stale cache after editing an image. The example recognizes the pinned MTL texture options when finding filenames. Like TinyScene, this shader ignores the option values and uses `bump_height` for bump strength.
+
 The renderer loads the pinned `fairytale.jpeg` sky by default. Use `--sky` to supply another RGB JPEG, RGB PNG or TinyScene sky cache. To reuse the decoded sky, add `--save-sky target/sky.bin` on the first run and `--sky target/sky.bin` on later runs. Saving requires a new file.
 
 ```sh

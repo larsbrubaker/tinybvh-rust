@@ -50,6 +50,7 @@ fn original_gltf_obj_camera_queries_and_frame() {
             .unwrap()
             .success()
     );
+    images::ldr_caches(&exe, &dir);
     let plain = fixture(&fs::read("cpp-reference/testdata/suzanne.bin").unwrap()).unwrap();
     check(&exe, &dir.join("plain"), &plain);
     // Reuse normal indices across faces. Include relative indices, mirrored
@@ -77,8 +78,11 @@ fn original_gltf_obj_camera_queries_and_frame() {
     }
     check(&exe, &dir.join("authored"), &authored);
     let textured = dir.join("textured");
-    let mapped = materials::fixture(&textured.join("testdata"), &authored);
+    let mapped = materials::fixture(&textured.join("testdata"), &authored, false);
     check(&exe, &textured, &mapped);
+    let options = dir.join("options");
+    let mapped = materials::fixture(&options.join("testdata"), &authored, true);
+    check(&exe, &options, &mapped);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -91,25 +95,63 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
         data.join("fairytale.jpeg"),
     )
     .unwrap();
-    let mesh = Mesh::load(&data.join("dragon.obj")).unwrap();
+    let images = [
+        "cut.tga",
+        "normal.tga",
+        "color.ppm",
+        "relief.pgm",
+        "tile.bmp",
+    ];
+    let mesh = Mesh::load(&data.join("dragon.obj"), false).unwrap();
+    for image in images {
+        assert!(!data.join(image).with_extension("bin").exists());
+    }
     assert!(Command::new(exe)
         .current_dir(dir)
         .status()
         .unwrap()
         .success());
 
+    let bytes = fs::read(dir.join("reference.bin")).unwrap();
     if !mesh.materials.is_empty() {
-        // Exercise cache reads even if the original images are unavailable.
-        for name in [
-            "cut.tga",
-            "normal.tga",
-            "color.ppm",
-            "relief.pgm",
-            "tile.bmp",
-        ] {
-            fs::remove_file(data.join(name)).unwrap();
+        // Save the pin's caches before Rust writes anything, including
+        // the bump image before normal conversion. Test both read directions.
+        for image in images {
+            let path = data.join(image);
+            let cache = path.with_extension("bin");
+            let reference = fs::read(&cache).unwrap();
+            assert_eq!(reference.len(), 28 + 341 * 4);
+            let hidden = path.with_extension("hidden");
+            fs::rename(&path, &hidden).unwrap();
+            let from_cpp = texture::Texture::load(&path, false).unwrap();
+            fs::rename(hidden, &path).unwrap();
+            fs::remove_file(&cache).unwrap();
+            let fresh = texture::Texture::load(&path, true).unwrap();
+            assert_eq!(fresh.pixels, from_cpp.pixels);
+            assert_eq!(fs::read(&cache).unwrap(), reference, "{image}");
+            fs::remove_file(&cache).unwrap();
         }
-        let cached = Mesh::load(&data.join("dragon.obj")).unwrap();
+        Mesh::load(&data.join("dragon.obj"), true).unwrap();
+        for image in images {
+            fs::remove_file(data.join(image)).unwrap();
+        }
+        // C++ must reproduce the complete trace and both frames with only
+        // Rust-written texture caches. Reset its persisted camera first.
+        fs::remove_file(dir.join("camera.bin")).unwrap();
+        fs::remove_file(dir.join("reference.bin")).unwrap();
+        assert!(Command::new(exe)
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success());
+        let replay = fs::read(dir.join("reference.bin")).unwrap();
+        assert_eq!(replay.len(), bytes.len());
+        assert_eq!(
+            bytes.iter().zip(replay).position(|(a, b)| *a != b),
+            None,
+            "first different cache replay byte"
+        );
+        let cached = Mesh::load(&data.join("dragon.obj"), false).unwrap();
         for (a, b) in mesh.materials.iter().zip(&cached.materials) {
             for (x, y) in [(&a.diffuse, &b.diffuse), (&a.normals, &b.normals)] {
                 if let Some(tex) = x {
@@ -118,7 +160,6 @@ fn check(exe: &std::path::Path, dir: &std::path::Path, obj: &str) {
             }
         }
     }
-    let bytes = fs::read(dir.join("reference.bin")).unwrap();
     let mut oracle = Words(&bytes);
     let camera = Camera::default();
     let camera = Camera::load(&camera.to_bytes()).unwrap();

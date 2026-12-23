@@ -96,3 +96,39 @@ fn compare(exe: &Path, files: &[PathBuf]) -> usize {
     }
     count
 }
+
+// TinyScene only caches names ending in a dot and three characters. Vary
+// dimensions independently so one side can vanish before the fifth level.
+pub fn ldr_caches(exe: &Path, dir: &Path) {
+    let mut paths = Vec::new();
+    for (w, h) in [(1, 1), (1, 37), (13, 2), (7, 9), (17, 31), (35, 23)] {
+        let path = dir.join(format!("odd {w}x{h}.pgm"));
+        let mut bytes = format!("P5\n{w} {h}\n255\n").into_bytes();
+        bytes.extend((0..w * h).map(|i| (37 * i + 13) as u8));
+        fs::write(&path, bytes).unwrap();
+        paths.push(path);
+    }
+    let long = dir.join("long.pgm4");
+    fs::copy(&paths[0], &long).unwrap();
+    assert!(Command::new(exe)
+        .args(&paths)
+        .arg(&long)
+        .status()
+        .unwrap()
+        .success());
+    Texture::load(&long, true).unwrap();
+    assert!(!long.with_extension("bin").exists());
+    for path in paths {
+        let cache = path.with_extension("bin");
+        let reference = fs::read(&cache).unwrap();
+        fs::remove_file(&cache).unwrap();
+        let image = Texture::load(&path, true).unwrap();
+        assert_eq!(fs::read(&cache).unwrap(), reference);
+        fs::write(&cache, &reference[..reference.len() - 1]).unwrap();
+        assert!(Texture::load(&path, false).is_err());
+        let unrelated = [42; 32];
+        fs::write(&cache, unrelated).unwrap();
+        assert_eq!(Texture::load(&path, true).unwrap().pixels, image.pixels);
+        assert_eq!(fs::read(&cache).unwrap(), unrelated);
+    }
+}
