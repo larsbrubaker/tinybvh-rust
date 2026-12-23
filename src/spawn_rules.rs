@@ -120,3 +120,17 @@ fn ordered_descendants(start:usize,left:usize,right:usize,i:usize,j:usize)
     assert(start <= start+i < mid <= mid+j < start+left+right);
 }
 }
+
+// Each scheduled subtree publishes its final permutation once, under
+// the output lock. Its destination is relative to the original root.
+#[inline]
+#[cfg_attr(verus_keep_ghost,verus_spec(
+    requires base + ids@.len() <= old(out)@.len(),
+    ensures final(out)@ == old(out)@.take(base as int) + ids@ +
+        old(out)@.skip(base as int + ids@.len() as int),
+))]
+pub(crate) fn publish<T: Copy>(out: &mut [T], base: usize, ids: &[T]) {
+    let (_, tail) = out.split_at_mut(base);
+    let (span, _) = tail.split_at_mut(ids.len());
+    span.copy_from_slice(ids);
+}

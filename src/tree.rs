@@ -72,7 +72,7 @@ pub(super) fn grow<const SIGNED: bool>(n: &mut Node, lo: Vec3, hi: Vec3) {
 // The logical size is independent of allocator rounding and Vec growth.
 #[derive(Default)]
 pub(super) struct BuildPool<'p> {
-    pub(super) fragments: Option<&'p mut Vec<Node>>,
+    pub(super) supplied: Option<&'p mut super::protocol_binary::BinaryBuffers>,
     // A caller-supplied pool is scoped to construction, never retained by a tree.
     pub(super) context: Option<crate::BvhContext<'static>>,
     pub(super) capacity: usize,
@@ -192,7 +192,7 @@ impl<'a> Bvh<'a> {
             };
         }
         BuildPool {
-            fragments: None,
+            supplied: None,
             context: None,
             previous_threaded: Some(self.threaded_build),
             next_frag: self.next_frag,
@@ -285,17 +285,27 @@ impl<'a> Bvh<'a> {
     ) -> Self {
         let source = source.into();
         let geometry = source.view();
-        let mut fragments = pool
-            .fragments
-            .as_deref_mut()
-            .map(std::mem::take)
-            .unwrap_or_default();
-        let root = prepare_into(geometry, &mut fragments);
-        let count = fragments.len();
+        let count = geometry.count();
         let next_frag = pool.next_frag;
         let threaded_build = pool.threaded_build(count, options);
         let (nodes, indices) =
-            build_fragments(root, fragments, options, costs, bins, pool, 2 * count);
+            if let Some(sweep) = pool.supplied.as_deref_mut().and_then(|b| b.sweep.take()) {
+                let counter = pool.supplied.take().unwrap().counter.take();
+                sweep.finish(
+                    options.keep_splitting,
+                    costs,
+                    pool.buffers(2 * count),
+                    counter,
+                )
+            } else {
+                let mut fragments = pool
+                    .supplied
+                    .as_deref_mut()
+                    .map(|s| std::mem::take(s.fragments.vector()))
+                    .unwrap_or_default();
+                let root = prepare_into(geometry, &mut fragments);
+                build_fragments(root, fragments, options, costs, bins, pool, 2 * count)
+            };
         BoundsBvh {
             nodes,
             indices,
@@ -530,6 +540,7 @@ pub(super) fn build_fragments(
                         costs,
                         bins,
                         ctx,
+                        pool,
                     )
                 }
                 // BuildHPLOC and BuildQuick do not submit jobs.
@@ -542,12 +553,18 @@ pub(super) fn build_fragments(
     } else {
         crate::parallel::workers(threads)
     };
-    let retained = pool.fragments.take();
+    let retained = pool.supplied.take();
     let (mut nodes, mut indices) = pool.buffers(slots);
     nodes.extend([root, Node::default()]);
     indices.extend(0..n);
     if method == BuildMethod::Hploc {
-        super::hploc::build(fragments, root, &mut indices, &mut nodes, workers);
+        super::hploc::build(
+            std::mem::take(&mut fragments),
+            root,
+            &mut indices,
+            &mut nodes,
+            workers,
+        );
     } else if method == BuildMethod::FullSweep {
         super::sweep::build(
             &mut fragments,
@@ -576,9 +593,9 @@ pub(super) fn build_fragments(
             force: keep_splitting,
         }
         .run(&mut nodes, 0, &mut indices, workers, 0, 0);
-        if let Some(storage) = retained {
-            *storage = fragments;
-        }
+    }
+    if let Some(storage) = retained {
+        *storage.fragments.vector() = fragments;
     }
     (nodes, indices)
 }
@@ -601,7 +618,7 @@ pub(super) fn longest_axis(n: Node) -> usize {
         1
     }
 }
-fn prepare_into(geometry: Geometry<'_>, fragments: &mut Vec<Node>) -> Node {
+pub(super) fn prepare_into(geometry: Geometry<'_>, fragments: &mut Vec<Node>) -> Node {
     let count = geometry.count();
     assert!(count > 0 && count <= Index::MAX as usize / 3);
     let n = count as Index;

@@ -1,6 +1,8 @@
 use std::{cell::RefCell, process::Command};
 use tinybvh_rust::{c_api::*, BvhContext};
 
+#[path = "support/c_scheduled_alloc.rs"]
+mod allocation;
 #[path = "support/c_packed.rs"]
 mod cpu;
 #[path = "support/c_load_schedule.rs"]
@@ -65,6 +67,20 @@ fn inline(job: Box<dyn FnOnce() + Send>) {
     event(101);
     job();
 }
+type Job = Box<dyn FnOnce() + Send>;
+thread_local! {
+    static JOBS: RefCell<std::collections::VecDeque<Job>> = const {RefCell::new(std::collections::VecDeque::new())};
+}
+fn enqueue(job: Job) {
+    event(101);
+    JOBS.with_borrow_mut(|jobs| jobs.push_back(job));
+}
+fn drain() {
+    event(102);
+    while let Some(job) = JOBS.with_borrow_mut(std::collections::VecDeque::pop_front) {
+        job();
+    }
+}
 fn reverse(n: u32, body: &(dyn Fn(u32) + Sync)) {
     event(n);
     for i in (0..n).rev() {
@@ -103,82 +119,117 @@ macro_rules! cases {
             faces.push(std::array::from_fn(|k| (3 * (N - 1 - i) + k) as $i));
         }
         // The caller's context goes out of scope before the first build.
-        let mut handle = {
+        let create = |pool: std::sync::Arc<allocation::Pool>, defer: bool| {
             let ctx = BvhContext {
-                spawn: Some(&inline),
-                barrier: Some(&|| event(102)),
+                spawn: Some(if defer { &enqueue } else { &inline }),
+                barrier: Some(if defer { &drain } else { &|| event(102) }),
                 parallel_for: Some(&reverse),
             };
-            $handle::new_with_context(Layout::$layout as i32, &ctx).unwrap()
+            $handle::new_with_allocator(Layout::$layout as i32, &ctx, pool).unwrap()
         };
-        for mode in 0..5 {
-            let case = format!("{} mode {mode}", stringify!($handle));
-            let mut flags = if mode == 2 { 0 } else { BUILD_THREADED };
-            if (1..=3).contains(&mode) {
-                flags |= BUILD_FULL_SWEEP;
-            }
-            handle
-                .set_settings(Settings {
-                    flags,
-                    ..Default::default()
-                })
+        for defer in [false, true] {
+            let pool = allocation::Pool::new(usize::MAX, false);
+            let mut handle = create(pool.clone(), defer);
+            for mode in 0..5 {
+                let case = format!("{} mode {mode}", stringify!($handle));
+                let mut flags = if mode == 2 { 0 } else { BUILD_THREADED };
+                if (1..=3).contains(&mode) {
+                    flags |= BUILD_FULL_SWEEP;
+                }
+                handle
+                    .set_settings(Settings {
+                        flags,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                match mode {
+                    0 => handle.build(&mesh, Quality::Default),
+                    1 => handle.build_indexed(mesh.as_flattened(), &faces, Quality::Default),
+                    _ => handle.build_strided(
+                        $geometry {
+                            vertices: Some(&records),
+                            vertex_count: 3 * N,
+                            vertex_stride: 8 * size_of::<$f>(),
+                            indices: (mode == 4).then_some(&faces),
+                            prim_count: N,
+                        },
+                        if mode == 3 {
+                            Quality::Quick
+                        } else {
+                            Quality::Default
+                        },
+                    ),
+                }
                 .unwrap();
-            match mode {
-                0 => handle.build(&mesh, Quality::Default),
-                1 => handle.build_indexed(mesh.as_flattened(), &faces, Quality::Default),
-                _ => handle.build_strided(
+                let events = EVENTS.take();
+                assert_eq!(
+                    events.iter().all(|x| *x >= 200),
+                    matches!(mode, 2 | 3),
+                    "{case}"
+                );
+                for value in events.into_iter().chain([103]) {
+                    assert_eq!(value, u32::from_ne_bytes(read(&mut $input)), "{case}");
+                }
+                let $buffer::Nodes(nodes) = handle.buffer(Buffer::Nodes).unwrap() else {
+                    panic!("{case} missing binary nodes")
+                };
+                assert_eq!(
+                    nodes.len(),
+                    u32::from_ne_bytes(read(&mut $input)) as usize,
+                    "{case}"
+                );
+                let mut word = || <$i>::from_ne_bytes(read(&mut $input));
+                for (i, node) in nodes.iter().enumerate() {
+                    if i == 1 {
+                        continue;
+                    }
+                    for x in node.min {
+                        assert_eq!(x.to_bits(), word(), "{case} node {i} min");
+                    }
+                    assert_eq!(node.left_first, word(), "{case} node {i} offset");
+                    for x in node.max {
+                        assert_eq!(x.to_bits(), word(), "{case} node {i} max");
+                    }
+                    assert_eq!(node.tri_count, word(), "{case} node {i} count");
+                }
+                let $buffer::PrimIndices(ids) = handle.buffer(Buffer::PrimIndices).unwrap() else {
+                    panic!("{case} missing primitive indices")
+                };
+                assert_eq!(nodes.as_ptr() as usize, pool.pointer(2));
+                assert_eq!(ids.as_ptr() as usize, pool.pointer(3));
+                assert_eq!(ids.len(), N);
+                let mut seen = vec![false; N];
+                for (i, &id) in ids.iter().enumerate() {
+                    assert_eq!(id, word(), "{case} primitive {i}");
+                    assert!(!std::mem::replace(&mut seen[id as usize], true));
+                }
+            }
+            drop(handle);
+            pool.done(26);
+            assert!(JOBS.take().is_empty());
+        }
+        allocation::failures(&mut $input, |pool, flags| {
+            let mut h = create(pool, false);
+            h.set_settings(Settings {
+                flags,
+                ..Default::default()
+            })
+            .unwrap();
+            let code = h
+                .build_strided(
                     $geometry {
                         vertices: Some(&records),
                         vertex_count: 3 * N,
                         vertex_stride: 8 * size_of::<$f>(),
-                        indices: (mode == 4).then_some(&faces),
+                        indices: None,
                         prim_count: N,
                     },
-                    if mode == 3 {
-                        Quality::Quick
-                    } else {
-                        Quality::Default
-                    },
-                ),
-            }
-            .unwrap();
-            let events = EVENTS.take();
-            assert_eq!(events.is_empty(), matches!(mode, 2 | 3), "{case}");
-            for value in events.into_iter().chain([103]) {
-                assert_eq!(value, u32::from_ne_bytes(read(&mut $input)), "{case}");
-            }
-            let $buffer::Nodes(nodes) = handle.buffer(Buffer::Nodes).unwrap() else {
-                panic!("{case} missing binary nodes")
-            };
-            assert_eq!(
-                nodes.len(),
-                u32::from_ne_bytes(read(&mut $input)) as usize,
-                "{case}"
-            );
-            let mut word = || <$i>::from_ne_bytes(read(&mut $input));
-            for (i, node) in nodes.iter().enumerate() {
-                if i == 1 {
-                    continue;
-                }
-                for x in node.min {
-                    assert_eq!(x.to_bits(), word(), "{case} node {i} min");
-                }
-                assert_eq!(node.left_first, word(), "{case} node {i} offset");
-                for x in node.max {
-                    assert_eq!(x.to_bits(), word(), "{case} node {i} max");
-                }
-                assert_eq!(node.tri_count, word(), "{case} node {i} count");
-            }
-            let $buffer::PrimIndices(ids) = handle.buffer(Buffer::PrimIndices).unwrap() else {
-                panic!("{case} missing primitive indices")
-            };
-            assert_eq!(ids.len(), N);
-            let mut seen = vec![false; N];
-            for (i, &id) in ids.iter().enumerate() {
-                assert_eq!(id, word(), "{case} primitive {i}");
-                assert!(!std::mem::replace(&mut seen[id as usize], true));
-            }
-        }
+                    Quality::Default,
+                )
+                .unwrap_err();
+            let msg = last_error();
+            (code, h.layout_id(), h.info().unwrap_err(), msg)
+        });
     }};
 }
 

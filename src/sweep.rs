@@ -36,13 +36,19 @@ pub(super) fn radix(keys: &[u32], ids: &mut [Index], temp: &mut [Index]) {
 // GatherSweepBounds keeps each axis in sweep order. Store its ID with
 // the bounds so a stable partition cannot separate them.
 #[derive(Clone, Copy, Default)]
-struct Entry {
+pub(crate) struct Entry {
     min: Vec3,
     max: Vec3,
     id: Index,
 }
 
 fn sort_ids(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Index> {
+    let mut order = vec![0; ids.len()];
+    sort_into(frags, root, k, ids, &mut order);
+    order
+}
+
+fn sort_into(frags: &[Node], root: Node, k: usize, ids: &mut [Index], order: &mut [Index]) {
     let bias = root.min[k] * 2.;
     let extent = (root.max[k] - root.min[k]) * 2.;
     let scale = if extent > 0. {
@@ -54,9 +60,7 @@ fn sort_ids(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Inde
         .iter()
         .map(|n| ((n.min[k] + n.max[k] - bias) * scale).clamp(0., 0xffffff00u32 as Float) as u32)
         .collect();
-    let mut order = vec![0; ids.len()];
-    radix(&keys, ids, &mut order);
-    order
+    radix(&keys, ids, order);
 }
 
 fn sorted(frags: &[Node], root: Node, k: usize, ids: &mut [Index]) -> Vec<Entry> {
@@ -400,7 +404,8 @@ struct OwnedSweep {
     root: Node,
     force: bool,
     ratio: Float,
-    flags: Arc<[AtomicBool]>,
+    flags: Arc<Vec<AtomicBool>>,
+    returned: Option<workspace::Returned>,
     ids: Vec<Index>,
     orders: [Vec<Entry>; 3],
     costs: Vec<Float>,
@@ -444,6 +449,7 @@ impl super::scheduled::Work for OwnedSweep {
             force: self.force,
             ratio: self.ratio,
             flags: self.flags.clone(),
+            returned: None,
             ids: self.ids.split_off(cut),
             orders: self.orders.each_mut().map(|order| order.split_off(cut)),
             costs: Vec::new(),
@@ -451,7 +457,12 @@ impl super::scheduled::Work for OwnedSweep {
         }
     }
 
-    fn into_ids(self) -> Vec<Index> {
+    fn into_ids(mut self) -> Vec<Index> {
+        if let Some(returned) = self.returned.take() {
+            let ids = std::mem::take(&mut self.ids);
+            *returned.lock().unwrap() = Some(self);
+            return ids;
+        }
         self.ids
     }
 }
@@ -495,7 +506,8 @@ pub(super) fn scheduled(
         } else {
             0.
         },
-        flags: (0..ids.len()).map(|_| AtomicBool::new(false)).collect(),
+        flags: Arc::new((0..ids.len()).map(|_| AtomicBool::new(false)).collect()),
+        returned: None,
         ids,
         orders: axes.map(|(_, _, _, entries)| entries),
         costs: Vec::new(),
@@ -503,3 +515,7 @@ pub(super) fn scheduled(
     };
     super::scheduled::run(root, work, ctx)
 }
+
+#[path = "sweep_workspace.rs"]
+mod workspace;
+pub(super) use workspace::Workspace;

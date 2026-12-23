@@ -21,9 +21,11 @@ pub(super) fn build(
     costs: SahCosts,
     bins: u32,
     ctx: BvhContext<'static>,
+    mut pool: tree::BuildPool,
 ) -> (Vec<Node>, Vec<Index>) {
+    let fragments = Arc::new(fragments);
     let work = Binned {
-        fragments: Arc::new(fragments),
+        fragments: fragments.clone(),
         ids: (0..root.tri_count).collect(),
         root,
         force,
@@ -31,7 +33,20 @@ pub(super) fn build(
         bins,
         scratch: Vec::new(),
     };
-    scheduled::run(root, work, ctx)
+    let mut supplied = pool.supplied.take();
+    let counter = supplied.as_deref_mut().and_then(|s| s.counter.take());
+    let result = scheduled::run_counted(
+        root,
+        work,
+        ctx,
+        pool.buffers(2 * root.tri_count as usize),
+        counter,
+    );
+    if let Some(s) = supplied {
+        *s.fragments.vector() =
+            Arc::into_inner(fragments).expect("barrier returned with active fragments");
+    }
+    result
 }
 
 impl scheduled::Work for Binned {

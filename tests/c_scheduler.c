@@ -49,18 +49,10 @@ static void snapshot(tbvh_bvh* h, size_t word) {
     if (bytes != N * word) abort();
     emit(data, bytes);
 }
-static void cases(int wide) {
-    tbvh_bvh* h;
-    tbvh_context ctx;
-    tbvh_context_default(&ctx);
-    ctx.spawn = spawn;
-    ctx.barrier = barrier;
-    ctx.parallel_for = reverse;
-    check(tbvh_create(wide ? TBVH_LAYOUT_BVH_DOUBLE : TBVH_LAYOUT_BVH, &ctx, &h));
-    // A handle owns a copy. Mutating the original hooks must have no effect.
-    ctx.spawn = NULL;
-    ctx.barrier = NULL;
-    ctx.parallel_for = NULL;
+#include "support/c_scheduled_alloc.h"
+static void cases(int wide, int defer) {
+    scheduled_pool pool = {0};
+    tbvh_bvh *h = scheduled_handle(wide,&pool,-1,defer);
     tbvh_build_settings settings;
     tbvh_build_settings_default(&settings);
     for (int mode = 0; mode < 5; ++mode) {
@@ -76,9 +68,19 @@ static void cases(int wide) {
             tbvh_geometry g = {points[0], V, sizeof points[0], indexed ? faces : NULL, N};
             check(tbvh_build(h, &g, quality));
         }
+        for (int j=0;j<2;++j) {
+            const void *data;
+            size_t bytes;
+            check(tbvh_get_buffer(h,(tbvh_buffer)(2*j),&data,&bytes));
+            if (data != pool.live[2+j]) abort();
+        }
         snapshot(h, wide ? 8 : 4);
     }
     tbvh_destroy(h);
+    if (pool.next != 26) abort();
+    for (int i=0;i<pool.next;++i) if (pool.live[i]) abort();
+    if (front || back) abort();
+    if (defer) scheduled_failures(wide);
 }
 static void blocks(tbvh_bvh *h, tbvh_buffer which) {
     const void *data;
@@ -144,8 +146,7 @@ int main(int argc, char **argv) {
         pointsd[j][2] = points[j][2] = (i % 3) * 0.125f;
         facesd[j] = faces[j] = 3 * (N - 1 - i) + k;
     }
-    cases(0);
-    cases(1);
+    for (int wide=0;wide<2;++wide) for (int defer=0;defer<2;++defer) cases(wide,defer);
     const tbvh_layout layouts[] = { TBVH_LAYOUT_BVH4_CPU, TBVH_LAYOUT_BVH8_CPU,
         TBVH_LAYOUT_BVH4_GPU, TBVH_LAYOUT_BVH8_CWBVH, TBVH_LAYOUT_BVH4_AMD_HW,
         TBVH_LAYOUT_CWBVH8_AMD_HW };

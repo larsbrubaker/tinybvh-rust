@@ -33,7 +33,7 @@ mod scheduled;
 #[path = "sphere.rs"]
 mod sphere;
 #[path = "sweep.rs"]
-mod sweep;
+pub(crate) mod sweep;
 
 #[path = "instance.rs"]
 mod instance;

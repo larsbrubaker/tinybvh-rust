@@ -18,21 +18,42 @@ pub enum HandlePart {
     Indices(usize),
     /// Per-primitive bounds for splitting.
     Fragments(usize),
+    /// Next sibling pair for a scheduled binary build.
+    NodeCounter,
+    /// Full sweep partition flags, one per input primitive.
+    SweepFlags(usize),
+    /// Stable sort output for one axis.
+    SweepIndices(usize),
+    /// Surface areas for the right-to-left pass.
+    SweepCosts(usize),
+    /// Sorted bounds and primitive IDs for one axis.
+    SweepBounds(usize),
+    /// Temporary records for stable partitioning.
+    SweepTemporary(usize),
 }
 
 impl HandlePart {
     /// Minimum capacity of the requested vector in elements.
     pub fn count(self) -> usize {
         match self {
-            Self::Header | Self::Layout(_) => 1,
-            Self::BlasList(n) | Self::Nodes(n) | Self::Indices(n) | Self::Fragments(n) => n,
+            Self::Header | Self::Layout(_) | Self::NodeCounter => 1,
+            Self::BlasList(n)
+            | Self::Nodes(n)
+            | Self::Indices(n)
+            | Self::Fragments(n)
+            | Self::SweepFlags(n)
+            | Self::SweepIndices(n)
+            | Self::SweepCosts(n)
+            | Self::SweepBounds(n)
+            | Self::SweepTemporary(n) => n,
         }
     }
 }
 
 /// Supply the actual handle storage and TLAS reference lists. Rust object
-/// sizes can differ from the C++ objects. Binary Quick and serial scalar
-/// binned triangle builds also request nodes, indices and fragments.
+/// sizes can differ from the C++ objects. Binary Quick, scalar binned
+/// and full sweep triangle builds without presplitting also request
+/// nodes, indices, fragments and applicable scheduling and sweep storage.
 /// Other builders and auxiliary scratch still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
     /// Return a vector with capacity for [HandlePart::count] elements or
@@ -90,6 +111,12 @@ pub(crate) trait Pool:
     + Provide<crate::double::Node>
     + Provide<u32>
     + Provide<u64>
+    + Provide<std::sync::atomic::AtomicUsize>
+    + Provide<std::sync::atomic::AtomicBool>
+    + Provide<f32>
+    + Provide<f64>
+    + Provide<crate::single::sweep::Entry>
+    + Provide<crate::double::sweep::Entry>
     + for<'a> Provide<super::single::Tree<'a>>
     + for<'a> Provide<super::handle::Tree<'a>>
     + for<'a> Provide<&'a SingleHandle<'a>>
@@ -131,7 +158,7 @@ where
     pub(crate) fn vector(&mut self) -> &mut Vec<T> {
         &mut self.values
     }
-    pub(super) fn as_slice(&self) -> &[T] {
+    pub(crate) fn as_slice(&self) -> &[T] {
         &self.values
     }
 }

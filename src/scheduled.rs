@@ -28,7 +28,10 @@ struct Output {
     ids: Vec<Index>,
 }
 
+pub(super) type Counter = crate::c_api::allocation::Storage<AtomicUsize>;
+
 pub(super) struct Group {
+    counter: Option<Counter>,
     ctx: BvhContext<'static>,
     next: AtomicUsize,
     output: Mutex<Output>,
@@ -47,12 +50,23 @@ pub(super) fn run_into(
     root: Node,
     work: impl Work,
     ctx: BvhContext<'static>,
+    buffers: (Vec<Node>, Vec<Index>),
+) -> (Vec<Node>, Vec<Index>) {
+    run_counted(root, work, ctx, buffers, None)
+}
+
+pub(super) fn run_counted(
+    root: Node,
+    work: impl Work,
+    ctx: BvhContext<'static>,
     (mut nodes, mut ids): (Vec<Node>, Vec<Index>),
+    counter: Option<Counter>,
 ) -> (Vec<Node>, Vec<Index>) {
     let n = root.tri_count as usize;
     nodes.resize(2 * n, Node::default());
     ids.resize(n, 0);
-    let group = Group::new(ctx, nodes, ids, 2, 1);
+    let mut group = Group::new(ctx, nodes, ids, 2, 1);
+    Arc::get_mut(&mut group).unwrap().counter = counter;
     group.task::<_, true>(work, 0, root, 0);
     ctx.barrier();
     group.finish()
@@ -68,6 +82,7 @@ impl Group {
     ) -> Arc<Self> {
         Arc::new(Self {
             ctx,
+            counter: None,
             next: AtomicUsize::new(first_pair),
             output: Mutex::new(Output { nodes, ids }),
             pending: AtomicUsize::new(roots),
@@ -80,8 +95,13 @@ impl Group {
             0,
             "scheduler dropped a build job"
         );
+        let used = group
+            .counter
+            .as_deref()
+            .unwrap_or(&group.next)
+            .load(Relaxed);
         let mut out = group.output.into_inner().unwrap();
-        out.nodes.truncate(group.next.into_inner());
+        out.nodes.truncate(used);
         (out.nodes, out.ids)
     }
 
@@ -105,7 +125,11 @@ impl Group {
                     completed.push((slot, node));
                     continue;
                 }
-                let pair = self.next.fetch_add(2, Relaxed);
+                let pair = self
+                    .counter
+                    .as_deref()
+                    .unwrap_or(&self.next)
+                    .fetch_add(2, Relaxed);
                 node.left_first = pair as Index;
                 node.tri_count = 0;
                 let l = left.tri_count as usize;
@@ -140,7 +164,7 @@ impl Group {
         // Publish once per task. No locks are held by the split or scheduler.
         let ids = work.into_ids();
         let mut out = self.output.lock().unwrap();
-        out.ids[base..base + ids.len()].copy_from_slice(&ids);
+        spawn_rules::publish(&mut out.ids, base, &ids);
         for (slot, node) in completed {
             out.nodes[slot] = node;
         }

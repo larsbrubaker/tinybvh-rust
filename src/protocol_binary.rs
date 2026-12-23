@@ -134,13 +134,17 @@ impl<'a> ProtocolInput<'a> {
 pub(super) struct BinaryBuffers {
     nodes: Buffer<Node>,
     indices: Buffer<Index>,
-    fragments: Buffer<Node>,
+    pub(super) fragments: Buffer<Node>,
+    pub(super) counter: Option<super::scheduled::Counter>,
+    pub(super) sweep: Option<Box<super::sweep::Workspace>>,
     count: usize,
 }
 
 impl BinaryBuffers {
     fn reserve(header: &Buffer<Header>, count: usize) -> Option<Box<Self>> {
         Some(Box::new(Self {
+            sweep: None,
+            counter: None,
             nodes: header.buffer(HandlePart::Nodes(count.checked_mul(2)?))?,
             indices: header.buffer(HandlePart::Indices(count))?,
             fragments: header.buffer(HandlePart::Fragments(count))?,
@@ -151,7 +155,7 @@ impl BinaryBuffers {
     pub(super) fn attach<'p>(&'p mut self, pool: &mut super::tree::BuildPool<'p>) {
         pool.nodes = std::mem::take(self.nodes.vector());
         pool.indices = std::mem::take(self.indices.vector());
-        pool.fragments = Some(self.fragments.vector());
+        pool.supplied = Some(self);
     }
 }
 
@@ -187,12 +191,11 @@ impl<'a> ProtocolBinary<'a> {
         let scheduled = header.context.is_some_and(|ctx| {
             super::tree::BuildPool::scheduled(&ctx).use_threads(count, settings.threads)
         });
-        let scalar = !settings.use_full_sweep
-            && !settings.use_hploc
-            && !settings.use_spatial_splits
-            && settings.presplit_factor.is_none()
-            && super::SIMD_BUILD.zip(settings.simd).is_none()
-            && !scheduled;
+        let scalar = settings.presplit_factor.is_none()
+            && (settings.use_full_sweep
+                || (!settings.use_hploc
+                    && !settings.use_spatial_splits
+                    && super::SIMD_BUILD.zip(settings.simd).is_none()));
         self.recover_buffers();
         if !quick && !scalar {
             self.buffers = None;
@@ -205,13 +208,33 @@ impl<'a> ProtocolBinary<'a> {
                 BinaryBuffers::reserve(header, count).ok_or_else(|| header.allocation_failed())?,
             );
         }
+        let mut storage = self.buffers.take().unwrap();
+        if !quick && scheduled {
+            let mut counter: super::scheduled::Counter = header
+                .buffer(HandlePart::NodeCounter)
+                .ok_or_else(|| header.allocation_failed())?;
+            counter
+                .vector()
+                .push(std::sync::atomic::AtomicUsize::new(2));
+            storage.counter = Some(counter);
+        }
+        if !quick && settings.use_full_sweep && count > 1 && header.context.is_some() {
+            let fragments = storage.fragments.vector();
+            let root = super::tree::prepare_into(geometry, fragments);
+            let ctx = header.context.filter(|_| scheduled);
+            storage.sweep = Some(
+                super::sweep::Workspace::prepare(header, root, fragments, ctx)
+                    .ok_or_else(|| header.allocation_failed())?,
+            );
+        }
         self.slot.construct_in(
             geometry,
             settings,
             quick,
             header.context,
-            self.buffers.as_deref_mut(),
+            Some(&mut storage),
         );
+        self.buffers = Some(storage);
         Ok(())
     }
 }

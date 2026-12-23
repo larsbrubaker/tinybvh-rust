@@ -153,3 +153,73 @@ fn undersized_binary_storage_breaks_the_handle() {
         assert!(pool.released.lock().unwrap().contains(&part));
     }
 }
+
+#[test]
+fn native_workers_publish_the_complete_permutation_before_releasing_scratch() {
+    use HandlePart::*;
+    const N: usize = 50_000;
+    let mesh: Vec<_> = (0..N)
+        .map(|i| {
+            let x = (i % 250) as f64 * 2.;
+            let y = (i / 250) as f64 * 2.;
+            [[x, y, 0.], [x + 1., y, 0.], [x, y + 1., 0.]]
+        })
+        .collect();
+    let pool = short(BlasList(1));
+    let mut h = DoubleHandle::new_with_allocator(
+        tinybvh_rust::c_api::Layout::Double as i32,
+        &BvhContext::default(),
+        pool.clone(),
+    )
+    .unwrap();
+    for extra in [0, BUILD_FULL_SWEEP, 0] {
+        h.set_settings(Settings {
+            flags: BUILD_THREADED | extra,
+            ..Settings::default()
+        })
+        .unwrap();
+        h.build(&mesh, Quality::Default).unwrap();
+        let DoubleBuffer::PrimIndices(ids) = h.buffer(Buffer::PrimIndices).unwrap() else {
+            panic!()
+        };
+        let mut seen = vec![false; N];
+        for &id in ids {
+            assert!(!std::mem::replace(&mut seen[id as usize], true));
+        }
+        assert!(seen.into_iter().all(|b| b));
+        // Each ray lies strictly inside one triangle and misses all others.
+        for (i, tri) in mesh
+            .iter()
+            .enumerate()
+            .step_by(127)
+            .chain(mesh.iter().enumerate().next_back())
+        {
+            let [x, y, _] = tri[0];
+            let mut ray =
+                tinybvh_rust::double::Ray::new([x + 0.25, y + 0.25, 3.], [0., 0., -1.], 10.);
+            h.intersect(&mut ray).unwrap();
+            assert_eq!((ray.hit.prim, ray.hit.t), (i as u64, 3.));
+        }
+        let mut released = vec![NodeCounter];
+        if extra != 0 {
+            released.extend([SweepIndices(N); 3]);
+            released.extend([SweepBounds(N); 3]);
+            released.extend([SweepTemporary(N), SweepCosts(N), SweepFlags(N)]);
+        }
+        assert_eq!(
+            std::mem::take(&mut *pool.released.lock().unwrap()),
+            released
+        );
+    }
+    drop(h);
+    assert_eq!(
+        *pool.released.lock().unwrap(),
+        [
+            Nodes(2 * N),
+            Indices(N),
+            Fragments(N),
+            HandlePart::Layout(tinybvh_rust::c_api::Layout::Double),
+            Header
+        ]
+    );
+}
