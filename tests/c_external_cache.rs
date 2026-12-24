@@ -9,6 +9,8 @@ mod kernels;
 mod cache_alloc;
 #[path = "support/c_depth.rs"]
 mod depth;
+#[path = "support/c_packed_alloc.rs"]
+mod packed_alloc;
 
 fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str) -> Vec<u8> {
     let exe = format!("target/c-external-cache-{}", std::process::id());
@@ -219,6 +221,7 @@ fn caller_geometry_overrides_cache_trailer() {
     let data = oracle(CpuKernel::native(), &dir, prefix);
     for (disk, custom) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut bytes = &data[..];
+        packed_alloc::compare(&mut bytes, prefix, disk);
         cases!(
             bytes,
             prefix,

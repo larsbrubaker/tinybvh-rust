@@ -64,7 +64,7 @@ fn read<const N: usize>(lines: &[CacheLine], pos: usize) -> [u8; N] {
 /// opacity data is borrowed. Conversion splits oversized binary leaves.
 #[derive(Debug)]
 pub struct CpuBvh<'a, const M: usize> {
-    data: Vec<CacheLine>,
+    data: crate::packed_load::Data<CacheLine>,
     info: super::cache::PackedInfo,
     opacity: Option<Opacity<'a>>,
     cost: Float,
@@ -439,7 +439,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             });
         }
         Self {
-            data,
+            data: data.into(),
             info: super::cache::PackedInfo::from_tree(tree, costs),
             opacity,
             cost: wide.sah_cost(0),
@@ -582,18 +582,19 @@ impl<const M: usize> CpuBvh<'_, M> {
 impl<'a, const M: usize> CpuBvh<'a, M> {
     /// Read native traversal blocks or collapse a BVH2 cache with embedded geometry.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
-        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
 
     /// Convert BVH2 caches with the caller's scheduler and the saved threading
     /// flag. Native packed files require no conversion or callbacks.
     pub fn load_with_context(bytes: &[u8], ctx: &crate::BvhContext<'_>) -> std::io::Result<Self> {
-        Self::load_in(bytes, Some(ctx)).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, Some(ctx), None).map_err(crate::packed_load::Error::into_io)
     }
 
     pub(crate) fn load_in(
         bytes: &[u8],
         ctx: Option<&crate::BvhContext<'_>>,
+        owner: crate::packed_load::Allocator<'_>,
     ) -> crate::packed_load::Result<Self> {
         if bytes.starts_with(&super::cache::HEADER.to_ne_bytes()) {
             super::cache::require(matches!(M, 4 | 8))?;
@@ -621,7 +622,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             result.info.saved_settings = tree.conversion_settings();
             return Ok(result);
         }
-        Ok(Self::load_native(bytes)?)
+        Ok(Self::load_native(bytes, owner)?)
     }
 
     /// Replace this tree from a native packed cache with the expected triangle
@@ -632,7 +633,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         super::cache::require(
             bytes.get(4..4 + S) == Some(expected_triangles.to_ne_bytes().as_slice()),
         )?;
-        let mut next = Self::load_native(bytes)?;
+        let mut next = Self::load_native(bytes, None)?;
         if let Some(map) = self.opacity {
             super::cache::require(map.covers(next.info.triangles))?;
         }
@@ -642,8 +643,11 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         Ok(())
     }
 
-    fn load_native(bytes: &[u8]) -> std::io::Result<Self> {
-        let (info, root, data) = super::cache::PackedInfo::read(bytes, M)?;
+    fn load_native(
+        bytes: &[u8],
+        owner: crate::packed_load::Allocator<'_>,
+    ) -> std::io::Result<Self> {
+        let (info, root, data) = super::cache::PackedInfo::read(bytes, M, owner)?;
         let (nodes, cost) =
             Self::inspect(&data, root, info.triangles, info.costs).ok_or_else(|| {
                 std::io::Error::new(

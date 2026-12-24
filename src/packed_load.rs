@@ -1,5 +1,5 @@
-// Static Load can fail while decoding a file or while collapsing a valid
-// binary tree. Only the latter invalidates a C protocol handle.
+// Static Load preserves the receiver on invalid files. An allocation
+// refusal or conversion stack overflow invalidates a C protocol handle.
 use crate::convert_tasks::TooDeep;
 use std::io;
 
@@ -30,6 +30,93 @@ impl Error {
             Self::Depth(_) => {
                 io::Error::new(io::ErrorKind::InvalidData, "MBVH conversion stack overflow")
             }
+        }
+    }
+}
+
+// Retain the allocator alongside the live packed data. Ordinary builders
+// keep their Vec, so traversal can use the same slice in both cases.
+use crate::c_api::{
+    allocation::{Header, Pool, Provide, Storage},
+    HandlePart,
+};
+pub(crate) type Allocator<'a> = Option<&'a Storage<Header>>;
+
+pub(crate) struct Data<T>
+where
+    dyn Pool: Provide<T>,
+{
+    values: Vec<T>,
+    supplied: Option<Box<Storage<T>>>,
+}
+impl<T> From<Vec<T>> for Data<T>
+where
+    dyn Pool: Provide<T>,
+{
+    fn from(values: Vec<T>) -> Self {
+        Self {
+            values,
+            supplied: None,
+        }
+    }
+}
+impl<T> Data<T>
+where
+    dyn Pool: Provide<T>,
+{
+    pub(crate) fn read(
+        items: impl ExactSizeIterator<Item = T>,
+        owner: Allocator<'_>,
+        part: fn(usize) -> HandlePart,
+    ) -> io::Result<Self> {
+        let Some(header) = owner else {
+            return Ok(items.collect::<Vec<_>>().into());
+        };
+        let mut storage: Storage<T> = header
+            .buffer(part(items.len()))
+            .ok_or(io::ErrorKind::OutOfMemory)?;
+        storage.vector().extend(items);
+        Ok(Self {
+            values: std::mem::take(storage.vector()),
+            supplied: Some(Box::new(storage)),
+        })
+    }
+    // Only a dynamic build with a retained source may repack. A native
+    // cache has no source and must return its storage on replacement.
+    pub(crate) fn take_for_repack(&mut self) -> Vec<T> {
+        assert!(self.supplied.is_none());
+        std::mem::take(&mut self.values)
+    }
+    pub(crate) fn capacity(&self) -> usize {
+        self.supplied
+            .as_ref()
+            .map_or(self.values.capacity(), |s| s.slots())
+    }
+}
+impl<T> std::ops::Deref for Data<T>
+where
+    dyn Pool: Provide<T>,
+{
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.values
+    }
+}
+impl<T: std::fmt::Debug> std::fmt::Debug for Data<T>
+where
+    dyn Pool: Provide<T>,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.values.fmt(f)
+    }
+}
+impl<T> Drop for Data<T>
+where
+    dyn Pool: Provide<T>,
+{
+    fn drop(&mut self) {
+        if let Some(storage) = &mut self.supplied {
+            *storage.vector() = std::mem::take(&mut self.values);
         }
     }
 }

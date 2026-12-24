@@ -14,6 +14,7 @@ impl Pair<'_> {
         bytes: &[u8],
         _: CpuKernel,
         _: &crate::BvhContext<'_>,
+        _: crate::packed_load::Allocator<'_>,
     ) -> crate::packed_load::Result<Self> {
         debug_assert_eq!(self.layout(), Layout::Gpu);
         Ok(Self::load_gpu(bytes)?)
@@ -40,18 +41,19 @@ impl Wide<'_> {
         bytes: &[u8],
         kernel: CpuKernel,
         ctx: &crate::BvhContext<'_>,
+        owner: crate::packed_load::Allocator<'_>,
     ) -> crate::packed_load::Result<Self> {
         Ok(match self.layout() {
-            Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load_in(bytes, Some(ctx))?),
+            Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load_in(bytes, Some(ctx), owner)?),
             Layout::Cw => Self::LoadedCw(
                 CwFormat {
                     precomputed: false,
                     avx2_order: kernel == CpuKernel::Avx2,
                 }
-                .load_in(bytes, Some(ctx))?,
+                .load_in(bytes, Some(ctx), owner)?,
             ),
-            Layout::Amd4 => Self::LoadedAmd4(Amd4Bvh::load_in(bytes, Some(ctx))?),
-            Layout::Amd8 => Self::LoadedAmd8(Amd8Bvh::load_in(bytes, Some(ctx))?),
+            Layout::Amd4 => Self::LoadedAmd4(Amd4Bvh::load_in(bytes, Some(ctx), owner)?),
+            Layout::Amd8 => Self::LoadedAmd8(Amd8Bvh::load_in(bytes, Some(ctx), owner)?),
             _ => unreachable!("wide GPU layout"),
         })
     }

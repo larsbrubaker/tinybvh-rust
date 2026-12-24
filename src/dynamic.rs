@@ -167,7 +167,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
             self.threads,
             old.opacity,
             old.costs(),
-            std::mem::take(&mut old.data),
+            old.data.take_for_repack(),
             ctx,
         );
         next.kernel = old.kernel;

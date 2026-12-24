@@ -145,8 +145,12 @@ static void chain(int i, int dbl) {
     tbvh_destroy(tree);
 }
 
+#include "support/c_packed_alloc.h"
+
 int main(int argc, char **argv) {
     CHECK(argc == 2);
+    for (int layout=3;layout<=8;layout++) packed_cache(layout,argv[1]);
+    packed_cache(TBVH_LAYOUT_BVH4_CPU_DOUBLE,argv[1]);
     for (int dbl = 0; dbl < 2; ++dbl)
         for (int indexed = 0; indexed < 2; ++indexed)
             run(dbl, indexed, argv[1]);

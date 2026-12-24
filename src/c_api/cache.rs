@@ -2,7 +2,10 @@ use super::{
     fail, BvhSlot, Code, CpuBvh, DynamicCpuBvh, Handle, Input, ProtocolGeometry, Settings, Tree,
     LOAD_OP,
 };
-use crate::c_api::fail_parts;
+use crate::c_api::{
+    allocation::{Header, Storage},
+    fail_parts,
+};
 use crate::CpuKernel;
 use std::path::Path;
 
@@ -147,13 +150,6 @@ impl<'a> Handle<'a> {
         let settings = Settings::from_cache(source.bytes(), self.layout())
             .ok_or_else(|| load_error(name, packed))?;
         let kernel = self.header.kernel;
-        let conversion_failed = |e| match e {
-            crate::packed_load::Error::Io(_) => load_error(name, true),
-            crate::packed_load::Error::Depth(depth) => {
-                self.header.broken = true;
-                crate::c_api::conversion_error(depth)
-            }
-        };
         edit_tree!(
             &mut *self.tree,
             slot => {
@@ -184,7 +180,7 @@ impl<'a> Handle<'a> {
             },
             dest => {
                 let (cpu, count) = decode_packed(
-                    name, source.bytes(), geometry, kernel, &ctx, conversion_failed,
+                    name, source.bytes(), geometry, kernel, &ctx, &mut self.header,
                 )?;
                 *dest = Some(cpu);
                 self.header.packed_prim_count = count as u64;
@@ -192,14 +188,32 @@ impl<'a> Handle<'a> {
                 Ok(())
             },
             device => {
-                let next = device.load_upload(source.bytes(), kernel, &ctx)
-                    .map_err(conversion_failed)?;
+                let owner = self.header.has_allocator().then_some(&self.header);
+                let next = device.load_upload(source.bytes(), kernel, &ctx, owner)
+                    .map_err(|e| conversion_failed(e, name, &mut self.header))?;
                 check_count(name, next.info().prim_count as usize, geometry)?;
                 *device = next;
                 self.header.settings = settings;
                 Ok(())
             }
         )
+    }
+}
+
+fn conversion_failed(
+    e: crate::packed_load::Error,
+    name: &[u8],
+    header: &mut Storage<Header>,
+) -> Code {
+    match e {
+        crate::packed_load::Error::Io(e) if e.kind() == std::io::ErrorKind::OutOfMemory => {
+            header.allocation_failed()
+        }
+        crate::packed_load::Error::Io(_) => load_error(name, true),
+        crate::packed_load::Error::Depth(depth) => {
+            header.broken = true;
+            crate::c_api::conversion_error(depth)
+        }
     }
 }
 
@@ -211,9 +225,11 @@ fn decode_packed<'a, const M: usize>(
     geometry: Option<ProtocolGeometry<'_>>,
     kernel: CpuKernel,
     ctx: &crate::BvhContext<'_>,
-    conversion_failed: impl FnOnce(crate::packed_load::Error) -> Code,
+    header: &mut Storage<Header>,
 ) -> Result<(DynamicCpuBvh<'a, M>, usize), Code> {
-    let mut cpu = CpuBvh::<M>::load_in(bytes, Some(ctx)).map_err(conversion_failed)?;
+    let owner = header.has_allocator().then_some(&*header);
+    let mut cpu = CpuBvh::<M>::load_in(bytes, Some(ctx), owner)
+        .map_err(|e| conversion_failed(e, name, header))?;
     let count = cpu.source_count();
     check_count(name, count, geometry)?;
     cpu.set_kernel(kernel);

@@ -20,6 +20,11 @@ pub enum HandlePart {
     GpuVertices(usize),
     /// Primitive permutation in the selected index width.
     Indices(usize),
+    /// Native CPU cache lines (64 bytes) and GPU blocks (16 bytes).
+    CpuLines(usize),
+    GpuBlocks(usize),
+    /// Separate CWBVH triangle stream in 16-byte blocks.
+    GpuTriangleBlocks(usize),
     /// Embedded cache records, measured in bytes to preserve padding.
     CacheVertices(usize),
     CacheFaces(usize),
@@ -114,6 +119,9 @@ impl HandlePart {
             | Self::GpuNodes(n)
             | Self::GpuVertices(n)
             | Self::Indices(n)
+            | Self::CpuLines(n)
+            | Self::GpuBlocks(n)
+            | Self::GpuTriangleBlocks(n)
             | Self::CacheVertices(n)
             | Self::CacheFaces(n)
             | Self::Fragments(n)
@@ -165,6 +173,8 @@ impl HandlePart {
 /// and applicable scratch for scheduling, presplitting, grid construction, pruning,
 /// adaptive partitioning and top-tree selection.
 /// Binary loads request nodes, primitive IDs and any embedded geometry.
+/// Native packed loads request CPU lines or GPU blocks and any separate
+/// CWBVH triangle stream.
 /// Binary GPU builds also request converted nodes and ordered vertices.
 /// Binary and binary GPU optimization also request verbose nodes, reinsertion
 /// scratch and depth-first sorting storage.
@@ -226,6 +236,9 @@ pub(crate) trait Pool:
     Send
     + Sync
     + Provide<Header>
+    + Provide<crate::CacheLine>
+    + Provide<crate::double::CacheLine>
+    + Provide<[u32; 4]>
     + Provide<crate::GpuNode>
     + Provide<[f32; 4]>
     + Provide<crate::VerboseNode>

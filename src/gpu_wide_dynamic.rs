@@ -100,7 +100,7 @@ macro_rules! retained {
                 ctx: Option<&crate::BvhContext<'_>>,
             ) -> Result<(), crate::convert_tasks::TooDeep> {
                 self.source.optimize_in(iterations, mu, ctx)?;
-                let blocks = std::mem::take(&mut self.packed.blocks);
+                let blocks = self.packed.blocks.take_for_repack();
                 let mut packed = $packed::pack_into(self.binary(), self.wide(), true, blocks);
                 packed.cache.info.costs = self.packed.costs();
                 packed.cache.info.saved_settings = self.packed.cache.info.saved_settings.take();

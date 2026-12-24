@@ -3,6 +3,8 @@
 typedef struct {
     tbvh_context base;
     void *ptr[16];
+    const void *serialized[2];
+    int stale;
     int live[16], next, deny;
 } cache_pool;
 static void *cache_alloc(size_t bytes, void *user) {
@@ -17,6 +19,9 @@ static void *cache_alloc(size_t bytes, void *user) {
 static void cache_free(void *ptr, void *user) {
     cache_pool *p = user;
     if (!ptr) return;
+    // On a failed packed read, C++ can pass the original saved pointer
+    // to the callback. It still belongs to the live source object.
+    if (p->deny && (ptr==p->serialized[0] || ptr==p->serialized[1])) { p->stale++; return; }
     for (int i = 0; i < p->next; i++) if (p->ptr[i] == ptr) {
         if (!p->deny) {
             CHECK(p->live[i]);

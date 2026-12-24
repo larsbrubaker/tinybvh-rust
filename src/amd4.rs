@@ -11,7 +11,7 @@ const INVALID: u32 = u32::MAX;
 #[derive(Debug)]
 pub struct Amd4Bvh {
     pub(super) cache: super::gpu_cache::Metadata,
-    pub(super) blocks: Vec<Block>,
+    pub(super) blocks: crate::packed_load::Data<Block>,
     pub(super) aligned: bool,
 }
 
@@ -118,7 +118,7 @@ impl Amd4Bvh {
             }
         }
         Self {
-            blocks,
+            blocks: blocks.into(),
             aligned: true,
             cache: super::gpu_cache::Metadata::new(tree, wide),
         }

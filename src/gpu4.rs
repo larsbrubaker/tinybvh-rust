@@ -12,7 +12,7 @@ const LEAF: u32 = 1 << 31;
 #[derive(Debug)]
 pub struct Gpu4Bvh {
     pub(super) cache: super::gpu_cache::Metadata,
-    pub(super) blocks: Vec<[u32; 4]>,
+    pub(super) blocks: crate::packed_load::Data<[u32; 4]>,
 }
 
 impl Gpu4Bvh {
@@ -114,7 +114,7 @@ impl Gpu4Bvh {
             blocks[base + 2] = [y0, y1, z0, z1];
         }
         Ok(Self {
-            blocks,
+            blocks: blocks.into(),
             cache: super::gpu_cache::Metadata::new(tree, wide),
         })
     }

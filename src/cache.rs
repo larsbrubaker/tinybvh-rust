@@ -677,19 +677,26 @@ impl PackedInfo {
         }
         out.flush()
     }
-    pub fn read(mut bytes: &[u8], lanes: usize) -> Result<(Self, Node, Vec<super::CacheLine>)> {
+    pub fn read(
+        mut bytes: &[u8],
+        lanes: usize,
+        owner: crate::packed_load::Allocator<'_>,
+    ) -> Result<(Self, Node, crate::packed_load::Data<super::CacheLine>)> {
         let layout = Self::layout(lanes)?;
         let (info, root, obj) = Self::read_base(&mut bytes, layout, CPU_SIZE)?;
         let count =
             u32::from_ne_bytes(obj[CPU_SIZE - 8..CPU_SIZE - 4].try_into().unwrap()) as usize;
         require(count <= 0x1fffffff && info.triangles <= count * 4)?;
-        let lines = take(&mut bytes, count, 64)?
-            .as_chunks::<64>()
-            .0
-            .iter()
-            .copied()
-            .map(super::CacheLine)
-            .collect();
+        let lines = crate::packed_load::Data::read(
+            take(&mut bytes, count, 64)?
+                .as_chunks::<64>()
+                .0
+                .iter()
+                .copied()
+                .map(super::CacheLine),
+            owner,
+            crate::c_api::HandlePart::CpuLines,
+        )?;
         Ok((info, root, lines))
     }
     pub fn write_base(

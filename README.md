@@ -48,85 +48,85 @@ For double precision, change the import to `use tinybvh_rust::double::{Bvh, Ray,
 Median **milliseconds** across three benchmark passes, each using the median of five timed runs after warmup on the same bunny mesh and 65,536 orthographic rays. Lower is faster. Each ratio divides Rust time by C++ time, so **1.00× is equal time**. Expand the single-thread timings to see performance with one worker.
 
 <!-- timings -->
-<!-- benchmark sources 6cd72f7a4a67bf3a -->
+<!-- benchmark sources d3984b17436e9f42 -->
 **Apple M5 · Darwin arm64 · 10 workers**
 
 2026-12-23 · Rust 1.97.1 · Apple clang version 21.0.0
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 2.78 | 2.73 | 0.98× | 6.04 | 6.34 | 1.05× |
-| Closest hit | 2.36 | 2.57 | 1.09× | 3.20 | 2.53 | 0.79× |
-| Occlusion | 2.03 | 2.17 | 1.07× | 2.40 | 2.39 | 1.00× |
-| Convert to MBVH4 | 2.83 | 1.22 | 0.43× | 1.49 | 1.03 | 0.69× |
-| Convert to MBVH8 | 1.15 | 0.98 | 0.85× | 1.64 | 1.21 | 0.74× |
-| Optimize | 5.74 | 5.93 | 1.03× | 7.71 | 7.08 | 0.92× |
-| Spatial HQ build | 8.75 | 8.77 | 1.00× | 10.48 | 9.86 | 0.94× |
-| Refit | 0.42 | 0.25 | 0.60× | 0.47 | 0.29 | 0.62× |
-| Fit leaves | 0.19 | 0.19 | 1.00× | 0.20 | 0.20 | 1.00× |
-| Compact | 2.54 | 0.36 | 0.14× | 2.78 | 0.41 | 0.15× |
-| Verbose refit | 0.58 | 0.28 | 0.48× | 0.69 | 0.40 | 0.58× |
-| MBVH4 refit | 0.34 | 0.28 | 0.82× | 0.38 | 0.39 | 1.03× |
-| MBVH8 refit | 0.31 | 0.24 | 0.77× | 0.39 | 0.37 | 0.95× |
-| Full sweep build | 6.79 | 5.82 | 0.86× | 6.43 | 7.29 | 1.13× |
-| H-PLOC build | 8.53 | 8.69 | 1.02× | 9.70 | 9.44 | 0.97× |
-| Binned build with presplitting | 6.66 | 6.72 | 1.01× | 6.85 | 7.18 | 1.05× |
-| Binned build | 3.64 | 4.37 | 1.20× | 5.72 | 6.32 | 1.10× |
-| BVH4 CPU build | 9.05 | 7.93 | 0.88× | 8.66 | 8.18 | 0.94× |
-| BVH4 CPU closest hit | 0.92 | 0.84 | 0.91× | 0.85 | 0.92 | 1.08× |
-| BVH4 CPU occlusion | 0.71 | 0.70 | 0.99× | 0.64 | 0.74 | 1.16× |
-| BVH4 CPU refit | 2.22 | 1.76 | 0.79× | 2.38 | 2.23 | 0.94× |
-| BVH4 CPU optimize | 9.08 | 7.38 | 0.81× | 13.59 | 8.36 | 0.62× |
-| BVH8 CPU build | 9.43 | 8.14 | 0.86× | 8.99 | 8.58 | 0.95× |
-| BVH8 CPU closest hit | 1.38 | 1.31 | 0.95× | 1.37 | 1.34 | 0.98× |
-| BVH8 CPU occlusion | 1.34 | 1.04 | 0.78× | 1.17 | 1.08 | 0.92× |
-| BVH8 CPU refit | 2.58 | 1.79 | 0.69× | 3.22 | 2.79 | 0.87× |
-| BVH8 CPU optimize | 8.95 | 7.52 | 0.84× | 14.14 | 8.76 | 0.62× |
-| DOBB build | 16.35 | 11.30 | 0.69× | — | — | — |
-| DOBB closest hit | 3.24 | 3.19 | 0.98× | — | — | — |
-| DOBB occlusion | 3.09 | 2.66 | 0.86× | — | — | — |
-| Bonsai HQ build | 4.41 | 4.57 | 1.04× | — | — | — |
-| Bonsai HQ closest hit | 2.39 | 2.54 | 1.06× | — | — | — |
-| Bonsai HQ occlusion | 1.96 | 2.24 | 1.14× | — | — | — |
+| Build | 2.78 | 2.68 | 0.96× | 5.22 | 6.01 | 1.15× |
+| Closest hit | 2.17 | 2.49 | 1.15× | 2.44 | 2.56 | 1.05× |
+| Occlusion | 1.97 | 2.15 | 1.09× | 1.94 | 2.34 | 1.21× |
+| Convert to MBVH4 | 2.85 | 1.20 | 0.42× | 1.37 | 1.03 | 0.75× |
+| Convert to MBVH8 | 1.17 | 0.99 | 0.85× | 1.52 | 1.17 | 0.77× |
+| Optimize | 5.22 | 6.04 | 1.16× | 6.47 | 6.86 | 1.06× |
+| Spatial HQ build | 8.26 | 8.41 | 1.02× | 9.58 | 9.95 | 1.04× |
+| Refit | 0.42 | 0.26 | 0.62× | 0.50 | 0.30 | 0.60× |
+| Fit leaves | 0.17 | 0.19 | 1.12× | 0.18 | 0.21 | 1.17× |
+| Compact | 2.71 | 0.37 | 0.14× | 2.66 | 0.43 | 0.16× |
+| Verbose refit | 0.57 | 0.29 | 0.51× | 0.73 | 0.40 | 0.55× |
+| MBVH4 refit | 0.34 | 0.29 | 0.85× | 0.47 | 0.40 | 0.85× |
+| MBVH8 refit | 0.29 | 0.23 | 0.79× | 0.46 | 0.38 | 0.83× |
+| Full sweep build | 5.86 | 5.64 | 0.96× | 6.37 | 7.00 | 1.10× |
+| H-PLOC build | 8.55 | 8.90 | 1.04× | 9.68 | 9.23 | 0.95× |
+| Binned build with presplitting | 6.06 | 6.44 | 1.06× | 6.19 | 6.95 | 1.12× |
+| Binned build | 3.33 | 4.31 | 1.29× | 5.20 | 6.37 | 1.23× |
+| BVH4 CPU build | 8.89 | 7.95 | 0.89× | 9.09 | 8.75 | 0.96× |
+| BVH4 CPU closest hit | 0.89 | 0.85 | 0.96× | 0.89 | 1.06 | 1.19× |
+| BVH4 CPU occlusion | 0.69 | 0.66 | 0.96× | 0.70 | 0.85 | 1.21× |
+| BVH4 CPU refit | 2.21 | 1.74 | 0.79× | 2.72 | 2.44 | 0.90× |
+| BVH4 CPU optimize | 9.40 | 7.43 | 0.79× | 14.44 | 9.10 | 0.63× |
+| BVH8 CPU build | 9.53 | 7.88 | 0.83× | 10.28 | 9.26 | 0.90× |
+| BVH8 CPU closest hit | 1.39 | 1.20 | 0.86× | 1.46 | 1.46 | 1.00× |
+| BVH8 CPU occlusion | 1.37 | 1.06 | 0.77× | 1.29 | 1.21 | 0.94× |
+| BVH8 CPU refit | 2.69 | 1.87 | 0.70× | 3.73 | 3.04 | 0.82× |
+| BVH8 CPU optimize | 9.07 | 7.61 | 0.84× | 14.78 | 9.93 | 0.67× |
+| DOBB build | 16.51 | 11.04 | 0.67× | — | — | — |
+| DOBB closest hit | 3.03 | 3.04 | 1.00× | — | — | — |
+| DOBB occlusion | 2.86 | 2.61 | 0.91× | — | — | — |
+| Bonsai HQ build | 4.45 | 4.49 | 1.01× | — | — | — |
+| Bonsai HQ closest hit | 2.37 | 2.46 | 1.04× | — | — | — |
+| Bonsai HQ occlusion | 2.00 | 2.27 | 1.14× | — | — | — |
 
 <details>
 <summary>Single-thread timings on the same machine</summary>
 
 | Operation | C++ f32 | Rust f32 | Ratio | C++ f64 | Rust f64 | Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Build | 6.86 | 8.65 | 1.26× | 17.88 | 16.19 | 0.91× |
-| Closest hit | 11.01 | 11.93 | 1.08× | 12.17 | 12.21 | 1.00× |
-| Occlusion | 9.35 | 10.67 | 1.14× | 10.60 | 10.82 | 1.02× |
-| Convert to MBVH4 | 1.38 | 1.43 | 1.04× | 1.21 | 1.10 | 0.91× |
-| Convert to MBVH8 | 1.37 | 1.16 | 0.85× | 1.43 | 1.33 | 0.93× |
-| Optimize | 14.21 | 12.66 | 0.89× | 14.79 | 13.53 | 0.91× |
-| Spatial HQ build | 28.92 | 26.10 | 0.90× | 32.54 | 29.70 | 0.91× |
-| Refit | 0.42 | 0.41 | 0.98× | 0.48 | 0.48 | 1.00× |
-| Fit leaves | 0.47 | 0.36 | 0.77× | 0.48 | 0.36 | 0.75× |
-| Compact | 0.23 | 0.27 | 1.17× | 0.25 | 0.30 | 1.20× |
-| Verbose refit | 0.57 | 0.39 | 0.68× | 0.78 | 0.63 | 0.81× |
-| MBVH4 refit | 0.34 | 0.32 | 0.94× | 0.43 | 0.47 | 1.09× |
-| MBVH8 refit | 0.30 | 0.27 | 0.90× | 0.44 | 0.46 | 1.05× |
-| Full sweep build | 17.32 | 15.22 | 0.88× | 18.12 | 17.70 | 0.98× |
-| H-PLOC build | 8.66 | 8.92 | 1.03× | 9.39 | 9.55 | 1.02× |
-| Binned build with presplitting | 18.03 | 16.42 | 0.91× | 19.09 | 17.81 | 0.93× |
-| Binned build | 10.22 | 12.00 | 1.17× | 18.17 | 16.29 | 0.90× |
-| BVH4 CPU build | 21.17 | 18.14 | 0.86× | 22.28 | 20.35 | 0.91× |
-| BVH4 CPU closest hit | 3.38 | 3.79 | 1.12× | 3.63 | 4.40 | 1.21× |
-| BVH4 CPU occlusion | 2.38 | 2.95 | 1.24× | 2.80 | 3.40 | 1.21× |
-| BVH4 CPU refit | 3.10 | 2.44 | 0.79× | 3.55 | 3.91 | 1.10× |
-| BVH4 CPU optimize | 17.97 | 15.37 | 0.86× | 19.67 | 18.51 | 0.94× |
-| BVH8 CPU build | 21.62 | 18.16 | 0.84× | 23.14 | 20.95 | 0.91× |
-| BVH8 CPU closest hit | 5.89 | 5.30 | 0.90× | 6.56 | 6.19 | 0.94× |
-| BVH8 CPU occlusion | 5.74 | 4.25 | 0.74× | 5.55 | 5.14 | 0.93× |
-| BVH8 CPU refit | 3.28 | 2.66 | 0.81× | 4.26 | 4.15 | 0.97× |
-| BVH8 CPU optimize | 17.74 | 15.27 | 0.86× | 20.00 | 18.86 | 0.94× |
-| DOBB build | 26.86 | 24.66 | 0.92× | — | — | — |
-| DOBB closest hit | 14.18 | 12.81 | 0.90× | — | — | — |
-| DOBB occlusion | 14.28 | 10.74 | 0.75× | — | — | — |
-| Bonsai HQ build | 11.55 | 13.18 | 1.14× | — | — | — |
-| Bonsai HQ closest hit | 11.27 | 11.60 | 1.03× | — | — | — |
-| Bonsai HQ occlusion | 9.69 | 10.32 | 1.07× | — | — | — |
+| Build | 6.97 | 8.70 | 1.25× | 18.12 | 16.18 | 0.89× |
+| Closest hit | 11.12 | 12.10 | 1.09× | 12.30 | 12.44 | 1.01× |
+| Occlusion | 9.35 | 10.57 | 1.13× | 10.86 | 11.04 | 1.02× |
+| Convert to MBVH4 | 1.38 | 1.40 | 1.01× | 1.24 | 1.13 | 0.91× |
+| Convert to MBVH8 | 1.36 | 1.14 | 0.84× | 1.47 | 1.36 | 0.93× |
+| Optimize | 14.27 | 12.87 | 0.90× | 15.78 | 13.72 | 0.87× |
+| Spatial HQ build | 29.37 | 26.76 | 0.91× | 33.23 | 29.44 | 0.89× |
+| Refit | 0.42 | 0.41 | 0.98× | 0.49 | 0.51 | 1.04× |
+| Fit leaves | 0.47 | 0.36 | 0.77× | 0.49 | 0.38 | 0.78× |
+| Compact | 0.23 | 0.26 | 1.13× | 0.25 | 0.30 | 1.20× |
+| Verbose refit | 0.57 | 0.42 | 0.74× | 0.82 | 0.69 | 0.84× |
+| MBVH4 refit | 0.34 | 0.33 | 0.97× | 0.48 | 0.49 | 1.02× |
+| MBVH8 refit | 0.29 | 0.28 | 0.97× | 0.48 | 0.48 | 1.00× |
+| Full sweep build | 17.49 | 15.38 | 0.88× | 18.35 | 17.99 | 0.98× |
+| H-PLOC build | 8.68 | 9.01 | 1.04× | 9.43 | 9.87 | 1.05× |
+| Binned build with presplitting | 18.11 | 16.40 | 0.91× | 19.46 | 18.01 | 0.93× |
+| Binned build | 10.23 | 11.98 | 1.17× | 18.29 | 16.30 | 0.89× |
+| BVH4 CPU build | 21.20 | 18.04 | 0.85× | 22.28 | 20.13 | 0.90× |
+| BVH4 CPU closest hit | 3.24 | 3.67 | 1.13× | 3.64 | 4.30 | 1.18× |
+| BVH4 CPU occlusion | 2.29 | 2.86 | 1.25× | 2.78 | 3.38 | 1.22× |
+| BVH4 CPU refit | 2.99 | 2.54 | 0.85× | 3.67 | 3.63 | 0.99× |
+| BVH4 CPU optimize | 17.44 | 15.47 | 0.89× | 19.38 | 17.77 | 0.92× |
+| BVH8 CPU build | 21.09 | 18.13 | 0.86× | 22.57 | 20.40 | 0.90× |
+| BVH8 CPU closest hit | 5.73 | 5.30 | 0.92× | 6.43 | 6.17 | 0.96× |
+| BVH8 CPU occlusion | 5.55 | 4.29 | 0.77× | 5.46 | 5.06 | 0.93× |
+| BVH8 CPU refit | 3.32 | 2.81 | 0.85× | 4.29 | 4.03 | 0.94× |
+| BVH8 CPU optimize | 17.44 | 15.34 | 0.88× | 20.00 | 18.03 | 0.90× |
+| DOBB build | 26.33 | 23.94 | 0.91× | — | — | — |
+| DOBB closest hit | 13.68 | 12.36 | 0.90× | — | — | — |
+| DOBB occlusion | 14.02 | 10.63 | 0.76× | — | — | — |
+| Bonsai HQ build | 11.14 | 12.62 | 1.13× | — | — | — |
+| Bonsai HQ closest hit | 10.82 | 11.48 | 1.06× | — | — | — |
+| Bonsai HQ occlusion | 9.25 | 10.43 | 1.13× | — | — | — |
 
 </details>
 
@@ -578,6 +578,8 @@ The spatial builder requests three node slots per input triangle and half that m
 Binary and binary GPU handles also use the allocator during optimization. They request a parent-linked tree and two buffers for sorting primitive IDs. When reinsertion runs, it also requests a compact node pool and ten work buffers. A refusal during explicit or post-build optimization invalidates the handle. [The comparison tests](tests/support/c_optimizer_alloc.rs) cover both precisions.
 
 [Binary cache loads](tests/support/c_cache_alloc.rs) request node and primitive ID storage from the handle allocator. With embedded geometry, both `load` and `load_bytes` also request vertex bytes and any face index bytes. Providing external geometry skips those copies. Rust limits spare node capacity using the number of index records in the file and always reserves enough space for the live nodes.
+
+[Native packed cache loads](tests/support/c_packed_alloc.rs) request 64-byte CPU lines or 16-byte GPU blocks. CWBVH requests separate node and triangle buffers. A truncated file or a mismatched primitive count leaves the previous tree usable. An allocator refusal invalidates the handle. Rust returns only storage acquired from the allocator and ignores addresses stored in the file.
 
 The example limits individual requests only. Other converted layouts, geometry copies, worker-local fragment vectors and auxiliary scratch can still allocate separately.
 

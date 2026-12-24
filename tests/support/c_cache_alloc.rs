@@ -31,6 +31,17 @@ impl Pool {
         assert!(self.log.lock().unwrap().0.iter().all(Option::is_none));
     }
 }
+// Extra capacity belongs to the allocator. It must not enter the saved
+// allocatedBlocks field or change the reported buffer length.
+fn capacity(part: HandlePart) -> usize {
+    part.count()
+        + match part {
+            HandlePart::CpuLines(_)
+            | HandlePart::GpuBlocks(_)
+            | HandlePart::GpuTriangleBlocks(_) => 7,
+            _ => 0,
+        }
+}
 impl HandleAllocator for Pool {
     fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
         let mut log = self.log.lock().unwrap();
@@ -41,13 +52,13 @@ impl HandleAllocator for Pool {
                 return None;
             }
         }
-        let v = Vec::with_capacity(part.count());
+        let v = Vec::with_capacity(capacity(part));
         log.0.push(Some(v.as_ptr() as usize));
         Some(v)
     }
     fn release<T>(&self, part: HandlePart, v: Vec<T>) {
         assert!(v.is_empty());
-        assert_eq!(v.capacity(), part.count());
+        assert_eq!(v.capacity(), capacity(part));
         let mut log = self.log.lock().unwrap();
         let i = log
             .0

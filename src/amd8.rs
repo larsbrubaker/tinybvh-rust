@@ -7,7 +7,7 @@ type Block = [u32; 4];
 #[derive(Debug)]
 pub struct Amd8Bvh {
     pub(super) cache: super::gpu_cache::Metadata,
-    pub(super) blocks: Vec<Block>,
+    pub(super) blocks: crate::packed_load::Data<Block>,
 }
 
 // A candidate record. Copying these fixed arrays avoids allocating while
@@ -294,7 +294,7 @@ impl Amd8Bvh {
             blocks.shrink_to_fit();
         }
         Self {
-            blocks,
+            blocks: blocks.into(),
             cache: super::gpu_cache::Metadata::new(tree, wide),
         }
     }

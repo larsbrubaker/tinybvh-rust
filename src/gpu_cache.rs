@@ -1,11 +1,15 @@
 // The GPU cache formats store 16-byte blocks after a native host image.
 // Only the compressed wide format has a separate triangle stream.
 use super::{
-    cache::{invalid, put32, require, take, PackedInfo, HEADER},
+    cache::{invalid, put32, require, PackedInfo, HEADER},
     geometry::{Faces, Geometry},
     Amd4Bvh, Amd8Bvh, Bvh, CwBvh, Gpu4Bvh, Mbvh, Node, Triangle, Vec3, VertexSlice, WideOptions,
 };
-use crate::{BuildSettings, SahCosts};
+use crate::{
+    c_api::HandlePart,
+    packed_load::{Allocator, Data},
+    BuildSettings, SahCosts,
+};
 use std::io::{Result, Write};
 
 type Block = [u32; 4];
@@ -82,34 +86,47 @@ impl Metadata {
         }
         out.flush()
     }
-    fn read(mut bytes: &[u8], layout: u32) -> Result<(Self, Vec<Block>, Vec<Block>)> {
+    fn read(
+        mut bytes: &[u8],
+        layout: u32,
+        owner: Allocator<'_>,
+    ) -> Result<(Self, Data<Block>, Data<Block>)> {
         let (info, root, obj) =
             PackedInfo::read_base(&mut bytes, layout, if layout == CW { 848 } else { 832 })?;
-        let mut read = |offset: usize| -> Result<Vec<Block>> {
-            let count = u32::from_ne_bytes(obj[offset..offset + 4].try_into().unwrap()) as usize;
-            Ok(take(&mut bytes, count, 16)?
-                .as_chunks::<16>()
-                .0
-                .iter()
-                .map(|b| {
-                    std::array::from_fn(|i| {
-                        u32::from_ne_bytes(b[4 * i..4 * i + 4].try_into().unwrap())
-                    })
-                })
-                .collect())
+        let count = |offset: usize| {
+            u32::from_ne_bytes(obj[offset..offset + 4].try_into().unwrap()) as usize
         };
-        let blocks = read(if layout == CW { 212 } else { 204 })?;
-        let tris = if layout == CW { read(836)? } else { Vec::new() };
+        let n = count(if layout == CW { 212 } else { 204 });
+        let t = if layout == CW { count(836) } else { 0 };
+        let (raw, triangle_bytes) =
+            crate::reload_policy::gpu_sections(bytes, n, t).ok_or_else(invalid)?;
         require(
             info.triangles
                 <= if layout == CW {
-                    tris.len() / 3
+                    t / 3
                 } else if layout == GFX12 {
-                    blocks.len() / 8 * 16
+                    n / 8 * 16
                 } else {
-                    blocks.len() / 3
+                    n / 3
                 },
         )?;
+        let read = |data: &[u8], part| {
+            Data::read(
+                data.as_chunks::<16>().0.iter().map(|b| {
+                    std::array::from_fn(|i| {
+                        u32::from_ne_bytes(b[4 * i..4 * i + 4].try_into().unwrap())
+                    })
+                }),
+                owner,
+                part,
+            )
+        };
+        let blocks = read(raw, HandlePart::GpuBlocks)?;
+        let tris = if layout == CW {
+            read(triangle_bytes, HandlePart::GpuTriangleBlocks)?
+        } else {
+            Vec::new().into()
+        };
         Ok((
             Self {
                 info,
@@ -138,10 +155,10 @@ impl Gpu4Bvh {
             .write(out, FOUR, self.allocated_blocks(), &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
-    fn load_native(bytes: &[u8]) -> Result<Self> {
-        let (cache, blocks, _) = Metadata::read(bytes, FOUR)?;
+    fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
+        let (cache, blocks, _) = Metadata::read(bytes, FOUR, owner)?;
         let mut used = vec![false; blocks.len()];
         let mut ids = vec![false; cache.info.triangles];
         let mut stack = vec![0usize];
@@ -176,10 +193,10 @@ impl Amd4Bvh {
             .write(out, AMD, self.allocated_blocks(), &self.blocks, &[])
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
-    fn load_native(bytes: &[u8]) -> Result<Self> {
-        let (cache, blocks, _) = Metadata::read(bytes, AMD)?;
+    fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
+        let (cache, blocks, _) = Metadata::read(bytes, AMD, owner)?;
         let mut used = vec![false; blocks.len()];
         let mut ids = vec![false; cache.info.triangles];
         let mut aligned = true;
@@ -236,10 +253,10 @@ impl CwBvh {
         )
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
-    fn load_native(bytes: &[u8]) -> Result<Self> {
-        let (cache, nodes, triangles) = Metadata::read(bytes, CW)?;
+    fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
+        let (cache, nodes, triangles) = Metadata::read(bytes, CW, owner)?;
         require(nodes.len() % 5 == 0)?;
         let mut used = vec![false; nodes.len() / 5];
         let mut stack = vec![0usize];
@@ -307,10 +324,10 @@ impl Amd8Bvh {
     /// Check the graph, record boundaries and triangle references before
     /// exposing the buffer. Use trusted caches for GPU submissions.
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
-    fn load_native(bytes: &[u8]) -> Result<Self> {
-        let (cache, blocks, _) = Metadata::read(bytes, GFX12)?;
+    fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
+        let (cache, blocks, _) = Metadata::read(bytes, GFX12, owner)?;
         require(blocks.len().is_multiple_of(8) && blocks.len() <= 1 << 28)?;
         let mut used = vec![false; blocks.len() / 8];
         let mut ids = vec![false; cache.info.triangles];
@@ -511,18 +528,23 @@ macro_rules! packed_build {
             /// Use the caller's loop for BVH2 conversion when enabled in the file.
             /// Native packed caches bypass the scheduler.
             pub fn load_with_context(bytes: &[u8], ctx: &crate::BvhContext<'_>) -> Result<Self> {
-                Self::load_in(bytes, Some(ctx)).map_err(crate::packed_load::Error::into_io)
+                Self::load_in(bytes, Some(ctx), None).map_err(crate::packed_load::Error::into_io)
             }
-            pub(crate) fn load_in(bytes: &[u8], ctx: Option<&crate::BvhContext<'_>>) -> crate::packed_load::Result<Self> {
-                Self::convert_cache(bytes, ctx, Self::pack_default)
+            pub(crate) fn load_in(
+                bytes: &[u8],
+                ctx: Option<&crate::BvhContext<'_>>,
+                owner: Allocator<'_>,
+            ) -> crate::packed_load::Result<Self> {
+                Self::convert_cache(bytes, ctx, owner, Self::pack_default)
             }
             fn convert_cache(
                 bytes: &[u8],
                 ctx: Option<&crate::BvhContext<'_>>,
+                owner: Allocator<'_>,
                 pack: impl FnOnce(&Bvh<'_>, &Mbvh<$width>, usize) -> Result<Self>,
             ) -> crate::packed_load::Result<Self> {
                 if !bytes.starts_with(&HEADER.to_ne_bytes()) {
-                    return Ok(Self::load_native(bytes)?);
+                    return Ok(Self::load_native(bytes, owner)?);
                 }
                 let mut tree = Bvh::load(bytes)?;
                 let threads = tree.conversion_threads();
@@ -643,20 +665,21 @@ impl CwFormat {
     /// Apply the selected order and encoding when converting a BVH2 cache.
     /// Native compressed caches already encode those choices.
     pub fn load(self, bytes: &[u8]) -> Result<CwBvh> {
-        self.load_in(bytes, None)
+        self.load_in(bytes, None, None)
             .map_err(crate::packed_load::Error::into_io)
     }
     /// Apply this encoding and the caller's scheduler to BVH2 conversion.
     pub fn load_with_context(self, bytes: &[u8], ctx: &crate::BvhContext<'_>) -> Result<CwBvh> {
-        self.load_in(bytes, Some(ctx))
+        self.load_in(bytes, Some(ctx), None)
             .map_err(crate::packed_load::Error::into_io)
     }
     pub(crate) fn load_in(
         self,
         bytes: &[u8],
         ctx: Option<&crate::BvhContext<'_>>,
+        owner: Allocator<'_>,
     ) -> crate::packed_load::Result<CwBvh> {
-        CwBvh::convert_cache(bytes, ctx, |tree, wide, threads| {
+        CwBvh::convert_cache(bytes, ctx, owner, |tree, wide, threads| {
             Ok(CwBvh::pack(
                 tree,
                 wide,

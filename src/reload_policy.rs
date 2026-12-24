@@ -263,6 +263,23 @@ pub(crate) fn split_records(bytes: &[u8], count: usize, width: usize) -> Option<
     Some(bytes.split_at(size))
 }
 
+// CWBVH stores node and triangle blocks in separate arrays. Validate
+// both before asking an allocator for either one. Other native GPU
+// layouts store their triangles inline and have a zero second count.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_some() == ((nodes + triangles) * 16 <= bytes@.len()),
+        r.is_some() ==> r.unwrap().0@ == bytes@.take(nodes * 16),
+        r.is_some() ==> r.unwrap().1@ == bytes@.skip(nodes * 16).take(triangles * 16),
+        r.is_some() ==> r.unwrap().0@.len() == nodes * 16,
+        r.is_some() ==> r.unwrap().1@.len() == triangles * 16,
+))]
+pub(crate) fn gpu_sections(bytes: &[u8], nodes: usize, triangles: usize) -> Option<(&[u8], &[u8])> {
+    let (blocks, rest) = split_records(bytes, nodes, 16)?;
+    let (tris, _) = split_records(rest, triangles, 16)?;
+    Some((blocks, tris))
+}
+
 #[cfg(test)]
 #[test]
 fn cache_prefix_checks_all_record_bytes() {

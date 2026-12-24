@@ -216,8 +216,8 @@ pub enum CwKernel {
 #[derive(Debug)]
 pub struct CwBvh {
     pub(super) cache: super::gpu_cache::Metadata,
-    pub(super) nodes: Vec<Block>,
-    pub(super) triangles: Vec<Block>,
+    pub(super) nodes: crate::packed_load::Data<Block>,
+    pub(super) triangles: crate::packed_load::Data<Block>,
     pub(super) stride: usize,
     pub(super) kernel: CwKernel,
 }
@@ -390,8 +390,8 @@ impl CwBvh {
         };
         Self {
             cache: super::gpu_cache::Metadata::new(tree, wide),
-            nodes,
-            triangles,
+            nodes: nodes.into(),
+            triangles: triangles.into(),
             stride,
             kernel: CwKernel::Host,
         }
