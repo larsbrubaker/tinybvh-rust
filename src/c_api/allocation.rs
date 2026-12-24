@@ -23,8 +23,31 @@ pub enum HandlePart {
     /// Native CPU cache lines (64 bytes) and GPU blocks (16 bytes).
     CpuLines(usize),
     GpuBlocks(usize),
+    /// Leaf splitting, wide collapse, breadth-first decoding and CPU block layout.
+    Reachable(usize),
+    WideCosts(usize),
+    WideDistribution(usize),
+    WideFirst(usize),
+    WideCount(usize),
+    WideFlags(usize),
+    WideOutputCounts(usize),
+    WideNodes(usize),
+    WideSources(usize),
+    WideStarts(usize),
+    WideRoots(usize),
+    CpuLevels(usize),
+    CpuSubtrees(usize),
+    CpuBlocks(usize),
+    CpuBase(usize),
+    CpuOrder(usize),
+    CpuStack(usize),
     /// Separate CWBVH triangle stream in 16-byte blocks.
     GpuTriangleBlocks(usize),
+    /// Output triangle IDs and pending node fields for eight-way GPU conversion.
+    GpuTriangleOrder(usize),
+    GpuStackNodes(usize),
+    GpuStackAddresses(usize),
+    GpuStackParents(usize),
     /// Embedded cache records, measured in bytes to preserve padding.
     CacheVertices(usize),
     CacheFaces(usize),
@@ -120,8 +143,29 @@ impl HandlePart {
             | Self::GpuVertices(n)
             | Self::Indices(n)
             | Self::CpuLines(n)
+            | Self::Reachable(n)
+            | Self::WideCosts(n)
+            | Self::WideDistribution(n)
+            | Self::WideFirst(n)
+            | Self::WideCount(n)
+            | Self::WideFlags(n)
+            | Self::WideOutputCounts(n)
+            | Self::WideNodes(n)
+            | Self::WideSources(n)
+            | Self::WideStarts(n)
+            | Self::WideRoots(n)
+            | Self::CpuLevels(n)
+            | Self::CpuSubtrees(n)
+            | Self::CpuBlocks(n)
+            | Self::CpuBase(n)
+            | Self::CpuOrder(n)
+            | Self::CpuStack(n)
             | Self::GpuBlocks(n)
             | Self::GpuTriangleBlocks(n)
+            | Self::GpuTriangleOrder(n)
+            | Self::GpuStackNodes(n)
+            | Self::GpuStackAddresses(n)
+            | Self::GpuStackParents(n)
             | Self::CacheVertices(n)
             | Self::CacheFaces(n)
             | Self::Fragments(n)
@@ -173,6 +217,8 @@ impl HandlePart {
 /// and applicable scratch for scheduling, presplitting, grid construction, pruning,
 /// adaptive partitioning and top-tree selection.
 /// Binary loads request nodes, primitive IDs and any embedded geometry.
+/// Conversions from binary caches into wide CPU and GPU layouts request
+/// wide nodes, conversion scratch and retained CPU lines or GPU blocks.
 /// Native packed loads request CPU lines or GPU blocks and any separate
 /// CWBVH triangle stream.
 /// Binary GPU builds also request converted nodes and ordered vertices.
@@ -236,6 +282,9 @@ pub(crate) trait Pool:
     Send
     + Sync
     + Provide<Header>
+    + Provide<crate::WideNode<4>>
+    + Provide<crate::WideNode<8>>
+    + Provide<crate::double::WideNode<4>>
     + Provide<crate::CacheLine>
     + Provide<crate::double::CacheLine>
     + Provide<[u32; 4]>
@@ -320,7 +369,7 @@ where
 }
 
 impl Storage<Header> {
-    pub(super) fn has_allocator(&self) -> bool {
+    pub(crate) fn has_allocator(&self) -> bool {
         self.owner.is_some()
     }
     pub(crate) fn verbose_too_deep(&mut self) -> Code {

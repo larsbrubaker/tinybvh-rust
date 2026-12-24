@@ -6,6 +6,8 @@ mod decode;
 mod refit;
 #[path = "wide_schedule.rs"]
 mod schedule;
+#[path = "wide_supplied.rs"]
+mod supplied;
 pub use decode::WideDecode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -580,14 +582,18 @@ impl<const M: usize> Mbvh<M> {
             old.map(|w| &mut w.nodes),
             scheduled,
         );
-        Ok(Self {
+        Ok(Self::from_nodes(tree, nodes, costs))
+    }
+
+    fn from_nodes(tree: &Bvh<'_>, nodes: Vec<WideNode<M>>, costs: crate::SahCosts) -> Self {
+        Self {
             nodes,
             costs,
             refittable: tree.is_refittable(),
             over_aabbs: tree.is_over_aabbs(),
             indexed: tree.is_over_indices(),
             opacity_resolution: tree.opacity.map_or(0, super::triangle::Opacity::resolution),
-        })
+        }
     }
 
     fn visit(&self, root: Index, mut f: impl FnMut(&WideNode<M>)) {
@@ -646,10 +652,31 @@ impl<const M: usize> Mbvh<M> {
         self.block_layout_with_threads(node_blocks, leaf_blocks, 0)
     }
     fn serial_layout(&self, node_blocks: u32, leaf_blocks: u32) -> BlockLayout {
+        let mut layout = BlockLayout {
+            blocks: Vec::new(),
+            base: Vec::new(),
+            order: Vec::new(),
+        };
+        self.serial_layout_into(node_blocks, leaf_blocks, &mut layout, &mut Vec::new());
+        layout
+    }
+
+    pub(super) fn serial_layout_into(
+        &self,
+        node_blocks: u32,
+        leaf_blocks: u32,
+        layout: &mut BlockLayout,
+        stack: &mut Vec<Index>,
+    ) {
         use crate::block_offsets::{advance, relocate, subtract};
-        let mut blocks = vec![0u32; self.nodes.len()];
-        let mut base = vec![0u32; self.nodes.len()];
-        let mut order = Vec::new();
+        let BlockLayout {
+            blocks,
+            base,
+            order,
+        } = layout;
+        debug_assert!(blocks.is_empty() && base.is_empty() && order.is_empty() && stack.is_empty());
+        blocks.resize(self.nodes.len(), 0);
+        base.resize(self.nodes.len(), 0);
         for (i, n) in self.nodes.iter().enumerate().rev() {
             if n.is_leaf() {
                 continue;
@@ -666,7 +693,7 @@ impl<const M: usize> Mbvh<M> {
             }
             blocks[i] = size;
         }
-        let mut stack = vec![0];
+        stack.push(0);
         while let Some(id) = stack.pop() {
             order.push(id);
             let i = id as usize;
@@ -681,11 +708,6 @@ impl<const M: usize> Mbvh<M> {
                     stack.push(child);
                 }
             }
-        }
-        BlockLayout {
-            blocks,
-            base,
-            order,
         }
     }
 }

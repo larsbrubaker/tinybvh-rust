@@ -13,7 +13,7 @@ use crate::c_api::{
 use std::ops::{Deref, DerefMut};
 
 pub(super) struct CacheBuffers {
-    pub(super) nodes: Buffer<Node>,
+    pub(super) nodes: Option<Buffer<Node>>,
     pub(super) indices: Buffer<Index>,
 }
 
@@ -213,58 +213,61 @@ impl BinaryBuffers {
         })
     }
 
-    fn compact(
-        &mut self,
-        header: &Buffer<Header>,
-        tree: &mut Bvh<'_>,
-        enabled: bool,
-    ) -> Option<()> {
-        if tree.nodes[0].is_leaf() {
-            return Some(());
-        }
-        let ctx = header
-            .context
-            .filter(|c| enabled && c.parallel_for.is_some());
-        let tasks = crate::convert_tasks::count(tree.nodes.len(), ctx.is_some());
-        let mut nodes: Buffer<Node> = header.buffer(HandlePart::Nodes(self.slots))?;
-        let mut ids: Buffer<Index> = header.buffer(HandlePart::Indices(self.slots / 2))?;
-        let mut jobs: Option<Buffer<super::maintenance::compact::Job>> = if tasks > 1 {
-            Some(header.buffer(HandlePart::CompactJobs(
-                2 * crate::convert_tasks::target(tasks),
-            ))?)
-        } else {
-            None
-        };
-        let mut output = super::maintenance::compact::Buffers {
-            nodes: std::mem::take(nodes.vector()),
-            ids: std::mem::take(ids.vector()),
-            jobs: jobs
-                .as_mut()
-                .map(|j| std::mem::take(j.vector()))
-                .unwrap_or_default(),
-        };
-        super::maintenance::reorder_into(
-            &mut tree.nodes,
-            &mut tree.indices,
-            1,
-            ctx.as_ref(),
-            &mut output,
-        );
-        if let Some(mut j) = jobs.take() {
-            *j.vector() = output.jobs;
-        }
-        *self.nodes.vector() = output.nodes;
-        *self.indices.vector() = output.ids;
-        self.nodes = nodes;
-        self.indices = ids;
-        Some(())
-    }
-
     pub(super) fn attach<'p>(&'p mut self, pool: &mut super::tree::BuildPool<'p>) {
         pool.nodes = std::mem::take(self.nodes.vector());
         pool.indices = std::mem::take(self.indices.vector());
         pool.supplied = Some(self);
     }
+}
+
+pub(super) fn compact_supplied(
+    old_nodes: &mut Buffer<Node>,
+    old_indices: &mut Buffer<Index>,
+    header: &Buffer<Header>,
+    tree: &mut Bvh<'_>,
+    enabled: bool,
+) -> Option<()> {
+    if tree.nodes[0].is_leaf() {
+        return Some(());
+    }
+    let ctx = header
+        .context
+        .filter(|c| enabled && c.parallel_for.is_some());
+    let tasks = crate::convert_tasks::count(tree.nodes.len(), ctx.is_some());
+    let mut nodes: Buffer<Node> = header.buffer(HandlePart::Nodes(old_nodes.slots()))?;
+    let mut ids: Buffer<Index> = header.buffer(HandlePart::Indices(
+        (old_nodes.slots() / 2).max(tree.indices.len()),
+    ))?;
+    let mut jobs: Option<Buffer<super::maintenance::compact::Job>> = if tasks > 1 {
+        Some(header.buffer(HandlePart::CompactJobs(
+            2 * crate::convert_tasks::target(tasks),
+        ))?)
+    } else {
+        None
+    };
+    let mut output = super::maintenance::compact::Buffers {
+        nodes: std::mem::take(nodes.vector()),
+        ids: std::mem::take(ids.vector()),
+        jobs: jobs
+            .as_mut()
+            .map(|j| std::mem::take(j.vector()))
+            .unwrap_or_default(),
+    };
+    super::maintenance::reorder_into(
+        &mut tree.nodes,
+        &mut tree.indices,
+        1,
+        ctx.as_ref(),
+        &mut output,
+    );
+    if let Some(mut j) = jobs.take() {
+        *j.vector() = output.jobs;
+    }
+    *old_nodes.vector() = output.nodes;
+    *old_indices.vector() = output.ids;
+    *old_nodes = nodes;
+    *old_indices = ids;
+    Some(())
 }
 
 impl Drop for ProtocolBinary<'_> {
@@ -279,7 +282,9 @@ impl<'a> ProtocolBinary<'a> {
             // A failed load without embedded vertices owns the buffers but
             // has no tree. Loaded trees have no reusable fragment pool.
             if let Some(tree) = self.slot.release_ownership() {
-                *cache.nodes.vector() = tree.nodes;
+                if let Some(nodes) = &mut cache.nodes {
+                    *nodes.vector() = tree.nodes;
+                }
                 *cache.indices.vector() = tree.indices;
             }
             self.original = None;
@@ -454,11 +459,15 @@ impl<'a> ProtocolBinary<'a> {
         }
         if spatial {
             let tree = self.slot.tree_mut().unwrap();
-            self.buffers
-                .as_mut()
-                .unwrap()
-                .compact(header, tree, settings.threads != 1)
-                .ok_or_else(|| header.allocation_failed())?;
+            let storage = self.buffers.as_mut().unwrap();
+            compact_supplied(
+                &mut storage.nodes,
+                &mut storage.indices,
+                header,
+                tree,
+                settings.threads != 1,
+            )
+            .ok_or_else(|| header.allocation_failed())?;
         }
         if let Some(iterations) = settings.post_optimize.filter(|_| defer_optimize) {
             let tree = self.slot.tree_mut().unwrap();

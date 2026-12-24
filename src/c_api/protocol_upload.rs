@@ -44,18 +44,17 @@ impl Wide<'_> {
         ctx: &crate::BvhContext<'_>,
         header: &Storage<Header>,
     ) -> crate::packed_load::Result<Self> {
-        let owner = header.has_allocator().then_some(header);
         Ok(match self.layout() {
-            Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load_in(bytes, Some(ctx), owner)?),
+            Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load_handle(bytes, ctx, header)?),
             Layout::Cw => Self::LoadedCw(
                 CwFormat {
                     precomputed: false,
                     avx2_order: kernel == CpuKernel::Avx2,
                 }
-                .load_in(bytes, Some(ctx), owner)?,
+                .load_handle(bytes, ctx, header)?,
             ),
-            Layout::Amd4 => Self::LoadedAmd4(Amd4Bvh::load_in(bytes, Some(ctx), owner)?),
-            Layout::Amd8 => Self::LoadedAmd8(Amd8Bvh::load_in(bytes, Some(ctx), owner)?),
+            Layout::Amd4 => Self::LoadedAmd4(Amd4Bvh::load_handle(bytes, ctx, header)?),
+            Layout::Amd8 => Self::LoadedAmd8(Amd8Bvh::load_handle(bytes, ctx, header)?),
             _ => unreachable!("wide GPU layout"),
         })
     }

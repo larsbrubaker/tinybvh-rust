@@ -76,10 +76,13 @@ where
             .buffer(part(items.len()))
             .ok_or(io::ErrorKind::OutOfMemory)?;
         storage.vector().extend(items);
-        Ok(Self {
+        Ok(Self::from_supplied(storage))
+    }
+    pub(crate) fn from_supplied(mut storage: Storage<T>) -> Self {
+        Self {
             values: std::mem::take(storage.vector()),
             supplied: Some(Box::new(storage)),
-        })
+        }
     }
     // Only a dynamic build with a retained source may repack. A native
     // cache has no source and must return its storage on replacement.

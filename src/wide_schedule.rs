@@ -20,7 +20,6 @@ pub(super) fn collapse<const M: usize, const QUADS: bool>(
         return Ok(false);
     }
 
-    let mut jobs: Vec<_> = roots.into_iter().map(|id| (id, Ok(Vec::new()))).collect();
     let price = |id, node, children: &[Plan<M>]| {
         Plan::collapse::<QUADS>(
             node,
@@ -30,6 +29,25 @@ pub(super) fn collapse<const M: usize, const QUADS: bool>(
             options.costs,
         )
     };
+    for (id, plan) in subtrees(source, roots, price, ctx)? {
+        plans[id] = plan;
+    }
+    upper(source, depth, |id| {
+        plans[id] = price(id, source[id], plans);
+        Ok::<_, convert_tasks::TooDeep>(())
+    })?;
+    Ok(true)
+}
+
+// A task owns its partial plans until the controller publishes them into
+// the native plan array or into the caller's separate arrays.
+pub(super) fn subtrees<const M: usize>(
+    source: &[Node],
+    roots: impl IntoIterator<Item = usize>,
+    price: impl Fn(usize, Node, &[Plan<M>]) -> Plan<M> + Sync,
+    ctx: &BvhContext<'_>,
+) -> Result<impl Iterator<Item = (usize, Plan<M>)>, convert_tasks::TooDeep> {
+    let mut jobs: Vec<_> = roots.into_iter().map(|id| (id, Ok(Vec::new()))).collect();
     dispatch(&mut jobs, 1, Some(ctx), |jobs| {
         for (root, output) in jobs {
             let mut pending = vec![(*root, false)];
@@ -66,18 +84,24 @@ pub(super) fn collapse<const M: usize, const QUADS: bool>(
             }
         }
     });
-    for (_, output) in jobs {
-        for (id, plan) in output? {
-            plans[id] = plan;
-        }
+    if jobs.iter().any(|(_, output)| output.is_err()) {
+        return Err(convert_tasks::TooDeep);
     }
+    Ok(jobs.into_iter().flat_map(|(_, output)| output.unwrap()))
+}
+
+pub(super) fn upper<E>(
+    source: &[Node],
+    depth: usize,
+    mut visit: impl FnMut(usize) -> Result<(), E>,
+) -> Result<(), E> {
     // Walk the remaining levels on the caller, skipping completed interiors
     // at the frontier but still processing leaves at the same depth.
     let mut pending = vec![(0, 0, false)];
     while let Some((id, level, expanded)) = pending.pop() {
         let node = source[id];
         if node.is_leaf() || expanded {
-            plans[id] = price(id, node, plans);
+            visit(id)?;
         } else if level < depth {
             let left = node.left_first as usize;
             pending.extend([
@@ -87,5 +111,5 @@ pub(super) fn collapse<const M: usize, const QUADS: bool>(
             ]);
         }
     }
-    Ok(true)
+    Ok(())
 }

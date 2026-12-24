@@ -7,6 +7,8 @@ use super::{
     BlockLayout, Bvh, Float, Hit, Index, Mbvh, Ray, Triangle, Vec3, WideNode, FAR,
 };
 use crate::{BuildSettings, CpuKernel, SahCosts};
+#[path = "cpu_cache_convert.rs"]
+mod cache_convert;
 #[path = "dynamic.rs"]
 mod dynamic;
 #[path = "cpu_emit.rs"]
@@ -17,6 +19,8 @@ mod leaf;
 mod neon;
 #[path = "cpu_sah.rs"]
 mod sah;
+#[path = "cpu_supplied.rs"]
+mod supplied;
 pub use dynamic::DynamicCpuBvh;
 pub use leaf::Tri4Leaf;
 
@@ -362,97 +366,24 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             ),
         };
         let tasks = tasks_for(threads.destination);
-        let len = layout.blocks[0] as usize + if M == 8 { LEAF_LINES } else { 0 };
-        assert!(len <= MASK as usize);
-        // Reuse the allocation across edits. Workers overwrite the active fields
-        // and padding, leaving just the BVH8 null leaf outside their spans.
-        // Save records allocatedBlocks separately. Match the upstream high
-        // water mark without Vec's geometric growth when a refit needs more.
-        data.reserve_exact(len.saturating_sub(data.len()));
-        data.resize(len, CacheLine([0; 64]));
-        if M == 8 {
-            data[len - LEAF_LINES..].fill(CacheLine([0; 64]));
-        }
-        let n = layout.order.len();
-        let workers = if ctx.is_none() && n >= 4096 {
-            crate::parallel::workers(threads.destination).min(n / 1024)
-        } else {
-            1
-        };
-        let emit = |out: &mut [CacheLine], order: &[Index]| {
-            let base = layout.base[order[0] as usize] as usize;
-            for &i in order {
-                let start = layout.base[i as usize] as usize - base;
-                Self::emit::<false>(
-                    &mut out[start..],
-                    i as usize,
-                    &layout.base,
-                    layout.blocks[0],
-                    wide.nodes(),
-                    tree,
-                );
-            }
-        };
-        if let Some(ctx) = ctx.filter(|_| tasks > 1) {
-            // Each slice owns its cache lines, excluding the BVH8 null leaf.
-            let end = layout.blocks[0] as usize;
-            let mut remaining = &mut data[..end];
-            let mut jobs = Vec::with_capacity(tasks);
-            let mut first = 0;
-            let mut offset = 0;
-            for t in 1..=tasks {
-                let last = crate::task_slices::slice_start(n, t, tasks);
-                let limit = layout
-                    .order
-                    .get(last)
-                    .map_or(end, |&id| layout.base[id as usize] as usize);
-                let (out, tail) = remaining.split_at_mut(limit - offset);
-                jobs.push((out, &layout.order[first..last]));
-                remaining = tail;
-                first = last;
-                offset = limit;
-            }
-            crate::context::dispatch(&mut jobs, 1, Some(ctx), |batch| {
-                for (out, ids) in batch {
-                    if !ids.is_empty() {
-                        emit(out, ids);
-                    }
-                }
-            });
-        } else if workers == 1 {
-            emit(&mut data, &layout.order)
-        } else {
-            // Block order gives each worker exclusive access to a contiguous range.
-            std::thread::scope(|scope| {
-                let end = layout.blocks[0] as usize;
-                let mut remaining = &mut data[..end];
-                for ids in layout.order.chunks(n.div_ceil(workers)).rev() {
-                    let start = layout.base[ids[0] as usize] as usize;
-                    let (before, chunk) = remaining.split_at_mut(start);
-                    remaining = before;
-                    if start == 0 {
-                        emit(chunk, ids)
-                    } else {
-                        scope.spawn(move || emit(chunk, ids));
-                    }
-                }
-            });
-        }
-        Self {
-            data: data.into(),
-            info: super::cache::PackedInfo::from_tree(tree, costs),
+        Self::emit_layout(
+            tree,
+            wide,
+            &layout,
+            &mut data,
+            threads.destination,
+            tasks,
+            ctx,
+        );
+        Self::packed(
+            tree,
+            wide,
+            &layout,
+            data.into(),
             opacity,
-            cost: wide.sah_cost(0),
-            locations: Default::default(),
-            spatial_counts: if tree.spatial {
-                Self::spatial_counts(wide, &layout)
-            } else {
-                Box::default()
-            },
-            nodes: wide.nodes().len(),
-            kernel: CpuKernel::Scalar,
-            root: tree.nodes()[0],
-        }
+            costs,
+            tree.nodes()[0],
+        )
     }
 }
 impl<const M: usize> CpuBvh<'_, M> {
@@ -582,19 +513,18 @@ impl<const M: usize> CpuBvh<'_, M> {
 impl<'a, const M: usize> CpuBvh<'a, M> {
     /// Read native traversal blocks or collapse a BVH2 cache with embedded geometry.
     pub fn load(bytes: &[u8]) -> std::io::Result<Self> {
-        Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, None).map_err(crate::packed_load::Error::into_io)
     }
 
     /// Convert BVH2 caches with the caller's scheduler and the saved threading
     /// flag. Native packed files require no conversion or callbacks.
     pub fn load_with_context(bytes: &[u8], ctx: &crate::BvhContext<'_>) -> std::io::Result<Self> {
-        Self::load_in(bytes, Some(ctx), None).map_err(crate::packed_load::Error::into_io)
+        Self::load_in(bytes, Some(ctx)).map_err(crate::packed_load::Error::into_io)
     }
 
-    pub(crate) fn load_in(
+    fn load_in(
         bytes: &[u8],
         ctx: Option<&crate::BvhContext<'_>>,
-        owner: crate::packed_load::Allocator<'_>,
     ) -> crate::packed_load::Result<Self> {
         if bytes.starts_with(&super::cache::HEADER.to_ne_bytes()) {
             super::cache::require(matches!(M, 4 | 8))?;
@@ -622,7 +552,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             result.info.saved_settings = tree.conversion_settings();
             return Ok(result);
         }
-        Ok(Self::load_native(bytes, owner)?)
+        Ok(Self::load_native(bytes, None)?)
     }
 
     /// Replace this tree from a native packed cache with the expected triangle

@@ -191,25 +191,40 @@ fn split_leaves(nodes: &mut Vec<Node>, leaf_limit: &mut Index, limit: Index) {
         return;
     }
     *leaf_limit = limit;
+    let mut reachable = vec![0; nodes.len()];
+    assert!(split_into(nodes, limit, &mut reachable, usize::MAX));
+}
+
+// A supplied pool must never be reallocated, even when a cache has
+// insufficient spare slots for the children of oversized leaves.
+pub(super) fn split_into(
+    nodes: &mut Vec<Node>,
+    limit: Index,
+    reachable: &mut [u8],
+    slots: usize,
+) -> bool {
     let original = nodes.len();
-    let mut reachable = vec![false; original];
-    reachable[0] = true;
+    reachable[0] = 1;
     let mut i = 0;
     while i < nodes.len() {
-        if i >= original || reachable[i] {
+        if i >= original || reachable[i] != 0 {
             let n = nodes[i];
             if !n.is_leaf() {
                 let child = n.left_first as usize;
                 if child < original {
-                    reachable[child..child + 2].fill(true);
+                    reachable[child..child + 2].fill(1);
                 }
             } else if n.tri_count > limit {
+                if slots.saturating_sub(nodes.len()) < 2 {
+                    return false;
+                }
                 let left = crate::partition::balanced_cut(n.tri_count as u64, limit as u64);
                 split_at(nodes, i, left as Index);
             }
         }
         i += 1;
     }
+    true
 }
 
 fn subtree_counts(nodes: &[Node]) -> Vec<Index> {
@@ -317,4 +332,25 @@ pub(super) fn reorder_into(
     }
     buffers.nodes = std::mem::replace(source, nodes);
     buffers.ids = std::mem::replace(indices, ids);
+}
+
+#[test]
+fn split_respects_supplied_slot_count_even_with_spare_capacity() {
+    let mut nodes = Vec::with_capacity(16);
+    nodes.extend([
+        Node {
+            tri_count: 9,
+            ..Node::default()
+        },
+        Node::default(),
+    ]);
+    let ptr = nodes.as_ptr();
+    // Two more children fit, only one slot remains for the next pair.
+    assert!(!split_into(&mut nodes, 4, &mut [0; 2], 5));
+    assert_eq!(nodes.len(), 4);
+    assert_eq!((nodes[2].tri_count, nodes[3].tri_count), (4, 5));
+    assert!(split_into(&mut nodes, 4, &mut [0; 4], 6));
+    assert_eq!(nodes.len(), 6);
+    assert_eq!((nodes[4].tri_count, nodes[5].tri_count), (4, 1));
+    assert_eq!(nodes.as_ptr(), ptr);
 }

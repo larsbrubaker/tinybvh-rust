@@ -2,15 +2,15 @@
 // cannot recycle a partially initialized pointer into the next request.
 typedef struct {
     tbvh_context base;
-    void *ptr[32];
+    void *ptr[64];
     const void *serialized[2];
     int stale;
-    int live[32], next, deny;
+    int live[64], next, deny;
 } cache_pool;
 static void *cache_alloc(size_t bytes, void *user) {
     cache_pool *p = user;
     int i = p->next++;
-    CHECK(i < 32);
+    CHECK(i < 64);
     if (i >= 2) printf(" A%zu", bytes);
     if (p->deny && p->deny == i) return NULL;
     p->live[i] = 1;

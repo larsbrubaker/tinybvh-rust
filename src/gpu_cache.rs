@@ -13,6 +13,10 @@ use crate::{
 use std::io::{Result, Write};
 
 type Block = [u32; 4];
+#[path = "gpu4_supplied.rs"]
+mod supplied;
+#[path = "gpu8_supplied.rs"]
+pub(super) mod supplied8;
 
 // Apply the reference growth policy before assigning any child offsets.
 // Vec's default geometric growth would change the saved capacity field.

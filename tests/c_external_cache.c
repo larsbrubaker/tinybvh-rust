@@ -148,8 +148,19 @@ static void chain(int i, int dbl) {
 #include "support/c_packed_alloc.h"
 #include "support/c_gpu_convert.h"
 
+#include "support/c_wide_convert.h"
+
 int main(int argc, char **argv) {
     CHECK(argc == 2);
+    for (int mode=0;mode<6;mode++) {
+        wide_convert(argv[1],TBVH_LAYOUT_BVH8_CWBVH,mode);
+        wide_convert(argv[1],TBVH_LAYOUT_CWBVH8_AMD_HW,mode);
+        wide_convert(argv[1],TBVH_LAYOUT_BVH4_GPU,mode);
+        wide_convert(argv[1],TBVH_LAYOUT_BVH4_AMD_HW,mode);
+        wide_convert(argv[1],TBVH_LAYOUT_BVH4_CPU_DOUBLE,mode);
+        wide_convert(argv[1],TBVH_LAYOUT_BVH4_CPU,mode);
+        wide_convert(argv[1],TBVH_LAYOUT_BVH8_CPU,mode);
+    }
     gpu_convert(argv[1],0,1);
     gpu_convert(argv[1],0,0);
     gpu_convert(argv[1],1,0);

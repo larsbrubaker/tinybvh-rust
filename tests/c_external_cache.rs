@@ -13,6 +13,8 @@ mod depth;
 mod gpu_convert;
 #[path = "support/c_packed_alloc.rs"]
 mod packed_alloc;
+#[path = "support/c_wide_convert.rs"]
+mod wide_convert;
 
 fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str) -> Vec<u8> {
     let exe = format!("target/c-external-cache-{}", std::process::id());
@@ -221,8 +223,13 @@ fn caller_geometry_overrides_cache_trailer() {
     let prefix = path.to_str().unwrap();
     depth::write(&dir);
     let data = oracle(CpuKernel::native(), &dir, prefix);
+    let mut remaining = &data[..];
+    wide_convert::compare(&mut remaining, prefix, false);
+    let mut disk_data = &data[..];
+    wide_convert::compare(&mut disk_data, prefix, true);
+    assert_eq!(remaining.len(), disk_data.len());
     for (disk, custom) in [(false, false), (true, false), (false, true), (true, true)] {
-        let mut bytes = &data[..];
+        let mut bytes = remaining;
         gpu_convert::compare(&mut bytes, prefix, disk);
         packed_alloc::compare(&mut bytes, prefix, disk);
         cases!(

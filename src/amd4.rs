@@ -67,6 +67,16 @@ impl Amd4Bvh {
                 .expect("AMD device offset exceeds 32 bits");
         blocks.clear();
         blocks.reserve_exact(capacity);
+        Self::emit_blocks(tree, wide, &mut blocks);
+        Self {
+            blocks: blocks.into(),
+            aligned: true,
+            cache: super::gpu_cache::Metadata::new(tree, wide),
+        }
+    }
+
+    pub(super) fn emit_blocks(tree: &Bvh<'_>, wide: &Mbvh<4>, blocks: &mut Vec<[u32; 4]>) {
+        let nodes = wide.nodes();
         let mut pending = vec![(0usize, None::<(usize, usize)>)];
         while let Some((index, parent)) = pending.pop() {
             let base = blocks.len().next_multiple_of(8);
@@ -116,11 +126,6 @@ impl Amd4Bvh {
                     [prim, 0, id, 9],
                 ]);
             }
-        }
-        Self {
-            blocks: blocks.into(),
-            aligned: true,
-            cache: super::gpu_cache::Metadata::new(tree, wide),
         }
     }
 }

@@ -2,6 +2,11 @@
 // disjoint subtrees. The final walk relocates them in child slot order.
 use super::{BlockLayout, Index, Mbvh};
 use crate::block_offsets::{advance, relocate, subtract};
+use crate::c_api::{
+    allocation::{Header, Storage},
+    HandlePart,
+};
+use std::io::{self, ErrorKind::OutOfMemory};
 
 struct Entry {
     id: Index,
@@ -123,6 +128,97 @@ impl<const M: usize> Mbvh<M> {
         if roots.len() < 2 {
             return 0;
         }
+        let mut scratch = vec![0; roots.len() * 2];
+        let (inner, rank) = scratch.split_at_mut(roots.len());
+        self.layout_sweeps(
+            tasks,
+            (node_blocks, leaf_blocks),
+            (blocks, base, order),
+            depth,
+            (&roots, inner, rank),
+            ctx,
+        )
+    }
+
+    // Keep the caller's output vectors empty on fallback. C++ frees the
+    // two level arrays before requesting the three depth-first work arrays.
+    pub(in super::super) fn parallel_layout_supplied(
+        &self,
+        tasks: u32,
+        node_blocks: u32,
+        leaf_blocks: u32,
+        (blocks, base, order): (&mut Vec<u32>, &mut Vec<u32>, &mut Vec<Index>),
+        header: Option<&Storage<Header>>,
+        ctx: &crate::BvhContext<'_>,
+    ) -> io::Result<bool> {
+        let target = crate::convert_tasks::block_target(tasks);
+        let cap = M * target + M;
+        let mut depth = 0;
+        let mut count = 1;
+        {
+            let mut levels: Storage<Index> =
+                Storage::scratch(header, HandlePart::CpuLevels(2 * cap)).ok_or(OutOfMemory)?;
+            levels.vector().resize(2 * cap, 0 as Index);
+            let (mut level, mut next) = levels.vector().split_at_mut(cap);
+            while count < target && depth < 16 {
+                let mut size = 0;
+                for &root in &level[..count] {
+                    for child in self.interiors(root) {
+                        next[size] = child;
+                        size += 1;
+                    }
+                }
+                std::mem::swap(&mut level, &mut next);
+                count = size;
+                depth += 1;
+                if count == 0 || count * M > cap {
+                    break;
+                }
+            }
+        }
+        if count < 2 {
+            return Ok(false);
+        }
+        let mut scratch: Storage<Index> =
+            Storage::scratch(header, HandlePart::CpuSubtrees(count * 3)).ok_or(OutOfMemory)?;
+        scratch.vector().resize(3 * count, 0 as Index);
+        let (roots, rest) = scratch.vector().split_at_mut(count);
+        let (inner, rank) = rest.split_at_mut(count);
+        let mut stack = vec![(0, 0)];
+        let mut i = 0;
+        while let Some((root, d)) = stack.pop() {
+            if d == depth {
+                roots[i] = root;
+                i += 1;
+            } else {
+                stack.extend(self.interiors(root).rev().map(|child| (child, d + 1)));
+            }
+        }
+        debug_assert_eq!(count, i);
+        blocks.resize(self.nodes.len(), 0);
+        base.resize(self.nodes.len(), 0);
+        order.resize(self.nodes.len(), 0);
+        let used = self.layout_sweeps(
+            tasks,
+            (node_blocks, leaf_blocks),
+            (blocks, base, order),
+            depth,
+            (roots, inner, rank),
+            Some(ctx),
+        );
+        order.truncate(used as usize);
+        Ok(true)
+    }
+
+    fn layout_sweeps(
+        &self,
+        tasks: u32,
+        (node_blocks, leaf_blocks): (u32, u32),
+        (blocks, base, order): (&mut [u32], &mut [u32], &mut [Index]),
+        depth: usize,
+        (roots, inner, rank): (&[Index], &mut [Index], &mut [Index]),
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> Index {
         // A node starts before all its children, but its size is only
         // known on return. The exit event closes the span at the cursor.
         enum Visit {
@@ -131,8 +227,9 @@ impl<const M: usize> Mbvh<M> {
         }
         let expected = self.nodes.len() / M / roots.len();
         let mut jobs: Vec<_> = roots
-            .into_iter()
-            .map(|id| (id, Vec::<Entry>::with_capacity(expected)))
+            .iter()
+            .zip(inner)
+            .map(|(&id, size)| (id, size, Vec::<Entry>::with_capacity(expected)))
             .collect();
         let enter = |stack: &mut Vec<Visit>, id: Index, d: usize| {
             let node = &self.nodes[id as usize];
@@ -156,7 +253,7 @@ impl<const M: usize> Mbvh<M> {
             ctx,
             |batch| {
                 let mut stack = Vec::new();
-                for (root, entries) in batch {
+                for (root, size, entries) in batch {
                     let mut cursor = 0;
                     stack.push(Visit::Open(*root, 0));
                     while let Some(task) = stack.pop() {
@@ -175,6 +272,7 @@ impl<const M: usize> Mbvh<M> {
                             }
                         }
                     }
+                    **size = Index::try_from(entries.len()).unwrap();
                 }
             },
         );
@@ -189,13 +287,13 @@ impl<const M: usize> Mbvh<M> {
         while let Some(task) = stack.pop() {
             match task {
                 Visit::Open(id, d) if d == depth => {
-                    let (root, entries) = subtrees.next().unwrap();
+                    let (root, size, entries) = subtrees.next().unwrap();
                     debug_assert_eq!(root, id);
                     let next = advance(cursor, entries[0].blocks);
                     if ctx.is_some() {
-                        let start = count;
-                        count += entries.len();
-                        relocations.push((cursor, start, entries));
+                        rank[relocations.len()] = count as Index;
+                        count += *size as usize;
+                        relocations.push((cursor, entries));
                     } else {
                         for e in entries {
                             order[count] = e.id;
@@ -223,7 +321,8 @@ impl<const M: usize> Mbvh<M> {
             let mut remaining = order;
             let mut offset = 0;
             let mut ranges = Vec::with_capacity(relocations.len());
-            for (cursor, start, entries) in relocations {
+            for ((cursor, entries), &start) in relocations.into_iter().zip(rank.iter()) {
+                let start = start as usize;
                 let (span, tail) = remaining[start - offset..].split_at_mut(entries.len());
                 remaining = tail;
                 offset = start + entries.len();
@@ -282,8 +381,23 @@ fn worker_offsets_match_serial_at_zero_and_near_u32_limit() {
                 ..crate::BvhContext::serial()
             };
             let scheduled = wide.scheduled_layout(node, leaf, 2, &ctx);
+            let (mut blocks, mut base, mut order) = (Vec::new(), Vec::new(), Vec::new());
+            assert!(wide
+                .parallel_layout_supplied(
+                    2,
+                    node,
+                    leaf,
+                    (&mut blocks, &mut base, &mut order),
+                    None,
+                    &ctx,
+                )
+                .unwrap());
+            assert_eq!(blocks, serial.blocks);
+            assert_eq!(base, serial.base);
+            assert_eq!(order, serial.order);
             let calls = calls.into_inner().unwrap();
-            assert_eq!(calls.len(), 2);
+            assert_eq!(calls.len(), 4);
+            assert_eq!(calls[..2], calls[2..]);
             assert_eq!(calls[0], calls[1]);
             assert!(calls[0] >= 32);
             assert_eq!(scheduled.blocks, serial.blocks);

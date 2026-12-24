@@ -1,6 +1,11 @@
 // TinyBVH CWBVH8_AMD_HW. A record holds either one quantized box or
 // one to eight pairs of triangles sharing a compressed vertex dictionary.
-use super::{Bvh, Mbvh, Triangle, WideNode};
+use super::{
+    gpu_cache::supplied8::{Blocks, Stack},
+    Bvh, Mbvh, Triangle, WideNode,
+};
+use crate::c_api::allocation::{Header, Storage};
+use std::io;
 type Block = [u32; 4];
 
 /// GFX12 device buffer, stored in 16-byte blocks. Align to 128 bytes on upload.
@@ -180,115 +185,13 @@ impl Amd8Bvh {
         blocks.clear();
         blocks.reserve_exact(128.max(tree.geometry.view().count() / 2));
         blocks.resize(8, [0; 4]);
-        let mut stack = vec![(0usize, 0usize, u32::MAX)];
-        while let Some((idx, base, parent)) = stack.pop() {
+        let mut stack = vec![[0, 0, u32::MAX]];
+        while let Some(task) = stack.pop() {
             super::gpu_cache::reserve_children(&mut blocks, 64, 1 << 28);
-            let node = &nodes[idx];
-            let exp: [u32; 3] =
-                std::array::from_fn(|d| exponent(node.max[d] as f64 - node.min[d] as f64));
-            let mut words = [0u32; 32];
-            words[2] = parent;
-            words[3..6].copy_from_slice(&node.min.map(f32::to_bits));
-            words[7] = 0x7f;
-            let mut slots = 0;
-            let mut slot = |lo: [f32; 3], hi: [f32; 3], kind: u32| {
-                let mut min = [0; 3];
-                let mut max = [0; 3];
-                for d in 0..3 {
-                    let scale = 4096.0 / f32::from_bits(exp[d] << 23) as f64;
-                    min[d] =
-                        (((lo[d] as f64 - node.min[d] as f64) * scale).floor() as u32).min(4095);
-                    max[d] = ((((hi[d] as f64 - node.min[d] as f64) * scale).ceil() - 1.0) as u32)
-                        .min(4095);
-                }
-                let at = 8 + 3 * slots;
-                words[at] = min[0] | min[1] << 12;
-                words[at + 1] = min[2] | max[0] << 12 | 0xff000000;
-                words[at + 2] = max[1] | max[2] << 12 | kind << 24;
-                slots += 1;
-            };
-            let mut leaves = [0usize; 8];
-            let mut n = 0;
-            let mut inner = 0;
-            if node.is_leaf() {
-                leaves[0] = idx;
-                n = 1
-            }
-            for child in node.child.into_iter().filter(|&x| x != 0) {
-                let c = &nodes[child as usize];
-                if c.is_leaf() {
-                    leaves[n] = child as usize;
-                    n += 1;
-                    continue;
-                }
-                if inner == 0 {
-                    inner = blocks.len() as u32 * 2
-                }
-                slot(c.min, c.max, 0x15);
-                stack.push((
-                    child as usize,
-                    blocks.len(),
-                    crate::partition::amd_address(base as u32, true),
-                ));
-                blocks.resize(blocks.len() + 8, [0; 4]);
-            }
-            let first = if n == 0 { 0 } else { blocks.len() as u32 * 2 };
-            while n > 0 {
-                // Start with the first remaining leaf. Prefer the smallest
-                // resulting record, breaking ties by original child order.
-                let mut order = [0; 8];
-                let mut r = Record::default();
-                loop {
-                    let mut best = 1025;
-                    let mut chosen = None;
-                    for (i, &id) in leaves[..n].iter().enumerate() {
-                        if let Some(candidate) = r.add(tree, &nodes[id]) {
-                            let cost = candidate.cost();
-                            if cost < best {
-                                best = cost;
-                                chosen = Some((i, candidate))
-                            }
-                        }
-                        if r.pairs == 0 {
-                            break;
-                        }
-                    }
-                    let Some((i, next)) = chosen else { break };
-                    order[r.pairs] = leaves[i];
-                    leaves.copy_within(i + 1..n, i);
-                    n -= 1;
-                    r = next;
-                }
-                assert!(r.pairs > 0);
-                blocks.extend(r.encode());
-                for (pair, &id) in order[..r.pairs].iter().enumerate() {
-                    let c = &nodes[id];
-                    let mut lo = [super::FAR; 3];
-                    let mut hi = [-super::FAR; 3];
-                    for &prim in &r.ids[2 * pair..2 * pair + c.tri_count as usize] {
-                        for v in tree.geometry.view().triangle(prim) {
-                            for d in 0..3 {
-                                lo[d] = lo[d].min(v[d]);
-                                hi[d] = hi[d].max(v[d]);
-                            }
-                        }
-                    }
-                    for d in 0..3 {
-                        lo[d] = lo[d].max(c.min[d]);
-                        hi[d] = hi[d].min(c.max[d]);
-                    }
-                    let kind =
-                        (pair & 3) | ((pair & 4) << 1) | if pair + 1 == r.pairs { 16 } else { 0 };
-                    slot(lo, hi, kind as u32);
-                }
-            }
-            words[0] = inner;
-            words[1] = first;
-            words[6] = exp[0] | exp[1] << 8 | exp[2] << 16 | ((slots as u32 - 1) << 28);
-            for empty in words[8 + 3 * slots..].as_chunks_mut::<3>().0 {
-                empty.copy_from_slice(&[u32::MAX, 4095, 0])
-            }
-            blocks[base..base + 8].copy_from_slice(words.as_chunks::<4>().0);
+            let Ok(()) = Self::emit_node(tree, nodes, &mut blocks, task, |child| {
+                stack.push(child);
+                Ok::<_, std::convert::Infallible>(())
+            });
         }
         if compact {
             blocks.shrink_to_fit();
@@ -297,5 +200,147 @@ impl Amd8Bvh {
             blocks: blocks.into(),
             cache: super::gpu_cache::Metadata::new(tree, wide),
         }
+    }
+
+    // Static CWBVH8_AMD_HW::Load calls ConvertFrom with compact=true.
+    // Release all three pending-node arrays before allocating the trimmed copy.
+    pub(super) fn from_supplied(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<8>,
+        header: &Storage<Header>,
+    ) -> io::Result<Self> {
+        let mut blocks = Blocks::new(tree, header)?;
+        let mut stack = Stack::<3>::new(header)?;
+        blocks.vector().resize(8, [0; 4]);
+        stack.push([0, 0, u32::MAX])?;
+        while let Some(task) = stack.pop() {
+            blocks.reserve(64, 1 << 28)?;
+            Self::emit_node(tree, wide.nodes(), blocks.vector(), task, |child| {
+                stack.push(child)
+            })?;
+        }
+        drop(stack);
+        blocks.trim()?;
+        Ok(Self {
+            blocks: blocks.finish(),
+            cache: super::gpu_cache::Metadata::new(tree, wide),
+        })
+    }
+
+    fn emit_node<E>(
+        tree: &Bvh<'_>,
+        nodes: &[WideNode<8>],
+        blocks: &mut Vec<Block>,
+        [idx, base, parent]: [u32; 3],
+        mut push: impl FnMut([u32; 3]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let idx = idx as usize;
+        let node = &nodes[idx];
+        let exp: [u32; 3] =
+            std::array::from_fn(|d| exponent(node.max[d] as f64 - node.min[d] as f64));
+        let mut words = [0u32; 32];
+        words[2] = parent;
+        words[3..6].copy_from_slice(&node.min.map(f32::to_bits));
+        words[7] = 0x7f;
+        let mut slots = 0;
+        let mut slot = |lo: [f32; 3], hi: [f32; 3], kind: u32| {
+            let mut min = [0; 3];
+            let mut max = [0; 3];
+            for d in 0..3 {
+                let scale = 4096.0 / f32::from_bits(exp[d] << 23) as f64;
+                min[d] = (((lo[d] as f64 - node.min[d] as f64) * scale).floor() as u32).min(4095);
+                max[d] =
+                    ((((hi[d] as f64 - node.min[d] as f64) * scale).ceil() - 1.0) as u32).min(4095);
+            }
+            let at = 8 + 3 * slots;
+            words[at] = min[0] | min[1] << 12;
+            words[at + 1] = min[2] | max[0] << 12 | 0xff000000;
+            words[at + 2] = max[1] | max[2] << 12 | kind << 24;
+            slots += 1;
+        };
+        let mut leaves = [0usize; 8];
+        let mut n = 0;
+        let mut inner = 0;
+        if node.is_leaf() {
+            leaves[0] = idx;
+            n = 1
+        }
+        for child in node.child.into_iter().filter(|&x| x != 0) {
+            let c = &nodes[child as usize];
+            if c.is_leaf() {
+                leaves[n] = child as usize;
+                n += 1;
+                continue;
+            }
+            if inner == 0 {
+                inner = blocks.len() as u32 * 2
+            }
+            slot(c.min, c.max, 0x15);
+            push([
+                child,
+                blocks.len() as u32,
+                crate::partition::amd_address(base, true),
+            ])?;
+            blocks.resize(blocks.len() + 8, [0; 4]);
+        }
+        let first = if n == 0 { 0 } else { blocks.len() as u32 * 2 };
+        while n > 0 {
+            // Start with the first remaining leaf. Prefer the smallest
+            // resulting record, breaking ties by original child order.
+            let mut order = [0; 8];
+            let mut r = Record::default();
+            loop {
+                let mut best = 1025;
+                let mut chosen = None;
+                for (i, &id) in leaves[..n].iter().enumerate() {
+                    if let Some(candidate) = r.add(tree, &nodes[id]) {
+                        let cost = candidate.cost();
+                        if cost < best {
+                            best = cost;
+                            chosen = Some((i, candidate))
+                        }
+                    }
+                    if r.pairs == 0 {
+                        break;
+                    }
+                }
+                let Some((i, next)) = chosen else { break };
+                order[r.pairs] = leaves[i];
+                leaves.copy_within(i + 1..n, i);
+                n -= 1;
+                r = next;
+            }
+            assert!(r.pairs > 0);
+            blocks.extend(r.encode());
+            for (pair, &id) in order[..r.pairs].iter().enumerate() {
+                let c = &nodes[id];
+                let mut lo = [super::FAR; 3];
+                let mut hi = [-super::FAR; 3];
+                for &prim in &r.ids[2 * pair..2 * pair + c.tri_count as usize] {
+                    for v in tree.geometry.view().triangle(prim) {
+                        for d in 0..3 {
+                            lo[d] = lo[d].min(v[d]);
+                            hi[d] = hi[d].max(v[d]);
+                        }
+                    }
+                }
+                for d in 0..3 {
+                    lo[d] = lo[d].max(c.min[d]);
+                    hi[d] = hi[d].min(c.max[d]);
+                }
+                let kind =
+                    (pair & 3) | ((pair & 4) << 1) | if pair + 1 == r.pairs { 16 } else { 0 };
+                slot(lo, hi, kind as u32);
+            }
+        }
+        words[0] = inner;
+        words[1] = first;
+        words[6] = exp[0] | exp[1] << 8 | exp[2] << 16 | ((slots as u32 - 1) << 28);
+        for empty in words[8 + 3 * slots..].as_chunks_mut::<3>().0 {
+            empty.copy_from_slice(&[u32::MAX, 4095, 0])
+        }
+        let base = base as usize;
+        blocks[base..base + 8].copy_from_slice(words.as_chunks::<4>().0);
+        Ok(())
     }
 }

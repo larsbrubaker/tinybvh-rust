@@ -63,6 +63,19 @@ impl Gpu4Bvh {
             .ok_or_else(super::cache::invalid)?;
         blocks.clear();
         blocks.reserve_exact(capacity);
+        Self::emit_blocks(tree, wide, &mut blocks)?;
+        Ok(Self {
+            blocks: blocks.into(),
+            cache: super::gpu_cache::Metadata::new(tree, wide),
+        })
+    }
+
+    pub(super) fn emit_blocks(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<4>,
+        blocks: &mut Vec<[u32; 4]>,
+    ) -> std::io::Result<()> {
+        let nodes = wide.nodes();
         let mut stack = vec![(0usize, None::<(usize, usize)>)];
         let pack = |[x, y, z]: Vec3, w: u32| [x.to_bits(), y.to_bits(), z.to_bits(), w];
         while let Some((i, parent)) = stack.pop() {
@@ -113,10 +126,7 @@ impl Gpu4Bvh {
             blocks[base + 1][3] = x1;
             blocks[base + 2] = [y0, y1, z0, z1];
         }
-        Ok(Self {
-            blocks: blocks.into(),
-            cache: super::gpu_cache::Metadata::new(tree, wide),
-        })
+        Ok(())
     }
 
     /// CPU emulation of the quantized traversal including the upstream sorting network.

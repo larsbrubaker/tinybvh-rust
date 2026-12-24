@@ -3,7 +3,9 @@ macro_rules! edit_tree {
 }
 use super::{fail, Code, Layout, Settings};
 use crate::{
-    double::{BvhSlot, CpuBvh, DynamicCpuBvh, ProtocolBinary, Ray, Triangle, Vec3, VertexSlice},
+    double::{
+        BvhSlot, CpuBvh, DynamicCpuBvh, ProtocolBinary, Ray, Triangle, Vec3, VertexSlice, WideNode,
+    },
     CpuKernel,
 };
 

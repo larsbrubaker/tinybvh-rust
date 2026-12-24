@@ -353,28 +353,48 @@ impl<const M: usize> WideDecode<'_, M> {
         src_node: &mut [Index],
         nodes: &mut [WideNode<M>],
     ) {
-        use crate::decode_order::{as_leaf, child_range};
+        use crate::decode_order::child_range;
         assert!(M == 4 || M == 8);
         assert!(term.len() <= M);
         let first = usize::try_from(first_child).unwrap();
         let capacity = nodes.len().min(src_node.len()).min(Index::MAX as usize);
         let end = child_range(first, term.len(), capacity).expect("invalid child range");
         assert!(!(first..end).contains(&i));
-        let mut parent = WideNode::branch(self.source[usize::try_from(src_node[i]).unwrap()]);
-        for (j, &id) in (first..end).zip(term) {
+        nodes[i] = self.emit_into(
+            src_node[i],
+            term,
+            first,
+            &mut src_node[first..end],
+            &mut nodes[first..end],
+        );
+    }
+
+    // Child slices are disjoint across parents. Global child indices remain
+    // absolute even when the slices belong to different workers.
+    pub(super) fn emit_into(
+        &self,
+        source: Index,
+        term: &[Index],
+        first: usize,
+        src_node: &mut [Index],
+        nodes: &mut [WideNode<M>],
+    ) -> WideNode<M> {
+        let mut parent = WideNode::branch(self.source[usize::try_from(source).unwrap()]);
+        for (offset, &id) in term.iter().enumerate() {
+            let j = first + offset;
             Decoder::link(&mut parent, j);
             let c = usize::try_from(id).unwrap();
-            if as_leaf(self.flags[c]) {
+            if crate::decode_order::as_leaf(self.flags[c]) {
                 let mut leaf = WideNode::branch(self.source[c]);
                 leaf.first_tri = self.sub_first[c];
                 leaf.tri_count = self.sub_count[c];
-                nodes[j] = leaf;
-                src_node[j] = Index::MAX;
+                nodes[offset] = leaf;
+                src_node[offset] = Index::MAX;
             } else {
-                src_node[j] = id;
+                src_node[offset] = id;
             }
         }
-        nodes[i] = parent;
+        parent
     }
 
     /// Walk and emit the specified parents using absolute child offsets.

@@ -95,8 +95,12 @@ impl<'a> Bvh<'a> {
         crate::convert_tasks::cache_threads(flag)
     }
 
-    pub(super) fn conversion_settings(self) -> Option<Box<SavedSettings>> {
-        self.saved_settings.map(|mut saved| {
+    pub(super) fn conversion_settings(mut self) -> Option<Box<SavedSettings>> {
+        self.take_conversion_settings()
+    }
+
+    pub(super) fn take_conversion_settings(&mut self) -> Option<Box<SavedSettings>> {
+        self.saved_settings.take().map(|mut saved| {
             saved.hq = [0; 12];
             put32(&mut saved.hq, 0, 8);
             saved

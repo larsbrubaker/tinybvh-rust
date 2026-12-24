@@ -2,7 +2,9 @@ macro_rules! edit_tree {
     ($($tokens:tt)*) => { edit_layout!([Packed, Packed8], [Pair, Wide], $($tokens)*) };
 }
 use super::{fail, Code, Layout, Quality, Settings};
-use crate::{Bvh, BvhSlot, CpuBvh, CpuKernel, DynamicCpuBvh, ProtocolBinary, Ray, Triangle, Vec3};
+use crate::{
+    Bvh, BvhSlot, CpuBvh, CpuKernel, DynamicCpuBvh, ProtocolBinary, Ray, Triangle, Vec3, WideNode,
+};
 
 #[path = "protocol_pairs.rs"]
 mod pairs;

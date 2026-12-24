@@ -129,3 +129,59 @@ fn packed_pool_limits() {
     assert_eq!(gpu4_pool(usize::MAX, 1, false), None);
     assert_eq!(gpu4_pool(1, usize::MAX, true), None);
 }
+
+// The high bits of a CPU child reference hold flags. BVH8 also stores
+// one null leaf at the end of the traversal data.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 1 <= node_lines <= 8, 1 <= leaf_lines <= 8,
+    ensures
+        r.is_some() == (interiors * node_lines + (leaves + (if eight {1int} else {0int})) * leaf_lines <= 0x1fffffff),
+        r.is_some() ==> r.unwrap() == interiors * node_lines + (leaves + (if eight {1int} else {0int})) * leaf_lines,
+))]
+pub(crate) fn cpu_lines(
+    interiors: usize,
+    leaves: usize,
+    node_lines: usize,
+    leaf_lines: usize,
+    eight: bool,
+) -> Option<usize> {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let slots = leaves + (if eight {1int} else {0int});
+        assert(slots * leaf_lines >= slots) by(nonlinear_arith)
+            requires slots >= 0, leaf_lines >= 1;
+    }
+    let nodes = interiors.checked_mul(node_lines)?;
+    let slots = leaves.checked_add(if eight { 1 } else { 0 })?;
+    let total = nodes.checked_add(slots.checked_mul(leaf_lines)?)?;
+    if total > 0x1fffffff {
+        None
+    } else {
+        Some(total)
+    }
+}
+
+#[test]
+fn cpu_line_limits() {
+    assert_eq!(cpu_lines(1, 0x1ffffffd, 2, 1, false), Some(0x1fffffff));
+    assert_eq!(cpu_lines(1, 0x1ffffffd, 2, 1, true), None);
+    assert_eq!(cpu_lines(1, usize::MAX, 2, 3, true), None);
+    assert_eq!(cpu_lines(usize::MAX, 1, 2, 3, false), None);
+}
+
+// The conversion stacks allocate all columns together and copy exactly
+// the previous number of entries before pushing one more node.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires capacity > 0,
+    ensures
+        r.is_some() == (2 * capacity <= u32::MAX),
+        r.is_some() ==> r.unwrap() == 2 * capacity,
+        r.is_some() ==> capacity + 1 <= r.unwrap(),
+))]
+pub(crate) fn doubled_stack(capacity: usize) -> Option<usize> {
+    if capacity > (u32::MAX / 2) as usize {
+        None
+    } else {
+        Some(capacity * 2)
+    }
+}

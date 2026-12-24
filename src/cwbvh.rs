@@ -1,6 +1,8 @@
 // Ylitie et al. compressed wide GPU layout, TinyBVH BVH8_CWBVH.
 #[path = "cwbvh_dynamic.rs"]
 mod dynamic;
+#[path = "cwbvh_supplied.rs"]
+mod supplied;
 use super::{
     ray::{cross, dot, sub},
     tree::{max, min},
@@ -221,6 +223,89 @@ pub struct CwBvh {
     pub(super) stride: usize,
     pub(super) kernel: CwKernel,
 }
+
+fn edges(tree: &Bvh<'_>, id: u32) -> [Block; 3] {
+    let [a, b, c] = tree.geometry.view().triangle(id);
+    let [wa, wb, wc] = tree.geometry.view().attributes(id);
+    [
+        pack(sub(c, a), (wc - wa).to_bits()),
+        pack(sub(b, a), (wb - wa).to_bits()),
+        pack(a, id),
+    ]
+}
+
+struct Emitter<'a> {
+    src: &'a [WideNode<8>],
+    indices: &'a [u32],
+    stride: usize,
+    avx2: bool,
+}
+impl Emitter<'_> {
+    // Both storage paths reserve room for every possible child before
+    // entering this pass. The protocol stack can fail on a growth request.
+    fn node(
+        &self,
+        [id, base]: [u32; 2],
+        nodes: &mut Vec<Block>,
+        order: &mut Vec<u32>,
+        mut push: impl FnMut([u32; 2]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        use std::io::ErrorKind::InvalidData;
+        let base = base as usize;
+        let src = self.src;
+        let n = &src[id as usize];
+        let exp = sub(n.max, n.min).map(exponent);
+        let scale = exp.map(|e| f32::from_bits((254 - e as u32) << 23));
+        let (permutation, bounds) = CwBvh::slot_permutation(src, id, n.min, scale, self.avx2);
+        let mut meta = [0u8; 8];
+        let mut mask = 0u8;
+        let mut count = 0u8;
+        for (s, byte) in meta.iter_mut().enumerate() {
+            let lane = (permutation >> (s * 4)) & 15;
+            if lane == 15 {
+                continue;
+            }
+            let j = n.child[lane as usize];
+            let child = &src[j as usize];
+            if child.is_leaf() {
+                if count == 0 {
+                    nodes[base + 1][1] =
+                        u32::try_from(self.stride * order.len()).map_err(|_| InvalidData)?;
+                }
+                let size = child.tri_count;
+                if !(1..=3).contains(&size) || order.len() + size as usize > self.indices.len() {
+                    return Err(InvalidData.into());
+                }
+                *byte = crate::partition::cw_leaf(count, size as u8);
+                count += size as u8;
+                let first = child.first_tri as usize;
+                order.extend_from_slice(&self.indices[first..first + size as usize]);
+            } else {
+                if mask == 0 {
+                    nodes[base + 1][0] =
+                        u32::try_from(nodes.len() / 5).expect("node index overflow");
+                }
+                mask |= 1 << s;
+                *byte = 32 + 24 + s as u8;
+                push([j, nodes.len() as u32])?;
+                nodes.extend([[0; 4]; 5]);
+            }
+        }
+        nodes[base] = pack(n.min, u32::from_le_bytes([exp[0], exp[1], exp[2], mask]));
+        for (j, bytes) in std::iter::once(meta)
+            .chain(bounds.as_chunks::<8>().0.iter().copied())
+            .enumerate()
+        {
+            let block = base + 1 + j.div_ceil(2);
+            let lane = 2 * ((j + 1) % 2);
+            nodes[block][lane] = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            nodes[block][lane + 1] = u32::from_le_bytes(bytes[4..].try_into().unwrap());
+        }
+
+        Ok(())
+    }
+}
+
 impl CwBvh {
     /// Assign the children of one MBVH8 node to octants and quantize their
     /// bounds. Pass [Mbvh::nodes], or an equivalent slice with valid child
@@ -309,60 +394,23 @@ impl CwBvh {
         compact: bool,
     ) -> Self {
         let stride = if transformed { 4 } else { 3 };
-        let src = wide.nodes();
+        let emit = Emitter {
+            src: wide.nodes(),
+            indices: tree.primitive_indices(),
+            stride,
+            avx2,
+        };
         let mut nodes = Vec::with_capacity(128.max(tree.geometry.view().count() / 2));
         nodes.resize(5, [0; 4]);
-        let mut order = Vec::with_capacity(tree.primitive_indices().len());
-        let mut stack = vec![(0usize, 0usize)];
-        while let Some((id, base)) = stack.pop() {
+        let mut order = Vec::with_capacity(emit.indices.len());
+        let mut stack = vec![[0, 0]];
+        while let Some(entry) = stack.pop() {
             super::gpu_cache::reserve_children(&mut nodes, 45, u32::MAX as usize);
-            let n = &src[id];
-            let exp = sub(n.max, n.min).map(exponent);
-            let scale = exp.map(|e| f32::from_bits((254 - e as u32) << 23));
-            let (permutation, bounds) = Self::slot_permutation(src, id as u32, n.min, scale, avx2);
-            let mut meta = [0u8; 8];
-            let mut mask = 0u8;
-            let mut count = 0u8;
-            for (s, byte) in meta.iter_mut().enumerate() {
-                let lane = (permutation >> (s * 4)) & 15;
-                if lane == 15 {
-                    continue;
-                }
-                let j = n.child[lane as usize];
-                let child = &src[j as usize];
-                if child.is_leaf() {
-                    if count == 0 {
-                        nodes[base + 1][1] =
-                            u32::try_from(stride * order.len()).expect("triangle offset overflow");
-                    }
-                    let size = child.tri_count;
-                    assert!((1..=3).contains(&size));
-                    *byte = crate::partition::cw_leaf(count, size as u8);
-                    count += size as u8;
-                    let first = child.first_tri as usize;
-                    order
-                        .extend_from_slice(&tree.primitive_indices()[first..first + size as usize]);
-                } else {
-                    if mask == 0 {
-                        nodes[base + 1][0] =
-                            u32::try_from(nodes.len() / 5).expect("node index overflow");
-                    }
-                    mask |= 1 << s;
-                    *byte = 32 + 24 + s as u8;
-                    stack.push((j as usize, nodes.len()));
-                    nodes.extend([[0; 4]; 5]);
-                }
-            }
-            nodes[base] = pack(n.min, u32::from_le_bytes([exp[0], exp[1], exp[2], mask]));
-            for (j, bytes) in std::iter::once(meta)
-                .chain(bounds.as_chunks::<8>().0.iter().copied())
-                .enumerate()
-            {
-                let block = base + 1 + j.div_ceil(2);
-                let lane = 2 * ((j + 1) % 2);
-                nodes[block][lane] = u32::from_le_bytes(bytes[..4].try_into().unwrap());
-                nodes[block][lane + 1] = u32::from_le_bytes(bytes[4..].try_into().unwrap());
-            }
+            emit.node(entry, &mut nodes, &mut order, |child| {
+                stack.push(child);
+                Ok(())
+            })
+            .expect("invalid CWBVH leaf or triangle offset");
         }
         if compact {
             nodes.shrink_to_fit();
@@ -377,13 +425,7 @@ impl CwBvh {
         } else {
             crate::parallel::map_chunks(&order, threads, |ids, output| {
                 for (&id, out) in ids.iter().zip(output) {
-                    let [a, b, c] = tree.geometry.view().triangle(id);
-                    let [wa, wb, wc] = tree.geometry.view().attributes(id);
-                    *out = [
-                        pack(sub(c, a), (wc - wa).to_bits()),
-                        pack(sub(b, a), (wb - wa).to_bits()),
-                        pack(a, id),
-                    ];
+                    *out = edges(tree, id);
                 }
             })
             .into_flattened()

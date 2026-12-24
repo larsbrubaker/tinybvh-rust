@@ -235,9 +235,11 @@ fn decode_packed<'a, const M: usize>(
     kernel: CpuKernel,
     ctx: &crate::BvhContext<'_>,
     header: &mut Storage<Header>,
-) -> Result<(DynamicCpuBvh<'a, M>, usize), Code> {
-    let owner = header.has_allocator().then_some(&*header);
-    let mut cpu = CpuBvh::<M>::load_in(bytes, Some(ctx), owner)
+) -> Result<(DynamicCpuBvh<'a, M>, usize), Code>
+where
+    dyn crate::c_api::allocation::Pool: crate::c_api::allocation::Provide<super::WideNode<M>>,
+{
+    let mut cpu = CpuBvh::<M>::load_handle(bytes, ctx, header)
         .map_err(|e| conversion_failed(e, name, header))?;
     let count = cpu.source_count();
     check_count(name, count, geometry)?;

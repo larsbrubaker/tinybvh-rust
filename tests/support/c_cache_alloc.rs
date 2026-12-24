@@ -3,14 +3,19 @@ use tinybvh_rust::c_api::*;
 
 pub struct Pool {
     deny: usize,
+    width: std::sync::OnceLock<usize>,
     log: Mutex<(Vec<Option<usize>>, String)>,
 }
 impl Pool {
     pub fn new(trial: usize) -> Self {
         Self {
+            width: Default::default(),
             deny: if trial == 0 { 0 } else { trial + 1 },
             log: Mutex::default(),
         }
+    }
+    pub fn schedule(&self, n: u32) {
+        write!(self.log.lock().unwrap().1, " P{n}").unwrap();
     }
     pub fn trace(&self, input: &mut &[u8]) {
         let end = input.iter().position(|&x| x == b'\n').unwrap();
@@ -47,7 +52,18 @@ impl HandleAllocator for Pool {
         let mut log = self.log.lock().unwrap();
         let i = log.0.len();
         if i >= 2 {
-            write!(log.1, " A{}", part.count() * size_of::<T>()).unwrap();
+            // MBVHNode ends with dummy words to round each C++ record
+            // up to 16 bytes. Safe Rust stores only the live fields.
+            let stride = match part {
+                HandlePart::Nodes(_) => {
+                    self.width.get_or_init(|| size_of::<T>() / 8);
+                    size_of::<T>()
+                }
+                HandlePart::CompactJobs(_) => 5 * self.width.get().unwrap(),
+                HandlePart::WideNodes(_) => size_of::<T>().next_multiple_of(16),
+                _ => size_of::<T>(),
+            };
+            write!(log.1, " A{}", part.count() * stride).unwrap();
             if i == self.deny {
                 return None;
             }
