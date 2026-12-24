@@ -61,7 +61,7 @@ pub use neon::{SimdBuildOptions, SimdBuilder};
 #[path = "bonsai.rs"]
 mod bonsai;
 #[path = "bonsai_hq.rs"]
-mod bonsai_hq;
+pub(crate) mod bonsai_hq;
 pub use bonsai::{BonsaiOptions, BonsaiTopTree};
 
 #[path = "hploc.rs"]

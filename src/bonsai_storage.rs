@@ -18,15 +18,19 @@ type Alloc = Storage<Header>;
 pub(in super::super) fn build(
     header: &Alloc,
     main: &mut Buffers,
+    geometry: super::super::geometry::Geometry<'_>,
     s: BuildSettings,
     scheduled: bool,
 ) -> Option<bool> {
+    let ctx = header.context.filter(|_| scheduled);
+    if s.use_spatial_splits {
+        return super::super::bonsai_hq::context::storage::build(header, main, geometry, s, ctx);
+    }
     let root = main.presplit?;
     let dim = grid(root, s.bonsai.grid_prims);
     if dim == [1; 3] {
         return Some(false);
     }
-    let ctx = header.context.filter(|_| scheduled);
     let serial = BvhContext::serial();
     let n = root.tri_count as usize;
     let slices = if scheduled {
@@ -61,12 +65,25 @@ pub(in super::super) fn build(
     if cells.len() < 2 {
         return Some(false);
     }
-    if s.simd == Some(SimdBuilder::Avx) {
-        trees::<false, true>(header, main, root, &cells, s, ctx)?;
-    } else {
-        trees::<true, false>(header, main, root, &cells, s, ctx)?;
-    }
+    graft(header, main, root, &cells, s, ctx)?;
+    finalize(main, ctx);
     Some(true)
+}
+
+pub(in super::super) fn graft(
+    header: &Alloc,
+    main: &mut Buffers,
+    root: Node,
+    cells: &[Node],
+    s: BuildSettings,
+    ctx: Option<BvhContext<'static>>,
+) -> Option<()> {
+    if s.simd == Some(SimdBuilder::Avx) {
+        trees::<false, true>(header, main, root, cells, s, ctx)?;
+    } else {
+        trees::<true, false>(header, main, root, cells, s, ctx)?;
+    }
+    Some(())
 }
 
 fn trees<const SIGNED: bool, const AVX: bool>(
@@ -143,12 +160,15 @@ fn trees<const SIGNED: bool, const AVX: bool>(
     drop(promoted);
     drop(vacated);
     drop(best);
+    Some(())
+}
+
+pub(in super::super) fn finalize(main: &mut Buffers, ctx: Option<BvhContext<'static>>) {
     if let Some(ctx) = ctx {
         ctx.barrier();
     }
     drop(main.counter.take());
     drop(main.avx.take());
-    Some(())
 }
 
 fn counter(header: &Alloc) -> Option<scheduled::Counter> {

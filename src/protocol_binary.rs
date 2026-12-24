@@ -174,7 +174,8 @@ pub(super) struct BinaryBuffers {
     pub(super) counter: Option<super::scheduled::Counter>,
     pub(super) sweep: Option<Box<super::sweep::Workspace>>,
     pub(super) bonsai_ready: bool,
-    slots: usize,
+    pub(super) bonsai_temporary: Option<Buffer<Index>>,
+    pub(super) slots: usize,
 }
 
 impl BinaryBuffers {
@@ -192,6 +193,7 @@ impl BinaryBuffers {
     ) -> Box<Self> {
         Box::new(Self {
             bonsai_ready: false,
+            bonsai_temporary: None,
             avx: None,
             spatial: None,
             sweep: None,
@@ -299,7 +301,7 @@ impl<'a> ProtocolBinary<'a> {
             && header.context.is_some();
         let simd = !quick
             && !scalar
-            && !settings.use_spatial_splits
+            && (!settings.use_spatial_splits || !settings.binned_bvh)
             && super::SIMD_BUILD.zip(settings.simd).is_some();
         let supplied_simd = simd && header.context.is_some();
         let (factor, capacity) = input.presplit_budget(settings, quick)?;
@@ -315,8 +317,12 @@ impl<'a> ProtocolBinary<'a> {
             input.rebuild(&mut self.slot, settings, quick, header.context);
             return Ok(());
         }
-        let slots = crate::reload_policy::node_slots(capacity, !spatial)
-            .ok_or_else(|| header.allocation_failed())?;
+        let slots = if supplied_simd && settings.use_spatial_splits {
+            crate::reload_policy::fragment_slots(count, count / 2)
+        } else {
+            crate::reload_policy::node_slots(capacity, !spatial)
+        }
+        .ok_or_else(|| header.allocation_failed())?;
         if self.buffers.as_ref().is_none_or(|b| b.slots < slots) {
             self.buffers = None;
             self.buffers = Some(
@@ -397,9 +403,14 @@ impl<'a> ProtocolBinary<'a> {
             }
             storage.presplit = Some(root);
             if !settings.binned_bvh {
-                storage.bonsai_ready =
-                    super::SUPPLIED_BONSAI.unwrap()(header, &mut storage, settings, scheduled)
-                        .ok_or_else(|| header.allocation_failed())?;
+                storage.bonsai_ready = super::SUPPLIED_BONSAI.unwrap()(
+                    header,
+                    &mut storage,
+                    geometry,
+                    settings,
+                    scheduled,
+                )
+                .ok_or_else(|| header.allocation_failed())?;
             }
         }
         if !quick && settings.use_full_sweep && actual > 1 && header.context.is_some() {
@@ -420,6 +431,7 @@ impl<'a> ProtocolBinary<'a> {
         }
         self.slot
             .construct_in(geometry, build, quick, header.context, Some(&mut storage));
+        debug_assert!(storage.bonsai_temporary.is_none());
         self.buffers = Some(storage);
         if failed.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
             return Err(header.allocation_failed());

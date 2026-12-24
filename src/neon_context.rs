@@ -100,7 +100,16 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
         costs,
         ctx,
     };
-    let output = scheduled::run_counted(root, work, ctx, buffers, counter);
+    let group = scheduled::start_counted(root, work, ctx, buffers, counter);
+    // BuildBonsaiHQ frees idxTmp after the fallback subtree submission,
+    // before BuildSIMDFinalize waits for the workers.
+    drop(
+        supplied
+            .as_deref_mut()
+            .and_then(|s| s.bonsai_temporary.take()),
+    );
+    ctx.barrier();
+    let output = group.finish();
     drop(scratch);
     if let Some(s) = supplied {
         *s.fragments.vector() =

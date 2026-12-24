@@ -413,7 +413,14 @@ impl<'a> Bvh<'a> {
             if ready || threaded.is_none() {
                 *s.fragments.vector() = fragments;
             }
-            if presplit_factor.is_some() {
+            if hq {
+                super::bonsai_hq::context::finish_with(
+                    &mut indices,
+                    count,
+                    threaded.as_ref(),
+                    |id| s.fragments.as_slice()[id].left_first,
+                );
+            } else if presplit_factor.is_some() {
                 let pieces = s.fragments.as_slice();
                 super::hq::presplit::finish_with(
                     &mut nodes,

@@ -4,7 +4,7 @@
 use super::{geometry::Geometry, hq::Fragment, tree::longest_axis, Node};
 
 #[path = "bonsai_hq_context.rs"]
-pub(super) mod context;
+pub(crate) mod context;
 
 #[derive(Clone, Copy)]
 struct Plane {
@@ -59,14 +59,25 @@ impl Partition<'_> {
     }
 
     fn classify(&self, source: &[Fragment], plane: Plane) -> [[Node; 2]; 2] {
+        self.classify_with(source, plane, |_, _| {})
+    }
+    fn classify_with(
+        &self,
+        source: &[Fragment],
+        plane: Plane,
+        mut record: impl FnMut(usize, u8),
+    ) -> [[Node; 2]; 2] {
         let mut whole = [Node::empty(); 2];
         let mut clipped = whole;
-        for &f in source {
+        for (i, &f) in source.iter().enumerate() {
             let side = plane.side(f);
             accumulate(&mut whole[side], f);
+            let mut mask = side as u8;
             if plane.crosses(f) {
                 let halves = self.cut(f, plane);
-                if halves.iter().any(Option::is_some) {
+                mask |= 2 | ((halves[0].is_some() as u8) << 2) | ((halves[1].is_some() as u8) << 3);
+                if mask >> 2 != 0 {
+                    record(i, mask);
                     for (n, h) in clipped.iter_mut().zip(halves) {
                         if let Some(piece) = h {
                             accumulate(n, piece)
@@ -75,6 +86,7 @@ impl Partition<'_> {
                     continue;
                 }
             }
+            record(i, mask);
             accumulate(&mut clipped[side], f);
         }
 
@@ -99,9 +111,24 @@ impl Partition<'_> {
         nl: usize,
         nr: usize,
     ) -> [Vec<Fragment>; 2] {
+        self.emit(source, plane, split, nl, nr, |i| {
+            let f = source[i];
+            plane.side(f) as u8 | if split && plane.crosses(f) { 2 } else { 0 }
+        })
+    }
+    fn emit(
+        &self,
+        source: &[Fragment],
+        plane: Plane,
+        split: bool,
+        nl: usize,
+        nr: usize,
+        mask: impl Fn(usize) -> u8,
+    ) -> [Vec<Fragment>; 2] {
         let mut children = [Vec::with_capacity(nl), Vec::with_capacity(nr)];
-        for &f in source {
-            if split && plane.crosses(f) {
+        for (i, &f) in source.iter().enumerate() {
+            let m = mask(i);
+            if split && m & 2 != 0 {
                 let halves = self.cut(f, plane);
                 if halves.iter().any(Option::is_some) {
                     for (child, h) in children.iter_mut().zip(halves) {
@@ -112,7 +139,7 @@ impl Partition<'_> {
                     continue;
                 }
             }
-            children[plane.side(f)].push(f);
+            children[(m & 1) as usize].push(f);
         }
 
         children

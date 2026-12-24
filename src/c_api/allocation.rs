@@ -38,6 +38,14 @@ pub enum HandlePart {
     BonsaiPromoted(usize),
     /// Free sibling pairs, with one spare entry as in BuildBonsaiTrees.
     BonsaiVacated(usize),
+    /// Two classification bytes per possible Bonsai HQ fragment.
+    BonsaiMasks(usize),
+    /// Per-slice summaries for a partition and its two children.
+    BonsaiParts(usize),
+    /// A partition submitted to a caller worker.
+    BonsaiTask,
+    /// Start of each cell after removing gaps.
+    BonsaiOffsets(usize),
     /// Parallel AVX scatter, one atomic primitive ID per budgeted fragment.
     AvxScratch(usize),
     /// One priority per original triangle.
@@ -70,7 +78,11 @@ impl HandlePart {
     /// Minimum capacity of the requested vector in elements.
     pub fn count(self) -> usize {
         match self {
-            Self::Header | Self::Layout(_) | Self::NodeCounter | Self::FragmentCounter => 1,
+            Self::Header
+            | Self::Layout(_)
+            | Self::NodeCounter
+            | Self::FragmentCounter
+            | Self::BonsaiTask => 1,
             Self::BlasList(n)
             | Self::Nodes(n)
             | Self::Indices(n)
@@ -83,6 +95,9 @@ impl HandlePart {
             | Self::BonsaiHistogram(n)
             | Self::BonsaiCells(n)
             | Self::BonsaiOrder(n)
+            | Self::BonsaiMasks(n)
+            | Self::BonsaiParts(n)
+            | Self::BonsaiOffsets(n)
             | Self::BonsaiPromoted(n)
             | Self::BonsaiVacated(n)
             | Self::AvxScratch(n)
@@ -103,9 +118,9 @@ impl HandlePart {
 
 /// Supply the actual handle storage and TLAS reference lists. Rust object
 /// sizes can differ from the C++ objects. Binary Quick, H-PLOC, scalar and SIMD binned,
-/// full sweep, spatial and regular Bonsai builds request nodes, indices, fragments
-/// and applicable scratch for scheduling, presplitting, grid construction, pruning
-/// and top-tree selection.
+/// full sweep, spatial, Bonsai and Bonsai HQ builds request nodes, indices, fragments
+/// and applicable scratch for scheduling, presplitting, grid construction, pruning,
+/// adaptive partitioning and top-tree selection.
 /// Other builders and auxiliary scratch still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
     /// Return a vector with capacity for [HandlePart::count] elements or
@@ -165,6 +180,9 @@ pub(crate) trait Pool:
     + Provide<crate::double::hq::Fragment>
     + Provide<crate::single::maintenance::compact::Job>
     + Provide<crate::double::maintenance::compact::Job>
+    + Provide<std::sync::atomic::AtomicU8>
+    + Provide<crate::single::bonsai_hq::context::Job>
+    + Provide<[[crate::Node; 2]; 2]>
     + Provide<u32>
     + Provide<u64>
     + Provide<usize>

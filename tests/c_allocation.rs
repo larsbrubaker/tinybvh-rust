@@ -521,3 +521,119 @@ fn undersized_avx_scratch_stops_before_presplitting() {
         ]
     );
 }
+
+#[test]
+fn bonsai_hq_task_refusal_drains_queued_sibling() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    static QUEUE: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new());
+    static DRAINED: AtomicUsize = AtomicUsize::new(0);
+    fn drain() {
+        loop {
+            let job = QUEUE.lock().unwrap().pop();
+            let Some(job) = job else { break };
+            job();
+            DRAINED.fetch_add(1, Relaxed);
+        }
+    }
+    #[derive(Default)]
+    struct Pool {
+        tasks: AtomicUsize,
+        live: AtomicUsize,
+    }
+    impl HandleAllocator for Pool {
+        fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+            if part == HandlePart::BonsaiTask && self.tasks.fetch_add(1, Relaxed) == 1 {
+                return None;
+            }
+            self.live.fetch_add(1, Relaxed);
+            Some(Vec::with_capacity(part.count()))
+        }
+        fn release<T>(&self, part: HandlePart, data: Vec<T>) {
+            assert_eq!(data.capacity(), part.count());
+            self.live.fetch_sub(1, Relaxed);
+        }
+    }
+    let ctx = BvhContext {
+        spawn: Some(&|job| QUEUE.lock().unwrap().push(job)),
+        barrier: Some(&drain),
+        parallel_for: None,
+    };
+    let mesh: Vec<_> = (0..50000)
+        .map(|i| {
+            let z = i as f32;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let pool = Arc::new(Pool::default());
+    let mut h = SingleHandle::new_with_allocator(Layout::Bvh as i32, &ctx, pool.clone()).unwrap();
+    h.set_kernel(tinybvh_rust::CpuKernel::Avx2);
+    h.set_settings(Settings {
+        flags: BUILD_USE_SIMD | BUILD_SPATIAL_SPLITS | BUILD_THREADED,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(h.build(&mesh, Quality::Default), Err(Code::OutOfMemory));
+    assert_eq!(h.info(), Err(Code::InvalidHandle));
+    drop(h);
+    assert_eq!(pool.tasks.load(Relaxed), 2);
+    assert_eq!(DRAINED.load(Relaxed), 1);
+    assert!(QUEUE.lock().unwrap().is_empty());
+    assert_eq!(pool.live.load(Relaxed), 0);
+}
+
+#[test]
+fn bonsai_hq_native_workers_reuse_and_pack_every_cell() {
+    use HandlePart::*;
+    // Both halves exceed the 32,768 threshold for multiple slices.
+    const N: usize = 100_000;
+    let mesh: Vec<_> = (0..N)
+        .map(|i| {
+            let z = i as f32;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let pool = short(BlasList(1));
+    let mut h = SingleHandle::new_with_allocator(
+        tinybvh_rust::c_api::Layout::Bvh as i32,
+        &BvhContext::default(),
+        pool.clone(),
+    )
+    .unwrap();
+    h.set_kernel(tinybvh_rust::CpuKernel::Avx2);
+    h.set_settings(Settings {
+        flags: BUILD_USE_SIMD | BUILD_SPATIAL_SPLITS | BUILD_THREADED,
+        ..Default::default()
+    })
+    .unwrap();
+    for n in [N, 50000, 1025, 1] {
+        h.build(&mesh[..n], Quality::Default).unwrap();
+        let SingleBuffer::PrimIndices(ids) = h.buffer(Buffer::PrimIndices).unwrap() else {
+            panic!()
+        };
+        assert_eq!(ids.len(), n);
+        let mut seen = vec![false; n];
+        for &id in ids {
+            assert!(!std::mem::replace(&mut seen[id as usize], true));
+        }
+        for i in (0..n).step_by(997).chain([n - 1]) {
+            let mut ray = tinybvh_rust::Ray::new([0.25, 0.25, i as f32 + 0.5], [0., 0., -1.], 1.);
+            h.intersect(&mut ray).unwrap();
+            assert_eq!((ray.hit.prim, ray.hit.t), (i as u32, 0.5));
+        }
+    }
+    drop(h);
+    let released = pool.released.lock().unwrap();
+    for (part, count) in [
+        (Nodes(3 * N), 1),
+        (Indices(3 * N / 2), 5),
+        (BonsaiMasks(3 * N), 4),
+        (BonsaiParts(18), 1),
+        (BonsaiParts(9), 3),
+    ] {
+        assert_eq!(
+            released.iter().filter(|&&p| p == part).count(),
+            count,
+            "{part:?}"
+        );
+    }
+}

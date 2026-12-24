@@ -6,6 +6,14 @@ use super::{threshold, Fragment, Geometry, Node, Partition, Plane};
 use crate::{context::dispatch, hq_tasks::prep, task_slices::slice_start, BvhContext};
 use std::sync::{Arc, Mutex};
 
+#[path = "bonsai_hq_storage.rs"]
+pub(in super::super) mod storage;
+use crate::c_api::{
+    allocation::{Header, Storage},
+    HandlePart,
+};
+use std::sync::atomic::Ordering::Relaxed;
+
 type Completed = (usize, usize, Vec<Vec<Fragment>>);
 
 struct State {
@@ -13,12 +21,14 @@ struct State {
     threshold: usize,
     ctx: BvhContext<'static>,
     completed: Mutex<Vec<Completed>>,
+    workspace: Option<storage::Workspace>,
 }
-struct Job {
+pub(crate) struct Job {
     first: usize,
     capacity: usize,
     source: Vec<Fragment>,
     predicted: Option<Plane>,
+    summary: Option<storage::Part>,
     depth: u32,
 }
 
@@ -36,12 +46,22 @@ fn bounds(source: &[Fragment]) -> Node {
 }
 
 impl State {
+    fn failed(&self) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(|w| w.failed.load(Relaxed))
+    }
+
     fn run(self: &Arc<Self>, job: Job, root_bounds: Option<Node>) {
+        if self.failed() {
+            return;
+        }
         let Job {
             first,
             capacity,
             source,
             predicted,
+            summary,
             depth,
         } = job;
         let partition = Partition {
@@ -50,7 +70,10 @@ impl State {
         };
         // No child can contain more references than its parent. Below this
         // limit there are no further slice loops or submissions.
-        if source.len() <= 5000 || source.len() <= self.threshold || depth == 64 {
+        if (self.workspace.is_none() && source.len() <= 5000)
+            || source.len() <= self.threshold
+            || depth == 64
+        {
             let groups = partition.divide(source, capacity, depth, predicted, 1);
             self.completed
                 .lock()
@@ -59,17 +82,33 @@ impl State {
             return;
         }
         let b = root_bounds.unwrap_or_else(|| bounds(&source));
-        let Some(plane) = predicted
-            .filter(|p| b.min[p.axis] < p.twice && b.max[p.axis] >= p.twice)
-            .or_else(|| Plane::midpoint(b))
-        else {
+        let predicted = predicted.filter(|p| b.min[p.axis] < p.twice && b.max[p.axis] >= p.twice);
+        let Some(plane) = predicted.or_else(|| Plane::midpoint(b)) else {
             self.completed
                 .lock()
                 .unwrap()
                 .push((first, capacity, vec![source]));
             return;
         };
-        let [left, right] = divide(&partition, &source, plane, capacity, &self.ctx);
+        let plans = [plane.predicted(b, 0), plane.predicted(b, 1)];
+        let mut next = [None, None];
+        let [left, right] = if let Some(w) = &self.workspace {
+            let step = storage::Step {
+                first,
+                capacity,
+                depth,
+                plane,
+                plans,
+                summary: summary.filter(|_| predicted.is_some()),
+            };
+            let Some(children) = w.divide(&partition, &source, step, &mut next, &self.ctx) else {
+                w.failed.store(true, Relaxed);
+                return;
+            };
+            children
+        } else {
+            divide(&partition, &source, plane, capacity, &self.ctx)
+        };
         drop(source);
         let nl = left.len();
         let nr = right.len();
@@ -78,20 +117,37 @@ impl State {
             first,
             capacity: lc,
             source: left,
-            predicted: plane.predicted(b, 0),
+            predicted: plans[0],
+            summary: next[0],
             depth: depth + 1,
         };
         let b = Job {
             first: crate::spawn_rules::right_start(first, lc, rc),
             capacity: rc,
             source: right,
-            predicted: plane.predicted(b, 1),
+            predicted: plans[1],
+            summary: next[1],
             depth: depth + 1,
         };
-        if let Some(left) = crate::spawn_rules::spawn_left(nl, nr, depth) {
+        if let Some(left) =
+            crate::spawn_rules::spawn_left(nl, nr, depth).filter(|_| self.ctx.spawn.is_some())
+        {
             let (submitted, local) = if left { (a, b) } else { (b, a) };
             let shared = Arc::clone(self);
-            self.ctx.spawn(move || shared.run(submitted, None));
+            if let Some(w) = &self.workspace {
+                let Some(mut task): Option<Storage<Job>> = w.masks.buffer(HandlePart::BonsaiTask)
+                else {
+                    w.failed.store(true, Relaxed);
+                    return;
+                };
+                task.vector().push(submitted);
+                self.ctx.spawn(move || {
+                    shared.run(task.vector().pop().unwrap(), None);
+                    drop(task);
+                });
+            } else {
+                self.ctx.spawn(move || shared.run(submitted, None));
+            }
             self.run(local, None);
         } else {
             self.run(a, None);
@@ -179,8 +235,21 @@ pub(in super::super) fn partition(
     capacity: usize,
     ctx: BvhContext<'static>,
 ) -> (Vec<Fragment>, Vec<Node>) {
+    let (pieces, cells, _) = partition_in(geometry, source, capacity, ctx, None).unwrap();
+    (pieces, cells)
+}
+
+type Packed = (Vec<Fragment>, Vec<Node>, Option<Storage<u32>>);
+fn partition_in(
+    geometry: Geometry<'_>,
+    source: Vec<Fragment>,
+    capacity: usize,
+    ctx: BvhContext<'static>,
+    header: Option<&Storage<Header>>,
+) -> Option<Packed> {
     let n = source.len();
-    let slices = prep(n);
+    let scheduled = ctx.spawn.is_some();
+    let slices = if scheduled { prep(n) } else { 1 };
     let mut triangles = vec![[[0.; 3]; 3]; n];
     let mut remaining = triangles.as_mut_slice();
     let mut tasks: Vec<_> = ranges(n, slices)
@@ -204,7 +273,17 @@ pub(in super::super) fn partition(
     for (_, _, b) in tasks {
         root.grow(b.min, b.max)
     }
+    let (tmp, workspace) = if let Some(header) = header {
+        let tmp: Storage<u32> = header.buffer(HandlePart::Indices(capacity))?;
+        (
+            Some(tmp),
+            Some(storage::Workspace::new(header, capacity, n, scheduled)?),
+        )
+    } else {
+        (None, None)
+    };
     let state = Arc::new(State {
+        workspace,
         triangles,
         threshold: threshold(n),
         ctx,
@@ -216,16 +295,26 @@ pub(in super::super) fn partition(
             capacity,
             source,
             predicted: None,
+            summary: None,
             depth: 0,
         },
         Some(root),
     );
-    ctx.barrier();
-    let mut parts = Arc::into_inner(state)
-        .expect("barrier returned with outstanding jobs")
-        .completed
-        .into_inner()
-        .unwrap();
+    // Inline refusals abort immediately. A caller with queued work must
+    // drain it before its buffers can be returned.
+    if !state.failed() || Arc::strong_count(&state) > 1 {
+        ctx.barrier();
+    }
+    if state.failed() {
+        return None;
+    }
+    let state = Arc::into_inner(state).expect("barrier returned with outstanding jobs");
+    let expected = state
+        .workspace
+        .as_ref()
+        .and_then(|w| w.counter.as_ref().map(|c| c.load(Relaxed)));
+    drop(state.workspace);
+    let mut parts = state.completed.into_inner().unwrap();
     parts.sort_unstable_by_key(|p| p.0);
     let mut cursor = 0;
     let mut groups = Vec::new();
@@ -235,20 +324,31 @@ pub(in super::super) fn partition(
         groups.extend(cells);
     }
     assert_eq!(cursor, capacity, "missing Bonsai partition");
+    let mut offsets: Option<Storage<u32>> = if let Some(h) = header.filter(|_| groups.len() > 1) {
+        Some(h.buffer(HandlePart::BonsaiOffsets(groups.len()))?)
+    } else {
+        None
+    };
     let mut cells = Vec::with_capacity(groups.len());
     let mut total = 0;
     for group in &groups {
         let (left_first, tri_count, end) =
             crate::partition::cell_span(total, group.len(), capacity);
+        if let Some(offsets) = &mut offsets {
+            offsets.vector().push(left_first);
+        }
         cells.push(Node {
-            left_first,
+            left_first: if offsets.is_some() { 0 } else { left_first },
             tri_count,
             ..Node::empty()
         });
         total = end;
     }
+    if let Some(n) = expected {
+        assert_eq!(n, total);
+    }
     if groups.len() == 1 {
-        return (groups.pop().unwrap(), cells);
+        return Some((groups.pop().unwrap(), cells, tmp));
     }
     let mut ordered = vec![Fragment::default(); total];
     let mut rest = ordered.as_mut_slice();
@@ -266,7 +366,12 @@ pub(in super::super) fn partition(
             }
         }
     });
-    (ordered, cells)
+    if let Some(offsets) = offsets {
+        for (cell, &first) in cells.iter_mut().zip(offsets.as_slice()) {
+            cell.left_first = first;
+        }
+    }
+    Some((ordered, cells, tmp))
 }
 
 pub(in super::super) fn finish(
@@ -275,14 +380,22 @@ pub(in super::super) fn finish(
     n: usize,
     ctx: &BvhContext<'_>,
 ) {
+    finish_with(ids, n, Some(ctx), |id| fragments[id].id)
+}
+pub(in super::super) fn finish_with(
+    ids: &mut [u32],
+    n: usize,
+    ctx: Option<&BvhContext<'_>>,
+    lookup: impl Fn(usize) -> u32 + Sync,
+) {
     let mut rest = &mut *ids;
-    let mut jobs: Vec<_> = ranges(rest.len(), prep(n))
+    let mut jobs: Vec<_> = ranges(rest.len(), if ctx.is_some() { prep(n) } else { 1 })
         .map(|r| rest.split_off_mut(..r.len()).unwrap())
         .collect();
-    dispatch(&mut jobs, 1, Some(ctx), |batch| {
+    dispatch(&mut jobs, 1, ctx, |batch| {
         for chunk in batch {
             for id in chunk.iter_mut() {
-                *id = fragments[*id as usize].id;
+                *id = lookup(*id as usize);
             }
         }
     });

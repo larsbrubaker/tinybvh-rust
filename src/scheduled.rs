@@ -59,17 +59,28 @@ pub(super) fn run_counted(
     root: Node,
     work: impl Work,
     ctx: BvhContext<'static>,
-    (mut nodes, mut ids): (Vec<Node>, Vec<Index>),
+    buffers: (Vec<Node>, Vec<Index>),
     counter: Option<Counter>,
 ) -> (Vec<Node>, Vec<Index>) {
+    let group = start_counted(root, work, ctx, buffers, counter);
+    ctx.barrier();
+    group.finish()
+}
+
+pub(super) fn start_counted(
+    root: Node,
+    work: impl Work,
+    ctx: BvhContext<'static>,
+    (mut nodes, mut ids): (Vec<Node>, Vec<Index>),
+    counter: Option<Counter>,
+) -> Arc<Group> {
     let n = root.tri_count as usize;
     nodes.resize(2 * n, Node::default());
     ids.resize(n, 0);
     let mut group = Group::new(ctx, nodes, ids, 2, 1);
     group.set_counter(counter, 2);
     group.task::<_, true>(work, 0, root, 0);
-    ctx.barrier();
-    group.finish()
+    group
 }
 
 impl Group {

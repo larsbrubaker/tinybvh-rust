@@ -10,6 +10,7 @@ use crate::{BuildMethod, BuildOptions, BuildSettings, HqOptions, SimdBuildOption
 pub(super) type SuppliedBonsai = fn(
     &crate::c_api::allocation::Storage<crate::c_api::allocation::Header>,
     &mut super::protocol_binary::BinaryBuffers,
+    Geometry<'_>,
     BuildSettings,
     bool,
 ) -> Option<bool>;

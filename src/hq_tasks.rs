@@ -351,3 +351,17 @@ pub(crate) fn bonsai_pair(cells: usize, roots: usize, q: usize, freed: &[usize])
         freed[q - (cells - 1)]
     }
 }
+
+// A partition owns [first, first + count) in the bank selected by depth.
+#[cfg_attr(verus_keep_ghost,verus_spec(start =>
+    requires cap <= usize::MAX/2, first <= cap, count <= cap-first,
+    ensures depth % 2 == 0 ==> start==first && start+count<=cap,
+        depth % 2 == 1 ==> start==cap+first && start+count<=2*cap,
+))]
+pub(crate) fn mask_start(cap: usize, first: usize, count: usize, depth: u32) -> usize {
+    debug_assert!(count <= cap - first);
+    match depth % 2 {
+        0 => first,
+        _ => cap + first,
+    }
+}

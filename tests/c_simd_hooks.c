@@ -14,11 +14,12 @@ static uint32_t ids[3*N];
 static void spawn(void (*fn)(void*), const void* payload, uint32_t size, void* user) {
     (void)user;
     printf(" S");
-    void* copy = malloc(size);
-    if (!copy) abort();
+    // A failed child allocation unwinds through this inline scheduler.
+    // Keep the payload on the stack so unwinding releases it too.
+    _Alignas(64) unsigned char copy[1024];
+    if (size>sizeof copy) abort();
     memcpy(copy, payload, size);
     fn(copy);
-    free(copy);
 }
 static void wait_jobs(void* user) { (void)user; printf(" B"); }
 static void reverse(uint32_t n, void (*fn)(uint32_t,void*), void* payload, void* user) {
@@ -75,5 +76,5 @@ int main(int argc, char **argv) {
     build(TBVH_LAYOUT_BVH, N, 0, 0);
     build(TBVH_LAYOUT_BVH4_CPU, N, 0, 1);
     build(TBVH_LAYOUT_BVH8_CPU, N, 1, 1);
-    if (argc>1) {simd_storage(atoi(argv[1]));bonsai_storage();}
+    if (argc>1) {simd_storage(atoi(argv[1]));bonsai_storage(atoi(argv[1]));}
 }

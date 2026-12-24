@@ -19,7 +19,9 @@ impl HandleAllocator for Pool {
                 | HandlePart::BonsaiPromoted(_)
                 | HandlePart::HplocTree(_) => 32,
                 HandlePart::BonsaiCells(_) | HandlePart::HplocDeltas(_) => 8,
-                HandlePart::SweepFlags(_) => 1,
+                HandlePart::SweepFlags(_) | HandlePart::BonsaiMasks(_) => 1,
+                HandlePart::BonsaiParts(_) => 320,
+                HandlePart::BonsaiTask => 448,
                 HandlePart::SweepBounds(_) | HandlePart::SweepTemporary(_) => 24,
                 _ => 4,
             };
@@ -128,7 +130,13 @@ pub(super) fn bonsai(input: &mut &[u8], records: &[u8], kernel: CpuKernel) {
         barrier: Some(&barrier),
         parallel_for: Some(&reverse),
     };
-    for mode in 0..8 {
+    let coincident = records[..96].repeat(50013);
+    for mode in 0..13 {
+        let records = if mode == 12 {
+            coincident.as_slice()
+        } else {
+            records
+        };
         let mut limit = 2;
         let mut deny = 1;
         while deny < limit {
@@ -139,11 +147,23 @@ pub(super) fn bonsai(input: &mut &[u8], records: &[u8], kernel: CpuKernel) {
             let mut h =
                 SingleHandle::new_with_allocator(Layout::Bvh as i32, &ctx, pool.clone()).unwrap();
             h.set_kernel(kernel);
-            for (step, n) in [if mode >= 4 { 50013 } else { 997 }, 5, 1]
-                .into_iter()
-                .enumerate()
+            for (step, n) in [
+                match mode {
+                    8 => 997,
+                    9 => 4097,
+                    4.. => 50013,
+                    _ => 997,
+                },
+                5,
+                1,
+            ]
+            .into_iter()
+            .enumerate()
             {
                 let mut flags = BUILD_USE_SIMD | BUILD_THREADED;
+                if step == 0 && mode >= 8 {
+                    flags |= BUILD_SPATIAL_SPLITS;
+                }
                 if step == 1 {
                     flags |= BUILD_BINNED;
                 }
@@ -177,7 +197,7 @@ pub(super) fn bonsai(input: &mut &[u8], records: &[u8], kernel: CpuKernel) {
                 result.unwrap();
                 if step == 0 {
                     limit = read::<1>(input)[0] as usize;
-                    assert!(limit >= 13);
+                    assert!(limit >= 7);
                     eprintln!("Bonsai mode {mode}, {} refusals", limit - 2);
                 }
                 let SingleBuffer::Nodes(nodes) = h.buffer(Buffer::Nodes).unwrap() else {
@@ -187,7 +207,12 @@ pub(super) fn bonsai(input: &mut &[u8], records: &[u8], kernel: CpuKernel) {
                     panic!()
                 };
                 assert_eq!(pool.live.lock().unwrap()[2], Some(nodes.as_ptr() as usize));
-                assert_eq!(pool.live.lock().unwrap()[3], Some(ids.as_ptr() as usize));
+                let idx = match mode {
+                    9 => 5,
+                    10 | 11 => 6 + usize::from(kernel == CpuKernel::Avx2),
+                    _ => 3,
+                };
+                assert_eq!(pool.live.lock().unwrap()[idx], Some(ids.as_ptr() as usize));
                 cpu::single::check(input, &h);
             }
             drop(h);
