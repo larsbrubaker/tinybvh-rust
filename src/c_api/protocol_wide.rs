@@ -119,30 +119,24 @@ impl<'a> Wide<'a> {
             flags: INFO_REFITTABLE,
             ..Default::default()
         };
-        // triCount includes presplit fragments. The serialized geometry
-        // count still describes the source mesh for validating triangle IDs.
         let mut source_info = |tree: &crate::Bvh<'_>, nodes: usize| {
             info.node_count = nodes as u64;
             if tree.is_indexed() {
                 info.flags |= INFO_INDEXED;
             }
-            tree.protocol_primitive_count()
         };
         macro_rules! retained {
             ($b:ident) => {{
-                let mut result = $b.packed().protocol_info();
-                result.0 = source_info($b.binary(), $b.wide().nodes().len());
-                (result, $b.packed().is_refittable())
+                source_info($b.binary(), $b.wide().nodes().len());
+                ($b.packed().protocol_info(), $b.packed().is_refittable())
             }};
         }
         macro_rules! device {
             ($b:ident,$src:ident) => {{
-                let mut result = $b.protocol_info();
                 if let Some(source) = $src {
-                    result.0 =
-                        source_info(source.binary.tree().unwrap(), source.wide.nodes().len());
+                    source_info(source.binary.tree().unwrap(), source.wide.nodes().len());
                 }
-                (result, $b.is_refittable())
+                ($b.protocol_info(), $b.is_refittable())
             }};
         }
         let ((count, refs, min, max), refittable) = match self {

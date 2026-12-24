@@ -626,6 +626,9 @@ const CPU_SIZE: usize = if W == 4 { 832 } else { 1000 };
 pub(super) struct PackedInfo {
     pub costs: crate::SahCosts,
     pub saved_settings: Option<Box<SavedSettings>>,
+    // Native triCount includes fragments. Triangle IDs and opacity maps
+    // use the smaller original geometry count.
+    pub declared: usize,
     pub triangles: usize,
     pub(super) references: usize,
     pub(super) indexed: bool,
@@ -638,6 +641,7 @@ impl PackedInfo {
         Self {
             costs,
             saved_settings: None,
+            declared: tree.tri_count as usize,
             triangles: tree.geometry.view().count(),
             references: tree.indices.len(),
             indexed: tree.is_over_indices(),
@@ -690,7 +694,7 @@ impl PackedInfo {
         let (info, root, obj) = Self::read_base(&mut bytes, layout, CPU_SIZE)?;
         let count =
             u32::from_ne_bytes(obj[CPU_SIZE - 8..CPU_SIZE - 4].try_into().unwrap()) as usize;
-        require(count <= 0x1fffffff && info.triangles <= count * 4)?;
+        require(count <= 0x1fffffff)?;
         let lines = crate::packed_load::Data::read(
             take(&mut bytes, count, 64)?
                 .as_chunks::<64>()
@@ -717,7 +721,7 @@ impl PackedInfo {
         obj[5] = u8::from(self.indexed);
         obj[8 + W] = 1;
         put32(obj, 120, layout);
-        put(obj, TRIS, self.triangles)?;
+        put(obj, TRIS, self.declared)?;
         put(obj, INDICES, self.references)?;
         obj[INDICES + W] = u8::from(layout == 5 || layout == 8);
         put32(obj, INDICES + W + 4, 8);
@@ -749,6 +753,7 @@ impl PackedInfo {
             Self {
                 costs: read_costs(obj),
                 saved_settings: Some(Box::new(SavedSettings::read(obj))),
+                declared: triangles,
                 triangles,
                 references,
                 indexed: obj[5] != 0,

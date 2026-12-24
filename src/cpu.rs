@@ -245,6 +245,9 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     pub fn lines(&self) -> &[CacheLine] {
         &self.data
     }
+    pub(crate) fn declared_count(&self) -> usize {
+        self.info.declared
+    }
     /// Number of original input triangles.
     pub fn source_count(&self) -> usize {
         self.info.triangles
@@ -590,14 +593,17 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         bytes: &[u8],
         owner: crate::packed_load::Allocator<'_>,
     ) -> std::io::Result<Self> {
-        let (info, root, data) = super::cache::PackedInfo::read(bytes, M, owner)?;
-        let (nodes, cost) =
-            Self::inspect(&data, root, info.triangles, info.costs).ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "invalid packed TinyBVH blocks",
-                )
-            })?;
+        let (mut info, root, data) = super::cache::PackedInfo::read(bytes, M, owner)?;
+        let (nodes, cost, original) =
+            Self::inspect(&data, root, info.declared, info.references, info.costs).ok_or_else(
+                || {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "invalid packed TinyBVH blocks",
+                    )
+                },
+            )?;
+        info.triangles = original;
         Ok(Self {
             info,
             root,
@@ -617,8 +623,9 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         data: &[CacheLine],
         root: super::Node,
         triangles: usize,
+        references: usize,
         costs: SahCosts,
-    ) -> Option<(usize, Float)> {
+    ) -> Option<(usize, Float, usize)> {
         use std::collections::VecDeque;
         let end = data
             .len()
@@ -627,7 +634,8 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             return None;
         }
         let mut used = vec![false; end];
-        let mut seen = vec![false; triangles];
+        let slots = crate::reload_policy::packed_id_slots(triangles, end / LEAF_LINES * 4);
+        let mut seen = vec![false; slots];
         let mut queue = VecDeque::from([(0u32, root.surface_area())]);
         let mut cost = 0f64;
         let mut nodes = 0;
@@ -684,10 +692,15 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
                 return None;
             }
         }
-        if !used.into_iter().all(|x| x) || !seen.into_iter().all(|x| x) {
+        if !used.into_iter().all(|x| x) {
             return None;
         }
-        Some((nodes, (cost / root.surface_area() as f64) as Float))
+        let original = crate::reload_policy::packed_source_count(&seen, triangles, references)?;
+        Some((
+            nodes,
+            (cost / root.surface_area() as f64) as Float,
+            original,
+        ))
     }
 }
 

@@ -41,6 +41,21 @@ pub(super) struct Metadata {
     pub(super) owns_wide: bool,
 }
 impl Metadata {
+    fn id_bitmap(&self, capacity: usize) -> Vec<bool> {
+        let slots = crate::reload_policy::packed_id_slots(self.info.declared, capacity);
+        vec![false; slots]
+    }
+
+    fn check_ids(&mut self, ids: &[bool]) -> Result<()> {
+        self.info.triangles = crate::reload_policy::packed_source_count(
+            ids,
+            self.info.declared,
+            self.info.references,
+        )
+        .ok_or_else(invalid)?;
+        Ok(())
+    }
+
     pub fn new<const M: usize>(tree: &Bvh<'_>, wide: &Mbvh<M>) -> Self {
         // CopyBasePropertiesFrom uses the collapsed tree. A borrowed binary
         // source can still be unordered even when its wide copy is ordered.
@@ -81,7 +96,7 @@ impl Metadata {
             put32(&mut obj, 840, count);
         }
         out.write_all(&(HEADER + ((layout - 1) << 24)).to_ne_bytes())?;
-        out.write_all(&(self.info.triangles as u32).to_ne_bytes())?;
+        out.write_all(&(self.info.declared as u32).to_ne_bytes())?;
         out.write_all(&obj)?;
         for b in blocks.iter().chain(triangles) {
             for word in b {
@@ -104,16 +119,6 @@ impl Metadata {
         let t = if layout == CW { count(836) } else { 0 };
         let (raw, triangle_bytes) =
             crate::reload_policy::gpu_sections(bytes, n, t).ok_or_else(invalid)?;
-        require(
-            info.triangles
-                <= if layout == CW {
-                    t / 3
-                } else if layout == GFX12 {
-                    n / 8 * 16
-                } else {
-                    n / 3
-                },
-        )?;
         let read = |data: &[u8], part| {
             Data::read(
                 data.as_chunks::<16>().0.iter().map(|b| {
@@ -162,9 +167,9 @@ impl Gpu4Bvh {
         Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
     fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
-        let (cache, blocks, _) = Metadata::read(bytes, FOUR, owner)?;
+        let (mut cache, blocks, _) = Metadata::read(bytes, FOUR, owner)?;
         let mut used = vec![false; blocks.len()];
-        let mut ids = vec![false; cache.info.triangles];
+        let mut ids = cache.id_bitmap(blocks.len() / 3);
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {
             claim(&mut used, i, 4)?;
@@ -185,7 +190,8 @@ impl Gpu4Bvh {
                 }
             }
         }
-        require(used.into_iter().all(|x| x) && ids.into_iter().all(|x| x))?;
+        require(used.into_iter().all(|x| x))?;
+        cache.check_ids(&ids)?;
         Ok(Self { cache, blocks })
     }
 }
@@ -200,9 +206,9 @@ impl Amd4Bvh {
         Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
     fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
-        let (cache, blocks, _) = Metadata::read(bytes, AMD, owner)?;
+        let (mut cache, blocks, _) = Metadata::read(bytes, AMD, owner)?;
         let mut used = vec![false; blocks.len()];
-        let mut ids = vec![false; cache.info.triangles];
+        let mut ids = cache.id_bitmap(blocks.len() / 4);
         let mut aligned = true;
         let mut stack = vec![(5u32, u32::MAX)];
         while let Some((addr, parent)) = stack.pop() {
@@ -236,7 +242,7 @@ impl Amd4Bvh {
                 require(aligned && i % 8 >= 4 && used.get(next) == Some(&true))?;
             }
         }
-        require(ids.into_iter().all(|x| x))?;
+        cache.check_ids(&ids)?;
         Ok(Self {
             cache,
             blocks,
@@ -260,7 +266,7 @@ impl CwBvh {
         Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
     fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
-        let (cache, nodes, triangles) = Metadata::read(bytes, CW, owner)?;
+        let (mut cache, nodes, triangles) = Metadata::read(bytes, CW, owner)?;
         require(nodes.len() % 5 == 0)?;
         let mut used = vec![false; nodes.len() / 5];
         let mut stack = vec![0usize];
@@ -303,12 +309,12 @@ impl CwBvh {
             require(start % stride == 0)?;
             claim(&mut covered, start, count * stride)?;
         }
-        let mut ids = vec![false; cache.info.triangles];
+        let mut ids = cache.id_bitmap(total);
         for tri in triangles.chunks_exact(stride) {
             *ids.get_mut(tri[stride - 1][3] as usize)
                 .ok_or_else(invalid)? = true;
         }
-        require(ids.into_iter().all(|x| x))?;
+        cache.check_ids(&ids)?;
         Ok(Self {
             cache,
             nodes,
@@ -331,10 +337,10 @@ impl Amd8Bvh {
         Self::load_in(bytes, None, None).map_err(crate::packed_load::Error::into_io)
     }
     fn load_native(bytes: &[u8], owner: Allocator<'_>) -> Result<Self> {
-        let (cache, blocks, _) = Metadata::read(bytes, GFX12, owner)?;
+        let (mut cache, blocks, _) = Metadata::read(bytes, GFX12, owner)?;
         require(blocks.len().is_multiple_of(8) && blocks.len() <= 1 << 28)?;
         let mut used = vec![false; blocks.len() / 8];
-        let mut ids = vec![false; cache.info.triangles];
+        let mut ids = cache.id_bitmap(used.len() * 16);
         let mut stack = vec![(0usize, u32::MAX)];
         while let Some((i, parent)) = stack.pop() {
             claim(&mut used, i, 1)?;
@@ -370,7 +376,8 @@ impl Amd8Bvh {
             }
             require(pair == 0)?;
         }
-        require(used.into_iter().all(|v| v) && ids.into_iter().all(|v| v))?;
+        require(used.into_iter().all(|v| v))?;
+        cache.check_ids(&ids)?;
         Ok(Self { cache, blocks })
     }
 }
@@ -497,7 +504,7 @@ macro_rules! packed_build {
                 $merge
             }
             pub(crate) fn protocol_info(&self) -> (u64, u64, Vec3, Vec3) {
-                (self.cache.info.triangles as u64, self.cache.info.references as u64,
+                (self.cache.info.declared as u64, self.cache.info.references as u64,
                  self.cache.root.min, self.cache.root.max)
             }
             pub(crate) fn set_protocol_costs(&mut self, costs: SahCosts) {

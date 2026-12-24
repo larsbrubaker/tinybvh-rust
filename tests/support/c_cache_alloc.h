@@ -4,7 +4,7 @@ typedef struct {
     tbvh_context base;
     void *ptr[256];
     const void *serialized[2];
-    int stale;
+    int stale, parallel_calls;
     int live[256], next, deny;
 } cache_pool;
 static void *cache_alloc(size_t bytes, void *user) {

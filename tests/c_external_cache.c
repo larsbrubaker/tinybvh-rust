@@ -154,7 +154,7 @@ static void chain(int i, int dbl) {
 
 int main(int argc, char **argv) {
     CHECK(argc == 2);
-    for(int mode=0;mode<15;mode++){
+    for(int mode=0;mode<20;mode++){
         wide_build(TBVH_LAYOUT_BVH4_GPU,mode);
         wide_build(TBVH_LAYOUT_BVH4_AMD_HW,mode);
         wide_build(TBVH_LAYOUT_CWBVH8_AMD_HW,mode);

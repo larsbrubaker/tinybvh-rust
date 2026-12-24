@@ -1,3 +1,5 @@
+#include "c_wide_workers.h"
+
 // As in dynamic_snapshot.h, f32 BVHTri4Leaf writes 160 of its 192 bytes.
 // A repack may put a leaf where an interior node used to be. Normalize
 // just those trailing bytes on a copy, following the C++ child addresses.
@@ -19,10 +21,18 @@ static void leaf_padding(unsigned char *data, size_t bytes, size_t base, int lan
 // Keep the same handle across edits, including rebuild with reusable storage.
 static void wide_build(int layout, int mode) {
     int dbl=layout==TBVH_LAYOUT_BVH4_CPU_DOUBLE;
-    _Alignas(16) static float v[3*32768][4];
-    static double d[3*32768][3];
-    int n=mode==11?32768:mode==13?300:(mode?64:2);
-    int steps=mode==3?1:mode==4?3:4;
+    _Alignas(16) static float v[3*50000][4];
+    static double d[3*50000][3];
+    int n=64;
+    switch(mode) {
+        case 0: n=2; break;
+        case 11: n=32768; break;
+        case 13: n=300; break;
+        case 15: n=8192; break;
+        case 16: case 17: case 18: n=997; break;
+        case 19: n=50000; break;
+    }
+    int steps=(mode==3 || mode==19)?1:mode==4?3:4;
     for (int i=0;i<3*n;i++) {
         v[i][0]=d[i][0]=2*(i/3)+(i%3==1?(mode==13?1.5f:1.0f):0);
         v[i][1]=d[i][1]=(i%3==2);
@@ -47,12 +57,16 @@ static void wide_build(int layout, int mode) {
     if(mode==10){ s.flags|=TBVH_BUILD_PRESPLIT; s.presplit_factor=1.25f; }
     if(mode==11) s.flags|=TBVH_BUILD_THREADED;
     if(mode==13){ s.flags|=TBVH_BUILD_PRESPLIT; s.presplit_factor=1.5f; }
+    if(mode>=15) s.flags|=TBVH_BUILD_THREADED|TBVH_BUILD_USE_SIMD;
+    if(mode==17 || mode==18){ s.flags&=~TBVH_BUILD_BINNED; s.bonsai_grid_prims=32; }
+    if(mode==18) s.flags|=TBVH_BUILD_SPATIAL_SPLITS;
     int count=0;
     for(int fail=0;fail<=count;fail++){
         cache_pool p={0};
         tbvh_context_default(&p.base);
         p.deny=fail?fail+1:0;
-        tbvh_context ctx={wide_zeroed,cache_free,NULL,NULL,mode==11?wide_reverse:NULL,&p};
+        tbvh_context ctx={wide_zeroed,cache_free,NULL,NULL,mode==11?wide_reverse:mode>=15?wide_parallel:NULL,&p};
+        if(mode==19){ ctx.spawn=wide_submit; ctx.barrier=wide_barrier; }
         tbvh_bvh *h;
         CHECK(!tbvh_create(layout,&ctx,&h));
         CHECK(!tbvh_set_build_settings(h,&s));
@@ -118,6 +132,7 @@ static void wide_build(int layout, int mode) {
                 CHECK(fwrite(data,1,size,stdout)==size);
             }
         }
+        if(!fail && (mode==15 || mode==19)) CHECK(p.parallel_calls>0);
         if(!fail){ count=p.next-2; putchar(count); }
         else CHECK(p.next==fail+2);
         tbvh_destroy(h);

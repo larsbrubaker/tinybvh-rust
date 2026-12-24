@@ -14,6 +14,9 @@ impl Pool {
             log: Mutex::default(),
         }
     }
+    pub fn job(&self, event: &str) {
+        self.log.lock().unwrap().1.push_str(event);
+    }
     pub fn schedule(&self, n: u32) {
         write!(self.log.lock().unwrap().1, " P{n}").unwrap();
     }
@@ -77,7 +80,16 @@ impl HandleAllocator for Pool {
                 | HandlePart::FragmentCounter
                 | HandlePart::NodeCounter
                 | HandlePart::HplocClusters(_) => *self.width.get().unwrap(),
-                HandlePart::PresplitCounts(_) => 4,
+                HandlePart::BonsaiParts(_) => 320,
+                HandlePart::BonsaiTask => 448,
+                HandlePart::BonsaiMasks(_) => 1,
+                HandlePart::BonsaiPromoted(_) => 32,
+                HandlePart::BonsaiCells(_) => 8,
+                HandlePart::BonsaiHistogram(_)
+                | HandlePart::BonsaiOrder(_)
+                | HandlePart::BonsaiVacated(_)
+                | HandlePart::BonsaiOffsets(_)
+                | HandlePart::PresplitCounts(_) => 4,
                 HandlePart::CompactJobs(_) => 5 * self.width.get().unwrap(),
                 HandlePart::WideNodes(_) => size_of::<T>().next_multiple_of(16),
                 _ => size_of::<T>(),

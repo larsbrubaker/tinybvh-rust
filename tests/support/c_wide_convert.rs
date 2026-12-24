@@ -13,6 +13,22 @@ fn reverse(n: u32, body: &(dyn Fn(u32) + Sync)) {
         body(i);
     }
 }
+fn submit(job: Box<dyn FnOnce() + Send>) {
+    ACTIVE.lock().unwrap().upgrade().unwrap().job(" S");
+    job();
+}
+fn barrier() {
+    ACTIVE.lock().unwrap().upgrade().unwrap().job(" B");
+}
+fn parallel(n: u32, body: &(dyn Fn(u32) + Sync)) {
+    assert!(n > 1);
+    let pool = ACTIVE.lock().unwrap().upgrade().unwrap();
+    pool.schedule(n);
+    std::thread::scope(|scope| {
+        scope.spawn(|| (1..n).step_by(2).for_each(body));
+        (0..n).step_by(2).for_each(body);
+    });
+}
 pub fn compare(input: &mut &[u8], path: &str, disk: bool) {
     macro_rules! payload {
         (Packed, $data:ident) => {
@@ -125,9 +141,9 @@ macro_rules! check_stream {
 }
 
 pub fn direct(input: &mut &[u8], path: &str) {
-    for mode in 0..15 {
+    for mode in 0..20 {
         let steps = match mode {
-            3 => 1,
+            3 | 19 => 1,
             4 => 3,
             _ => 4,
         };
@@ -137,6 +153,9 @@ pub fn direct(input: &mut &[u8], path: &str) {
                     0 => 2,
                     11 => 32768,
                     13 => 300,
+                    15 => 8192,
+                    16..=18 => 997,
+                    19 => 50000,
                     _ => 64,
                 };
                 let mesh: Vec<_> = (0..n)
@@ -188,12 +207,30 @@ pub fn direct(input: &mut &[u8], path: &str) {
                     }
                     _ => 0,
                 };
+                if mode >= 15 {
+                    settings.flags |= BUILD_THREADED | BUILD_USE_SIMD;
+                }
+                if matches!(mode, 17 | 18) {
+                    settings.flags &= !BUILD_BINNED;
+                    settings.bonsai_grid_prims = 32;
+                }
+                if mode == 18 {
+                    settings.flags |= BUILD_SPATIAL_SPLITS;
+                }
                 let (mut fail, mut count) = (0, 0);
                 while fail <= count {
                     let pool = Arc::new(Pool::new(fail));
                     let mut ctx = BvhContext::serial();
-                    if mode == 11 {
-                        ctx.parallel_for = Some(&reverse);
+                    if mode == 19 {
+                        ctx.spawn = Some(&submit);
+                        ctx.barrier = Some(&barrier);
+                    }
+                    if mode == 11 || mode >= 15 {
+                        ctx.parallel_for = if mode == 11 {
+                            Some(&reverse)
+                        } else {
+                            Some(&parallel)
+                        };
                         *ACTIVE.lock().unwrap() = Arc::downgrade(&pool);
                     }
                     let mut h =

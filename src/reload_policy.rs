@@ -502,3 +502,81 @@ pub(crate) fn presplit_capacity(n: usize, extra: usize, limit: usize) -> Option<
         _ => None,
     }
 }
+
+// The postpass can remove duplicate IDs without changing the declared
+// fragment count. Bound the bitmap by both the header and the physical
+// capacity of the records, even for an untrusted header.
+#[cfg_attr(verus_keep_ghost, verus_spec(n =>
+    ensures
+        n <= declared && n <= capacity,
+        n == declared || n == capacity,
+))]
+pub(crate) fn packed_id_slots(declared: usize, capacity: usize) -> usize {
+    declared.min(capacity)
+}
+
+// A packed cache has no vertex array. Its triCount includes presplit
+// fragments, while stored IDs still address a dense prefix of source
+// triangles. The saved build flags may have changed since construction.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures
+        result.is_some() ==> 0 < result.unwrap() <= seen.len() <= declared <= references,
+        result.is_some() ==> forall|i:int| 0 <= i < seen.len() ==>
+            (seen@[i] == (i < result.unwrap())),
+        result.is_some() && declared != references ==> result.unwrap() == declared,
+))]
+pub(crate) fn packed_source_count(
+    seen: &[bool],
+    declared: usize,
+    references: usize,
+) -> Option<usize> {
+    if seen.len() > declared
+        || declared > references
+        || (declared != references && seen.len() != declared)
+    {
+        return None;
+    }
+    let mut end = seen.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= seen.len() <= declared <= references,
+            declared != references ==> end == declared,
+            forall|k:int| end <= k < seen.len() ==> !seen@[k],
+        decreases end,
+    ))]
+    while declared == references && end > 0 && !seen[end - 1] {
+        end -= 1;
+    }
+    let prefix = &seen[..end];
+    if end == 0 || !valid_face_prefix(prefix, false) {
+        return None;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall|i:int| 0 <= i < seen.len() implies
+            (seen@[i] == (i < end)) by {
+            if i < end {
+                assert(prefix@[i]);
+                assert(prefix@[i] == seen@[i]);
+            }
+        }
+    }
+    Some(end)
+}
+
+#[test]
+fn packed_source_ids_are_contiguous() {
+    assert_eq!(packed_id_slots(usize::MAX, 2), 2);
+    assert_eq!(packed_source_count(&[true, true], 4, 4), Some(2));
+    assert_eq!(packed_source_count(&[true, true], 4, 5), None);
+    assert_eq!(packed_source_count(&[true, true], 1, 2), None);
+    assert_eq!(
+        packed_source_count(&[true, true, false, false], 4, 4),
+        Some(2)
+    );
+    assert_eq!(packed_source_count(&[true, false, true, false], 4, 4), None);
+    assert_eq!(packed_source_count(&[false, false], 2, 2), None);
+    assert_eq!(packed_source_count(&[true, false], 2, 3), None);
+    assert_eq!(packed_source_count(&[true, true], 2, 1), None);
+    assert_eq!(packed_source_count(&[true, true], 2, 3), Some(2));
+}

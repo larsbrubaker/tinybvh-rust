@@ -241,7 +241,7 @@ where
 {
     let mut cpu = CpuBvh::<M>::load_handle(bytes, ctx, header)
         .map_err(|e| conversion_failed(e, name, header))?;
-    let count = cpu.source_count();
+    let count = cpu.declared_count();
     check_count(name, count, geometry)?;
     cpu.set_kernel(kernel);
     Ok((ProtocolCpu::from_packed(cpu), count))
