@@ -247,8 +247,8 @@ impl<'a> SingleHandle<'a> {
                 return result;
             }
             Tree::Wide(w) => {
-                let result = w.build(input, s, quality, self.header.kernel, self.header.context);
-                self.header.broken = result == Err(Code::Fatal);
+                let result = w.build(input, s, quality, &mut self.header);
+                self.header.broken = matches!(result, Err(Code::Fatal | Code::OutOfMemory));
                 return result;
             }
             Tree::Binary(slot) => {

@@ -30,10 +30,10 @@ impl Wide<'_> {
             Self::Cw(v) => v.packed().save(out),
             Self::Amd4(v) => v.packed().save(out),
             Self::Amd8(v) => v.packed().save(out),
-            Self::LoadedGpu4(v) => v.save(out),
-            Self::LoadedCw(v) => v.save(out),
-            Self::LoadedAmd4(v) => v.save(out),
-            Self::LoadedAmd8(v) => v.save(out),
+            Self::DeviceGpu4(v, _) => v.save(out),
+            Self::DeviceCw(v, _) => v.save(out),
+            Self::DeviceAmd4(v, _) => v.save(out),
+            Self::DeviceAmd8(v, _) => v.save(out),
         }
         .map_err(|_| fail(Code::Io, "tbvh_save: cannot encode packed cache"))
     }
@@ -45,16 +45,17 @@ impl Wide<'_> {
         header: &Storage<Header>,
     ) -> crate::packed_load::Result<Self> {
         Ok(match self.layout() {
-            Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load_handle(bytes, ctx, header)?),
-            Layout::Cw => Self::LoadedCw(
+            Layout::Gpu4 => Self::DeviceGpu4(Gpu4Bvh::load_handle(bytes, ctx, header)?, None),
+            Layout::Cw => Self::DeviceCw(
                 CwFormat {
                     precomputed: false,
                     avx2_order: kernel == CpuKernel::Avx2,
                 }
                 .load_handle(bytes, ctx, header)?,
+                None,
             ),
-            Layout::Amd4 => Self::LoadedAmd4(Amd4Bvh::load_handle(bytes, ctx, header)?),
-            Layout::Amd8 => Self::LoadedAmd8(Amd8Bvh::load_handle(bytes, ctx, header)?),
+            Layout::Amd4 => Self::DeviceAmd4(Amd4Bvh::load_handle(bytes, ctx, header)?, None),
+            Layout::Amd8 => Self::DeviceAmd8(Amd8Bvh::load_handle(bytes, ctx, header)?, None),
             _ => unreachable!("wide GPU layout"),
         })
     }

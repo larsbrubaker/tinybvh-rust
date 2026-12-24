@@ -183,7 +183,7 @@ impl Amd8Bvh {
     ) -> Self {
         let nodes = wide.nodes();
         blocks.clear();
-        blocks.reserve_exact(128.max(tree.geometry.view().count() / 2));
+        blocks.reserve_exact(crate::wide_state::gpu8_initial(tree.tri_count));
         blocks.resize(8, [0; 4]);
         let mut stack = vec![[0, 0, u32::MAX]];
         while let Some(task) = stack.pop() {
@@ -202,14 +202,15 @@ impl Amd8Bvh {
         }
     }
 
-    // Static CWBVH8_AMD_HW::Load calls ConvertFrom with compact=true.
-    // Release all three pending-node arrays before allocating the trimmed copy.
-    pub(super) fn from_supplied(
+    // Build, Optimize and static Load all use compact=true. Release all
+    // three pending-node arrays before allocating the trimmed copy.
+    pub(crate) fn repack_supplied(
         tree: &Bvh<'_>,
         wide: &Mbvh<8>,
         header: &Storage<Header>,
+        previous: Option<Self>,
     ) -> io::Result<Self> {
-        let mut blocks = Blocks::new(tree, header)?;
+        let mut blocks = Blocks::new(tree, header, previous.map(|old| old.blocks))?;
         let mut stack = Stack::<3>::new(header)?;
         blocks.vector().resize(8, [0; 4]);
         stack.push([0, 0, u32::MAX])?;
@@ -221,9 +222,11 @@ impl Amd8Bvh {
         }
         drop(stack);
         blocks.trim()?;
+        let mut cache = super::gpu_cache::Metadata::new(tree, wide);
+        cache.info.costs = wide.costs();
         Ok(Self {
             blocks: blocks.finish(),
-            cache: super::gpu_cache::Metadata::new(tree, wide),
+            cache,
         })
     }
 

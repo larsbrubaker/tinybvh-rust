@@ -14,13 +14,40 @@ pub(in super::super) struct Blocks<'a> {
 }
 
 impl<'a> Blocks<'a> {
-    pub(in super::super) fn new(tree: &Bvh<'_>, header: &'a Storage<Header>) -> Result<Self> {
-        let count = 128.max(tree.geometry.view().count() / 2);
-        let data = header
-            .buffer(HandlePart::GpuBlocks(count))
-            .ok_or(OutOfMemory)?;
+    // At the start of a conversion both layouts free an undersized
+    // allocation before requesting a replacement. During growth and
+    // trimming, replace() must keep the old contents until after copying.
+    fn acquire(
+        header: &Storage<Header>,
+        part: HandlePart,
+        previous: Option<Data<Block>>,
+    ) -> Result<Storage<Block>> {
+        if let Some(mut storage) = previous.and_then(|old| old.into_supplied(part.count())) {
+            storage.vector().clear();
+            return Ok(storage);
+        }
+        header.buffer(part).ok_or_else(|| OutOfMemory.into())
+    }
+
+    pub(in super::super) fn new(
+        tree: &Bvh<'_>,
+        header: &'a Storage<Header>,
+        previous: Option<Data<Block>>,
+    ) -> Result<Self> {
+        // triCount includes presplit fragments but excludes SBVH index slack.
+        let count = crate::wide_state::gpu8_initial(tree.tri_count);
+        let data = Self::acquire(header, HandlePart::GpuBlocks(count), previous)?;
         Ok(Self { header, data })
     }
+
+    pub(in super::super) fn triangles(
+        &self,
+        count: usize,
+        previous: Option<Data<Block>>,
+    ) -> Result<Storage<Block>> {
+        Self::acquire(self.header, HandlePart::GpuTriangleBlocks(count), previous)
+    }
+
     pub(in super::super) fn vector(&mut self) -> &mut Vec<Block> {
         self.data.vector()
     }
@@ -132,7 +159,7 @@ impl Amd8Bvh {
             return Self::load_in(bytes, Some(ctx), owner);
         }
         convert(bytes, header, 2, |tree, wide| {
-            let mut output = Self::from_supplied(tree, wide, header)?;
+            let mut output = Self::repack_supplied(tree, wide, header, None)?;
             output.cache.info.saved_settings = tree.take_conversion_settings();
             Ok(output)
         })
@@ -152,7 +179,7 @@ impl CwFormat {
         }
         debug_assert!(!self.precomputed);
         convert(bytes, header, 3, |tree, wide| {
-            let mut output = CwBvh::from_supplied(tree, wide, header, self.avx2_order)?;
+            let mut output = CwBvh::repack_supplied(tree, wide, header, None, self.avx2_order)?;
             output.cache.info.saved_settings = tree.take_conversion_settings();
             Ok(output)
         })

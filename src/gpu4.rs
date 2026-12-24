@@ -59,7 +59,7 @@ impl Gpu4Bvh {
         } else {
             wide.allocated_nodes()
         };
-        let capacity = crate::wide_state::gpu4_pool(slots, tree.geometry.view().count(), false)
+        let capacity = crate::wide_state::gpu4_pool(slots, tree.tri_count as usize, false)
             .ok_or_else(super::cache::invalid)?;
         blocks.clear();
         blocks.reserve_exact(capacity);

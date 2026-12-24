@@ -224,7 +224,7 @@ fn caller_geometry_overrides_cache_trailer() {
     depth::write(&dir);
     let data = oracle(CpuKernel::native(), &dir, prefix);
     let mut remaining = &data[..];
-    wide_convert::direct(&mut remaining);
+    wide_convert::direct(&mut remaining, prefix);
     let mut disk_data = remaining;
     wide_convert::compare(&mut remaining, prefix, false);
     wide_convert::compare(&mut disk_data, prefix, true);

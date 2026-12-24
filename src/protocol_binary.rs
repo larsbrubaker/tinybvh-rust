@@ -345,6 +345,20 @@ impl<'a> ProtocolBinary<'a> {
         self.prepare_wide(header, 4)
     }
 
+    // AMD4, AMD8 and CWBVH call SplitLeafs only during Build. GPU4
+    // always goes straight to MBVH::ConvertFrom. All four Optimize
+    // paths recollapse the existing leaves without another split pass.
+    // In both cases ConvertFrom requires an ordered binary source.
+    #[allow(dead_code, reason = "GPU layouts only use the f32 instantiation")]
+    pub(crate) fn prepare_gpu_build(
+        &mut self,
+        header: &Buffer<Header>,
+        limit: Index,
+        editing: bool,
+    ) -> std::io::Result<()> {
+        self.prepare_wide(header, if editing { 0 } else { limit })
+    }
+
     pub(crate) fn prepare_wide_cache(
         &mut self,
         header: &Buffer<Header>,

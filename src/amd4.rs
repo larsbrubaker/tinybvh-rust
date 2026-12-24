@@ -62,9 +62,8 @@ impl Amd4Bvh {
         mut blocks: Vec<Block>,
     ) -> Self {
         let nodes = wide.nodes();
-        let capacity =
-            crate::wide_state::gpu4_pool(nodes.len(), tree.geometry.view().count(), true)
-                .expect("AMD device offset exceeds 32 bits");
+        let capacity = crate::wide_state::gpu4_pool(nodes.len(), tree.tri_count as usize, true)
+            .expect("AMD device offset exceeds 32 bits");
         blocks.clear();
         blocks.reserve_exact(capacity);
         Self::emit_blocks(tree, wide, &mut blocks);

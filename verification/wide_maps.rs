@@ -1,7 +1,26 @@
-use crate::wide_state::{after_rebuild, pool_bound, rebuild_pool, reuse_supplied, cpu_lines};
+use crate::wide_state::{after_rebuild, pool_bound, rebuild_pool, reuse_supplied, cpu_lines, gpu8_initial, gpu_growth};
 use vstd::prelude::*;
 
 verus! {
+
+// More fragments cannot lower the initial request. Both encoders can
+// place their root and the largest possible first emission in that pool.
+// GFX12 additionally limits the entire address space to 2^28 blocks.
+fn first_gpu_emission(original: u32, fragments: u32, amd: bool)
+    requires original <= fragments,
+{
+    let initial = gpu8_initial(fragments);
+    let original_size = gpu8_initial(original);
+    assert(original_size <= initial);
+    let limit: usize = if amd { 268435456 } else { u32::MAX as usize };
+    let root: usize = if amd { 8 } else { 5 };
+    let emission: usize = if amd { 64 } else { 45 };
+    let next = gpu_growth(initial, root, emission, limit);
+    assert(initial <= limit ==> next == Some(initial));
+    assert(initial > limit ==> next.is_none());
+    let reuse = reuse_supplied(original_size, initial);
+    assert(initial > original_size ==> !reuse);
+}
 
 // If the previous caller allocation is reused, every emitted line,
 // including the BVH8 null leaf, fits in the allocation. Extra physical

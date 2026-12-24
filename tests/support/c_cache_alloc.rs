@@ -65,6 +65,19 @@ impl HandleAllocator for Pool {
                 | HandlePart::OptimizeWinners(_)
                 | HandlePart::OptimizeLeaves(_)
                 | HandlePart::OptimizeCounts(_) => *self.width.get().unwrap(),
+                HandlePart::SweepBounds(_) | HandlePart::SweepTemporary(_) => {
+                    6 * self.width.get().unwrap()
+                }
+                HandlePart::SpatialBounds(_) | HandlePart::HplocTree(_) => {
+                    8 * self.width.get().unwrap()
+                }
+                HandlePart::SpatialEnter(_)
+                | HandlePart::SpatialExit(_)
+                | HandlePart::SpatialTemporary(_)
+                | HandlePart::FragmentCounter
+                | HandlePart::NodeCounter
+                | HandlePart::HplocClusters(_) => *self.width.get().unwrap(),
+                HandlePart::PresplitCounts(_) => 4,
                 HandlePart::CompactJobs(_) => 5 * self.width.get().unwrap(),
                 HandlePart::WideNodes(_) => size_of::<T>().next_multiple_of(16),
                 _ => size_of::<T>(),

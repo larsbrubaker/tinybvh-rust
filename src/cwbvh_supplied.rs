@@ -1,9 +1,9 @@
-// BVH8_CWBVH::ConvertFrom for binary-cache loading through a handle.
+// BVH8_CWBVH::ConvertFrom for handle builds, optimization and cache loading.
 use super::super::gpu_cache::{
     supplied8::{Blocks, Stack},
     Metadata,
 };
-use super::{edges, Block, Bvh, CwBvh, CwKernel, Emitter, Mbvh};
+use super::{edges, Bvh, CwBvh, CwKernel, Emitter, Mbvh};
 use crate::{
     c_api::{
         allocation::{Header, Storage},
@@ -17,10 +17,11 @@ use std::io::{
 };
 
 impl CwBvh {
-    pub(crate) fn from_supplied(
+    pub(crate) fn repack_supplied(
         tree: &Bvh<'_>,
         wide: &Mbvh<8>,
         header: &Storage<Header>,
+        previous: Option<Self>,
         avx2: bool,
     ) -> Result<Self> {
         let emit = Emitter {
@@ -29,15 +30,19 @@ impl CwBvh {
             stride: 3,
             avx2,
         };
-        let mut nodes = Blocks::new(tree, header)?;
+        // The triangle stream has its own capacity and is never trimmed.
+        // Resolve its reuse only after the node pool has been acquired.
+        let (old_nodes, old_triangles, kernel) = match previous {
+            Some(old) => (Some(old.nodes), Some(old.triangles), old.kernel),
+            None => (None, None, CwKernel::Host),
+        };
+        let mut nodes = Blocks::new(tree, header, old_nodes)?;
         let n = emit.indices.len();
         let capacity = n
             .checked_mul(emit.stride)
             .filter(|&size| size <= u32::MAX as usize)
             .ok_or(InvalidData)?;
-        let mut triangles = header
-            .buffer::<Block>(HandlePart::GpuTriangleBlocks(capacity))
-            .ok_or(OutOfMemory)?;
+        let mut triangles = nodes.triangles(capacity, old_triangles)?;
         let mut stack = Stack::<2>::new(header)?;
         stack.push([0, 0])?;
         nodes.vector().resize(5, [0; 4]);
@@ -58,12 +63,14 @@ impl CwBvh {
         }
         drop(order);
         nodes.trim()?;
+        let mut cache = Metadata::new(tree, wide);
+        cache.info.costs = wide.costs();
         Ok(Self {
-            cache: Metadata::new(tree, wide),
+            cache,
             nodes: nodes.finish(),
             triangles: Data::from_supplied(triangles),
             stride: emit.stride,
-            kernel: CwKernel::Host,
+            kernel,
         })
     }
 }

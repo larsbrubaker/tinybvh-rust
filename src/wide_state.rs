@@ -97,6 +97,22 @@ pub(crate) fn gpu_growth(
     Some(need.max(capacity + capacity / 2))
 }
 
+// CWBVH and GFX12 start with at least 128 blocks. tri_count is the
+// count after presplitting, independent of the live SBVH index count.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == if tri_count < 256 { 128int } else { (tri_count as int) / 2 },
+        128 <= r <= u32::MAX / 2,
+))]
+pub(crate) fn gpu8_initial(tri_count: u32) -> usize {
+    if tri_count < 256 {
+        128
+    } else {
+        (tri_count / 2) as usize
+    }
+}
+
 // GPU4 reserves four blocks per wide node and six per triangle.
 // BOX32 includes worst-case alignment padding and caps its pool at 4 GiB.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>

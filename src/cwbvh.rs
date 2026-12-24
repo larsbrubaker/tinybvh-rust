@@ -400,7 +400,7 @@ impl CwBvh {
             stride,
             avx2,
         };
-        let mut nodes = Vec::with_capacity(128.max(tree.geometry.view().count() / 2));
+        let mut nodes = Vec::with_capacity(crate::wide_state::gpu8_initial(tree.tri_count));
         nodes.resize(5, [0; 4]);
         let mut order = Vec::with_capacity(emit.indices.len());
         let mut stack = vec![[0, 0]];

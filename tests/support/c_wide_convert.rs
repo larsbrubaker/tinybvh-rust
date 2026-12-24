@@ -97,15 +97,56 @@ pub fn compare(input: &mut &[u8], path: &str, disk: bool) {
     }
 }
 
-pub fn direct(input: &mut &[u8]) {
-    for mode in 0..7 {
+macro_rules! check_stream {
+    (Packed,$data:ident,$input:ident,$mode:ident,$step:ident,$layout:ident) => {
+        for (i, line) in $data.iter().enumerate() {
+            assert_eq!(
+                line.0,
+                take::<64>($input),
+                "{} mode {} step {} line {i}",
+                stringify!($layout),
+                $mode,
+                $step
+            );
+        }
+    };
+    (Blocks,$data:ident,$input:ident,$mode:ident,$step:ident,$layout:ident) => {
+        for (i, block) in $data.iter().enumerate() {
+            assert_eq!(
+                *block,
+                std::array::from_fn(|_| u32::from_ne_bytes(take($input))),
+                "{} mode {} step {} block {i}",
+                stringify!($layout),
+                $mode,
+                $step
+            );
+        }
+    };
+}
+
+pub fn direct(input: &mut &[u8], path: &str) {
+    for mode in 0..15 {
+        let steps = match mode {
+            3 => 1,
+            4 => 3,
+            _ => 4,
+        };
         macro_rules! case {
-            ($layout:ident,$handle:ident,$view:ident,$float:ty) => {{
-                let n = if mode == 0 { 2 } else { 64 };
+            ($layout:ident,$handle:ident,$view:ident,$float:ty,$kind:ident) => {{
+                let n = match mode {
+                    0 => 2,
+                    11 => 32768,
+                    13 => 300,
+                    _ => 64,
+                };
                 let mesh: Vec<_> = (0..n)
                     .map(|i| {
                         let x = (2 * i) as $float;
-                        [[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]]
+                        [
+                            [x, 0., 0.],
+                            [x + if mode == 13 { 1.5 } else { 1. }, 0., 0.],
+                            [x, 1., 0.],
+                        ]
                     })
                     .collect();
                 let mut moved = mesh.clone();
@@ -114,6 +155,10 @@ pub fn direct(input: &mut &[u8]) {
                         v[2] = (i % 3) as $float;
                     }
                 }
+                let faces: Vec<_> = (0..64)
+                    .rev()
+                    .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+                    .collect();
                 let mut settings = Settings {
                     flags: BUILD_BINNED,
                     ..Default::default()
@@ -128,23 +173,62 @@ pub fn direct(input: &mut &[u8]) {
                 if mode == 3 {
                     settings.flags |= BUILD_DISCARD_INTERMEDIATES;
                 }
+                settings.flags |= match mode {
+                    7 => BUILD_FULL_SWEEP,
+                    8 => BUILD_HPLOC,
+                    9 => BUILD_SPATIAL_SPLITS,
+                    10 => {
+                        settings.presplit_factor = 1.25;
+                        BUILD_PRESPLIT
+                    }
+                    11 => BUILD_THREADED,
+                    13 => {
+                        settings.presplit_factor = 1.5;
+                        BUILD_PRESPLIT
+                    }
+                    _ => 0,
+                };
                 let (mut fail, mut count) = (0, 0);
                 while fail <= count {
                     let pool = Arc::new(Pool::new(fail));
-                    let mut h = $handle::new_with_allocator(
-                        Layout::$layout as i32,
-                        &BvhContext::serial(),
-                        pool.clone(),
-                    )
-                    .unwrap();
+                    let mut ctx = BvhContext::serial();
+                    if mode == 11 {
+                        ctx.parallel_for = Some(&reverse);
+                        *ACTIVE.lock().unwrap() = Arc::downgrade(&pool);
+                    }
+                    let mut h =
+                        $handle::new_with_allocator(Layout::$layout as i32, &ctx, pool.clone())
+                            .unwrap();
                     h.set_settings(settings).unwrap();
-                    for step in 0..4 {
+                    for step in 0..steps {
+                        if mode == 12 && step == 1 {
+                            h.save(path).unwrap();
+                            let load = h.load(path, None);
+                            pool.trace(input);
+                            status(input, load);
+                            if load.is_err() {
+                                assert_ne!(fail, 0);
+                                break;
+                            }
+                        }
+                        if step == 2
+                            && matches!(
+                                Layout::$layout,
+                                Layout::Gpu4 | Layout::Amd4 | Layout::Amd8 | Layout::Cw
+                            )
+                        {
+                            continue;
+                        }
                         if mode == 4 && step == 2 {
                             let mut edit = settings;
                             edit.flags |= BUILD_DISCARD_INTERMEDIATES;
                             h.set_settings(edit).unwrap();
                         }
                         let r = match step {
+                            0 | 1 if mode == 14 => {
+                                h.build_indexed(mesh.as_flattened(), &faces, Quality::Default)
+                            }
+                            2 if mode == 14 => h.refit_indexed(moved.as_flattened(), &faces),
                             0 if mode == 5 => h.build(&mesh[..2], Quality::Default),
                             0 | 1 => h.build(&mesh, Quality::Default),
                             2 => h.refit(&moved),
@@ -153,6 +237,9 @@ pub fn direct(input: &mut &[u8]) {
                         pool.trace(input);
                         status(input, r);
                         status(input, h.info().map(|_| ()));
+                        if r == Err(Code::NotRefittable) && step == 2 {
+                            continue;
+                        }
                         if r.is_err() {
                             h.set_kernel(tinybvh_rust::CpuKernel::Scalar);
                             assert_ne!(fail, 0);
@@ -161,23 +248,36 @@ pub fn direct(input: &mut &[u8]) {
                         if fail != 0 {
                             continue;
                         }
-                        super::info(input, h.info().unwrap());
-                        let len = u32::from_ne_bytes(take(input)) as usize;
-                        let $view::Packed(data) = h.buffer(Buffer::Nodes).unwrap() else {
-                            panic!()
-                        };
-                        pool.owns(data);
-                        assert_eq!(len, std::mem::size_of_val(data));
-                        for (i, line) in data.iter().enumerate() {
-                            assert_eq!(
-                                line.0,
-                                take::<64>(input),
-                                "{} mode {mode} step {step} line {i}",
-                                stringify!($layout)
-                            );
+                        if mode == 13 && step == 0 {
+                            let mut native = $handle::new(Layout::$layout as i32).unwrap();
+                            native.set_settings(settings).unwrap();
+                            native.build(&mesh, Quality::Default).unwrap();
+                            let mut snapshot = *input;
+                            super::info(&mut snapshot, native.info().unwrap());
+                            assert_eq!(native.info().unwrap().prim_count, 600);
                         }
-                        if mode == 3 || (mode == 4 && step == 2) {
-                            break;
+                        super::info(input, h.info().unwrap());
+                        if mode != 3 && mode != 4 {
+                            let cost = h.sah_cost();
+                            status(input, cost.map(|_| ()));
+                            if let Ok(value) = cost {
+                                assert_eq!(
+                                    value.to_ne_bytes(),
+                                    take(input),
+                                    "{} mode {mode} step {step} SAH",
+                                    stringify!($layout)
+                                );
+                            }
+                        }
+                        let streams = if Layout::$layout == Layout::Cw { 2 } else { 1 };
+                        for which in [Buffer::Nodes, Buffer::Triangles].into_iter().take(streams) {
+                            let len = u32::from_ne_bytes(take(input)) as usize;
+                            let $view::$kind(data) = h.buffer(which).unwrap() else {
+                                panic!()
+                            };
+                            pool.owns(data);
+                            assert_eq!(len, std::mem::size_of_val(data));
+                            check_stream!($kind, data, input, mode, step, $layout);
                         }
                     }
                     if fail == 0 {
@@ -190,8 +290,12 @@ pub fn direct(input: &mut &[u8]) {
                 }
             }};
         }
-        case!(Cpu4Double, DoubleHandle, DoubleBuffer, f64);
-        case!(Cpu4, SingleHandle, SingleBuffer, f32);
-        case!(Cpu8, SingleHandle, SingleBuffer, f32);
+        case!(Gpu4, SingleHandle, SingleBuffer, f32, Blocks);
+        case!(Amd4, SingleHandle, SingleBuffer, f32, Blocks);
+        case!(Amd8, SingleHandle, SingleBuffer, f32, Blocks);
+        case!(Cw, SingleHandle, SingleBuffer, f32, Blocks);
+        case!(Cpu4Double, DoubleHandle, DoubleBuffer, f64, Packed);
+        case!(Cpu4, SingleHandle, SingleBuffer, f32, Packed);
+        case!(Cpu8, SingleHandle, SingleBuffer, f32, Packed);
     }
 }
