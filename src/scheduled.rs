@@ -66,7 +66,7 @@ pub(super) fn run_counted(
     nodes.resize(2 * n, Node::default());
     ids.resize(n, 0);
     let mut group = Group::new(ctx, nodes, ids, 2, 1);
-    Arc::get_mut(&mut group).unwrap().counter = counter;
+    group.set_counter(counter, 2);
     group.task::<_, true>(work, 0, root, 0);
     ctx.barrier();
     group.finish()
@@ -88,7 +88,19 @@ impl Group {
             pending: AtomicUsize::new(roots),
         })
     }
+    pub(super) fn set_counter(self: &mut Arc<Self>, counter: Option<Counter>, first: usize) {
+        if let Some(c) = &counter {
+            c.store(first, Relaxed);
+        }
+        Arc::get_mut(self).unwrap().counter = counter;
+    }
     pub(super) fn finish(self: Arc<Self>) -> (Vec<Node>, Vec<Index>) {
+        self.finish_retaining(&mut None)
+    }
+    pub(super) fn finish_retaining(
+        self: Arc<Self>,
+        retained: &mut Option<Counter>,
+    ) -> (Vec<Node>, Vec<Index>) {
         let group = Arc::into_inner(self).expect("barrier returned with outstanding jobs");
         assert_eq!(
             group.pending.into_inner(),
@@ -102,6 +114,7 @@ impl Group {
             .load(Relaxed);
         let mut out = group.output.into_inner().unwrap();
         out.nodes.truncate(used);
+        *retained = group.counter;
         (out.nodes, out.ids)
     }
 

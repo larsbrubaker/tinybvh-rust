@@ -413,7 +413,7 @@ fn invalid_simd_budget_keeps_existing_tree() {
 }
 
 #[test]
-fn small_simd_rebuild_preserves_the_supplied_vector_capacity() {
+fn small_simd_rebuild_reuses_bonsai_buffers() {
     let mesh: Vec<_> = (0..1000)
         .map(|i| {
             let z = i as f32;
@@ -436,13 +436,15 @@ fn small_simd_rebuild_preserves_the_supplied_vector_capacity() {
         ..Default::default()
     })
     .unwrap();
+    let before = pool.released.lock().unwrap().len();
     h.build(&mesh[..5], Quality::Default).unwrap();
+    assert_eq!(pool.released.lock().unwrap().len(), before);
     drop(h);
     assert!(pool
         .released
         .lock()
         .unwrap()
-        .contains(&HandlePart::Nodes(10)));
+        .contains(&HandlePart::Nodes(2000)));
 }
 
 #[test]

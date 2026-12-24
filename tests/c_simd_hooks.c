@@ -68,11 +68,12 @@ static void build(tbvh_layout layout, uint32_t n, int presplit, int loops) {
 }
 
 #include "support/c_simd_alloc.h"
+#include "support/c_bonsai_alloc.h"
 int main(int argc, char **argv) {
     build(TBVH_LAYOUT_BVH, 50000, 0, 1);
     build(TBVH_LAYOUT_BVH, N, 1, 1);
     build(TBVH_LAYOUT_BVH, N, 0, 0);
     build(TBVH_LAYOUT_BVH4_CPU, N, 0, 1);
     build(TBVH_LAYOUT_BVH8_CPU, N, 1, 1);
-    if (argc>1) simd_storage(atoi(argv[1]));
+    if (argc>1) {simd_storage(atoi(argv[1]));bonsai_storage();}
 }

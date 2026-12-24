@@ -164,8 +164,8 @@ impl<'a> ProtocolInput<'a> {
 // The live tree owns the node and permutation vectors until replacement.
 // Fragments stay here between builds. Return all three to the same allocator.
 pub(super) struct BinaryBuffers {
-    nodes: Buffer<Node>,
-    indices: Buffer<Index>,
+    pub(super) nodes: Buffer<Node>,
+    pub(super) indices: Buffer<Index>,
     pub(super) fragments: Buffer<Node>,
     pub(super) avx: Option<Buffer<std::sync::atomic::AtomicU32>>,
     pub(super) spatial: Option<Box<super::hq::storage::Workspace>>,
@@ -173,23 +173,36 @@ pub(super) struct BinaryBuffers {
     pub(super) presplit: Option<Node>,
     pub(super) counter: Option<super::scheduled::Counter>,
     pub(super) sweep: Option<Box<super::sweep::Workspace>>,
+    pub(super) bonsai_ready: bool,
     slots: usize,
 }
 
 impl BinaryBuffers {
     fn reserve(header: &Buffer<Header>, slots: usize) -> Option<Box<Self>> {
-        Some(Box::new(Self {
+        let nodes = header.buffer(HandlePart::Nodes(slots))?;
+        let indices = header.buffer(HandlePart::Indices(slots / 2))?;
+        let fragments = header.buffer(HandlePart::Fragments(slots / 2))?;
+        Some(Self::new(nodes, indices, fragments, slots))
+    }
+    pub(super) fn new(
+        nodes: Buffer<Node>,
+        indices: Buffer<Index>,
+        fragments: Buffer<Node>,
+        slots: usize,
+    ) -> Box<Self> {
+        Box::new(Self {
+            bonsai_ready: false,
             avx: None,
             spatial: None,
             sweep: None,
             hploc: None,
             presplit: None,
             counter: None,
-            nodes: header.buffer(HandlePart::Nodes(slots))?,
-            indices: header.buffer(HandlePart::Indices(slots / 2))?,
-            fragments: header.buffer(HandlePart::Fragments(slots / 2))?,
+            nodes,
+            indices,
+            fragments,
             slots,
-        }))
+        })
     }
 
     fn compact(
@@ -288,7 +301,7 @@ impl<'a> ProtocolBinary<'a> {
             && !scalar
             && !settings.use_spatial_splits
             && super::SIMD_BUILD.zip(settings.simd).is_some();
-        let supplied_simd = simd && settings.binned_bvh && header.context.is_some();
+        let supplied_simd = simd && header.context.is_some();
         let (factor, capacity) = input.presplit_budget(settings, quick)?;
         self.recover_buffers();
         // The ordinary handle uses the native parallel presplit preparer.
@@ -383,6 +396,11 @@ impl<'a> ProtocolBinary<'a> {
                 .ok_or_else(|| header.allocation_failed())?;
             }
             storage.presplit = Some(root);
+            if !settings.binned_bvh {
+                storage.bonsai_ready =
+                    super::SUPPLIED_BONSAI.unwrap()(header, &mut storage, settings, scheduled)
+                        .ok_or_else(|| header.allocation_failed())?;
+            }
         }
         if !quick && settings.use_full_sweep && actual > 1 && header.context.is_some() {
             let fragments = storage.fragments.vector();

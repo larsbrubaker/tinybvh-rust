@@ -8,7 +8,7 @@ use crate::{
 struct Slice<'a> {
     start: usize,
     keys: Vec<u32>,
-    hist: Vec<u32>,
+    hist: &'a mut [u32],
     runs: Vec<&'a mut [u32]>,
 }
 
@@ -19,6 +19,21 @@ pub(super) fn scatter(
     ids: &mut [u32],
     ctx: &BvhContext<'_>,
 ) -> Vec<Node> {
+    let grid: usize = dim.iter().product();
+    let mut hist = vec![0; prep(ids.len()) * grid];
+    let mut cells = Vec::new();
+    scatter_into(root, dim, frags, ids, ctx, &mut hist, || Some(&mut cells)).unwrap();
+    cells
+}
+pub(super) fn scatter_into<'a>(
+    root: Node,
+    dim: [usize; 3],
+    frags: &[Node],
+    ids: &mut [u32],
+    ctx: &BvhContext<'_>,
+    hist: &mut [u32],
+    request: impl FnOnce() -> Option<&'a mut Vec<Node>>,
+) -> Option<()> {
     let scale: [f32; 3] = std::array::from_fn(|k| {
         let d = root.max[k] - root.min[k];
         if d > 0. {
@@ -27,15 +42,17 @@ pub(super) fn scatter(
             0.
         }
     });
-    let grid = dim.iter().product();
+    let grid: usize = dim.iter().product();
     let n = ids.len();
-    let slices = prep(n);
+    let slices = hist.len() / grid;
     let cut = |s| slice_start(n, s, slices);
-    let mut jobs: Vec<_> = (0..slices)
-        .map(|s| Slice {
+    let mut jobs: Vec<_> = hist
+        .chunks_exact_mut(grid)
+        .enumerate()
+        .map(|(s, hist)| Slice {
             start: cut(s),
             keys: vec![0; cut(s + 1) - cut(s)],
-            hist: vec![0; grid],
+            hist,
             runs: Vec::new(),
         })
         .collect();
@@ -54,7 +71,7 @@ pub(super) fn scatter(
     // Rewrite each nonzero count as the index of its output run. Empty
     // (slice, cell) combinations need no borrow of the destination.
     let mut rest = ids;
-    let mut cells = Vec::new();
+    let cells = request()?;
     for g in 0..grid {
         let start = n - rest.len();
         for job in &mut jobs {
@@ -83,7 +100,7 @@ pub(super) fn scatter(
             }
         }
     });
-    cells
+    Some(())
 }
 
 // BuildBonsaiTrees::forEachCell. A worker claims the next mutable job
@@ -137,21 +154,47 @@ pub(super) fn prune(
     ctx: &BvhContext<'_>,
 ) -> (Vec<Node>, Vec<usize>) {
     let mut counts = vec![0usize; count];
-    for_each_cell(&mut counts, ctx, |c, n| {
-        visit(nodes, 2 + c, threshold, |_| *n += 1, |_| {});
-    });
+    count_roots(nodes, threshold, ctx, &mut counts);
     let total = counts.iter().sum::<usize>();
     let mut promoted = vec![Node::default(); total];
     let mut pairs = Vec::with_capacity(total - 1);
     pairs.extend((2..2 * count).step_by(2));
     pairs.resize(total - 1, 0);
-    let mut roots = promoted.as_mut_slice();
-    let mut freed = &mut pairs[count - 1..];
+    write_roots(
+        nodes,
+        threshold,
+        ctx,
+        &counts,
+        &mut promoted,
+        &mut pairs[count - 1..],
+    );
+    (promoted, pairs)
+}
+
+pub(super) fn count_roots(
+    nodes: &[Node],
+    threshold: f32,
+    ctx: &BvhContext<'_>,
+    counts: &mut [usize],
+) {
+    for_each_cell(counts, ctx, |c, n| {
+        visit(nodes, 2 + c, threshold, |_| *n += 1, |_| {});
+    });
+}
+
+pub(super) fn write_roots(
+    nodes: &[Node],
+    threshold: f32,
+    ctx: &BvhContext<'_>,
+    counts: &[usize],
+    mut roots: &mut [Node],
+    mut freed: &mut [usize],
+) {
     // Each cell contributing n roots vacates n - 1 child pairs. Scan
     // in cell order so that both sets of output slots are deterministic.
     let mut jobs: Vec<_> = counts
-        .into_iter()
-        .map(|n| {
+        .iter()
+        .map(|&n| {
             (
                 roots.split_off_mut(..n).unwrap(),
                 freed.split_off_mut(..n - 1).unwrap(),
@@ -168,7 +211,6 @@ pub(super) fn prune(
         );
         debug_assert!(roots.is_empty() && freed.is_empty());
     });
-    (promoted, pairs)
 }
 
 #[test]

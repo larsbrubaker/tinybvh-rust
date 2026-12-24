@@ -235,6 +235,7 @@ impl Bvh<'_> {
 
 #[path = "settings.rs"]
 mod settings;
+const SUPPLIED_BONSAI: Option<settings::SuppliedBonsai> = Some(bonsai::storage::build);
 const SIMD_PREPARE: Option<settings::SimdPrepare> = Some(neon::context::prepare_supplied);
 const SIMD_BUILD: Option<settings::SimdBuild> = Some(configured_simd);
 fn configured_simd<'a>(

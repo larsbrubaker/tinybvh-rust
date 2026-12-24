@@ -179,6 +179,7 @@ fn compare(kernel: CpuKernel) {
     }
     if matches!(kernel, CpuKernel::Avx2 | CpuKernel::Neon) {
         storage::compare(&mut input, &records, kernel);
+        storage::bonsai(&mut input, &records, kernel);
     }
     assert!(input.is_empty());
     assert!(diffs.is_empty(), "{}", diffs.join("\n"));

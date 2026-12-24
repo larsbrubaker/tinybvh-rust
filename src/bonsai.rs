@@ -2,6 +2,8 @@
 // promoted nodes into a binned top tree in the original cell traversal order.
 #[path = "bonsai_passes.rs"]
 pub(super) mod passes;
+#[path = "bonsai_storage.rs"]
+pub(super) mod storage;
 use super::{
     neon::split,
     tree::{merge_subtree, Builder},
@@ -234,8 +236,15 @@ pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
         );
     }
     let count = cells.len();
-    let (mut nodes, ids) =
-        context::mini_trees::<SIGNED, AVX>(root, fragments, cells, pricing, ctx, (nodes, ids));
+    let (mut nodes, ids) = context::mini_trees::<SIGNED, AVX>(
+        root,
+        std::sync::Arc::new(fragments),
+        &cells,
+        pricing,
+        ctx,
+        (nodes, ids),
+        (&mut vec![0; count], &mut None),
+    );
     let threshold = if options.prune_factor > 0. {
         let area = nodes[2..2 + count]
             .iter()
@@ -322,21 +331,22 @@ fn graft<const SIGNED: bool, const AVX: bool>(
     };
     let (mut top, mut order) = make_top(options.top_tree);
     if options.top_tree == BonsaiTopTree::Cheapest {
-        let score = |nodes: &[Node]| {
-            nodes
-                .iter()
-                .enumerate()
-                .filter(|(i, n)| *i != 1 && !n.is_leaf())
-                .map(|(_, n)| n.surface_area())
-                .sum::<f32>()
-        };
         for method in [BonsaiTopTree::FullSweep, BonsaiTopTree::Hploc] {
             let candidate = make_top(method);
-            if score(&candidate.0) < score(&top) {
+            if interior_area(&candidate.0) < interior_area(&top) {
                 (top, order) = candidate;
             }
         }
     }
+    install(nodes, &top, &order, &promoted, |pair| pairs[pair]);
+}
+fn install(
+    nodes: &mut [Node],
+    top: &[Node],
+    order: &[u32],
+    promoted: &[Node],
+    pair_slot: impl Fn(usize) -> usize,
+) {
     // Top-tree sibling pairs occupy the reserved slots first, then pairs
     // vacated by pruning. They can link backwards into the mini trees.
     let destination = |i: usize| {
@@ -344,10 +354,10 @@ fn graft<const SIGNED: bool, const AVX: bool>(
             0
         } else {
             let (pair, side) = crate::partition::pair_index(i);
-            pairs[pair] + side
+            pair_slot(pair) + side
         }
     };
-    for (i, mut n) in top.into_iter().enumerate() {
+    for (i, mut n) in top.iter().copied().enumerate() {
         if i == 1 {
             continue;
         }
@@ -359,4 +369,13 @@ fn graft<const SIGNED: bool, const AVX: bool>(
         }
         nodes[destination(i)] = n;
     }
+}
+
+fn interior_area(nodes: &[Node]) -> f32 {
+    nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| *i != 1 && !n.is_leaf())
+        .map(|(_, n)| n.surface_area())
+        .sum()
 }

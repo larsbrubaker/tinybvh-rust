@@ -7,6 +7,12 @@ use super::{
 };
 use crate::{BuildMethod, BuildOptions, BuildSettings, HqOptions, SimdBuildOptions};
 
+pub(super) type SuppliedBonsai = fn(
+    &crate::c_api::allocation::Storage<crate::c_api::allocation::Header>,
+    &mut super::protocol_binary::BinaryBuffers,
+    BuildSettings,
+    bool,
+) -> Option<bool>;
 pub(super) type SimdPrepare = fn(
     Geometry<'_>,
     crate::SimdBuilder,

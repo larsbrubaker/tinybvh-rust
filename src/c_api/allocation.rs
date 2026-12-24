@@ -28,6 +28,16 @@ pub enum HandlePart {
     SpatialExit(usize),
     /// Five index fields per possible compaction subtree.
     CompactJobs(usize),
+    /// One grid histogram per input slice.
+    BonsaiHistogram(usize),
+    /// Occupied cell spans. Each Rust node holds a start and count.
+    BonsaiCells(usize),
+    /// Cell processing order followed by promotion counts.
+    BonsaiOrder(usize),
+    /// Copies of the roots surviving the pruning pass.
+    BonsaiPromoted(usize),
+    /// Free sibling pairs, with one spare entry as in BuildBonsaiTrees.
+    BonsaiVacated(usize),
     /// Parallel AVX scatter, one atomic primitive ID per budgeted fragment.
     AvxScratch(usize),
     /// One priority per original triangle.
@@ -70,6 +80,11 @@ impl HandlePart {
             | Self::SpatialBounds(n)
             | Self::SpatialEnter(n)
             | Self::SpatialExit(n)
+            | Self::BonsaiHistogram(n)
+            | Self::BonsaiCells(n)
+            | Self::BonsaiOrder(n)
+            | Self::BonsaiPromoted(n)
+            | Self::BonsaiVacated(n)
             | Self::AvxScratch(n)
             | Self::PresplitPriorities(n)
             | Self::PresplitCounts(n)
@@ -88,8 +103,9 @@ impl HandlePart {
 
 /// Supply the actual handle storage and TLAS reference lists. Rust object
 /// sizes can differ from the C++ objects. Binary Quick, H-PLOC, scalar and SIMD binned,
-/// full sweep and spatial builds, including presplitting where applicable, request
-/// nodes, indices, fragments and applicable scheduling, sweep and spatial scratch.
+/// full sweep, spatial and regular Bonsai builds request nodes, indices, fragments
+/// and applicable scratch for scheduling, presplitting, grid construction, pruning
+/// and top-tree selection.
 /// Other builders and auxiliary scratch still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
     /// Return a vector with capacity for [HandlePart::count] elements or

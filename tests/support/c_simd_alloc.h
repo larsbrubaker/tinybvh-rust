@@ -2,13 +2,13 @@
 // fragments. AVX also reserves partition scratch even at exactly 50,000.
 typedef struct {
     tbvh_context base;
-    void *live[32];
+    void *live[96];
     int next, deny;
 } simd_arena;
 static void *simd_request(size_t size, void *user) {
     simd_arena *a=user;
     int i=a->next++;
-    if (i>=32) abort();
+    if (i>=96) abort();
     if (i>=2) printf(" A%zu",size);
     if (i==a->deny) return NULL;
     return a->live[i]=a->base.alloc(size,a->base.userdata);

@@ -80,6 +80,7 @@ pub(crate) use protocol_binary::{ProtocolBinary, ProtocolInput};
 
 #[path = "settings.rs"]
 mod settings;
+const SUPPLIED_BONSAI: Option<settings::SuppliedBonsai> = None;
 const SIMD_PREPARE: Option<settings::SimdPrepare> = None;
 const SIMD_BUILD: Option<settings::SimdBuild> = None;
 

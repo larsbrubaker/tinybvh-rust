@@ -349,13 +349,23 @@ impl<'a> Bvh<'a> {
         } else {
             pool.next_frag
         };
-        let (mut nodes, mut indices) = pool.buffers(if supplied.is_some() {
-            requested
+        let ready = supplied
+            .as_deref_mut()
+            .is_some_and(|s| std::mem::take(&mut s.bonsai_ready));
+        let (mut nodes, mut indices) = if ready {
+            (pool.nodes, pool.indices)
         } else {
-            capacity
-        });
-        if let Some(ctx) = threaded {
-            (nodes, indices) = match bonsai {
+            pool.buffers(if supplied.is_some() {
+                requested
+            } else {
+                capacity
+            })
+        };
+        // Supplied Bonsai either completed the graft during fallible
+        // preparation or selected the ordinary one-cell SIMD fallback.
+        let pending = bonsai.filter(|_| supplied.is_none());
+        if let Some(ctx) = threaded.filter(|_| !ready) {
+            (nodes, indices) = match pending {
                 Some(options) => super::bonsai::scheduled::<SIGNED, AVX>(
                     root,
                     std::mem::take(&mut fragments),
@@ -375,10 +385,10 @@ impl<'a> Bvh<'a> {
                     supplied.as_deref_mut(),
                 ),
             };
-        } else {
+        } else if !ready {
             nodes.extend([root, Node::default()]);
             indices.extend(0..root.tri_count);
-            if !bonsai.is_some_and(|options| {
+            if !pending.is_some_and(|options| {
                 super::bonsai::build::<SIGNED, AVX>(
                     &fragments,
                     &mut nodes,
@@ -400,7 +410,7 @@ impl<'a> Bvh<'a> {
             }
         }
         if let Some(s) = supplied {
-            if threaded.is_none() {
+            if ready || threaded.is_none() {
                 *s.fragments.vector() = fragments;
             }
             if presplit_factor.is_some() {

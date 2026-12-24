@@ -180,23 +180,29 @@ impl<const SIGNED: bool, const AVX: bool, const SLICES: bool> scheduled::Work
 // already work items in a shared queue. Neither uses horizontal slices.
 pub(in super::super) fn mini_trees<const SIGNED: bool, const AVX: bool>(
     root: Node,
-    fragments: Vec<Node>,
-    cells: Vec<Node>,
+    fragments: Arc<Vec<Node>>,
+    cells: &[Node],
     (force, costs): (bool, SahCosts),
     ctx: BvhContext<'static>,
     (mut nodes, ids): (Vec<Node>, Vec<u32>),
+    (order, counter): (&mut [usize], &mut Option<scheduled::Counter>),
 ) -> (Vec<Node>, Vec<u32>) {
     use super::super::bonsai::passes::for_each_cell;
     let count = cells.len();
     nodes.resize(ids.len() * 2, Node::default());
     nodes[0] = root;
-    let fragments = Arc::new(fragments);
-    // Stable order within each power-of-two bucket, largest bucket first.
-    let mut order: Vec<_> = (0..count).collect();
-    order.sort_by_key(|&i| cells[i].tri_count.leading_zeros());
+    // Serial builds keep cell order. The threaded path uses stable
+    // decreasing log2 buckets even when the scheduler executes inline.
+    let threaded = ctx.spawn.is_some() && ctx.barrier.is_some();
+    for (i, dst) in order.iter_mut().enumerate() {
+        *dst = i;
+    }
+    if threaded {
+        order.sort_by_key(|&i| cells[i].tri_count.leading_zeros());
+    }
     let mut jobs = Vec::with_capacity(count);
     let mut large = Vec::new();
-    for i in order {
+    for &i in order.iter() {
         let cell = cells[i];
         let start = cell.left_first as usize;
         let n = cell.tri_count as usize;
@@ -210,13 +216,14 @@ pub(in super::super) fn mini_trees<const SIGNED: bool, const AVX: bool>(
             ctx,
         };
         let job = (2 + i, cell, work);
-        if crate::spawn_rules::spawn_cell(ids.len(), n) {
+        if threaded && crate::spawn_rules::spawn_cell(ids.len(), n) {
             large.push(job)
         } else {
             jobs.push(Some(job))
         }
     }
-    let group = scheduled::Group::new(ctx, nodes, ids, 2 * count, count);
+    let mut group = scheduled::Group::new(ctx, nodes, ids, 2 * count, count);
+    group.set_counter(counter.take(), 2 * count);
     let bounds = |mut cell: Node, work: &Task<SIGNED, AVX, false>| {
         for &id in &work.ids {
             let f = work.fragments[id as usize];
@@ -240,5 +247,5 @@ pub(in super::super) fn mini_trees<const SIGNED: bool, const AVX: bool>(
     if wait {
         ctx.barrier()
     }
-    group.finish()
+    group.finish_retaining(counter)
 }

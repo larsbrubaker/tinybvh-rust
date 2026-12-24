@@ -335,3 +335,19 @@ fn scatter_children(start:usize, len:usize, left:usize, cap:usize)
     assert(a.start==parent.start && a.end==b.start && b.end==parent.end);
 }
 }
+
+// Graft the R-1 sibling pairs into the C-1 reserved pairs and then
+// the R-C vacated pairs, in the exact order recorded during pruning.
+#[cfg_attr(verus_keep_ghost,verus_spec(slot =>
+    requires 2 <= cells <= roots, roots <= usize::MAX/2, q < roots-1, freed@.len()==roots-cells,
+    ensures q < cells-1 ==> slot==2+2*q && 2<=slot<2*cells,
+        q >= cells-1 ==> q-(cells-1)<freed@.len() && slot==freed@[q-(cells-1)],
+))]
+pub(crate) fn bonsai_pair(cells: usize, roots: usize, q: usize, freed: &[usize]) -> usize {
+    debug_assert!(q < roots - 1);
+    if q < cells - 1 {
+        2 + 2 * q
+    } else {
+        freed[q - (cells - 1)]
+    }
+}
