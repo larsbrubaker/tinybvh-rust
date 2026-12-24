@@ -3,12 +3,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHECK(expr)                                                                                \
-    do {                                                                                           \
-        if (!(expr))                                                                               \
-            abort();                                                                               \
-    } while (0)
+#define CHECK(expr) do { if (!(expr)) { \
+    fprintf(stderr, "%s:%d %s %s\n", __FILE__, __LINE__, #expr, tbvh_get_last_error()); \
+    abort(); \
+} } while (0)
 #define EMIT(value) CHECK(fwrite(&(value), sizeof(value), 1, stdout) == 1)
+
+#include "support/c_cache_alloc.h"
 
 static void run(int dbl, int indexed, const char *prefix) {
     _Alignas(16) float v[6][4] = {{0}, {1}, {0, 1}, {2}, {3}, {2, 1}};
@@ -35,6 +36,7 @@ static void run(int dbl, int indexed, const char *prefix) {
     CHECK(feof(in) && !fclose(in));
     EMIT(n);
     CHECK(fwrite(image, 1, n, stdout) == n);
+    cache_requests(dbl, indexed, &g, &gd);
     const uint32_t payload = 6 * (dbl ? 24 : 16) + (indexed ? 6 * (dbl ? 8 : 4) : 0);
     CHECK(n > payload + 8);
     // Supply the opposite winding while preserving all primitive bounds.

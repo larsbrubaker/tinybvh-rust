@@ -12,10 +12,16 @@ use crate::c_api::{
 };
 use std::ops::{Deref, DerefMut};
 
+pub(super) struct CacheBuffers {
+    pub(super) nodes: Buffer<Node>,
+    pub(super) indices: Buffer<Index>,
+}
+
 #[derive(Default)]
 pub(crate) struct ProtocolBinary<'a> {
     buffers: Option<Box<BinaryBuffers>>,
-    slot: BvhSlot<'a>,
+    pub(super) cache: Option<Box<CacheBuffers>>,
+    pub(super) slot: BvhSlot<'a>,
     pub(crate) callbacks: Option<&'a dyn CustomGeometry>,
     pub(crate) cache_faces: Option<&'a [[Index; 3]]>,
     original: Option<Storage<'a>>,
@@ -269,6 +275,15 @@ impl Drop for ProtocolBinary<'_> {
 
 impl<'a> ProtocolBinary<'a> {
     fn recover_buffers(&mut self) {
+        if let Some(mut cache) = self.cache.take() {
+            // A failed load without embedded vertices owns the buffers but
+            // has no tree. Loaded trees have no reusable fragment pool.
+            if let Some(tree) = self.slot.release_ownership() {
+                *cache.nodes.vector() = tree.nodes;
+                *cache.indices.vector() = tree.indices;
+            }
+            self.original = None;
+        }
         if let Some(storage) = &mut self.buffers {
             let tree = self.slot.tree_mut().expect("live binary storage");
             *storage.nodes.vector() = std::mem::take(&mut tree.nodes);

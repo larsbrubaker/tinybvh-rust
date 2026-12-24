@@ -226,6 +226,15 @@ impl<'b> BinaryImage<'b> {
         self,
         resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Storage<'a>>,
     ) -> Result<Bvh<'a>> {
+        self.decode_into(resolve, &mut Vec::new(), &mut Vec::new())
+    }
+
+    fn decode_into<'a>(
+        self,
+        resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Storage<'a>>,
+        nodes: &mut Vec<Node>,
+        indices: &mut Vec<Index>,
+    ) -> Result<Bvh<'a>> {
         require(!self.is_tlas() && self.image[4] == 0)?;
         let Self {
             image,
@@ -271,18 +280,13 @@ impl<'b> BinaryImage<'b> {
                 referenced = original;
             }
         }
-        let nodes: Vec<_> = raw
-            .as_chunks::<{ 8 * W }>()
-            .0
-            .iter()
-            .map(|b| Node {
-                min: point(b, 0),
-                left_first: word(b, 3 * W),
-                max: point(b, 4 * W),
-                tri_count: word(b, 7 * W),
-            })
-            .collect();
-        let indices: Vec<_> = ids.as_chunks::<W>().0.iter().map(|b| word(b, 0)).collect();
+        nodes.extend(raw.as_chunks::<{ 8 * W }>().0.iter().map(|b| Node {
+            min: point(b, 0),
+            left_first: word(b, 3 * W),
+            max: point(b, 4 * W),
+            tri_count: word(b, 7 * W),
+        }));
+        indices.extend(ids.as_chunks::<W>().0.iter().map(|b| word(b, 0)));
         let ordered = obj[3] != 0;
         // A short embedded index slice stores the original face count.
         // Extra slots still reveal splits after conversion drops settings.
@@ -295,8 +299,8 @@ impl<'b> BinaryImage<'b> {
         padded |= converted;
         let spatial = obj[0] == 0 || presplit || fragments || indexed_fragments || converted;
         let spatial = validate(
-            &nodes,
-            &indices,
+            nodes,
+            indices,
             referenced,
             ordered,
             spatial,
@@ -309,8 +313,8 @@ impl<'b> BinaryImage<'b> {
             threaded_build: obj[8 + W] != 0,
             next_frag: word(obj, NEXT + W),
             geometry: storage,
-            nodes,
-            indices,
+            nodes: std::mem::take(nodes),
+            indices: std::mem::take(indices),
             ordered,
             costs: read_costs(obj),
             saved_settings: Some(Box::new(saved)),

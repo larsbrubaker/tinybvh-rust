@@ -375,6 +375,22 @@ impl<'a> BvhSlot<'a> {
             } => (*opacity, *watertight),
         }
     }
+    fn clear_image(&mut self, file: &BinaryImage<'_>) {
+        let (opacity, watertight) = self.options();
+        self.0 = Contents::Inactive {
+            bounds: None,
+            cleared: Some((
+                super::point(&file.image, super::INDICES + super::W + 16),
+                super::point(&file.image, super::INDICES + 4 * super::W + 16),
+            )),
+            flags: std::array::from_fn(|i| file.image[i] != 0),
+            threaded_build: file.image[8 + super::W] != 0,
+            next_frag: super::word(&file.image, super::NEXT + super::W),
+            costs: read_costs(&file.image),
+            opacity,
+            watertight,
+        };
+    }
     fn replace<'b>(
         &mut self,
         bytes: &'b [u8],
@@ -396,19 +412,7 @@ impl<'a> BvhSlot<'a> {
         ) {
             Action::Keep => return Err(invalid()),
             Action::Clear => {
-                self.0 = Contents::Inactive {
-                    bounds: None,
-                    cleared: Some((
-                        super::point(&file.image, super::INDICES + super::W + 16),
-                        super::point(&file.image, super::INDICES + 4 * super::W + 16),
-                    )),
-                    flags: std::array::from_fn(|i| file.image[i] != 0),
-                    threaded_build: file.image[8 + super::W] != 0,
-                    next_frag: super::word(&file.image, super::NEXT + super::W),
-                    costs: read_costs(&file.image),
-                    opacity,
-                    watertight,
-                };
+                self.clear_image(&file);
                 return Err(invalid());
             }
             Action::Decode => {}
@@ -421,6 +425,91 @@ impl<'a> BvhSlot<'a> {
         next.opacity = opacity;
         self.0 = Contents::Loaded(next);
         Ok(())
+    }
+}
+
+use super::super::protocol_binary::{CacheBuffers, ProtocolBinary, ProtocolInput};
+use crate::c_api::{
+    allocation::{Header, Storage as Buffer},
+    Code, HandlePart,
+};
+
+impl<'a> ProtocolBinary<'a> {
+    // BVH::Load frees the old tree after checking count but before checking
+    // index kind. Only request buffers after confirming the payload fits.
+    pub(crate) fn load_handle(
+        &mut self,
+        mut bytes: &[u8],
+        input: Option<ProtocolInput<'a>>,
+        header: &mut Buffer<Header>,
+    ) -> std::result::Result<bool, Code> {
+        let geometry = match input {
+            Some(ProtocolInput::Strided(v, f)) => Some(Geometry::Strided(v, f.map(Faces::Native))),
+            Some(_) => unreachable!("cache geometry is a vertex slice"),
+            None => None,
+        };
+        let supplied = geometry.map(|g| (g.count(), g.indexed()));
+        let mut file = BinaryImage::header(&mut bytes).map_err(|_| Code::Io)?;
+        if needs_payload(supplied, file.n, file.indexed, file.is_tlas()) {
+            file = file
+                .payload(bytes, geometry.is_some())
+                .map_err(|_| Code::Io)?;
+        }
+        let (operation, allocate) = crate::reload_policy::load_plan(
+            supplied,
+            file.n,
+            file.indexed,
+            file.embedded.is_some(),
+            file.is_tlas(),
+        );
+        if matches!(operation, Action::Keep) {
+            return Err(Code::Io);
+        }
+        *self = Self::default();
+        if allocate {
+            let ids = file.ids.len() / super::W;
+            let used = file.raw.len() / (8 * super::W);
+            let declared = super::number(&file.image, super::ALLOC).map_err(|_| Code::Io)?;
+            // Never trust spare capacity from a file beyond the spatial
+            // budget. Keep the declared value for subsequent serialization.
+            let cap = crate::reload_policy::imported_pool(declared, used, ids);
+            let nodes = header
+                .buffer(HandlePart::Nodes(cap))
+                .ok_or_else(|| header.allocation_failed())?;
+            let indices = header
+                .buffer(HandlePart::Indices(ids))
+                .ok_or_else(|| header.allocation_failed())?;
+            self.cache = Some(Box::new(CacheBuffers { nodes, indices }));
+        }
+        if matches!(operation, Action::Clear) {
+            self.slot.clear_image(&file);
+            return Ok(false);
+        }
+        let buffers = self.cache.as_mut().unwrap();
+        let mut denied = false;
+        let tree = file
+            .decode_into(
+                |embedded| {
+                    if let Some(g) = geometry {
+                        return Ok(g.into());
+                    }
+                    Storage::copy_in(embedded.ok_or_else(invalid)?, Some(header)).ok_or_else(|| {
+                        denied = true;
+                        invalid()
+                    })
+                },
+                buffers.nodes.vector(),
+                buffers.indices.vector(),
+            )
+            .map_err(|_| {
+                if denied {
+                    header.allocation_failed()
+                } else {
+                    Code::Io
+                }
+            })?;
+        self.slot = tree.into();
+        Ok(true)
     }
 }
 

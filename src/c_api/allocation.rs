@@ -20,6 +20,9 @@ pub enum HandlePart {
     GpuVertices(usize),
     /// Primitive permutation in the selected index width.
     Indices(usize),
+    /// Embedded cache records, measured in bytes to preserve padding.
+    CacheVertices(usize),
+    CacheFaces(usize),
     /// Per-primitive bounds for splitting.
     Fragments(usize),
     /// Ping-pong spatial partition records, including split slack.
@@ -111,6 +114,8 @@ impl HandlePart {
             | Self::GpuNodes(n)
             | Self::GpuVertices(n)
             | Self::Indices(n)
+            | Self::CacheVertices(n)
+            | Self::CacheFaces(n)
             | Self::Fragments(n)
             | Self::SpatialTemporary(n)
             | Self::CompactJobs(n)
@@ -159,6 +164,7 @@ impl HandlePart {
 /// full sweep, spatial, Bonsai and Bonsai HQ builds request nodes, indices, fragments
 /// and applicable scratch for scheduling, presplitting, grid construction, pruning,
 /// adaptive partitioning and top-tree selection.
+/// Binary loads request nodes, primitive IDs and any embedded geometry.
 /// Binary GPU builds also request converted nodes and ordered vertices.
 /// Binary and binary GPU optimization also request verbose nodes, reinsertion
 /// scratch and depth-first sorting storage.
@@ -301,6 +307,9 @@ where
 }
 
 impl Storage<Header> {
+    pub(super) fn has_allocator(&self) -> bool {
+        self.owner.is_some()
+    }
     pub(crate) fn verbose_too_deep(&mut self) -> Code {
         self.broken = true;
         fail(Code::Fatal,"Fatal error in cpp-reference/tiny_bvh_base.h, line 5065:\nBVH_Verbose::ConvertFrom( .. ), tree too deep.\n")

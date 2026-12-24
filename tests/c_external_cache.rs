@@ -5,6 +5,8 @@ use tinybvh_rust::{c_api::*, CpuKernel};
 #[allow(dead_code)]
 mod kernels;
 
+#[path = "support/c_cache_alloc.rs"]
+mod cache_alloc;
 #[path = "support/c_depth.rs"]
 mod depth;
 
@@ -85,7 +87,7 @@ fn info(input: &mut &[u8], actual: Info) {
 struct Aligned([u8; 144]);
 
 macro_rules! cases {
-    ($input:expr,$prefix:ident,$disk:ident,$handle:ident,$geometry:ident,$layout:ident,$ray:path,$float:ty,$index:ty,$stride:expr) => {{
+    ($input:expr,$prefix:ident,$disk:ident,$custom:ident,$handle:ident,$view:ident,$geometry:ident,$layout:ident,$ray:path,$float:ty,$index:ty,$stride:expr) => {{
         let input = &mut $input;
         let mut data = Aligned([0; 144]);
         let positions: [[$float; 3]; 6] = [
@@ -106,6 +108,10 @@ macro_rules! cases {
             let n = u32::from_ne_bytes(take(input)) as usize;
             let (image, rest) = input.split_at(n);
             *input = rest;
+            cache_alloc::requests!(
+                input, image, $prefix, $handle, $view, $layout, $geometry, data, indexed, faces,
+                $disk
+            );
             let payload = 6 * ($stride + usize::from(indexed) * size_of::<$index>());
             let header = if $stride == 24 { 476 } else { 408 };
             let end = n - payload - 8;
@@ -129,7 +135,16 @@ macro_rules! cases {
                     if !zero_count && mode == 3 && len != n && len != end {
                         continue;
                     }
-                    let mut h = $handle::new(Layout::$layout as i32).unwrap();
+                    let mut h = if $custom {
+                        $handle::new_with_allocator(
+                            Layout::$layout as i32,
+                            &tinybvh_rust::BvhContext::serial(),
+                            std::sync::Arc::new(cache_alloc::Pool::new(0)),
+                        )
+                    } else {
+                        $handle::new(Layout::$layout as i32)
+                    }
+                    .unwrap();
                     h.set_settings(Settings {
                         flags: 0,
                         c_int: 4.,
@@ -202,13 +217,15 @@ fn caller_geometry_overrides_cache_trailer() {
     let prefix = path.to_str().unwrap();
     depth::write(&dir);
     let data = oracle(CpuKernel::native(), &dir, prefix);
-    for disk in [false, true] {
+    for (disk, custom) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut bytes = &data[..];
         cases!(
             bytes,
             prefix,
             disk,
+            custom,
             SingleHandle,
+            SingleBuffer,
             SingleGeometry,
             Bvh,
             tinybvh_rust::Ray,
@@ -220,7 +237,9 @@ fn caller_geometry_overrides_cache_trailer() {
             bytes,
             prefix,
             disk,
+            custom,
             DoubleHandle,
+            DoubleBuffer,
             DoubleGeometry,
             Double,
             tinybvh_rust::double::Ray,

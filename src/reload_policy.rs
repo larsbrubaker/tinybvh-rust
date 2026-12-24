@@ -59,6 +59,31 @@ pub(crate) fn needs_payload(
     matches!(action(supplied, count, indexed, true, tlas), Action::Decode)
 }
 
+// The tree buffers precede the geometry trailer in BVH::Load. The only
+// failure after requesting them is an absent embedded vertex array.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        (r.0 is Keep) == (supplied.is_some() && supplied.unwrap().0 != count),
+        (r.0 is Decode) == (!tlas &&
+            (if supplied.is_some() { supplied.unwrap() == (count,indexed) } else { embedded })),
+        r.1 == (!tlas && (supplied.is_none() || supplied.unwrap() == (count,indexed))),
+        (r.1 && (r.0 is Clear)) == (!tlas && supplied.is_none() && !embedded),
+        (r.0 is Decode) ==> r.1,
+        (r.0 is Keep) ==> !r.1,
+))]
+pub(crate) fn load_plan(
+    supplied: Option<(usize, bool)>,
+    count: usize,
+    indexed: bool,
+    embedded: bool,
+    tlas: bool,
+) -> (Action, bool) {
+    (
+        action(supplied, count, indexed, embedded, tlas),
+        needs_payload(supplied, count, indexed, tlas),
+    )
+}
+
 // The C++ reader initializes the four-byte vertex count to zero. A short
 // read can only leave it zero if every available byte in that field is zero.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>

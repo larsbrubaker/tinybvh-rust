@@ -157,6 +157,12 @@ impl<'a> Handle<'a> {
         edit_tree!(
             &mut *self.tree,
             slot => {
+                if self.header.has_allocator() {
+                    let loaded = slot.load_handle(source.bytes(), supplied, &mut self.header)
+                        .map_err(|e| if e == Code::Io { load_error(name, false) } else { e })?;
+                    self.header.settings = settings;
+                    return if loaded { Ok(()) } else { Err(load_error(name, false)) };
+                }
                 // Decode into a fresh slot to distinguish failures before
                 // release from failures which install an empty receiver.
                 let mut next = BvhSlot::default();
