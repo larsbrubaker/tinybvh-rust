@@ -14,6 +14,10 @@ pub enum HandlePart {
     BlasList(usize),
     /// Binary node slots, including the unused second slot.
     Nodes(usize),
+    /// Two child bounds and references per binary GPU node.
+    GpuNodes(usize),
+    /// Ordered four-word vertex records (three per reference).
+    GpuVertices(usize),
     /// Primitive permutation in the selected index width.
     Indices(usize),
     /// Per-primitive bounds for splitting.
@@ -85,6 +89,8 @@ impl HandlePart {
             | Self::BonsaiTask => 1,
             Self::BlasList(n)
             | Self::Nodes(n)
+            | Self::GpuNodes(n)
+            | Self::GpuVertices(n)
             | Self::Indices(n)
             | Self::Fragments(n)
             | Self::SpatialTemporary(n)
@@ -121,7 +127,8 @@ impl HandlePart {
 /// full sweep, spatial, Bonsai and Bonsai HQ builds request nodes, indices, fragments
 /// and applicable scratch for scheduling, presplitting, grid construction, pruning,
 /// adaptive partitioning and top-tree selection.
-/// Other builders and auxiliary scratch still use separate storage.
+/// Binary GPU builds also request converted nodes and ordered vertices.
+/// Other layouts and auxiliary scratch can still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
     /// Return a vector with capacity for [HandlePart::count] elements or
     /// `None` on failure. The handle clears any existing contents and
@@ -174,6 +181,8 @@ pub(crate) trait Pool:
     Send
     + Sync
     + Provide<Header>
+    + Provide<crate::GpuNode>
+    + Provide<[f32; 4]>
     + Provide<crate::Node>
     + Provide<crate::double::Node>
     + Provide<crate::single::hq::Fragment>
@@ -233,6 +242,9 @@ where
     }
     pub(crate) fn vector(&mut self) -> &mut Vec<T> {
         &mut self.values
+    }
+    pub(crate) fn slots(&self) -> usize {
+        self.part.count()
     }
     pub(crate) fn as_slice(&self) -> &[T] {
         &self.values

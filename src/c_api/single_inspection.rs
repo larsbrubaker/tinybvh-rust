@@ -101,6 +101,11 @@ impl SingleHandle<'_> {
     }
 
     /// Borrow a nonempty buffer until the next edit to this tree.
+    ///
+    /// For the binary GPU layout this mirrors the raw C interface. If the
+    /// root is a single leaf, the triangle buffer is absent or still holds
+    /// a previous build. For upload use [crate::GpuBvh::vertices] on a
+    /// typed build, which always contains the current triangles.
     pub fn buffer(&self, which: Buffer) -> Result<SingleBuffer<'_>, Code> {
         self.ensure_valid("tbvh_get_buffer")?;
         let data = match (&*self.tree, which) {

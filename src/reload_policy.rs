@@ -169,6 +169,35 @@ pub(crate) fn gpu_node_slots(count: usize) -> usize {
     count / 2 + 1
 }
 
+// A noncompact GPU conversion keeps the largest requested node pool.
+// Extra storage from the allocator does not raise this high-water mark.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures
+        r.is_some() == (previous < source as int / 2 + 1),
+        r.is_some() ==> r.unwrap() == source as int / 2 + 1,
+        r.is_none() ==> previous >= 1 && 2 * (previous - 1) + 1 >= source,
+))]
+pub(crate) fn gpu_growth(previous: usize, source: usize) -> Option<usize> {
+    let required = gpu_node_slots(source);
+    if previous < required {
+        Some(required)
+    } else {
+        None
+    }
+}
+
+// Each reference contributes three float4 records, including duplicates
+// created by spatial splitting.
+#[cfg_attr(verus_keep_ghost,verus_spec(r =>
+    ensures
+        r.is_some() == (3 * refs <= usize::MAX),
+        r.is_some() ==> r.unwrap() == 3 * refs,
+        r.is_some() && refs > 0 ==> 3 * (refs - 1) + 2 == r.unwrap() - 1,
+))]
+pub(crate) fn gpu_vertex_slots(refs: usize) -> Option<usize> {
+    refs.checked_mul(3)
+}
+
 // A strided slice needs all coordinates of the last vertex but can omit
 // its trailing padding. Checked arithmetic also handles untrusted counts.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>

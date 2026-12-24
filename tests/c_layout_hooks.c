@@ -66,6 +66,7 @@ static void deep_conversion(tbvh_geometry* g, int builtin) {
     status(tbvh_build(h, g, TBVH_QUALITY_DEFAULT));
     tbvh_destroy(h);
 }
+#include "support/c_gpu_alloc.h"
 int main(int argc, char** argv) {
     for (int i = 0; i < N; ++i) for (int k = 0; k < 3; ++k) {
         const int j = 3*i + k;
@@ -111,5 +112,6 @@ int main(int argc, char** argv) {
             if (fflush(stdout) != 0) abort();
         }
     }
+    gpu_storage();
     deep_conversion(&g, 0);
 }

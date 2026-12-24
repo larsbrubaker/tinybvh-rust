@@ -61,8 +61,8 @@ impl<'a> Handle<'a> {
             },
             return Err(empty("optimize")),
             device => {
-                let result = device.optimize(iterations, Some(&self.header.context.unwrap_or_default()));
-                self.header.broken = result == Err(Code::Fatal);
+                let result = device.optimize(iterations, &mut self.header);
+                self.header.broken = matches!(result, Err(Code::Fatal | Code::OutOfMemory));
                 return result
             }
         );

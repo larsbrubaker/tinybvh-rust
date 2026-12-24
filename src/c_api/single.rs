@@ -236,8 +236,8 @@ impl<'a> SingleHandle<'a> {
         }
         match &mut *self.tree {
             Tree::Pair(p) => {
-                let result = p.build(input, s, quality, self.header.context);
-                self.header.broken = result == Err(Code::Fatal);
+                let result = p.build(input, s, quality, &mut self.header);
+                self.header.broken = matches!(result, Err(Code::Fatal | Code::OutOfMemory));
                 return result;
             }
             Tree::Wide(w) => {

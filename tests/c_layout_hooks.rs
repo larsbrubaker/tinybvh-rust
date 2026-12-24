@@ -7,6 +7,8 @@ use tinybvh_rust::{c_api::*, BvhContext, CpuKernel};
 #[allow(dead_code)]
 mod kernels;
 
+#[path = "support/c_gpu_alloc.rs"]
+mod gpu_alloc;
 fn oracle() -> (Vec<u8>, String) {
     let exe = format!("target/c-layout-hooks-{}", std::process::id());
     let obj = format!("{exe}.o");
@@ -200,6 +202,7 @@ fn packed_and_gpu_conversions_use_the_handle_scheduler() {
             }
         }
     }
+    gpu_alloc::compare(&mut input, &mesh);
     deep_conversion(&mut input, &ctx);
     assert!(input.is_empty());
 }

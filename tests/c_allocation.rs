@@ -637,3 +637,134 @@ fn bonsai_hq_native_workers_reuse_and_pack_every_cell() {
         );
     }
 }
+
+#[test]
+fn single_leaf_gpu_queries_use_the_current_mesh_after_rebuild() {
+    let earlier = [
+        [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+        [[3., 0., 0.], [4., 0., 0.], [3., 1., 0.]],
+    ];
+    let current = [[[9., 0., 0.], [10., 0., 0.], [9., 1., 0.]]];
+    let mut h = SingleHandle::new(Layout::Gpu as i32).unwrap();
+    h.build(&earlier, Quality::Default).unwrap();
+    let SingleBuffer::Vertices(v) = h.buffer(Buffer::Triangles).unwrap() else {
+        panic!()
+    };
+    let old = v.to_vec();
+    h.build(&current, Quality::Default).unwrap();
+    // C keeps the old upload buffer when the root is a single leaf.
+    assert_eq!(
+        h.buffer(Buffer::Triangles).unwrap(),
+        SingleBuffer::Vertices(&old)
+    );
+    // The Rust traversal and typed upload path must still use current vertices.
+    let gpu = tinybvh_rust::GpuBvh::build_configured(&current, Default::default());
+    assert_eq!(gpu.vertices().len(), 3);
+    assert_eq!(gpu.vertices()[0][0], 9.);
+    for (x, hit) in [(0.25, false), (3.25, false), (9.25, true)] {
+        let mut r = tinybvh_rust::Ray::new([x, 0.25, 2.], [0., 0., -1.], 5.);
+        assert_eq!(h.is_occluded(&r).unwrap(), hit);
+        h.intersect(&mut r).unwrap();
+        assert_eq!(r.hit.t, if hit { 2. } else { 5. });
+    }
+}
+
+#[test]
+fn gpu_conversion_refuses_short_allocations_and_honors_requested_capacity() {
+    use HandlePart::{GpuNodes, GpuVertices};
+    let mesh: Vec<_> = (0..5)
+        .map(|i| {
+            let x = i as f32 * 2.;
+            [[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]]
+        })
+        .collect();
+    for part in [GpuNodes(6), GpuVertices(15)] {
+        let pool = short(part);
+        let mut h = SingleHandle::new_with_allocator(
+            Layout::Gpu as i32,
+            &BvhContext::serial(),
+            pool.clone(),
+        )
+        .unwrap();
+        h.set_settings(Settings {
+            flags: BUILD_BINNED,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(h.build(&mesh, Quality::Default), Err(Code::OutOfMemory));
+        assert_eq!(h.info(), Err(Code::InvalidHandle));
+        drop(h);
+        assert_eq!(
+            pool.released
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|&&p| p == part)
+                .count(),
+            1
+        );
+    }
+    struct Extra(Mutex<Vec<usize>>);
+    impl HandleAllocator for Extra {
+        fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+            if let GpuNodes(n) = part {
+                self.0.lock().unwrap().push(n);
+            }
+            Some(Vec::with_capacity(part.count() + 8))
+        }
+    }
+    let pool = Arc::new(Extra(Mutex::default()));
+    let mut h =
+        SingleHandle::new_with_allocator(Layout::Gpu as i32, &BvhContext::serial(), pool.clone())
+            .unwrap();
+    h.set_settings(Settings {
+        flags: BUILD_BINNED,
+        ..Default::default()
+    })
+    .unwrap();
+    for n in [2, 5, 3, 1, 4] {
+        h.build(&mesh[..n], Quality::Default).unwrap();
+    }
+    assert_eq!(*pool.0.lock().unwrap(), [3, 6]);
+}
+
+#[test]
+fn gpu_optimize_replaces_ordered_vertices_and_propagates_refusal() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    #[derive(Default)]
+    struct Pool {
+        live: AtomicUsize,
+        vertices: AtomicUsize,
+    }
+    impl HandleAllocator for Pool {
+        fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+            if let HandlePart::GpuVertices(_) = part {
+                if self.vertices.fetch_add(1, Relaxed) == 1 {
+                    return None;
+                }
+            }
+            self.live.fetch_add(1, Relaxed);
+            Some(Vec::with_capacity(part.count()))
+        }
+        fn release<T>(&self, part: HandlePart, data: Vec<T>) {
+            assert_eq!(data.capacity(), part.count());
+            self.live.fetch_sub(1, Relaxed);
+        }
+    }
+    let mesh: Vec<_> = (0..64)
+        .map(|i| {
+            let z = i as f32;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let pool = Arc::new(Pool::default());
+    let mut h =
+        SingleHandle::new_with_allocator(Layout::Gpu as i32, &BvhContext::serial(), pool.clone())
+            .unwrap();
+    h.build(&mesh, Quality::Default).unwrap();
+    assert_eq!(h.optimize(1), Err(Code::OutOfMemory));
+    assert_eq!(h.info(), Err(Code::InvalidHandle));
+    drop(h);
+    assert_eq!(pool.vertices.load(Relaxed), 2);
+    assert_eq!(pool.live.load(Relaxed), 0);
+}

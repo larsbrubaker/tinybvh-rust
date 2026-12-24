@@ -163,11 +163,24 @@ impl GpuBvh {
             tree.geometry.view(),
             Geometry::Instances(_) | Geometry::Custom(..)
         ));
+        Self::from_buffers(tree, costs, compact, Vec::new(), Vec::new())
+    }
+
+    pub(crate) fn into_buffers(self) -> (Vec<GpuNode>, Vec<[f32; 4]>) {
+        (self.nodes, self.vertices)
+    }
+    pub(crate) fn from_buffers(
+        tree: &Bvh<'_>,
+        costs: SahCosts,
+        compact: bool,
+        nodes: Vec<GpuNode>,
+        vertices: Vec<[f32; 4]>,
+    ) -> Self {
         let mut gpu = Self {
             flags: GpuFlags::from_tree(tree),
             costs,
-            nodes: Vec::new(),
-            vertices: Vec::new(),
+            nodes,
+            vertices,
         };
         gpu.update(tree, compact);
         gpu

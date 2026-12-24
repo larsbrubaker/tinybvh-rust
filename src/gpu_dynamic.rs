@@ -71,14 +71,6 @@ impl<'a> DynamicGpuBvh<'a> {
         }
     }
 
-    pub(crate) fn into_binary(self) -> Bvh<'a> {
-        self.binary
-    }
-
-    pub(crate) fn set_traversal_costs(&mut self, costs: SahCosts) {
-        self.gpu.costs = costs;
-    }
-
     pub fn binary(&self) -> &Bvh<'a> {
         &self.binary
     }

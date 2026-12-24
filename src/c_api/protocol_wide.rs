@@ -160,8 +160,10 @@ impl<'a> Wide<'a> {
     pub(super) fn optimize(
         &mut self,
         iterations: u32,
-        ctx: Option<&crate::BvhContext<'_>>,
+        header: &mut crate::c_api::allocation::Storage<crate::c_api::allocation::Header>,
     ) -> Result<(), Code> {
+        let context = header.context.unwrap_or_default();
+        let ctx = Some(&context);
         match self {
             Self::Empty(_) => return Err(fail(Code::NotBuilt, "tbvh_optimize: not built")),
             Self::Gpu4(b) => b.optimize_in(iterations, 8, ctx),

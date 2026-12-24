@@ -1,14 +1,18 @@
 // Binary GPU and DOBB both retain a binary builder, but expose different
 // buffers. DOBB rejects high-quality builds and has no SAH or optimize API.
 use super::{fail, not_built, Code, Input, Layout, Quality, SingleBuffer};
+use crate::c_api::allocation::{Header, Storage};
 use crate::{
     c_api::{Buffer, Info, INFO_BUILT, INFO_INDEXED, INFO_REFITTABLE},
-    BuildSettings, Bvh, BvhSlot, DobbBvh, DynamicGpuBvh, GpuBvh, Ray,
+    BuildSettings, Bvh, BvhSlot, DobbBvh, GpuBvh, Ray,
 };
+
+#[path = "protocol_gpu.rs"]
+mod gpu;
 
 pub(in crate::c_api) enum Pair<'a> {
     Empty(Layout),
-    Gpu(DynamicGpuBvh<'a>),
+    Gpu(gpu::Gpu<'a>),
     Loaded((GpuBvh, Info)),
     Dobb((Bvh<'a>, DobbBvh<'a>)),
 }
@@ -67,64 +71,57 @@ impl<'a> Pair<'a> {
         input: Input<'a>,
         settings: BuildSettings,
         quality: Quality,
-        context: Option<crate::BvhContext<'static>>,
+        header: &mut Storage<Header>,
     ) -> Result<(), Code> {
         let layout = self.layout();
-        if layout == Layout::Dobb {
-            if quality == Quality::High {
-                return Err(fail(
-                    Code::Unsupported,
-                    "tbvh_build: this layout has no high quality builder",
-                ));
+        if layout == Layout::Gpu {
+            input.presplit_budget(settings, false)?;
+            if !matches!(self, Self::Gpu(_)) {
+                *self = Self::Gpu(gpu::Gpu::default());
             }
-            if settings.use_spatial_splits {
-                return Err(fatal(
-                    8715,
-                    "BVH_DOBB::Build( .. ), spatial splits are not supported.",
-                ));
-            }
-            if settings.presplit_factor.is_some() {
-                return Err(fatal(
-                    8716,
-                    "BVH_DOBB::Build( .. ), presplitting is not supported.",
-                ));
-            }
+            let Self::Gpu(gpu) = self else { unreachable!() };
+            return gpu.build(input, settings, header);
         }
-        input.presplit_budget(settings, false)?;
-        // Reuse the actual pool: Bonsai HQ uses the available capacity.
-        let mut slot = match std::mem::replace(self, Self::Empty(layout)) {
-            Self::Gpu(g) => BvhSlot::from(g.into_binary()),
+        if quality == Quality::High {
+            return Err(fail(
+                Code::Unsupported,
+                "tbvh_build: this layout has no high quality builder",
+            ));
+        }
+        if settings.use_spatial_splits {
+            return Err(fatal(
+                8715,
+                "BVH_DOBB::Build( .. ), spatial splits are not supported.",
+            ));
+        }
+        if settings.presplit_factor.is_some() {
+            return Err(fatal(
+                8716,
+                "BVH_DOBB::Build( .. ), presplitting is not supported.",
+            ));
+        }
+        let mut slot = match std::mem::replace(self, Self::Empty(Layout::Dobb)) {
             Self::Dobb(d) => BvhSlot::from(d.0),
-            Self::Empty(_) | Self::Loaded(_) => BvhSlot::default(),
+            Self::Empty(Layout::Dobb) => BvhSlot::default(),
+            _ => unreachable!("DOBB layout"),
         };
-        input.rebuild(&mut slot, settings, false, context);
+        input.rebuild(&mut slot, settings, false, header.context);
         let mut source = slot.into_tree().expect("rebuilt binary source");
-        *self = match layout {
-            Layout::Gpu => Self::Gpu(DynamicGpuBvh::from_bvh_with_pool(
-                source,
-                settings.threads,
-                settings.costs,
-                false,
-            )),
-            Layout::Dobb => {
-                let root = source.nodes()[0];
-                // Quadify splits a root leaf with more than two primitives.
-                if root.is_leaf() && root.tri_count <= 2 {
-                    return Err(fatal(
-                        8812,
-                        "BVH_DOBB::WidenSAHOptimal(), binary root is a leaf.",
-                    ));
-                }
-                let oriented = DobbBvh::build_from_source(
-                    &mut source,
-                    settings.threads,
-                    false,
-                    context.as_ref(),
-                );
-                Self::Dobb((source, oriented))
-            }
-            _ => unreachable!("pair layout"),
-        };
+        let root = source.nodes()[0];
+        // Quadify splits a root leaf with more than two primitives.
+        if root.is_leaf() && root.tri_count <= 2 {
+            return Err(fatal(
+                8812,
+                "BVH_DOBB::WidenSAHOptimal(), binary root is a leaf.",
+            ));
+        }
+        let oriented = DobbBvh::build_from_source(
+            &mut source,
+            settings.threads,
+            false,
+            header.context.as_ref(),
+        );
+        *self = Self::Dobb((source, oriented));
         Ok(())
     }
 
@@ -158,6 +155,7 @@ impl<'a> Pair<'a> {
             (Self::Gpu(g), Buffer::PrimIndices) => {
                 Some(SingleBuffer::PrimIndices(g.binary().primitive_indices()))
             }
+            (Self::Gpu(g), Buffer::Triangles) => g.ordered_vertices().map(SingleBuffer::Vertices),
             (Self::Gpu(g), _) => gpu_buffer(g.packed(), which),
             (Self::Dobb(d), Buffer::Nodes) => Some(SingleBuffer::DobbNodes(d.1.nodes())),
             (Self::Dobb(d), Buffer::PrimIndices) => {
@@ -170,14 +168,11 @@ impl<'a> Pair<'a> {
     pub(super) fn optimize(
         &mut self,
         iterations: u32,
-        ctx: Option<&crate::BvhContext<'_>>,
+        header: &mut Storage<Header>,
     ) -> Result<(), Code> {
         match self {
             Self::Loaded(_) => Err(fatal(4290, "BVH::Optimize( .. ), bvhNode == 0.")),
-            Self::Gpu(g) => {
-                g.optimize_in(iterations, 8, ctx);
-                Ok(())
-            }
+            Self::Gpu(g) => g.optimize(iterations, header),
             Self::Empty(Layout::Gpu) => Err(fail(Code::NotBuilt, "tbvh_optimize: not built")),
             _ => Err(fail(
                 Code::Unsupported,
@@ -189,7 +184,7 @@ impl<'a> Pair<'a> {
     pub(super) fn sah_cost(&self) -> Result<f64, Code> {
         match self {
             Self::Loaded(_) => Err(fatal(3918, "BVH::SAHCost( .. ), bvhNode == 0.")),
-            Self::Gpu(g) => Ok(f64::from(g.sah_cost())),
+            Self::Gpu(g) => Ok(f64::from(g.binary().sah_cost())),
             Self::Empty(Layout::Gpu) => Err(fail(Code::NotBuilt, "tbvh_get_sah_cost: not built")),
             _ => Err(fail(
                 Code::Unsupported,
