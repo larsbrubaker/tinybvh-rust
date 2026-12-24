@@ -105,14 +105,19 @@ impl GpuBvh {
         self.costs = costs;
     }
 
-    pub(crate) fn from_cache_source(tree: &Bvh<'_>) -> std::io::Result<Self> {
+    fn from_cache_source(tree: &Bvh<'_>) -> std::io::Result<Self> {
+        Self::validate_cache(tree)?;
+        Ok(Self::from_bvh_with_pool(tree, Default::default(), false))
+    }
+
+    pub(crate) fn validate_cache(tree: &Bvh<'_>) -> std::io::Result<()> {
         for n in tree.nodes().iter().filter(|n| n.is_leaf()) {
             super::cache::require(crate::partition::compact_leaf_fits(
                 n.tri_count,
                 n.left_first,
             ))?;
         }
-        Ok(Self::from_bvh_with_pool(tree, Default::default(), false))
+        Ok(())
     }
     pub fn nodes(&self) -> &[GpuNode] {
         &self.nodes

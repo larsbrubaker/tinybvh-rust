@@ -171,7 +171,7 @@ impl<'a> Bvh<'a> {
 
     // Preserve file metadata for Save, but never use a file's claimed
     // spare capacity directly to size a conversion.
-    pub(super) fn bounded_pool(&self) -> usize {
+    pub(crate) fn bounded_pool(&self) -> usize {
         if !self.reusable_pool && self.saved_settings.is_some() {
             crate::reload_policy::imported_pool(
                 self.allocated_nodes(),

@@ -9,6 +9,8 @@ mod kernels;
 mod cache_alloc;
 #[path = "support/c_depth.rs"]
 mod depth;
+#[path = "support/c_gpu_convert.rs"]
+mod gpu_convert;
 #[path = "support/c_packed_alloc.rs"]
 mod packed_alloc;
 
@@ -221,6 +223,7 @@ fn caller_geometry_overrides_cache_trailer() {
     let data = oracle(CpuKernel::native(), &dir, prefix);
     for (disk, custom) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut bytes = &data[..];
+        gpu_convert::compare(&mut bytes, prefix, disk);
         packed_alloc::compare(&mut bytes, prefix, disk);
         cases!(
             bytes,

@@ -1,5 +1,6 @@
 // Static packed loads consume their intermediate hierarchy.
 use super::{fail, Code, Layout, Pair, Wide};
+use crate::c_api::allocation::{Header, Storage};
 use crate::{Amd4Bvh, Amd8Bvh, CpuKernel, CwFormat, Gpu4Bvh};
 
 impl Pair<'_> {
@@ -14,10 +15,10 @@ impl Pair<'_> {
         bytes: &[u8],
         _: CpuKernel,
         _: &crate::BvhContext<'_>,
-        _: crate::packed_load::Allocator<'_>,
+        header: &Storage<Header>,
     ) -> crate::packed_load::Result<Self> {
         debug_assert_eq!(self.layout(), Layout::Gpu);
-        Ok(Self::load_gpu(bytes)?)
+        Ok(Self::load_gpu(bytes, header)?)
     }
 }
 
@@ -41,8 +42,9 @@ impl Wide<'_> {
         bytes: &[u8],
         kernel: CpuKernel,
         ctx: &crate::BvhContext<'_>,
-        owner: crate::packed_load::Allocator<'_>,
+        header: &Storage<Header>,
     ) -> crate::packed_load::Result<Self> {
+        let owner = header.has_allocator().then_some(header);
         Ok(match self.layout() {
             Layout::Gpu4 => Self::LoadedGpu4(Gpu4Bvh::load_in(bytes, Some(ctx), owner)?),
             Layout::Cw => Self::LoadedCw(

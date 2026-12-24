@@ -6,18 +6,54 @@ use crate::{c_api::HandlePart, GpuNode, ProtocolBinary, SahCosts};
 
 #[derive(Default)]
 pub(in crate::c_api) struct Gpu<'a> {
-    nodes: Option<Storage<GpuNode>>,
-    vertices: Option<Storage<[f32; 4]>>,
+    pub(super) output: Output,
     source: ProtocolBinary<'a>,
-    packed: Option<GpuBvh>,
     threads: usize,
-    costs: SahCosts,
 }
 
 impl<'a> Gpu<'a> {
     pub(super) fn binary(&self) -> &Bvh<'a> {
         self.source.tree().expect("GPU source")
     }
+    pub(super) fn build(
+        &mut self,
+        input: Input<'a>,
+        s: BuildSettings,
+        header: &mut Storage<Header>,
+    ) -> Result<(), Code> {
+        self.source.build_input(input, s, false, header)?;
+        self.output.costs = s.costs;
+        self.threads = s.threads;
+        self.output
+            .convert(self.source.tree().unwrap(), header)
+            .ok_or_else(|| header.allocation_failed())
+    }
+
+    pub(super) fn optimize(
+        &mut self,
+        iterations: u32,
+        header: &mut Storage<Header>,
+    ) -> Result<(), Code> {
+        self.source
+            .tree_mut()
+            .unwrap()
+            .optimize_handle(iterations, self.threads, header)?;
+        self.output
+            .convert(self.source.tree().unwrap(), header)
+            .ok_or_else(|| header.allocation_failed())
+    }
+}
+
+// A static load owns only the output. Moving this into a subsequent
+// build preserves the high-water mark and the previous vertex buffer.
+#[derive(Default)]
+pub(in crate::c_api) struct Output {
+    nodes: Option<Storage<GpuNode>>,
+    vertices: Option<Storage<[f32; 4]>>,
+    packed: Option<GpuBvh>,
+    costs: SahCosts,
+}
+impl Output {
     pub(super) fn packed(&self) -> &GpuBvh {
         self.packed.as_ref().expect("GPU conversion")
     }
@@ -48,37 +84,10 @@ impl<'a> Gpu<'a> {
         }
     }
 
-    pub(super) fn build(
-        &mut self,
-        input: Input<'a>,
-        s: BuildSettings,
-        header: &mut Storage<Header>,
-    ) -> Result<(), Code> {
-        self.source.build_input(input, s, false, header)?;
-        self.costs = s.costs;
-        self.threads = s.threads;
-        self.convert(header)
-            .ok_or_else(|| header.allocation_failed())
-    }
-
-    pub(super) fn optimize(
-        &mut self,
-        iterations: u32,
-        header: &mut Storage<Header>,
-    ) -> Result<(), Code> {
-        self.source
-            .tree_mut()
-            .unwrap()
-            .optimize_handle(iterations, self.threads, header)?;
-        self.convert(header)
-            .ok_or_else(|| header.allocation_failed())
-    }
-
-    fn convert(&mut self, header: &Storage<Header>) -> Option<()> {
+    pub(super) fn convert(&mut self, source: &Bvh<'_>, header: &Storage<Header>) -> Option<()> {
         self.recover();
-        let source = self.source.tree()?;
         let previous = self.nodes.as_ref().map_or(0, Storage::slots);
-        if let Some(count) = crate::reload_policy::gpu_growth(previous, source.allocated_nodes()) {
+        if let Some(count) = crate::reload_policy::gpu_growth(previous, source.bounded_pool()) {
             self.nodes = None;
             self.nodes = Some(header.buffer(HandlePart::GpuNodes(count))?);
         }
@@ -100,7 +109,7 @@ impl<'a> Gpu<'a> {
         Some(())
     }
 }
-impl Drop for Gpu<'_> {
+impl Drop for Output {
     fn drop(&mut self) {
         self.recover();
     }

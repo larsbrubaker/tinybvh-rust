@@ -13,7 +13,7 @@ mod gpu;
 pub(in crate::c_api) enum Pair<'a> {
     Empty(Layout),
     Gpu(gpu::Gpu<'a>),
-    Loaded((GpuBvh, Info)),
+    Loaded((gpu::Output, Info)),
     Dobb((Bvh<'a>, DobbBvh<'a>)),
 }
 
@@ -50,12 +50,24 @@ impl<'a> Pair<'a> {
     }
 
     // BVH_GPU::Load discards the binary builder after conversion.
-    pub(super) fn load_gpu(bytes: &[u8]) -> std::io::Result<Self> {
-        let tree = Bvh::load(bytes)?;
-        let packed = GpuBvh::from_cache_source(&tree)?;
-        let mut info = metadata(Layout::Gpu, &tree, packed.nodes().len());
+    pub(super) fn load_gpu(bytes: &[u8], header: &Storage<Header>) -> std::io::Result<Self> {
+        let mut source = crate::ProtocolBinary::default();
+        if header.has_allocator() {
+            if !source.load_handle(bytes, None, header)? {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        } else {
+            source.replace_cache(Bvh::load(bytes)?.into());
+        }
+        let tree = source.tree().expect("loaded binary source");
+        GpuBvh::validate_cache(tree)?;
+        let mut output = gpu::Output::default();
+        output
+            .convert(tree, header)
+            .ok_or(std::io::ErrorKind::OutOfMemory)?;
+        let mut info = metadata(Layout::Gpu, tree, output.packed().nodes().len());
         info.flags &= !INFO_INDEXED;
-        Ok(Self::Loaded((packed, info)))
+        Ok(Self::Loaded((output, info)))
     }
 
     pub(super) fn layout(&self) -> Layout {
@@ -77,7 +89,11 @@ impl<'a> Pair<'a> {
         if layout == Layout::Gpu {
             input.presplit_budget(settings, false)?;
             if !matches!(self, Self::Gpu(_)) {
-                *self = Self::Gpu(gpu::Gpu::default());
+                let mut gpu = gpu::Gpu::default();
+                if let Self::Loaded((output, _)) = self {
+                    gpu.output = std::mem::take(output);
+                }
+                *self = Self::Gpu(gpu);
             }
             let Self::Gpu(gpu) = self else { unreachable!() };
             return gpu.build(input, settings, header);
@@ -129,7 +145,7 @@ impl<'a> Pair<'a> {
         // Updates affect host traversal immediately. The source retains
         // its original SAH weights until the next build.
         match self {
-            Self::Gpu(g) => g.set_traversal_costs(s.costs),
+            Self::Gpu(g) => g.output.set_traversal_costs(s.costs),
             Self::Loaded(g) => g.0.set_traversal_costs(s.costs),
             _ => (),
         }
@@ -144,19 +160,21 @@ impl<'a> Pair<'a> {
                 ..Info::default()
             },
             Self::Loaded(g) => g.1,
-            Self::Gpu(g) => metadata(layout, g.binary(), g.packed().nodes().len()),
+            Self::Gpu(g) => metadata(layout, g.binary(), g.output.packed().nodes().len()),
             Self::Dobb(d) => metadata(layout, &d.0, d.1.nodes().len()),
         }
     }
 
     pub(super) fn buffer(&self, which: Buffer) -> Option<SingleBuffer<'_>> {
         match (self, which) {
-            (Self::Loaded(g), _) => gpu_buffer(&g.0, which),
+            (Self::Loaded(g), _) => gpu_buffer(g.0.packed(), which),
             (Self::Gpu(g), Buffer::PrimIndices) => {
                 Some(SingleBuffer::PrimIndices(g.binary().primitive_indices()))
             }
-            (Self::Gpu(g), Buffer::Triangles) => g.ordered_vertices().map(SingleBuffer::Vertices),
-            (Self::Gpu(g), _) => gpu_buffer(g.packed(), which),
+            (Self::Gpu(g), Buffer::Triangles) => {
+                g.output.ordered_vertices().map(SingleBuffer::Vertices)
+            }
+            (Self::Gpu(g), _) => gpu_buffer(g.output.packed(), which),
             (Self::Dobb(d), Buffer::Nodes) => Some(SingleBuffer::DobbNodes(d.1.nodes())),
             (Self::Dobb(d), Buffer::PrimIndices) => {
                 Some(SingleBuffer::PrimIndices(d.1.primitive_indices()))
@@ -198,8 +216,8 @@ impl<'a> Pair<'a> {
             ray.validate_protocol(self.layout(), false)?;
         }
         match self {
-            Self::Loaded(g) => Ok(g.0.intersect(ray)),
-            Self::Gpu(g) => Ok(g.packed().intersect(ray)),
+            Self::Loaded(g) => Ok(g.0.packed().intersect(ray)),
+            Self::Gpu(g) => Ok(g.output.packed().intersect(ray)),
             Self::Dobb(d) => Ok(d.1.intersect(ray)),
             Self::Empty(_) => Err(not_built()),
         }
@@ -210,8 +228,8 @@ impl<'a> Pair<'a> {
             ray.validate_protocol(self.layout(), true)?;
         }
         match self {
-            Self::Loaded(g) => Ok(g.0.is_occluded(ray)),
-            Self::Gpu(g) => Ok(g.packed().is_occluded(ray)),
+            Self::Loaded(g) => Ok(g.0.packed().is_occluded(ray)),
+            Self::Gpu(g) => Ok(g.output.packed().is_occluded(ray)),
             Self::Dobb(d) => Ok(d.1.is_occluded(ray)),
             Self::Empty(_) => Err(not_built()),
         }

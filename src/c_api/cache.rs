@@ -154,8 +154,8 @@ impl<'a> Handle<'a> {
             &mut *self.tree,
             slot => {
                 if self.header.has_allocator() {
-                    let loaded = slot.load_handle(source.bytes(), supplied, &mut self.header)
-                        .map_err(|e| if e == Code::Io { load_error(name, false) } else { e })?;
+                    let loaded = slot.load_handle(source.bytes(), supplied, &self.header)
+                        .map_err(|e| cache_failure(e, name, false, &mut self.header))?;
                     self.header.settings = settings;
                     return if loaded { Ok(()) } else { Err(load_error(name, false)) };
                 }
@@ -188,8 +188,7 @@ impl<'a> Handle<'a> {
                 Ok(())
             },
             device => {
-                let owner = self.header.has_allocator().then_some(&self.header);
-                let next = device.load_upload(source.bytes(), kernel, &ctx, owner)
+                let next = device.load_upload(source.bytes(), kernel, &ctx, &self.header)
                     .map_err(|e| conversion_failed(e, name, &mut self.header))?;
                 check_count(name, next.info().prim_count as usize, geometry)?;
                 *device = next;
@@ -200,16 +199,26 @@ impl<'a> Handle<'a> {
     }
 }
 
+fn cache_failure(
+    e: std::io::Error,
+    name: &[u8],
+    packed: bool,
+    header: &mut Storage<Header>,
+) -> Code {
+    if e.kind() == std::io::ErrorKind::OutOfMemory {
+        header.allocation_failed()
+    } else {
+        load_error(name, packed)
+    }
+}
+
 fn conversion_failed(
     e: crate::packed_load::Error,
     name: &[u8],
     header: &mut Storage<Header>,
 ) -> Code {
     match e {
-        crate::packed_load::Error::Io(e) if e.kind() == std::io::ErrorKind::OutOfMemory => {
-            header.allocation_failed()
-        }
-        crate::packed_load::Error::Io(_) => load_error(name, true),
+        crate::packed_load::Error::Io(e) => cache_failure(e, name, true, header),
         crate::packed_load::Error::Depth(depth) => {
             header.broken = true;
             crate::c_api::conversion_error(depth)

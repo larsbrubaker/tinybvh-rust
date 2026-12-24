@@ -431,7 +431,7 @@ impl<'a> BvhSlot<'a> {
 use super::super::protocol_binary::{CacheBuffers, ProtocolBinary, ProtocolInput};
 use crate::c_api::{
     allocation::{Header, Storage as Buffer},
-    Code, HandlePart,
+    HandlePart,
 };
 
 impl<'a> ProtocolBinary<'a> {
@@ -441,19 +441,17 @@ impl<'a> ProtocolBinary<'a> {
         &mut self,
         mut bytes: &[u8],
         input: Option<ProtocolInput<'a>>,
-        header: &mut Buffer<Header>,
-    ) -> std::result::Result<bool, Code> {
+        header: &Buffer<Header>,
+    ) -> Result<bool> {
         let geometry = match input {
             Some(ProtocolInput::Strided(v, f)) => Some(Geometry::Strided(v, f.map(Faces::Native))),
             Some(_) => unreachable!("cache geometry is a vertex slice"),
             None => None,
         };
         let supplied = geometry.map(|g| (g.count(), g.indexed()));
-        let mut file = BinaryImage::header(&mut bytes).map_err(|_| Code::Io)?;
+        let mut file = BinaryImage::header(&mut bytes)?;
         if needs_payload(supplied, file.n, file.indexed, file.is_tlas()) {
-            file = file
-                .payload(bytes, geometry.is_some())
-                .map_err(|_| Code::Io)?;
+            file = file.payload(bytes, geometry.is_some())?;
         }
         let (operation, allocate) = crate::reload_policy::load_plan(
             supplied,
@@ -463,22 +461,22 @@ impl<'a> ProtocolBinary<'a> {
             file.is_tlas(),
         );
         if matches!(operation, Action::Keep) {
-            return Err(Code::Io);
+            return Err(invalid());
         }
         *self = Self::default();
         if allocate {
             let ids = file.ids.len() / super::W;
             let used = file.raw.len() / (8 * super::W);
-            let declared = super::number(&file.image, super::ALLOC).map_err(|_| Code::Io)?;
+            let declared = super::number(&file.image, super::ALLOC)?;
             // Never trust spare capacity from a file beyond the spatial
             // budget. Keep the declared value for subsequent serialization.
             let cap = crate::reload_policy::imported_pool(declared, used, ids);
             let nodes = header
                 .buffer(HandlePart::Nodes(cap))
-                .ok_or_else(|| header.allocation_failed())?;
+                .ok_or(std::io::ErrorKind::OutOfMemory)?;
             let indices = header
                 .buffer(HandlePart::Indices(ids))
-                .ok_or_else(|| header.allocation_failed())?;
+                .ok_or(std::io::ErrorKind::OutOfMemory)?;
             self.cache = Some(Box::new(CacheBuffers { nodes, indices }));
         }
         if matches!(operation, Action::Clear) {
@@ -486,28 +484,17 @@ impl<'a> ProtocolBinary<'a> {
             return Ok(false);
         }
         let buffers = self.cache.as_mut().unwrap();
-        let mut denied = false;
-        let tree = file
-            .decode_into(
-                |embedded| {
-                    if let Some(g) = geometry {
-                        return Ok(g.into());
-                    }
-                    Storage::copy_in(embedded.ok_or_else(invalid)?, Some(header)).ok_or_else(|| {
-                        denied = true;
-                        invalid()
-                    })
-                },
-                buffers.nodes.vector(),
-                buffers.indices.vector(),
-            )
-            .map_err(|_| {
-                if denied {
-                    header.allocation_failed()
-                } else {
-                    Code::Io
+        let tree = file.decode_into(
+            |embedded| {
+                if let Some(g) = geometry {
+                    return Ok(g.into());
                 }
-            })?;
+                Storage::copy_in(embedded.ok_or_else(invalid)?, Some(header))
+                    .ok_or_else(|| std::io::ErrorKind::OutOfMemory.into())
+            },
+            buffers.nodes.vector(),
+            buffers.indices.vector(),
+        )?;
         self.slot = tree.into();
         Ok(true)
     }
