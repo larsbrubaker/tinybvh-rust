@@ -1,7 +1,7 @@
 // BVH_GPU retains its binary source and reuses the GPU node allocation.
 // Ordered vertices have an independent lifetime, including an early return
 // for single-leaf conversions in the pinned implementation.
-use super::{fatal, BuildSettings, Bvh, Code, GpuBvh, Header, Input, Storage};
+use super::{BuildSettings, Bvh, Code, GpuBvh, Header, Input, Storage};
 use crate::{c_api::HandlePart, GpuNode, ProtocolBinary, SahCosts};
 
 #[derive(Default)]
@@ -69,15 +69,7 @@ impl<'a> Gpu<'a> {
         self.source
             .tree_mut()
             .unwrap()
-            .try_optimize_in(
-                iterations,
-                8,
-                0.1,
-                self.threads,
-                Some(&header.context.unwrap_or_default()),
-                true,
-            )
-            .map_err(|_| fatal(5065, "BVH_Verbose::ConvertFrom( .. ), tree too deep."))?;
+            .optimize_handle(iterations, self.threads, header)?;
         self.convert(header)
             .ok_or_else(|| header.allocation_failed())
     }

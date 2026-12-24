@@ -3,6 +3,8 @@ use super::{Bvh, Float, Index, Node, VerboseBvh, VerboseNode};
 
 #[path = "optimize_context.rs"]
 mod scheduled;
+#[path = "optimize_storage.rs"]
+mod storage;
 
 const NONE: Index = Index::MAX;
 
@@ -169,14 +171,14 @@ fn remove_cycles(
             }
             jump[i] = w;
         }
-        if !drop_cycles(moves, winners, state, jump) {
+        if !drop_cycles(|i| moves[i].0, winners, state, jump) {
             return;
         }
     }
 }
 
 fn drop_cycles(
-    moves: &[(Float, Index)],
+    gain: impl Fn(usize) -> Float,
     winners: &[usize],
     state: &mut [u8],
     jump: &[Index],
@@ -196,7 +198,7 @@ fn drop_cycles(
             loser = x;
             let mut y = jump[x as usize];
             while y != x {
-                if moves[y as usize].0 < moves[loser as usize].0 {
+                if gain(y as usize) < gain(loser as usize) {
                     loser = y;
                 }
                 y = jump[y as usize];
@@ -302,7 +304,8 @@ impl VerboseBvh<'_> {
         let n = pool.len();
         assert!(n <= u32::MAX as usize);
         if let Some(ctx) = ctx.filter(|c| threads != 1 && c.parallel_for.is_some()) {
-            return scheduled::run(pool, costs, iterations, mu, epsilon, ctx);
+            return scheduled::run(pool, costs, iterations, mu, epsilon, ctx, None)
+                .expect("optimizer storage");
         }
         let threads = if ctx.is_some() { 1 } else { threads };
         let available = crate::parallel::workers(threads);

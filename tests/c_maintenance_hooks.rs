@@ -5,6 +5,8 @@ use tinybvh_rust::{c_api::*, BvhContext, CpuKernel};
 #[allow(dead_code)]
 mod kernels;
 
+#[path = "support/c_optimizer_alloc.rs"]
+mod opt_alloc;
 fn oracle() -> Vec<u8> {
     let exe = format!("target/c-maintenance-hooks-{}", std::process::id());
     let obj = format!("{exe}.o");
@@ -180,6 +182,7 @@ fn refit_optimize_and_restore_follow_handle_scheduler() {
         input,
         diffs
     );
+    opt_alloc::run(&mut input);
     assert!(input.is_empty());
     assert!(diffs.is_empty(), "{}", diffs.join("\n"));
 }

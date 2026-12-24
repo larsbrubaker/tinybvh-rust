@@ -426,7 +426,8 @@ impl<'a> ProtocolBinary<'a> {
         }
         let failed = storage.spatial.as_ref().map(|s| s.failed.clone());
         let mut build = settings;
-        if spatial {
+        let defer_optimize = !quick && header.context.is_some() && settings.post_optimize.is_some();
+        if defer_optimize {
             build.post_optimize = None;
         }
         self.slot
@@ -443,16 +444,11 @@ impl<'a> ProtocolBinary<'a> {
                 .unwrap()
                 .compact(header, tree, settings.threads != 1)
                 .ok_or_else(|| header.allocation_failed())?;
-            if let Some(iterations) = settings.post_optimize {
-                tree.saved_settings = Some(Box::new(settings.into()));
-                tree.optimize_in(
-                    iterations,
-                    8,
-                    0.1,
-                    settings.threads,
-                    header.context.as_ref(),
-                );
-            }
+        }
+        if let Some(iterations) = settings.post_optimize.filter(|_| defer_optimize) {
+            let tree = self.slot.tree_mut().unwrap();
+            tree.saved_settings = Some(Box::new(settings.into()));
+            tree.optimize_handle(iterations, settings.threads, header)?;
         }
         Ok(())
     }

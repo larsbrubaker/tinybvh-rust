@@ -110,7 +110,16 @@ impl<'a> VerboseBvh<'a> {
         source: &[Node],
         bounded: bool,
     ) -> Result<Vec<VerboseNode>, crate::convert_tasks::TooDeep> {
-        let mut nodes = vec![VerboseNode::default(); source.len()];
+        let mut nodes = Vec::with_capacity(source.len());
+        Self::expand_into(source, bounded, &mut nodes)?;
+        Ok(nodes)
+    }
+    fn expand_into(
+        source: &[Node],
+        bounded: bool,
+        nodes: &mut Vec<VerboseNode>,
+    ) -> Result<(), crate::convert_tasks::TooDeep> {
+        nodes.resize(source.len(), VerboseNode::default());
         nodes[0].parent = Index::MAX;
         let mut work = vec![0];
         while let Some(i) = work.pop() {
@@ -131,7 +140,7 @@ impl<'a> VerboseBvh<'a> {
                 nodes[n.left_first as usize + 1].parent = i;
             }
         }
-        Ok(nodes)
+        Ok(())
     }
     /// Convert into a fresh verbose destination using its default SAH costs.
     pub fn from_bvh(tree: &Bvh<'a>) -> Self {
@@ -298,7 +307,12 @@ impl<'a> VerboseBvh<'a> {
         if nodes[0].is_leaf() {
             return;
         }
-        let mut out = nodes[..2].to_vec();
+        let mut out = Vec::with_capacity(nodes.len());
+        Self::compact_into(nodes, &mut out);
+        *nodes = out;
+    }
+    fn compact_into(nodes: &[VerboseNode], out: &mut Vec<VerboseNode>) {
+        out.extend_from_slice(&nodes[..2]);
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {
             let n = out[i];
@@ -316,24 +330,34 @@ impl<'a> VerboseBvh<'a> {
             out[i].right = (j + 1) as Index;
             stack.extend([j + 1, j]);
         }
-        *nodes = out;
     }
     pub fn sort_indices(&mut self) {
         Self::sort_leaf_indices(&mut self.nodes, &mut self.indices);
     }
     fn sort_leaf_indices(nodes: &mut [VerboseNode], indices: &mut [Index]) {
         let mut ids = Vec::with_capacity(indices.len());
-        for i in Self::node_order(nodes, 0) {
-            let n = &mut nodes[i];
+        Self::sort_into(nodes, indices, &mut ids, &mut Vec::new());
+    }
+    fn sort_into(
+        nodes: &mut [VerboseNode],
+        indices: &mut [Index],
+        ids: &mut Vec<Index>,
+        stack: &mut Vec<Index>,
+    ) {
+        stack.push(0);
+        while let Some(i) = stack.pop() {
+            let n = &mut nodes[i as usize];
             if n.is_leaf() {
                 let span = n.span();
                 n.first_tri = ids.len() as Index;
                 ids.extend_from_slice(&indices[span]);
+            } else {
+                stack.extend([n.right, n.left]);
             }
         }
         // SortIndices overwrites only the reachable prefix. Preserve unused
         // slots from a root-only SBVH or a presplit post-pass.
-        indices[..ids.len()].copy_from_slice(&ids);
+        indices[..ids.len()].copy_from_slice(ids);
     }
     pub fn split_leaves(&mut self, limit: Index) {
         assert!(limit > 0);

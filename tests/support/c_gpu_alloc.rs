@@ -16,7 +16,18 @@ impl HandleAllocator for Arena {
         let i = live.len();
         if i >= 2 {
             let stride = match part {
-                HandlePart::GpuNodes(_) => 64,
+                HandlePart::GpuNodes(_) | HandlePart::VerboseNodes(_) => 64,
+                HandlePart::OptimizePartial(_) | HandlePart::OptimizeClaims(_) => 8,
+                HandlePart::OptimizeMoving(_) => 1,
+                HandlePart::OptimizeArrivals(_)
+                | HandlePart::OptimizeTargets(_)
+                | HandlePart::OptimizeGains(_)
+                | HandlePart::OptimizeJump(_)
+                | HandlePart::OptimizeWinners(_)
+                | HandlePart::OptimizeLeaves(_)
+                | HandlePart::OptimizeCounts(_)
+                | HandlePart::SortIndices(_)
+                | HandlePart::SortStack(_) => 4,
                 HandlePart::GpuVertices(_) => 16,
                 HandlePart::Nodes(_) | HandlePart::Fragments(_) => 32,
                 HandlePart::Indices(_) | HandlePart::SpatialTemporary(_) => 4,
@@ -70,15 +81,19 @@ pub(super) fn compare(input: &mut &[u8], mesh: &[Triangle]) {
         })
         .unwrap();
         let mut failed = false;
-        for n in [1, 7, 3, 1, 13, 9, 2] {
-            let result = h.build(
-                &mesh[..n],
-                if n == 9 {
-                    Quality::High
-                } else {
-                    Quality::Default
-                },
-            );
+        for n in [1, 7, 3, 1, 13, 9, 0, 2, 0] {
+            let result = if n == 0 {
+                h.optimize(2)
+            } else {
+                h.build(
+                    &mesh[..n],
+                    if n == 9 {
+                        Quality::High
+                    } else {
+                        Quality::Default
+                    },
+                )
+            };
             trace(input);
             if let Err(code) = result {
                 failed = true;
@@ -106,7 +121,7 @@ pub(super) fn compare(input: &mut &[u8], mesh: &[Triangle]) {
         assert_eq!(failed, deny > 1);
         if deny == 1 {
             limit = read::<1>(input)[0] as usize;
-            assert!(limit > 7);
+            assert_eq!(limit, 44);
             eprintln!("GPU {} refusals", limit - 2);
         }
         drop(h);

@@ -114,3 +114,25 @@ fn ranges(n: usize, threads: usize, available: usize, worker: usize, item: usize
     }
 }
 }
+
+// Winners form a prefix of each slice. Moving that prefix down to the
+// next open output slot cannot reach a later slice.
+#[cfg_attr(verus_keep_ghost,verus_spec(end =>
+    requires used <= start <= n, count <= n-start,
+    ensures end==used+count, end<=start+count<=n, end>=used,
+))]
+pub(crate) fn winner_end(n: usize, used: usize, start: usize, count: usize) -> usize {
+    debug_assert!(used <= start && start <= n && count <= n - start);
+    used + count
+}
+
+pub(crate) fn pack_winners<'a>(slots: &'a mut [usize], counts: &[usize]) -> &'a [usize] {
+    let mut used = 0;
+    for (k, &len) in counts.iter().enumerate() {
+        let start = crate::task_slices::slice_start(slots.len(), k, counts.len());
+        let end = winner_end(slots.len(), used, start, len);
+        slots.copy_within(start..start + len, used);
+        used = end;
+    }
+    &slots[..used]
+}

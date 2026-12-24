@@ -31,6 +31,7 @@ static void scene(int moved) {
         mesh[j][2] = mesh64[j][2] = (i%7) * 0.125 + (moved ? 2 : 0);
     }
 }
+#include "support/c_optimizer_alloc.h"
 int main(void) {
     const tbvh_layout layouts[] = {TBVH_LAYOUT_BVH, TBVH_LAYOUT_BVH4_CPU,
         TBVH_LAYOUT_BVH8_CPU, TBVH_LAYOUT_BVH_DOUBLE, TBVH_LAYOUT_BVH4_CPU_DOUBLE};
@@ -80,4 +81,5 @@ int main(void) {
         }
         tbvh_destroy(h);
     }
+    optimizer_storage();
 }

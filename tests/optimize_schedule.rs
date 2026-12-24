@@ -56,3 +56,34 @@ fn reduction_boundaries_ignore_worker_supply() {
     }
     assert!(expected.next().is_none());
 }
+
+#[test]
+fn winner_prefixes_preserve_order_with_gaps_and_overlap() {
+    for n in 1..=12 {
+        for tasks in 1..=n {
+            let mut slots = vec![usize::MAX; n];
+            let mut counts = vec![0; tasks];
+            let mut expected = Vec::new();
+            for mask in 0..1usize << n {
+                expected.clear();
+                slots.fill(usize::MAX);
+                for (k, count) in counts.iter_mut().enumerate() {
+                    let first = task_slices::slice_start(n, k, tasks);
+                    let end = task_slices::slice_start(n, k + 1, tasks);
+                    *count = 0;
+                    for i in first..end {
+                        if mask & (1 << i) != 0 {
+                            slots[first + *count] = i;
+                            *count += 1;
+                            expected.push(i);
+                        }
+                    }
+                }
+                assert_eq!(
+                    optimize_schedule::pack_winners(&mut slots, &counts),
+                    expected
+                );
+            }
+        }
+    }
+}

@@ -66,6 +66,25 @@ pub enum HandlePart {
     HplocClusters(usize),
     /// Next sibling pair for a scheduled binary build.
     NodeCounter,
+    /// Parent-linked nodes, including the replacement during Compact.
+    VerboseNodes(usize),
+    /// Gain and destination for each possible reinsertion.
+    OptimizeGains(usize),
+    OptimizeTargets(usize),
+    /// Ownership claims and child arrival flags during parallel refit.
+    OptimizeClaims(usize),
+    OptimizeArrivals(usize),
+    /// Cycle detection, winning nodes and leaf work list.
+    OptimizeMoving(usize),
+    OptimizeJump(usize),
+    OptimizeWinners(usize),
+    OptimizeLeaves(usize),
+    /// Partial cost and winner count per scheduler slice.
+    OptimizePartial(usize),
+    OptimizeCounts(usize),
+    /// Depth-first leaf reordering after optimization.
+    SortIndices(usize),
+    SortStack(usize),
     /// Full sweep partition flags, one per input primitive.
     SweepFlags(usize),
     /// Stable sort output for one axis.
@@ -113,6 +132,19 @@ impl HandlePart {
             | Self::HplocKeys(n)
             | Self::HplocDeltas(n)
             | Self::HplocClusters(n)
+            | Self::VerboseNodes(n)
+            | Self::OptimizeGains(n)
+            | Self::OptimizeTargets(n)
+            | Self::OptimizeClaims(n)
+            | Self::OptimizeArrivals(n)
+            | Self::OptimizeMoving(n)
+            | Self::OptimizeJump(n)
+            | Self::OptimizeWinners(n)
+            | Self::OptimizeLeaves(n)
+            | Self::OptimizePartial(n)
+            | Self::OptimizeCounts(n)
+            | Self::SortIndices(n)
+            | Self::SortStack(n)
             | Self::SweepFlags(n)
             | Self::SweepIndices(n)
             | Self::SweepCosts(n)
@@ -128,6 +160,8 @@ impl HandlePart {
 /// and applicable scratch for scheduling, presplitting, grid construction, pruning,
 /// adaptive partitioning and top-tree selection.
 /// Binary GPU builds also request converted nodes and ordered vertices.
+/// Binary and binary GPU optimization also request verbose nodes, reinsertion
+/// scratch and depth-first sorting storage.
 /// Other layouts and auxiliary scratch can still use separate storage.
 pub trait HandleAllocator: Send + Sync + 'static {
     /// Return a vector with capacity for [HandlePart::count] elements or
@@ -173,6 +207,11 @@ impl<T, A: HandleAllocator> Provide<T> for A {
         self.release(part, v)
     }
 }
+#[cfg(target_has_atomic = "64")]
+pub(crate) type Claim = std::sync::atomic::AtomicU64;
+#[cfg(not(target_has_atomic = "64"))]
+pub(crate) type Claim = std::sync::Mutex<u64>;
+
 #[allow(
     private_bounds,
     reason = "Only the protocol can request private layout types. The builders use typed node and index buffers."
@@ -183,6 +222,10 @@ pub(crate) trait Pool:
     + Provide<Header>
     + Provide<crate::GpuNode>
     + Provide<[f32; 4]>
+    + Provide<crate::VerboseNode>
+    + Provide<crate::double::VerboseNode>
+    + Provide<Claim>
+    + Provide<u8>
     + Provide<crate::Node>
     + Provide<crate::double::Node>
     + Provide<crate::single::hq::Fragment>
@@ -240,6 +283,12 @@ where
         };
         fill(&mut storage.values, capacity).then_some(storage)
     }
+    pub(crate) fn scratch(header: Option<&Storage<Header>>, part: HandlePart) -> Option<Self> {
+        if let Some(header) = header {
+            return header.buffer(part);
+        }
+        Self::request(part, None, |_, n| n >= part.count())
+    }
     pub(crate) fn vector(&mut self) -> &mut Vec<T> {
         &mut self.values
     }
@@ -252,6 +301,10 @@ where
 }
 
 impl Storage<Header> {
+    pub(crate) fn verbose_too_deep(&mut self) -> Code {
+        self.broken = true;
+        fail(Code::Fatal,"Fatal error in cpp-reference/tiny_bvh_base.h, line 5065:\nBVH_Verbose::ConvertFrom( .. ), tree too deep.\n")
+    }
     pub(crate) fn allocation_failed(&mut self) -> Code {
         self.broken = true;
         fail(Code::OutOfMemory, "Fatal error in cpp-reference/tiny_bvh_base.h, line 2439:\nBVHBase::AlignedAlloc( .. ), out of memory.\n")

@@ -1,14 +1,16 @@
 // Custom pools control each pass independently, including the leaf refit.
 use super::{drop_cycles, search, touched, Float, Index, Node, VerboseNode, NONE};
+use crate::c_api::{
+    allocation::{Claim, Header, Storage},
+    HandlePart,
+};
 use crate::{context::dispatch, task_slices::slice_start, BvhContext, SahCosts};
-use std::sync::Mutex;
+#[cfg(target_has_atomic = "64")]
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{atomic::AtomicBool, Mutex};
 
 // All claims precede all ownership checks. The scheduler joins both
 // passes, so relaxed max/load suffice even under concurrent dispatch.
-#[cfg(target_has_atomic = "64")]
-use std::sync::atomic::{AtomicU64 as Claim, Ordering::Relaxed};
-#[cfg(not(target_has_atomic = "64"))]
-type Claim = Mutex<u64>;
 fn compete(slot: &Claim, value: u64) {
     #[cfg(target_has_atomic = "64")]
     slot.fetch_max(value, Relaxed);
@@ -47,36 +49,63 @@ pub(super) fn run(
     mut mu: u32,
     epsilon: Float,
     ctx: &BvhContext<'_>,
-) {
+    header: Option<&Storage<Header>>,
+) -> Option<()> {
     let n = nodes.len();
-    let count = |n| crate::optimize_schedule::schedule(n, 0, 1).0;
+    let threads = usize::from(ctx.parallel_for.is_none());
+    let count = |n| crate::optimize_schedule::schedule(n, threads, 1).0;
     let tasks = count(n);
-    let mut leaves: Vec<_> = nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| node.is_leaf())
-        .map(|(i, _)| i)
-        .collect();
+    // Keep request order independent of the Rust representation. In
+    // particular, arrival flags need only distinguish first from second.
+    macro_rules! scratch {
+        ($part:ident,$ty:ty,$len:expr) => {{
+            let mut storage = Storage::<$ty>::scratch(header, HandlePart::$part($len))?;
+            storage.vector().resize_with($len, Default::default);
+            storage
+        }};
+    }
+    let mut gain_pool = scratch!(OptimizeGains, Float, n);
+    let mut target_pool = scratch!(OptimizeTargets, Index, n);
+    let mut claim_pool = scratch!(OptimizeClaims, Claim, n);
+    let mut arrival_pool = scratch!(OptimizeArrivals, AtomicBool, n);
+    let mut state_pool = scratch!(OptimizeMoving, u8, n);
+    let mut jump_pool = scratch!(OptimizeJump, Index, n);
+    let mut winner_pool = scratch!(OptimizeWinners, usize, n);
+    let mut leaf_pool = Storage::<usize>::scratch(header, HandlePart::OptimizeLeaves(n))?;
+    let leaves = leaf_pool.vector();
+    leaves.extend(
+        nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.is_leaf())
+            .map(|(i, _)| i),
+    );
     let leaf_tasks = count(leaves.len());
+    let mut partial_pool = scratch!(OptimizePartial, f64, tasks);
+    let mut count_pool = scratch!(OptimizeCounts, usize, tasks);
+    let gains = gain_pool.vector();
+    let targets = target_pool.vector();
+    let claims = claim_pool.vector();
+    let arrived = arrival_pool.vector();
+    let state = state_pool.vector();
+    let jump = jump_pool.vector();
+    let winners = winner_pool.vector();
+    let counts = count_pool.vector();
+    let partial = partial_pool.vector();
     let root = nodes[0].surface_area();
     let min_gain = 1e-6 * root;
     mu = mu.max(1);
     let mut prev = 0.;
-    let mut moves = vec![(0., 0); n];
-    let mut partial = vec![0f64; tasks];
     let mut proposals = vec![Vec::new(); tasks];
-    let mut claims: Vec<_> = (0..n).map(|_| Claim::new(0)).collect();
-    let mut jump = vec![NONE; n];
-    let mut state = vec![0u8; n];
-    let mut winners = Vec::new();
     for iter in 0..iterations {
-        let mut jobs: Vec<_> = slices(&mut moves, tasks)
-            .zip(&mut partial)
+        let mut jobs: Vec<_> = slices(gains, tasks)
+            .zip(slices(targets, tasks))
+            .zip(&mut *partial)
             .zip(&mut proposals)
             .enumerate()
             .collect();
         dispatch(&mut jobs, 1, Some(ctx), |batch| {
-            for (k, ((part, sum), list)) in batch {
+            for (k, (((part, dest), sum), list)) in batch {
                 let base = slice_start(n, *k, tasks);
                 list.clear();
                 **sum = 0.;
@@ -93,7 +122,8 @@ pub(super) fn run(
                         continue;
                     }
                     let (gain, out) = search(nodes, i as Index, min_gain);
-                    *m = (gain, out);
+                    *m = gain;
+                    dest[j] = out;
                     if gain > 0. {
                         if let Some(ids) = touched(nodes, i as Index, out) {
                             list.push(ids);
@@ -111,8 +141,13 @@ pub(super) fn run(
                 }
             }
         });
-        dispatch(&mut proposals, 1, Some(ctx), |batch| {
-            for list in batch {
+        let mut jobs: Vec<_> = proposals
+            .iter_mut()
+            .zip(slices(winners, tasks))
+            .zip(&mut *counts)
+            .collect();
+        dispatch(&mut jobs, 1, Some(ctx), |batch| {
+            for ((list, slots), count) in batch {
                 list.retain(|ids| {
                     ids.iter().all(|&j| {
                         #[allow(
@@ -123,25 +158,26 @@ pub(super) fn run(
                         crate::move_order::owns(owner(&claims[j as usize]), id)
                     })
                 });
+                **count = list.len();
+                for (slot, ids) in slots.iter_mut().zip(list.iter()) {
+                    *slot = ids[0] as usize;
+                }
             }
         });
-        winners.clear();
+        // Each slice holds its winners at its start. Packing in ascending
+        // order cannot overwrite any later slice, including empty runs.
+        let winners = crate::optimize_schedule::pack_winners(winners, counts);
         state.fill(0);
-        for ids in proposals.iter().flatten() {
-            let i = ids[0] as usize;
-            winners.push(i);
+        for &i in winners {
             state[i] = 1;
         }
         loop {
-            for &i in &winners {
+            for &i in winners {
                 if state[i] != 0 {
                     state[i] = 1;
                 }
             }
-            let mut jobs: Vec<_> = slices(&mut jump, tasks)
-                .zip(&proposals)
-                .enumerate()
-                .collect();
+            let mut jobs: Vec<_> = slices(jump, tasks).zip(&proposals).enumerate().collect();
             dispatch(&mut jobs, 1, Some(ctx), |batch| {
                 for (k, (part, list)) in batch {
                     let base = slice_start(n, *k, tasks);
@@ -150,7 +186,7 @@ pub(super) fn run(
                         if state[i] == 0 {
                             continue;
                         }
-                        let mut w = nodes[moves[i].1 as usize].parent;
+                        let mut w = nodes[targets[i] as usize].parent;
                         while w != NONE && state[w as usize] == 0 {
                             w = nodes[w as usize].parent;
                         }
@@ -158,76 +194,72 @@ pub(super) fn run(
                     }
                 }
             });
-            if !drop_cycles(&moves, &winners, &mut state, &jump) {
+            if !drop_cycles(|i| gains[i], winners, state, jump) {
                 break;
             }
         }
         // Disjoint winning sets may span slices. Lock just one field edit at
         // a time because a single move can refer to the same node twice.
-        let cells: Vec<_> = nodes
-            .iter_mut()
-            .map(|node| Mutex::new((node, false)))
-            .collect();
-        let at = |i: Index| cells[i as usize].lock().unwrap();
-        let mut jobs: Vec<_> = slices(&mut claims, tasks).zip(&proposals).collect();
-        dispatch(&mut jobs, 1, Some(ctx), |batch| {
-            for (part, list) in batch {
-                for claim in part.iter_mut() {
-                    #[cfg(target_has_atomic = "64")]
-                    {
-                        *claim.get_mut() = 0;
-                    }
-                    #[cfg(not(target_has_atomic = "64"))]
-                    {
-                        *claim.get_mut().unwrap() = 0;
-                    }
-                }
-                for &[i, sibling, parent, grand, out, dest] in list.iter() {
-                    if state[i as usize] == 0 {
-                        continue;
-                    }
-                    at(grand).0.replace(parent, sibling);
-                    at(sibling).0.parent = grand;
-                    at(dest).0.replace(out, parent);
-                    {
-                        let mut p = at(parent);
-                        p.0.parent = dest;
-                        p.0.left = i;
-                        p.0.right = out;
-                    }
-                    at(i).0.parent = parent;
-                    at(out).0.parent = parent;
+        for flag in &mut *arrived {
+            *flag.get_mut() = false;
+        }
+        if tasks == 1 {
+            clear_claims(claims);
+            for &ids in &proposals[0] {
+                if state[ids[0] as usize] != 0 {
+                    super::reinsert(nodes, 0, ids);
                 }
             }
-        });
-        // First child stops. The second sees both child boxes complete and
-        // propagates their union, releasing the parent before ascending.
-        let mut jobs: Vec<_> = slices(&mut leaves, leaf_tasks).collect();
-        dispatch(&mut jobs, 1, Some(ctx), |batch| {
-            for list in batch {
-                for &leaf in list.iter() {
-                    let mut id = at(leaf as Index).0.parent;
-                    while id != NONE {
-                        let mut p = at(id);
-                        if !p.1 {
-                            p.1 = true;
-                            break;
+            refit_serial(nodes, leaves, arrived);
+        } else {
+            let cells: Vec<_> = nodes.iter_mut().map(Mutex::new).collect();
+            let at = |i: Index| cells[i as usize].lock().unwrap();
+            let mut jobs: Vec<_> = slices(claims, tasks).zip(&proposals).collect();
+            dispatch(&mut jobs, 1, Some(ctx), |batch| {
+                for (part, list) in batch {
+                    clear_claims(part);
+                    for &[i, sibling, parent, grand, out, dest] in list.iter() {
+                        if state[i as usize] == 0 {
+                            continue;
                         }
-                        let l = *at(p.0.left).0;
-                        let r = *at(p.0.right).0;
-                        let mut b = Node {
-                            min: l.min,
-                            max: l.max,
-                            ..Default::default()
-                        };
-                        b.grow(r.min, r.max);
-                        p.0.min = b.min;
-                        p.0.max = b.max;
-                        id = p.0.parent;
+                        at(grand).replace(parent, sibling);
+                        at(sibling).parent = grand;
+                        at(dest).replace(out, parent);
+                        {
+                            let mut p = at(parent);
+                            p.parent = dest;
+                            p.left = i;
+                            p.right = out;
+                        }
+                        at(i).parent = parent;
+                        at(out).parent = parent;
                     }
                 }
-            }
-        });
+            });
+            // First child stops. The second sees both child boxes complete and
+            // propagates their union, releasing the parent before ascending.
+            let mut jobs: Vec<_> = slices(leaves, leaf_tasks).collect();
+            dispatch(&mut jobs, 1, Some(ctx), |batch| {
+                for list in batch {
+                    for &leaf in list.iter() {
+                        let mut id = at(leaf as Index).parent;
+                        while id != NONE {
+                            if !arrived[id as usize].swap(true, std::sync::atomic::Ordering::AcqRel)
+                            {
+                                break;
+                            }
+                            let mut p = at(id);
+                            let l = **at(p.left);
+                            let r = **at(p.right);
+                            let b = combined(l, r);
+                            p.min = b.min;
+                            p.max = b.max;
+                            id = p.parent;
+                        }
+                    }
+                }
+            });
+        }
         let sum = partial.iter().fold(0., |total, &v| total + v);
         let cost = if root > 0. {
             (sum / root as f64) as Float
@@ -241,5 +273,58 @@ pub(super) fn run(
             mu -= 1;
         }
         prev = cost;
+    }
+    drop(count_pool);
+    drop(partial_pool);
+    drop(winner_pool);
+    drop(jump_pool);
+    drop(state_pool);
+    drop(leaf_pool);
+    drop(arrival_pool);
+    drop(claim_pool);
+    drop(target_pool);
+    drop(gain_pool);
+    Some(())
+}
+
+fn clear_claims(claims: &mut [Claim]) {
+    for claim in claims {
+        #[cfg(target_has_atomic = "64")]
+        {
+            *claim.get_mut() = 0;
+        }
+        #[cfg(not(target_has_atomic = "64"))]
+        {
+            *claim.get_mut().unwrap() = 0;
+        }
+    }
+}
+fn combined(l: VerboseNode, r: VerboseNode) -> Node {
+    let mut b = Node {
+        min: l.min,
+        max: l.max,
+        ..Default::default()
+    };
+    b.grow(r.min, r.max);
+
+    b
+}
+
+// With a single slice the same second-arrival walk needs no mutex or
+// atomic read-modify-write. The child order still controls signed zeros.
+fn refit_serial(nodes: &mut [VerboseNode], leaves: &[usize], arrived: &mut [AtomicBool]) {
+    for &leaf in leaves {
+        let mut id = nodes[leaf].parent;
+        while id != NONE {
+            let i = id as usize;
+            if !std::mem::replace(arrived[i].get_mut(), true) {
+                break;
+            }
+            let p = nodes[i];
+            let b = combined(nodes[p.left as usize], nodes[p.right as usize]);
+            nodes[i].min = b.min;
+            nodes[i].max = b.max;
+            id = p.parent;
+        }
     }
 }
