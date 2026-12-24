@@ -157,7 +157,7 @@ macro_rules! bench {
             println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | differences {diffs:?}",stringify!($float),$threads,baseline,result,ratio);
             assert_eq!(diffs,[[0;3];$layouts]);
         }else{
-        let (baseline,expected)=cpp::<16>(&input,width,$threads,$native);
+        let (baseline,expected)=cpp::<17>(&input,width,$threads,$native);
         let mut times=Vec::new();
         let mut bytes=Vec::new();
         for rep in 0..6{
@@ -233,15 +233,20 @@ macro_rules! bench {
                 threads:$threads,simd:None,presplit_factor:Some(0.3),presplit_post_pass:true,..Default::default()
             });
             let presplit_time=start.elapsed();
+            let start=Instant::now();
+            let mut binned=Bvh::build_configured(&triangles,tinybvh_rust::BuildSettings{
+                threads:$threads,simd:if $native {SimdBuilder::native()}else{None},binned_bvh:true,..Default::default()
+            });
+            let binned_time=start.elapsed();
             // Match the reference's serial compaction outside the timer.
-            if rep==5{sweep.compact_with_threads(1);presplit.compact_with_threads(1);}
-            times.push([build,hit,any,four,eight,optimize,hq,refit,fit,compact,verbose_refit,refit4,refit8,sweep_time,hp_time,presplit_time].map(|d|d.as_secs_f64()*1000.));
+            if rep==5{sweep.compact_with_threads(1);presplit.compact_with_threads(1);binned.compact_with_threads(1);}
+            times.push([build,hit,any,four,eight,optimize,hq,refit,fit,compact,verbose_refit,refit4,refit8,sweep_time,hp_time,presplit_time,binned_time].map(|d|d.as_secs_f64()*1000.));
             if rep==5{for (i,r) in out.iter().enumerate(){
                 for x in [r.hit.t,r.hit.u,r.hit.v]{bytes.extend(x.to_ne_bytes())}
                 bytes.extend(r.hit.prim.to_ne_bytes());bytes.push(shadow[i] as u8);
                 bytes.extend(costs[i].to_ne_bytes());
             }
-            for tree in [&quick,&spatial,&animated,&fitted,&sweep,&hp,&presplit] {
+            for tree in [&quick,&spatial,&animated,&fitted,&sweep,&hp,&presplit,&binned] {
             for (i,n) in tree.nodes().iter().enumerate(){
                 if i==1{continue;}
                 for v in n.min {bytes.extend(v.to_ne_bytes());}
@@ -279,7 +284,7 @@ macro_rules! bench {
         let (actual_tree,expected_tree)=(&bytes[rays.len()*stride..],&expected[rays.len()*stride..]);
         if let Some(i)=actual_tree.iter().zip(expected_tree).position(|(a,b)|a!=b){panic!("binary, verbose or wide tree differs at byte {i} (Rust {}, C++ {})",actual_tree[i],expected_tree[i]);}
         let differences=bytes.chunks(stride).zip(expected.chunks(stride)).take(rays.len()).filter(|(x,y)|x[..stride-4]!=y[..stride-4]).count();
-        let ratio:[f64;16]=std::array::from_fn(|i|result[i]/baseline[i]);
+        let ratio:[f64;17]=std::array::from_fn(|i|result[i]/baseline[i]);
         println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | {differences} hit differences",stringify!($float),$threads,baseline,result,ratio);
         assert!(bytes==expected,"reference outputs or costs differ");
         }
@@ -313,7 +318,7 @@ fn main() {
     if packed {
         println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion, refit, optimize] for CPU4 and CPU8, then [build, closest, occlusion] for f32 DOBB and native f32 Bonsai HQ. Differences [hit, occlusion, cost].");
     } else {
-        println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit, fit leaves, compact, verbose refit, MBVH4 refit, MBVH8 refit, full sweep, H-PLOC, presplit binned] after warmup.");
+        println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit, fit leaves, compact, verbose refit, MBVH4 refit, MBVH8 refit, full sweep, H-PLOC, presplit binned, binned] after warmup.");
     }
     use tinybvh_rust::{self as single, double};
     for n in [1, count] {

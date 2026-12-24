@@ -5,6 +5,8 @@ use tinybvh_rust::{c_api::*, BvhContext, CpuKernel};
 #[allow(dead_code)]
 mod kernels;
 
+#[path = "support/c_simd_alloc.rs"]
+mod storage;
 fn oracle(kernel: CpuKernel) -> Vec<u8> {
     let exe = format!("target/c-simd-hooks-{}", std::process::id());
     let obj = format!("{exe}.o");
@@ -42,7 +44,11 @@ fn oracle(kernel: CpuKernel) -> Vec<u8> {
             .unwrap()
             .success()
     );
-    let out = Command::new(&exe).output().unwrap();
+    let mut cmd = Command::new(&exe);
+    if matches!(kernel, CpuKernel::Avx2 | CpuKernel::Neon) {
+        cmd.arg(if kernel == CpuKernel::Avx2 { "1" } else { "0" });
+    }
+    let out = cmd.output().unwrap();
     std::fs::remove_file(obj).unwrap();
     std::fs::remove_file(exe).unwrap();
     assert!(
@@ -170,6 +176,9 @@ fn compare(kernel: CpuKernel) {
             assert!(h.info().unwrap().index_count > n as u64);
         }
         cpu::single::check(&mut input, &h);
+    }
+    if matches!(kernel, CpuKernel::Avx2 | CpuKernel::Neon) {
+        storage::compare(&mut input, &records, kernel);
     }
     assert!(input.is_empty());
     assert!(diffs.is_empty(), "{}", diffs.join("\n"));

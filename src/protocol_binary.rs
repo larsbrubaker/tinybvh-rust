@@ -106,6 +106,37 @@ impl<'a> ProtocolInput<'a> {
         }
     }
 
+    // Called before detaching a binary tree or any converted layout. Full
+    // sweep and H-PLOC take precedence over spatial construction, which
+    // ignores the presplit flag for both SBVH and Bonsai HQ.
+    pub(crate) fn presplit_budget(
+        &self,
+        settings: crate::BuildSettings,
+        quick: bool,
+    ) -> Result<(Option<f32>, usize), Code> {
+        let n = self.geometry().count();
+        let factor = settings.presplit_factor.filter(|_| {
+            !quick
+                && (settings.use_full_sweep || settings.use_hploc || !settings.use_spatial_splits)
+        });
+        let Some(f) = factor else {
+            return Ok((None, n));
+        };
+        // PrepareBuild narrows the budget to signed int before reserving nodes.
+        let extra = n as f32 * f;
+        let capacity = if (0.0..2147483648.).contains(&extra) {
+            crate::reload_policy::presplit_capacity(n, extra as usize, Index::MAX as usize)
+        } else {
+            None
+        };
+        capacity.map(|c| (factor, c)).ok_or_else(|| {
+            crate::c_api::fail(
+                Code::InvalidArgument,
+                "presplit budget outside the supported index range",
+            )
+        })
+    }
+
     pub(crate) fn rebuild(
         self,
         slot: &mut BvhSlot<'a>,
@@ -120,12 +151,13 @@ impl<'a> ProtocolInput<'a> {
         self,
         settings: crate::BuildSettings,
         context: Option<crate::BvhContext<'static>>,
-    ) -> Bvh<'a> {
+    ) -> Result<Bvh<'a>, Code> {
+        self.presplit_budget(settings, false)?;
         let pool = context
             .as_ref()
             .map(super::tree::BuildPool::scheduled)
             .unwrap_or_default();
-        Bvh::configured_with_pool(self.geometry(), settings, pool)
+        Ok(Bvh::configured_with_pool(self.geometry(), settings, pool))
     }
 }
 
@@ -135,6 +167,7 @@ pub(super) struct BinaryBuffers {
     nodes: Buffer<Node>,
     indices: Buffer<Index>,
     pub(super) fragments: Buffer<Node>,
+    pub(super) avx: Option<Buffer<std::sync::atomic::AtomicU32>>,
     pub(super) spatial: Option<Box<super::hq::storage::Workspace>>,
     pub(super) hploc: Option<Box<super::hploc::Workspace>>,
     pub(super) presplit: Option<Node>,
@@ -146,6 +179,7 @@ pub(super) struct BinaryBuffers {
 impl BinaryBuffers {
     fn reserve(header: &Buffer<Header>, slots: usize) -> Option<Box<Self>> {
         Some(Box::new(Self {
+            avx: None,
             spatial: None,
             sweep: None,
             hploc: None,
@@ -250,24 +284,20 @@ impl<'a> ProtocolBinary<'a> {
             && settings.use_spatial_splits
             && (settings.binned_bvh || super::SIMD_BUILD.zip(settings.simd).is_none())
             && header.context.is_some();
-        let factor = settings.presplit_factor.filter(|_| !quick && scalar);
-        let mut capacity = count;
-        if let Some(factor) = factor {
-            // PrepareBuild narrows the budget to signed int before reserving
-            // nodes. Reject invalid casts before detaching the existing tree.
-            let extra = count as f32 * factor;
-            capacity = count.saturating_add(extra as usize);
-            if !(0.0..2147483648.).contains(&extra) || capacity > Index::MAX as usize / 3 {
-                return Err(crate::c_api::fail(
-                    Code::InvalidArgument,
-                    "presplit budget outside the supported index range",
-                ));
-            }
-        }
+        let simd = !quick
+            && !scalar
+            && !settings.use_spatial_splits
+            && super::SIMD_BUILD.zip(settings.simd).is_some();
+        let supplied_simd = simd && settings.binned_bvh && header.context.is_some();
+        let (factor, capacity) = input.presplit_budget(settings, quick)?;
         self.recover_buffers();
         // The ordinary handle uses the native parallel presplit preparer.
         // Explicit contexts mirror the reference's serial presplit phase.
-        if !quick && !spatial && (!scalar || (factor.is_some() && header.context.is_none())) {
+        if !quick
+            && !spatial
+            && !supplied_simd
+            && (!scalar || (factor.is_some() && header.context.is_none()))
+        {
             self.buffers = None;
             input.rebuild(&mut self.slot, settings, quick, header.context);
             return Ok(());
@@ -282,11 +312,13 @@ impl<'a> ProtocolBinary<'a> {
         }
         let mut storage = self.buffers.take().unwrap();
         let mut actual = count;
-        if let Some(factor) = factor {
+        if let Some(factor) = factor.filter(|_| scalar) {
+            let root = super::tree::prepare_into(geometry, storage.fragments.vector());
             let root = super::hq::presplit::prepare_supplied(
                 geometry,
                 factor,
                 capacity,
+                root,
                 storage.fragments.vector(),
                 header,
             )
@@ -321,6 +353,36 @@ impl<'a> ProtocolBinary<'a> {
                 .vector()
                 .push(std::sync::atomic::AtomicUsize::new(2));
             storage.counter = Some(counter);
+        }
+        if supplied_simd {
+            let builder = settings.simd.unwrap();
+            if scheduled && builder == crate::SimdBuilder::Avx {
+                let mut scratch: Buffer<std::sync::atomic::AtomicU32> = header
+                    .buffer(HandlePart::AvxScratch(capacity))
+                    .ok_or_else(|| header.allocation_failed())?;
+                scratch.vector().resize_with(capacity, Default::default);
+                storage.avx = Some(scratch);
+            }
+            // SIMD prepares its bounds and creates the counter before
+            // presplitting. The scalar builders decide after splitting.
+            let mut root = super::SIMD_PREPARE.unwrap()(
+                geometry,
+                builder,
+                storage.fragments.vector(),
+                header.context.as_ref().filter(|_| scheduled),
+            );
+            if let Some(factor) = factor {
+                root = super::hq::presplit::prepare_supplied(
+                    geometry,
+                    factor,
+                    capacity,
+                    root,
+                    storage.fragments.vector(),
+                    header,
+                )
+                .ok_or_else(|| header.allocation_failed())?;
+            }
+            storage.presplit = Some(root);
         }
         if !quick && settings.use_full_sweep && actual > 1 && header.context.is_some() {
             let fragments = storage.fragments.vector();

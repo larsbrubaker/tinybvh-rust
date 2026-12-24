@@ -230,6 +230,7 @@ pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
             pricing.1,
             ctx,
             (nodes, ids),
+            None,
         );
     }
     let count = cells.len();
@@ -275,6 +276,7 @@ fn graft<const SIGNED: bool, const AVX: bool>(
                         Default::default(),
                         ctx,
                         (Vec::new(), Vec::new()),
+                        None,
                     )
                 }
                 BonsaiTopTree::FullSweep if promoted.len() >= 50_000 => {

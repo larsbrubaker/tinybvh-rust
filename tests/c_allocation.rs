@@ -386,3 +386,136 @@ fn odd_spatial_reservation_grows_even_when_half_sizes_match() {
         assert_eq!(released.iter().filter(|&&p| p == part).count(), 1);
     }
 }
+
+#[test]
+fn invalid_simd_budget_keeps_existing_tree() {
+    use tinybvh_rust::CpuKernel;
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    for kernel in [CpuKernel::Neon, CpuKernel::Avx2] {
+        let mut h = SingleHandle::new(Layout::Bvh as i32).unwrap();
+        h.set_kernel(kernel);
+        h.build(&mesh, Quality::Quick).unwrap();
+        for flags in [BUILD_BINNED, 0] {
+            for presplit_factor in [f32::NAN, f32::INFINITY, -1., 2147483648.] {
+                h.set_settings(Settings {
+                    flags: flags | BUILD_PRESPLIT | BUILD_USE_SIMD,
+                    presplit_factor,
+                    ..Default::default()
+                })
+                .unwrap();
+                assert_eq!(h.build(&mesh, Quality::Default), Err(Code::InvalidArgument));
+                let mut ray = tinybvh_rust::Ray::new([0.25, 0.25, 2.], [0., 0., -1.], 4.);
+                h.intersect(&mut ray).unwrap();
+                assert_eq!(ray.hit.t, 2.);
+            }
+        }
+    }
+}
+
+#[test]
+fn small_simd_rebuild_preserves_the_supplied_vector_capacity() {
+    let mesh: Vec<_> = (0..1000)
+        .map(|i| {
+            let z = i as f32;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let pool = short(HandlePart::BlasList(1));
+    let mut h =
+        SingleHandle::new_with_allocator(Layout::Bvh as i32, &BvhContext::serial(), pool.clone())
+            .unwrap();
+    h.set_kernel(tinybvh_rust::CpuKernel::Neon);
+    h.set_settings(Settings {
+        flags: BUILD_USE_SIMD,
+        ..Default::default()
+    })
+    .unwrap();
+    h.build(&mesh, Quality::Default).unwrap();
+    h.set_settings(Settings {
+        flags: BUILD_USE_SIMD | BUILD_BINNED,
+        ..Default::default()
+    })
+    .unwrap();
+    h.build(&mesh[..5], Quality::Default).unwrap();
+    drop(h);
+    assert!(pool
+        .released
+        .lock()
+        .unwrap()
+        .contains(&HandlePart::Nodes(10)));
+}
+
+#[test]
+fn invalid_presplit_budget_keeps_converted_trees() {
+    let mesh: Vec<_> = (0..20)
+        .map(|i| {
+            let z = i as f32;
+            [[0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let wide: Vec<_> = mesh.iter().map(|t| t.map(|p| p.map(f64::from))).collect();
+    let invalid = Settings {
+        flags: BUILD_USE_SIMD | BUILD_BINNED | BUILD_PRESPLIT,
+        presplit_factor: f32::NAN,
+        ..Default::default()
+    };
+    for layout in [
+        Layout::Gpu,
+        Layout::Gpu4,
+        Layout::Cpu4,
+        Layout::Cpu8,
+        Layout::Cw,
+        Layout::Amd4,
+        Layout::Amd8,
+    ] {
+        let mut h = SingleHandle::new(layout as i32).unwrap();
+        h.build(&mesh, Quality::Default).unwrap();
+        let old = h.info().unwrap();
+        h.set_settings(invalid).unwrap();
+        assert_eq!(
+            h.build(&mesh[..2], Quality::Default),
+            Err(Code::InvalidArgument)
+        );
+        assert_eq!(h.info().unwrap(), old);
+    }
+    let mut h = DoubleHandle::new(Layout::Cpu4Double as i32).unwrap();
+    h.build(&wide, Quality::Default).unwrap();
+    let old = h.info().unwrap();
+    h.set_settings(invalid).unwrap();
+    assert_eq!(
+        h.build(&wide[..2], Quality::Default),
+        Err(Code::InvalidArgument)
+    );
+    assert_eq!(h.info().unwrap(), old);
+}
+
+#[test]
+fn undersized_avx_scratch_stops_before_presplitting() {
+    let mesh = vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]; 50000];
+    let pool = short(HandlePart::AvxScratch(62500));
+    let mut h =
+        SingleHandle::new_with_allocator(Layout::Bvh as i32, &BvhContext::default(), pool.clone())
+            .unwrap();
+    h.set_kernel(tinybvh_rust::CpuKernel::Avx2);
+    h.set_settings(Settings {
+        flags: BUILD_USE_SIMD | BUILD_BINNED | BUILD_PRESPLIT | BUILD_THREADED,
+        presplit_factor: 0.25,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(h.build(&mesh, Quality::Default), Err(Code::OutOfMemory));
+    assert_eq!(h.info(), Err(Code::InvalidHandle));
+    drop(h);
+    assert_eq!(
+        *pool.released.lock().unwrap(),
+        [
+            HandlePart::AvxScratch(62500),
+            HandlePart::Nodes(125000),
+            HandlePart::Indices(62500),
+            HandlePart::Fragments(62500),
+            HandlePart::NodeCounter,
+            HandlePart::Layout(Layout::Bvh),
+            HandlePart::Header,
+        ]
+    );
+}

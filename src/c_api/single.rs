@@ -260,7 +260,7 @@ impl<'a> SingleHandle<'a> {
                 // Both packed builders force the leaf limit and keepSplitting.
                 s.keep_splitting = true;
                 s.hq_leaf_prims = 4;
-                let binary = input.build(s, self.header.context);
+                let binary = input.build(s, self.header.context)?;
                 self.header.packed_prim_count = binary.protocol_primitive_count();
                 match dest {
                     Tree::Packed(tree) => {

@@ -276,7 +276,7 @@ impl<'a> DoubleHandle<'a> {
                 // BVH4_CPU::Build forces the leaf limit and keepSplitting.
                 s.keep_splitting = true;
                 s.hq_leaf_prims = 4;
-                let binary = input.build(s, self.header.context);
+                let binary = input.build(s, self.header.context)?;
                 self.header.packed_prim_count = binary.protocol_primitive_count();
                 let mut packed = DynamicCpuBvh::from_configured_binary(
                     binary,

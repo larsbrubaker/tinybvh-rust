@@ -7,6 +7,12 @@ use super::{
 };
 use crate::{BuildMethod, BuildOptions, BuildSettings, HqOptions, SimdBuildOptions};
 
+pub(super) type SimdPrepare = fn(
+    Geometry<'_>,
+    crate::SimdBuilder,
+    &mut Vec<super::Node>,
+    Option<&crate::BvhContext<'_>>,
+) -> super::Node;
 pub(super) type SimdBuild =
     for<'a> fn(Geometry<'a>, SimdBuildOptions, crate::SahCosts, BuildPool) -> Bvh<'a>;
 

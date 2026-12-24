@@ -3,6 +3,9 @@
 use super::{Node, FAR};
 use crate::{context::dispatch, task_slices::slice_start, BvhContext};
 
+#[path = "neon_scatter.rs"]
+mod supplied;
+
 pub(super) type Bins = [[[f32; 8]; 8]; 3];
 pub(super) type Counts = [[u32; 8]; 3];
 
@@ -44,6 +47,7 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
 #[derive(Clone, Copy)]
 pub(super) enum Pool<'a> {
     Caller(&'a BvhContext<'a>),
+    Avx(&'a BvhContext<'a>, &'a [std::sync::atomic::AtomicU32]),
     Native(usize),
 }
 
@@ -56,7 +60,7 @@ pub(super) struct Schedule<'a> {
 impl Schedule<'_> {
     fn run<T: Send>(self, jobs: &mut [T], f: impl Fn(&mut [T]) + Sync) {
         match self.pool {
-            Pool::Caller(ctx) => dispatch(jobs, 1, Some(ctx), f),
+            Pool::Caller(ctx) | Pool::Avx(ctx, _) => dispatch(jobs, 1, Some(ctx), f),
             Pool::Native(workers) => crate::parallel::batches(jobs, workers, f),
         }
     }
@@ -99,6 +103,9 @@ impl Schedule<'_> {
         frags: &[Node],
         left: impl Fn(Node) -> bool + Sync,
     ) -> (usize, Node, Node) {
+        if let Pool::Avx(_, scratch) = self.pool {
+            return supplied::partition(self, scratch, ids, frags, left);
+        }
         let mut scratch = vec![0; ids.len()];
         let mut rest = scratch.as_mut_slice();
         let mut jobs = Vec::with_capacity(self.count);
@@ -254,12 +261,23 @@ fn scheduled_scatter_matches_each_mask_with_empty_and_repeated_runs() {
                     let range = s * input.len() / count..(s + 1) * input.len() / count;
                     expected.extend(input[range].iter().rev().copied().filter(|&id| !left(id)));
                 }
+                let mut supplied_ids = input.clone();
+                let pad: Vec<_> = (0..input.len())
+                    .map(|_| std::sync::atomic::AtomicU32::new(u32::MAX))
+                    .collect();
+                let supplied = Schedule {
+                    count,
+                    pool: Pool::Avx(&ctx, &pad),
+                }
+                .partition(&mut supplied_ids, &frags, |f| left(f.min[0] as u32));
                 let mut ids = input;
                 let (n, a, b) = Schedule {
                     count,
                     pool: Pool::Caller(&ctx),
                 }
                 .partition(&mut ids, &frags, |f| left(f.min[0] as u32));
+                assert_eq!(supplied, (n, a, b));
+                assert_eq!(supplied_ids, expected);
                 assert_eq!(n, cut);
                 assert_eq!(ids, expected, "len {len}, mask {mask:b}, slices {count}");
                 for (run, bounds) in [(&ids[..cut], a), (&ids[cut..], b)] {

@@ -416,3 +416,18 @@ pub(crate) fn presplit_share(remaining: usize, wanted: usize) -> (usize, usize) 
     };
     (1 + extra, remaining - extra)
 }
+
+// After validating the floating-point conversion, bound the triangle,
+// fragment and node counts for both protocol index widths.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_some() == (3 * (n as int + extra) <= limit),
+        r.is_some() ==> r.unwrap() == n + extra,
+        r.is_some() ==> 2 * r.unwrap() <= limit,
+))]
+pub(crate) fn presplit_capacity(n: usize, extra: usize, limit: usize) -> Option<usize> {
+    match n.checked_add(extra) {
+        Some(c) if c <= limit / 3 => Some(c),
+        _ => None,
+    }
+}

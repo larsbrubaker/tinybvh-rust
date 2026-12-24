@@ -28,6 +28,8 @@ pub enum HandlePart {
     SpatialExit(usize),
     /// Five index fields per possible compaction subtree.
     CompactJobs(usize),
+    /// Parallel AVX scatter, one atomic primitive ID per budgeted fragment.
+    AvxScratch(usize),
     /// One priority per original triangle.
     PresplitPriorities(usize),
     /// One piece count per possible fragment, including spare slots.
@@ -68,6 +70,7 @@ impl HandlePart {
             | Self::SpatialBounds(n)
             | Self::SpatialEnter(n)
             | Self::SpatialExit(n)
+            | Self::AvxScratch(n)
             | Self::PresplitPriorities(n)
             | Self::PresplitCounts(n)
             | Self::HplocTree(n)
@@ -84,7 +87,7 @@ impl HandlePart {
 }
 
 /// Supply the actual handle storage and TLAS reference lists. Rust object
-/// sizes can differ from the C++ objects. Binary Quick, H-PLOC, scalar binned,
+/// sizes can differ from the C++ objects. Binary Quick, H-PLOC, scalar and SIMD binned,
 /// full sweep and spatial builds, including presplitting where applicable, request
 /// nodes, indices, fragments and applicable scheduling, sweep and spatial scratch.
 /// Other builders and auxiliary scratch still use separate storage.
@@ -151,6 +154,7 @@ pub(crate) trait Pool:
     + Provide<usize>
     + Provide<std::sync::atomic::AtomicUsize>
     + Provide<std::sync::atomic::AtomicBool>
+    + Provide<std::sync::atomic::AtomicU32>
     + Provide<f32>
     + Provide<f64>
     + Provide<crate::single::sweep::Entry>

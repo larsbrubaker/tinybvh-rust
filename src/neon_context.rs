@@ -1,17 +1,47 @@
 // Scheduled BuildSIMDSubtree. Fragments stay immutable after presplitting.
 // Every job owns a disjoint span of the ID permutation.
 use super::super::{scheduled, tree};
-use super::{grow, split_scheduled, Node};
+use super::{grow, split_scheduled, Geometry, Node, SimdBuilder};
 use crate::{context::dispatch, hq_tasks, task_slices::slice_start, BvhContext, SahCosts};
 use std::{ops::Range, sync::Arc};
+
+pub(in super::super) fn prepare_supplied(
+    g: Geometry<'_>,
+    builder: SimdBuilder,
+    bounds: &mut Vec<Node>,
+    ctx: Option<&crate::BvhContext<'_>>,
+) -> Node {
+    if builder == SimdBuilder::Avx {
+        prepare::<false>(g.count(), |i| g.fragment(i as u32), ctx, bounds)
+    } else {
+        prepare::<true>(
+            g.count(),
+            |i| {
+                let mut f = Node::empty();
+                for v in g.triangle(i as u32) {
+                    grow::<true>(&mut f, v, v);
+                }
+                f
+            },
+            ctx,
+            bounds,
+        )
+    }
+}
 
 pub(super) fn prepare<const SIGNED: bool>(
     count: usize,
     fragment: impl Fn(usize) -> Node + Sync,
-    ctx: &BvhContext<'_>,
-) -> (Node, Vec<Node>) {
-    let slices = hq_tasks::prep(count);
-    let mut bounds = vec![Node::default(); count];
+    ctx: Option<&BvhContext<'_>>,
+    bounds: &mut Vec<Node>,
+) -> Node {
+    let slices = if ctx.is_some() {
+        hq_tasks::prep(count)
+    } else {
+        1
+    };
+    bounds.clear();
+    bounds.resize(count, Node::default());
     let mut rest = bounds.as_mut_slice();
     let mut parts = Vec::with_capacity(slices);
     for k in 0..slices {
@@ -20,7 +50,7 @@ pub(super) fn prepare<const SIGNED: bool>(
         rest = tail;
         parts.push((start, part, Node::empty()));
     }
-    dispatch(&mut parts, 1, Some(ctx), |parts| {
+    dispatch(&mut parts, 1, ctx, |parts| {
         for (start, part, root) in parts {
             for (j, f) in part.iter_mut().enumerate() {
                 *f = fragment(*start + j);
@@ -33,11 +63,12 @@ pub(super) fn prepare<const SIGNED: bool>(
         grow::<SIGNED>(&mut root, b.min, b.max);
     }
     root.tri_count = count as u32;
-    (root, bounds)
+    root
 }
 
 struct Task<const SIGNED: bool, const AVX: bool, const SLICES: bool> {
     fragments: Arc<Vec<Node>>,
+    scratch: Option<Arc<crate::c_api::allocation::Storage<std::sync::atomic::AtomicU32>>>,
     root: Node,
     ids: Vec<u32>,
     force: bool,
@@ -52,16 +83,30 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
     costs: SahCosts,
     ctx: BvhContext<'static>,
     buffers: (Vec<Node>, Vec<u32>),
+    mut supplied: Option<&mut super::super::protocol_binary::BinaryBuffers>,
 ) -> (Vec<Node>, Vec<u32>) {
+    let fragments = Arc::new(fragments);
+    let counter = supplied.as_deref_mut().and_then(|s| s.counter.take());
+    let scratch = supplied
+        .as_deref_mut()
+        .and_then(|s| s.avx.take())
+        .map(Arc::new);
     let work = Task::<SIGNED, AVX, true> {
-        fragments: Arc::new(fragments),
+        scratch: scratch.clone(),
+        fragments: fragments.clone(),
         root,
         ids: (0..root.tri_count).collect(),
         force,
         costs,
         ctx,
     };
-    scheduled::run_into(root, work, ctx, buffers)
+    let output = scheduled::run_counted(root, work, ctx, buffers, counter);
+    drop(scratch);
+    if let Some(s) = supplied {
+        *s.fragments.vector() =
+            Arc::into_inner(fragments).expect("barrier returned with active SIMD jobs");
+    }
+    output
 }
 
 impl<const SIGNED: bool, const AVX: bool, const SLICES: bool> scheduled::Work
@@ -83,7 +128,16 @@ impl<const SIGNED: bool, const AVX: bool, const SLICES: bool> scheduled::Work
                 self.force,
                 self.costs,
                 depth,
-                super::slices::Pool::Caller(&self.ctx),
+                if let Some(pad) = &self.scratch {
+                    let range = crate::hq_tasks::scatter_span(
+                        node.left_first as usize,
+                        ids.len(),
+                        pad.as_slice().len(),
+                    );
+                    super::slices::Pool::Avx(&self.ctx, &pad.as_slice()[range])
+                } else {
+                    super::slices::Pool::Caller(&self.ctx)
+                },
             )
         } else {
             super::split::<SIGNED, AVX>(
@@ -112,6 +166,7 @@ impl<const SIGNED: bool, const AVX: bool, const SLICES: bool> scheduled::Work
     fn split_off(&mut self, cut: usize) -> Self {
         Self {
             fragments: Arc::clone(&self.fragments),
+            scratch: self.scratch.clone(),
             ids: self.ids.split_off(cut),
             ..*self
         }
@@ -146,6 +201,7 @@ pub(in super::super) fn mini_trees<const SIGNED: bool, const AVX: bool>(
         let start = cell.left_first as usize;
         let n = cell.tri_count as usize;
         let work = Task::<SIGNED, AVX, false> {
+            scratch: None,
             fragments: Arc::clone(&fragments),
             root,
             ids: ids[start..start + n].to_vec(),

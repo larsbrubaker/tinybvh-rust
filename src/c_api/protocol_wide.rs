@@ -52,7 +52,7 @@ impl<'a> Wide<'a> {
         // the requested HQ parameters directly to the inner binary tree.
         let layout = self.layout();
         settings.keep_splitting |= layout == Layout::Amd4;
-        let binary = input.build(settings, context);
+        let binary = input.build(settings, context)?;
         let threads = settings.threads;
         // A null context in tbvh_create selects the built-in pool.
         // Its MBVH conversion has the same stack limit as a custom loop.

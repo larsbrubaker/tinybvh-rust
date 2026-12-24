@@ -45,7 +45,7 @@ def measure(packed):
         if differences != (f"differences {[[0, 0, 0]] * layouts}" if packed else "0 hit differences"):
             raise SystemExit(f"Reference differences for {precision}, {count} workers. README unchanged.")
         values = list(zip(ast.literal_eval(cpp), ast.literal_eval(rust)))
-        if len(values) != (3 * layouts + 4 if packed else 16) or min(min(pair) for pair in values) <= 0:
+        if len(values) != (3 * layouts + 4 if packed else 17) or min(min(pair) for pair in values) <= 0:
             raise SystemExit("Unusable benchmark timings")
         times[int(count), precision] = values
     return times
@@ -57,7 +57,7 @@ def table(times, count):
     names = ["Build", "Closest hit", "Occlusion", "Convert to MBVH4", "Convert to MBVH8",
              "Optimize", "Spatial HQ build", "Refit", "Fit leaves", "Compact", "Verbose refit",
              "MBVH4 refit", "MBVH8 refit", "Full sweep build", "H-PLOC build",
-             "Binned build with presplitting"] + [f"BVH{n} CPU {op}" for n in (4, 8)
+             "Binned build with presplitting", "Binned build"] + [f"BVH{n} CPU {op}" for n in (4, 8)
              for op in ("build", "closest hit", "occlusion", "refit", "optimize")]
     names.extend(["DOBB build", "DOBB closest hit", "DOBB occlusion"])
     names.extend(["Bonsai HQ build", "Bonsai HQ closest hit", "Bonsai HQ occlusion"])

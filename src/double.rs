@@ -80,6 +80,7 @@ pub(crate) use protocol_binary::{ProtocolBinary, ProtocolInput};
 
 #[path = "settings.rs"]
 mod settings;
+const SIMD_PREPARE: Option<settings::SimdPrepare> = None;
 const SIMD_BUILD: Option<settings::SimdBuild> = None;
 
 // tbvh_set_build_settings updates the receiver's weights immediately.

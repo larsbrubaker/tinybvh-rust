@@ -113,12 +113,13 @@ pub(in super::super) fn prepare_supplied(
     g: Geometry<'_>,
     factor: f32,
     capacity: usize,
+    mut root: Node,
     fragments: &mut Vec<Node>,
     header: &crate::c_api::allocation::Storage<crate::c_api::allocation::Header>,
 ) -> Option<Node> {
     use crate::c_api::{allocation::Storage, HandlePart};
     let n = g.count();
-    let mut root = super::super::tree::prepare_into(g, fragments);
+    debug_assert_eq!(fragments.len(), n);
     let mut priorities: Storage<Float> = header.buffer(HandlePart::PresplitPriorities(n))?;
     let mut counts: Storage<usize> = header.buffer(HandlePart::PresplitCounts(capacity))?;
     for (id, f) in fragments.iter_mut().enumerate() {
@@ -333,7 +334,7 @@ pub(in super::super) fn finish(
     finish_with(nodes, indices, post_pass, |id| frags[id].id);
 }
 
-fn finish_with(
+pub(in super::super) fn finish_with(
     nodes: &mut [Node],
     indices: &mut [Index],
     post_pass: bool,

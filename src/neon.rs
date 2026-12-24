@@ -258,7 +258,7 @@ impl<'a> Bvh<'a> {
         geometry: Geometry<'a>,
         options: SimdBuildOptions,
         costs: crate::SahCosts,
-        pool: super::tree::BuildPool,
+        mut pool: super::tree::BuildPool,
     ) -> Self {
         let SimdBuildOptions {
             threads,
@@ -283,8 +283,15 @@ impl<'a> Bvh<'a> {
         // The threading decision precedes presplitting. A subtree with
         // just one remaining worker must still partition in slice order.
         let native_slices = context.is_none() && threaded_build;
-        let (mut root, mut fragments) =
-            prepare_bounds::<SIGNED>(geometry, count, workers, threaded.as_ref());
+        let mut supplied = pool.supplied.take();
+        let (mut root, mut fragments) = if let Some(s) = supplied.as_deref_mut() {
+            (
+                s.presplit.take().unwrap(),
+                std::mem::take(s.fragments.vector()),
+            )
+        } else {
+            prepare_bounds::<SIGNED>(geometry, count, workers, threaded.as_ref())
+        };
         let hq = options.spatial_splits && bonsai.is_some();
         // PrepareSIMDBuild reserves the entire fragment budget, including
         // unused slots. Bonsai HQ replaces presplitting with floor(N/2).
@@ -295,10 +302,13 @@ impl<'a> Bvh<'a> {
         };
         let capacity =
             crate::reload_policy::fragment_slots(count, extra).expect("SIMD pool overflow");
+        // A prior builder may have used its own larger pool. Preserve
+        // the cache capacity without growing a newly supplied vector.
+        let requested = capacity;
         let capacity = capacity.max(pool.capacity);
         let mut cells = None;
         let mut pieces = None;
-        if hq || presplit_factor.is_some() {
+        if supplied.is_none() && (hq || presplit_factor.is_some()) {
             let source = fragments
                 .into_iter()
                 .enumerate()
@@ -339,12 +349,16 @@ impl<'a> Bvh<'a> {
         } else {
             pool.next_frag
         };
-        let (mut nodes, mut indices) = pool.buffers(capacity);
+        let (mut nodes, mut indices) = pool.buffers(if supplied.is_some() {
+            requested
+        } else {
+            capacity
+        });
         if let Some(ctx) = threaded {
             (nodes, indices) = match bonsai {
                 Some(options) => super::bonsai::scheduled::<SIGNED, AVX>(
                     root,
-                    fragments,
+                    std::mem::take(&mut fragments),
                     (force, costs),
                     ctx,
                     (nodes, indices),
@@ -353,11 +367,12 @@ impl<'a> Bvh<'a> {
                 ),
                 None => context::build::<SIGNED, AVX>(
                     root,
-                    fragments,
+                    std::mem::take(&mut fragments),
                     force,
                     costs,
                     ctx,
                     (nodes, indices),
+                    supplied.as_deref_mut(),
                 ),
             };
         } else {
@@ -384,7 +399,20 @@ impl<'a> Bvh<'a> {
                 );
             }
         }
-        if let (true, Some(ctx)) = (hq, threaded) {
+        if let Some(s) = supplied {
+            if threaded.is_none() {
+                *s.fragments.vector() = fragments;
+            }
+            if presplit_factor.is_some() {
+                let pieces = s.fragments.as_slice();
+                super::hq::presplit::finish_with(
+                    &mut nodes,
+                    &mut indices,
+                    presplit_post_pass,
+                    |id| pieces[id].left_first,
+                );
+            }
+        } else if let (true, Some(ctx)) = (hq, threaded) {
             super::bonsai_hq::context::finish(&mut indices, pieces.as_ref().unwrap(), count, &ctx);
         } else if let Some(pieces) = pieces.as_ref() {
             super::hq::presplit::finish(
@@ -406,9 +434,9 @@ impl<'a> Bvh<'a> {
             reusable_pool: true,
             leaf_limit: u32::from(force),
             ordered: bonsai.is_none(),
-            refittable: pieces.is_none(),
+            refittable: !hq && presplit_factor.is_none(),
             tri_count: if hq { count as u32 } else { root.tri_count },
-            spatial: pieces.is_some(),
+            spatial: hq || presplit_factor.is_some(),
             geometry: geometry.into(),
             nodes,
             indices,
@@ -435,7 +463,9 @@ fn prepare_bounds<const SIGNED: bool>(
         f
     };
     if let Some(ctx) = ctx {
-        return context::prepare::<SIGNED>(count, fragment, ctx);
+        let mut bounds = Vec::new();
+        let root = context::prepare::<SIGNED>(count, fragment, Some(ctx), &mut bounds);
+        return (root, bounds);
     }
     let mut root = Node::empty();
     let tasks = workers.min(count.div_ceil(8192));

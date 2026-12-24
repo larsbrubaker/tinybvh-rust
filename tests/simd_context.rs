@@ -197,3 +197,82 @@ fn native_binned_simd_follows_the_callers_subtree_order() {
     assert!(oracle.is_empty());
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
+
+// Exercise the portable AVX implementation even on ARM. The reference path
+// uses separate local scratch, the handle uses one caller allocation.
+#[test]
+fn avx_supplied_storage_matches_owned_spans_under_deferred_jobs() {
+    use std::sync::{Arc, Mutex};
+    use tinybvh_rust::{c_api::*, CpuKernel};
+    #[derive(Default)]
+    struct Pool(Mutex<Vec<HandlePart>>);
+    impl HandleAllocator for Pool {
+        fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+            Some(Vec::with_capacity(part.count()))
+        }
+        fn release<T>(&self, part: HandlePart, drop_vec: Vec<T>) {
+            assert_eq!(drop_vec.capacity(), part.count());
+            self.0.lock().unwrap().push(part);
+        }
+    }
+    let mesh: Vec<Triangle> = (0..110014)
+        .map(|i| {
+            let z = ((i * 7937) % 110014) as f32;
+            [[-0., 0., z], [1., 0., z], [0., 1., z]]
+        })
+        .collect();
+    let ctx = BvhContext {
+        spawn: Some(&defer),
+        barrier: Some(&barrier),
+        parallel_for: Some(&concurrent),
+    };
+    let pool = Arc::new(Pool::default());
+    let mut h = SingleHandle::new_with_allocator(Layout::Bvh as i32, &ctx, pool.clone()).unwrap();
+    h.set_kernel(CpuKernel::Avx2);
+    for (n, extra) in [(110014, 0), (50000, 12500), (49999, 0)] {
+        let flags = BUILD_USE_SIMD
+            | BUILD_THREADED
+            | BUILD_BINNED
+            | if extra == 0 { 0 } else { BUILD_PRESPLIT };
+        let settings = Settings {
+            flags,
+            presplit_factor: 0.25,
+            ..Default::default()
+        };
+        let mut options = settings.to_build_settings().unwrap();
+        options.simd = Some(SimdBuilder::Avx);
+        let tree = Bvh::build_configured_with_context(&mesh[..n], options, &ctx);
+        let expected = EVENTS.take();
+        if n == 110014 {
+            assert!(expected.iter().filter(|&&v| v == 22).count() >= 6);
+        }
+        h.set_settings(settings).unwrap();
+        h.build(&mesh[..n], Quality::Default).unwrap();
+        assert!(PENDING.with_borrow(VecDeque::is_empty));
+        assert_eq!(EVENTS.take(), expected);
+        let SingleBuffer::Nodes(nodes) = h.buffer(Buffer::Nodes).unwrap() else {
+            panic!()
+        };
+        let SingleBuffer::PrimIndices(ids) = h.buffer(Buffer::PrimIndices).unwrap() else {
+            panic!()
+        };
+        assert_eq!(ids, tree.primitive_indices());
+        assert_eq!(nodes.len(), tree.nodes().len());
+        for (a, b) in nodes.iter().zip(tree.nodes()) {
+            assert_eq!((a.left_first, a.tri_count), (b.left_first, b.tri_count));
+            assert_eq!(a.min.map(f32::to_bits), b.min.map(f32::to_bits));
+            assert_eq!(a.max.map(f32::to_bits), b.max.map(f32::to_bits));
+        }
+        let mut released = Vec::new();
+        if extra != 0 {
+            released.extend([
+                HandlePart::PresplitPriorities(n),
+                HandlePart::PresplitCounts(n + extra),
+            ]);
+        }
+        if n >= 50000 {
+            released.extend([HandlePart::NodeCounter, HandlePart::AvxScratch(n + extra)]);
+        }
+        assert_eq!(std::mem::take(&mut *pool.0.lock().unwrap()), released);
+    }
+}

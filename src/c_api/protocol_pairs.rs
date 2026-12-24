@@ -90,6 +90,7 @@ impl<'a> Pair<'a> {
                 ));
             }
         }
+        input.presplit_budget(settings, false)?;
         // Reuse the actual pool: Bonsai HQ uses the available capacity.
         let mut slot = match std::mem::replace(self, Self::Empty(layout)) {
             Self::Gpu(g) => BvhSlot::from(g.into_binary()),

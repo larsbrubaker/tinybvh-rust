@@ -313,3 +313,25 @@ fn spatial_scratch(n:usize, base:usize, active:usize)
     assert(len <= capacity) by(nonlinear_arith) requires len == slices*3*active, slices <= 32, active <= base+1, capacity == 32*3*(base+1);
 }
 }
+
+// Subtrees have local ID vectors but share one absolute scratch array.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires start + len <= capacity,
+    ensures r.start == start, r.end == start + len, r.end <= capacity,
+))]
+pub(crate) fn scatter_span(start: usize, len: usize, capacity: usize) -> std::ops::Range<usize> {
+    assert!(start <= capacity && len <= capacity - start);
+    start..start + len
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+fn scatter_children(start:usize, len:usize, left:usize, cap:usize)
+    requires start+len<=cap, left<=len,
+{
+    let parent=scatter_span(start,len,cap);
+    let a=scatter_span(start,left,cap);
+    let b=scatter_span(start+left,len-left,cap);
+    assert(a.start==parent.start && a.end==b.start && b.end==parent.end);
+}
+}
