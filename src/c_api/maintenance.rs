@@ -1,5 +1,5 @@
 use super::{
-    fail, validate_indices, Code, DynamicCpuBvh, Handle, Input, ProtocolGeometry, ProtocolIndex,
+    fail, validate_indices, Code, Handle, Input, ProtocolCpu, ProtocolGeometry, ProtocolIndex,
     Tree, Triangle, Vec3,
 };
 use crate::c_api::{BUILD_DISCARD_INTERMEDIATES, BUILD_THREADED};
@@ -9,7 +9,10 @@ fn empty(operation: &str) -> Code {
 }
 
 // Fatal errors report the source line of each layout in the pinned header.
-fn discarded<const M: usize>(_: &DynamicCpuBvh<'_, M>) -> Code {
+fn discarded<const M: usize>(_: &ProtocolCpu<'_, M>) -> Code
+where
+    dyn crate::c_api::allocation::Pool: crate::c_api::allocation::Provide<super::WideNode<M>>,
+{
     let line = if M == 4 { 7459 } else { 7845 };
     fail(Code::Fatal, &format!(
         "Fatal error in cpp-reference/tiny_bvh_base.h, line {line}:\nBVH{M}_CPU::Optimize( .. ), no BVH{M} to optimize (discarded, or loaded from file).\n"
@@ -42,6 +45,10 @@ impl<'a> Handle<'a> {
                     self.header.broken = true;
                     return Err(discarded(cpu));
                 }
+                if self.header.has_allocator(){
+                    return cpu.edit_supplied(None,iterations,&mut self.header);
+                }
+                let cpu = cpu.native_mut();
                 cpu.optimize_in(iterations, 8, Some(&self.header.context.unwrap_or_default())).map_err(|e| {
                     self.header.broken = true;
                     crate::c_api::conversion_error(e)
@@ -104,7 +111,7 @@ impl<'a> Handle<'a> {
                 cpu.intermediates().ok_or_else(|| fail(
                     Code::NotRefittable,
                     "tbvh_refit: the intermediate BVH was discarded or never built over triangles",
-                ))?.binary()
+                ))?.0
             },
             return Err(empty("refit")),
             _device => return Err(fail(Code::Unsupported, "tbvh_refit: this layout cannot be refitted"))
@@ -157,6 +164,10 @@ impl<'a> Handle<'a> {
                 });
             },
             b => {
+                if self.header.has_allocator(){
+                    return b.edit_supplied(Some(input),0,&mut self.header);
+                }
+                let b = b.native_mut();
                 let ctx = self.header.context.unwrap_or_default();
                 match input {
                     Input::Mesh(t) => b.refit_in(t, Some(&ctx)),

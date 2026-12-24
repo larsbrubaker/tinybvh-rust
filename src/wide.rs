@@ -9,6 +9,7 @@ mod schedule;
 #[path = "wide_supplied.rs"]
 mod supplied;
 pub use decode::WideDecode;
+pub(crate) use supplied::SuppliedWide;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WideNode<const M: usize> {

@@ -1,10 +1,10 @@
 //! Single-precision inspection records and borrowed buffer views.
-use super::{SingleHandle, Tree};
+use super::{ProtocolCpu, SingleHandle, Tree};
 use crate::{
     c_api::{
         fail, Buffer, Code, Info, INFO_BUILT, INFO_CUSTOM, INFO_INDEXED, INFO_REFITTABLE, INFO_TLAS,
     },
-    CacheLine, DynamicCpuBvh, Node,
+    CacheLine, Node,
 };
 
 /// Zero-copy views from a single-precision handle. Packed nodes contain
@@ -34,7 +34,10 @@ impl SingleBuffer<'_> {
     }
 }
 
-fn packed_info<const M: usize>(info: &mut Info, tree: &DynamicCpuBvh<'_, M>, count: u64) {
+fn packed_info<const M: usize>(info: &mut Info, tree: &ProtocolCpu<'_, M>, count: u64)
+where
+    dyn crate::c_api::allocation::Pool: crate::c_api::allocation::Provide<super::WideNode<M>>,
+{
     let packed = tree.packed();
     info.prim_count = count;
     info.index_count = packed.reference_count() as u64;
@@ -45,8 +48,8 @@ fn packed_info<const M: usize>(info: &mut Info, tree: &DynamicCpuBvh<'_, M>, cou
         info.flags &= !INFO_REFITTABLE;
     }
     if let Some(source) = tree.intermediates() {
-        info.node_count = source.wide().nodes().len() as u64;
-        if source.binary().is_indexed() {
+        info.node_count = source.1.nodes().len() as u64;
+        if source.0.is_indexed() {
             info.flags |= INFO_INDEXED;
         }
     }

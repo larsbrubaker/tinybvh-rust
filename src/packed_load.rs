@@ -84,8 +84,19 @@ where
             supplied: Some(Box::new(storage)),
         }
     }
-    // Only a dynamic build with a retained source may repack. A native
-    // cache has no source and must return its storage on replacement.
+    // Move the live vector back under its allocation guard for a protocol
+    // rebuild. A system vector cannot satisfy a caller-owned request.
+    pub(crate) fn into_supplied(mut self, required: usize) -> Option<Storage<T>> {
+        // allocatedBlocks records the requested slots. Spare Vec capacity
+        // does not permit reuse beyond this limit.
+        if !crate::wide_state::reuse_supplied(self.capacity(), required) {
+            return None;
+        }
+        let mut storage = self.supplied.take()?;
+        *storage.vector() = std::mem::take(&mut self.values);
+        Some(*storage)
+    }
+    // Ordinary dynamic builds always own a system vector.
     pub(crate) fn take_for_repack(&mut self) -> Vec<T> {
         assert!(self.supplied.is_none());
         std::mem::take(&mut self.values)
@@ -122,4 +133,21 @@ where
             *storage.vector() = std::mem::take(&mut self.values);
         }
     }
+}
+
+#[test]
+fn rebuild_uses_requested_slots_and_preserves_storage_identity() {
+    use crate::CacheLine;
+    let mut storage: Storage<CacheLine> = Storage::scratch(None, HandlePart::CpuLines(9)).unwrap();
+    storage.vector().reserve_exact(16);
+    storage.vector().resize(5, CacheLine([7; 64]));
+    let ptr = storage.as_slice().as_ptr();
+    let data = Data::from_supplied(storage);
+    assert_eq!(data.capacity(), 9);
+    let restored = data.into_supplied(9).unwrap();
+    assert_eq!(restored.as_slice().as_ptr(), ptr);
+    assert_eq!(restored.as_slice(), &[CacheLine([7; 64]); 5]);
+    assert!(Data::from_supplied(restored).into_supplied(10).is_none());
+    let ordinary = Data::from(Vec::<CacheLine>::with_capacity(16));
+    assert!(ordinary.into_supplied(9).is_none());
 }

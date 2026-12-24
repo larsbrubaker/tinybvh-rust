@@ -12,9 +12,12 @@ use crate::c_api::{
 };
 use std::ops::{Deref, DerefMut};
 
+// Transient pools for loaded trees and discarded builders. Declaration
+// order matches ~BVH, which releases the permutation before fragments.
 pub(super) struct CacheBuffers {
     pub(super) nodes: Option<Buffer<Node>>,
     pub(super) indices: Buffer<Index>,
+    pub(super) _fragments: Option<Buffer<Node>>,
 }
 
 #[derive(Default)]
@@ -280,7 +283,7 @@ impl<'a> ProtocolBinary<'a> {
     fn recover_buffers(&mut self) {
         if let Some(mut cache) = self.cache.take() {
             // A failed load without embedded vertices owns the buffers but
-            // has no tree. Loaded trees have no reusable fragment pool.
+            // has no tree. Discarded builders have already released nodes.
             if let Some(tree) = self.slot.release_ownership() {
                 if let Some(nodes) = &mut cache.nodes {
                     *nodes.vector() = tree.nodes;
@@ -299,6 +302,112 @@ impl<'a> ProtocolBinary<'a> {
     fn release_buffers(&mut self) {
         self.recover_buffers();
         self.buffers = None;
+    }
+
+    fn detach_builder(&mut self, keep_fragments: bool) -> std::io::Result<()> {
+        let buffers = self.buffers.take().ok_or_else(super::cache::invalid)?;
+        let BinaryBuffers {
+            nodes,
+            indices,
+            fragments,
+            ..
+        } = *buffers;
+        self.cache = Some(Box::new(CacheBuffers {
+            nodes: Some(nodes),
+            indices,
+            _fragments: keep_fragments.then_some(fragments),
+        }));
+        Ok(())
+    }
+
+    pub(crate) fn prepare_wide_build(
+        &mut self,
+        header: &Buffer<Header>,
+        discard: bool,
+    ) -> std::io::Result<()> {
+        if discard {
+            // BVH4_CPU::Build releases fragments before ConvertFrom.
+            self.detach_builder(false)?;
+        }
+        self.prepare_wide(header, 4)
+    }
+
+    pub(crate) fn prepare_wide_edit(
+        &mut self,
+        header: &Buffer<Header>,
+        discard: bool,
+    ) -> std::io::Result<()> {
+        if discard {
+            // Refit and Optimize call ConvertFrom directly. If discard was
+            // enabled after Build, the fragments survive until ~BVH.
+            self.detach_builder(true)?;
+        }
+        self.prepare_wide(header, 4)
+    }
+
+    pub(crate) fn prepare_wide_cache(
+        &mut self,
+        header: &Buffer<Header>,
+        limit: Index,
+    ) -> std::io::Result<()> {
+        self.prepare_wide(header, limit)
+    }
+
+    // Loaded trees start without a trusted leaf-size hint. A direct build
+    // can skip the reachability pass if its leaves are already small enough.
+    fn prepare_wide(&mut self, header: &Buffer<Header>, limit: Index) -> std::io::Result<()> {
+        use super::{
+            cache::{invalid, require},
+            maintenance::split_into,
+        };
+        use std::io::ErrorKind::OutOfMemory;
+        let (nodes, indices) = if let Some(storage) = &mut self.buffers {
+            (&mut storage.nodes, &mut storage.indices)
+        } else {
+            let cache = self.cache.as_mut().ok_or_else(invalid)?;
+            (
+                cache.nodes.as_mut().ok_or_else(invalid)?,
+                &mut cache.indices,
+            )
+        };
+        let tree = self.slot.tree_mut().ok_or_else(invalid)?;
+        if !tree.ordered {
+            let threaded = tree.conversion_threads() != 1;
+            compact_supplied(nodes, indices, header, tree, threaded).ok_or(OutOfMemory)?;
+            tree.ordered = true;
+        }
+        if limit != 0 && (tree.leaf_limit == 0 || tree.leaf_limit > limit) {
+            let count = tree.nodes.len();
+            let mut reachable: Buffer<u8> = header
+                .buffer(HandlePart::Reachable(count))
+                .ok_or(OutOfMemory)?;
+            reachable.vector().resize(count, 0u8);
+            require(split_into(
+                &mut tree.nodes,
+                limit,
+                reachable.vector(),
+                nodes.slots(),
+            ))?;
+            tree.leaf_limit = limit;
+        }
+        Ok(())
+    }
+
+    // Once MBVH conversion has finished, emission only needs the
+    // geometry and the primitive permutation from the source.
+    pub(crate) fn discard_nodes(&mut self) {
+        let cache = self.cache.as_mut().expect("discardable binary pools");
+        if let Some(mut nodes) = cache.nodes.take() {
+            let tree = self.slot.tree_mut().expect("live binary tree");
+            *nodes.vector() = std::mem::take(&mut tree.nodes);
+        }
+    }
+
+    // ConvertFrom replaces the discarded MBVH with an empty one. Release
+    // the primitive permutation and reset the binary source for a rebuild.
+    pub(crate) fn discard_indices(&mut self) {
+        debug_assert!(self.cache.as_ref().is_some_and(|c| c.nodes.is_none()));
+        *self = Self::default();
     }
 
     pub(crate) fn build_input(

@@ -1,7 +1,26 @@
-use crate::wide_state::{after_rebuild, pool_bound, rebuild_pool};
+use crate::wide_state::{after_rebuild, pool_bound, rebuild_pool, reuse_supplied, cpu_lines};
 use vstd::prelude::*;
 
 verus! {
+
+// If the previous caller allocation is reused, every emitted line,
+// including the BVH8 null leaf, fits in the allocation. Extra physical
+// capacity cannot turn a logical growth request into a reuse.
+fn packed_reuse(interiors: usize, leaves: usize, node: usize, leaf: usize,
+    eight: bool, slots: usize, capacity: usize, index: usize)
+    requires 1 <= node <= 8, 1 <= leaf <= 8, slots <= capacity,
+{
+    if let Some(lines) = cpu_lines(interiors, leaves, node, leaf, eight) {
+        let reuse = reuse_supplied(slots, lines);
+        assert(reuse ==> lines <= capacity);
+        assert(reuse && index < lines ==> index < slots);
+        assert(slots < lines <= capacity ==> !reuse);
+        if eight && reuse {
+            assert((leaves + 1) * leaf == leaves * leaf + leaf) by(nonlinear_arith);
+            assert(interiors * node + leaves * leaf + leaf <= slots);
+        }
+    }
+}
 
 // A smaller owned build keeps the existing binary pool. The same build
 // after a load or release must not inherit the previous allocation.

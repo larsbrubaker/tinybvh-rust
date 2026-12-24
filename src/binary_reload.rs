@@ -480,6 +480,7 @@ impl<'a> ProtocolBinary<'a> {
             self.cache = Some(Box::new(CacheBuffers {
                 nodes: Some(nodes),
                 indices,
+                _fragments: None,
             }));
         }
         if matches!(operation, Action::Clear) {
@@ -500,50 +501,6 @@ impl<'a> ProtocolBinary<'a> {
         )?;
         self.slot = tree.into();
         Ok(true)
-    }
-
-    // Loaded binary trees always start without a trusted leaf-size hint.
-    pub(crate) fn prepare_wide_cache(
-        &mut self,
-        header: &Buffer<Header>,
-        limit: Index,
-    ) -> Result<()> {
-        use super::super::{maintenance::split_into, protocol_binary::compact_supplied};
-        use std::io::ErrorKind::OutOfMemory;
-        let cache = self.cache.as_mut().ok_or_else(invalid)?;
-        let nodes = cache.nodes.as_mut().ok_or_else(invalid)?;
-        let tree = self.slot.tree_mut().ok_or_else(invalid)?;
-        if !tree.ordered {
-            let threaded = tree.conversion_threads() != 1;
-            compact_supplied(nodes, &mut cache.indices, header, tree, threaded)
-                .ok_or(OutOfMemory)?;
-            tree.ordered = true;
-        }
-        if limit != 0 && (tree.leaf_limit == 0 || tree.leaf_limit > limit) {
-            let count = tree.nodes.len();
-            let mut reachable: Buffer<u8> = header
-                .buffer(HandlePart::Reachable(count))
-                .ok_or(OutOfMemory)?;
-            reachable.vector().resize(count, 0u8);
-            require(split_into(
-                &mut tree.nodes,
-                limit,
-                reachable.vector(),
-                nodes.slots(),
-            ))?;
-            tree.leaf_limit = limit;
-        }
-        Ok(())
-    }
-
-    // Once MBVH conversion has finished, emission only needs the
-    // geometry and the primitive permutation from the source.
-    pub(crate) fn discard_nodes(&mut self) {
-        let cache = self.cache.as_mut().expect("loaded binary cache");
-        if let Some(mut nodes) = cache.nodes.take() {
-            let tree = self.slot.tree_mut().expect("loaded binary tree");
-            *nodes.vector() = std::mem::take(&mut tree.nodes);
-        }
     }
 }
 

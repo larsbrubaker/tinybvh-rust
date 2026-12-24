@@ -150,8 +150,15 @@ static void chain(int i, int dbl) {
 
 #include "support/c_wide_convert.h"
 
+#include "support/c_cpu_build.h"
+
 int main(int argc, char **argv) {
     CHECK(argc == 2);
+    for(int mode=0;mode<7;mode++){
+        cpu_build(TBVH_LAYOUT_BVH4_CPU_DOUBLE,mode);
+        cpu_build(TBVH_LAYOUT_BVH4_CPU,mode);
+        cpu_build(TBVH_LAYOUT_BVH8_CPU,mode);
+    }
     for (int mode=0;mode<6;mode++) {
         wide_convert(argv[1],TBVH_LAYOUT_BVH8_CWBVH,mode);
         wide_convert(argv[1],TBVH_LAYOUT_CWBVH8_AMD_HW,mode);

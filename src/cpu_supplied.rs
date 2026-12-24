@@ -36,14 +36,47 @@ impl<const M: usize> CpuBvh<'_, M> {
         header: &Storage<Header>,
         root: Node,
     ) -> io::Result<Self> {
+        // Static Load starts from an empty destination with default SAH costs.
+        Self::pack_supplied_in(tree, wide, header, root, None, SahCosts::default())
+    }
+
+    pub(crate) fn repack_supplied(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<M>,
+        header: &Storage<Header>,
+        root: Node,
+        previous: Option<Self>,
+    ) -> io::Result<Self> {
+        Self::pack_supplied_in(tree, wide, header, root, previous, tree.costs())
+    }
+
+    fn pack_supplied_in(
+        tree: &Bvh<'_>,
+        wide: &Mbvh<M>,
+        header: &Storage<Header>,
+        root: Node,
+        previous: Option<Self>,
+        costs: SahCosts,
+    ) -> io::Result<Self> {
         let n = wide.nodes().len();
         let leaves = wide.leaf_count(0) as usize;
         let lines =
             crate::wide_state::cpu_lines(n - leaves, leaves, Self::NODE_LINES, LEAF_LINES, M == 8)
                 .ok_or(io::ErrorKind::InvalidData)?;
-        let mut data: Storage<CacheLine> = header
-            .buffer(HandlePart::CpuLines(lines))
-            .ok_or(OutOfMemory)?;
+        let (kernel, opacity, old) = match previous {
+            Some(cpu) => (cpu.kernel, cpu.opacity, cpu.data.into_supplied(lines)),
+            None => (CpuKernel::Scalar, None, None),
+        };
+        if opacity.is_some_and(|map| !map.covers(tree.geometry.view().count())) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // ConvertFrom frees an undersized allocation before requesting the replacement.
+        let mut data = match old {
+            Some(storage) => storage,
+            None => header
+                .buffer(HandlePart::CpuLines(lines))
+                .ok_or(OutOfMemory)?,
+        };
         let mut blocks: Storage<u32> =
             header.buffer(HandlePart::CpuBlocks(n)).ok_or(OutOfMemory)?;
         let mut base: Storage<u32> = header.buffer(HandlePart::CpuBase(n)).ok_or(OutOfMemory)?;
@@ -101,15 +134,17 @@ impl<const M: usize> CpuBvh<'_, M> {
             Some(&ctx),
         );
         debug_assert_eq!(lines, data.as_slice().len());
-        Ok(Self::packed(
+        let mut packed = Self::packed(
             tree,
             wide,
             &scratch.layout,
             Data::from_supplied(data),
-            None,
-            Default::default(),
+            opacity,
+            costs,
             root,
-        ))
+        );
+        packed.kernel = kernel;
+        Ok(packed)
     }
 }
 

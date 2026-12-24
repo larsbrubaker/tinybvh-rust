@@ -1,3 +1,7 @@
+#[path = "protocol_cpu.rs"]
+mod protocol_cpu;
+use crate::single::{Mbvh, SuppliedWide};
+use protocol_cpu::ProtocolCpu;
 macro_rules! edit_tree {
     ($($tokens:tt)*) => { edit_layout!([Packed, Packed8], [Pair, Wide], $($tokens)*) };
 }
@@ -53,8 +57,8 @@ pub(super) enum Tree<'a> {
     Binary(ProtocolBinary<'a>),
     Pair(Pair<'a>),
     Wide(Wide<'a>),
-    Packed(Option<DynamicCpuBvh<'a, 4>>),
-    Packed8(Option<DynamicCpuBvh<'a, 8>>),
+    Packed(Option<ProtocolCpu<'a, 4>>),
+    Packed8(Option<ProtocolCpu<'a, 8>>),
 }
 
 /// Single-precision handle for the nine layouts in the C interface.
@@ -211,7 +215,7 @@ impl<'a> SingleHandle<'a> {
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
-        let mut s = self
+        let s = self
             .header
             .settings
             .for_build(self.header.kernel, quality)?;
@@ -257,37 +261,8 @@ impl<'a> SingleHandle<'a> {
                 }
                 slot.build_input(input, s, quick, &mut self.header)?;
             }
-            dest => {
-                // tbvh_set_build_settings also sets the inner binary's HQ bins.
-                // Both packed builders force the leaf limit and keepSplitting.
-                s.keep_splitting = true;
-                s.hq_leaf_prims = 4;
-                let binary = input.build(s, self.header.context)?;
-                self.header.packed_prim_count = binary.protocol_primitive_count();
-                match dest {
-                    Tree::Packed(tree) => {
-                        *tree = Some(
-                            pack(binary, s, self.header.kernel, self.header.context).map_err(
-                                |e| {
-                                    self.header.broken = true;
-                                    crate::c_api::conversion_error(e)
-                                },
-                            )?,
-                        )
-                    }
-                    Tree::Packed8(tree) => {
-                        *tree = Some(
-                            pack(binary, s, self.header.kernel, self.header.context).map_err(
-                                |e| {
-                                    self.header.broken = true;
-                                    crate::c_api::conversion_error(e)
-                                },
-                            )?,
-                        )
-                    }
-                    _ => unreachable!(),
-                }
-            }
+            Tree::Packed(dest) => ProtocolCpu::build(dest, input, s, &mut self.header)?,
+            Tree::Packed8(dest) => ProtocolCpu::build(dest, input, s, &mut self.header)?,
         }
         if let Tree::Binary(slot) = &mut *self.tree {
             slot.triangles_built();
@@ -422,22 +397,10 @@ fn not_built() -> Code {
     fail(Code::NotBuilt, "traversal: not built")
 }
 
-fn pack<'a, const M: usize>(
-    binary: Bvh<'a>,
-    settings: crate::BuildSettings,
-    kernel: CpuKernel,
-    context: Option<crate::BvhContext<'static>>,
-) -> Result<DynamicCpuBvh<'a, M>, crate::convert_tasks::TooDeep> {
-    let mut tree = DynamicCpuBvh::from_configured_binary(
-        binary,
-        settings,
-        Some(&context.unwrap_or_default()),
-    )?;
-    tree.set_kernel(kernel);
-    Ok(tree)
-}
-
-fn packed_cost<const M: usize>(tree: &DynamicCpuBvh<'_, M>) -> Result<f64, Code> {
+fn packed_cost<const M: usize>(tree: &ProtocolCpu<'_, M>) -> Result<f64, Code>
+where
+    dyn super::allocation::Pool: super::allocation::Provide<WideNode<M>>,
+{
     if tree.intermediates().is_none() {
         return Err(fail(
             Code::Fatal,

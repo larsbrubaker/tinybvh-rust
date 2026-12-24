@@ -59,6 +59,12 @@ impl HandleAllocator for Pool {
                     self.width.get_or_init(|| size_of::<T>() / 8);
                     size_of::<T>()
                 }
+                // The C++ optimizer uses an Index per arrival. Rust
+                // only needs to record whether the first child arrived.
+                HandlePart::OptimizeArrivals(_)
+                | HandlePart::OptimizeWinners(_)
+                | HandlePart::OptimizeLeaves(_)
+                | HandlePart::OptimizeCounts(_) => *self.width.get().unwrap(),
                 HandlePart::CompactJobs(_) => 5 * self.width.get().unwrap(),
                 HandlePart::WideNodes(_) => size_of::<T>().next_multiple_of(16),
                 _ => size_of::<T>(),

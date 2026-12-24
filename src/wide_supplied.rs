@@ -12,7 +12,7 @@ use std::io::{
     Result,
 };
 
-pub(in super::super) struct SuppliedWide<const M: usize>
+pub(crate) struct SuppliedWide<const M: usize>
 where
     dyn Pool: Provide<WideNode<M>>,
 {
@@ -39,12 +39,47 @@ where
     }
 }
 
+impl<const M: usize> SuppliedWide<M>
+where
+    dyn Pool: Provide<WideNode<M>>,
+{
+    // MBVH::ConvertFrom reuses a larger pool even when the new request
+    // is for an exact count. Extra spare capacity belongs to the caller.
+    fn reserve(
+        tree: &Bvh<'_>,
+        costs: crate::SahCosts,
+        header: &Storage<Header>,
+        capacity: usize,
+        previous: Option<Self>,
+    ) -> Result<Self> {
+        if let Some(mut old) = previous {
+            if crate::wide_state::reuse_supplied(old.owner.slots(), capacity) {
+                let mut nodes = std::mem::take(&mut old.tree.nodes);
+                nodes.clear();
+                old.tree = Mbvh::from_nodes(tree, nodes, costs);
+                return Ok(old);
+            }
+            // The reference releases a short pool before acquiring another.
+            drop(old);
+        }
+        let mut owner = header
+            .buffer::<WideNode<M>>(WideNodes(capacity))
+            .ok_or(OutOfMemory)?;
+        let nodes = std::mem::take(owner.vector());
+        Ok(Self {
+            tree: Mbvh::from_nodes(tree, nodes, costs),
+            owner,
+        })
+    }
+}
+
 const USED: u8 = 1;
 const CONTIG: u8 = 2;
 const AS_LEAF: u8 = 4;
 
 struct Collapse<'a> {
     leaf_limit: Index,
+    weights: crate::SahCosts,
     costs: &'a mut [Float],
     dist: &'a mut [u8],
     first: &'a mut [Index],
@@ -78,8 +113,7 @@ impl Collapse<'_> {
             [self.child(left), self.child(left + 1)]
         };
         let area = super::super::tree::max(0., node.surface_area());
-        let plan =
-            Plan::collapse::<QUADS>(node, &children, self.leaf_limit, area, Default::default());
+        let plan = Plan::collapse::<QUADS>(node, &children, self.leaf_limit, area, self.weights);
         self.store(i, left, plan)
     }
 
@@ -141,9 +175,10 @@ impl Collapse<'_> {
                 if roots.as_slice().len() > 1 {
                     let ids = roots.as_slice().iter().map(|&id| id as usize);
                     let limit = self.leaf_limit;
+                    let weights = self.weights;
                     let price = |_, node: Node, children: &[Plan<M>]| {
                         let area = super::super::tree::max(0., node.surface_area());
-                        Plan::collapse::<QUADS>(node, children, limit, area, Default::default())
+                        Plan::collapse::<QUADS>(node, children, limit, area, weights)
                     };
                     for (id, plan) in super::schedule::subtrees(source, ids, price, ctx)? {
                         self.store(id, source[id].left_first as usize, plan)?;
@@ -191,6 +226,42 @@ impl<const M: usize> Mbvh<M> {
     where
         dyn Pool: Provide<WideNode<M>>,
     {
+        // Static Load copies the saved build settings but keeps the
+        // destination layout's default traversal and intersection costs.
+        Self::collapse_supplied::<QUADS>(
+            tree,
+            minimize,
+            leaf_limit,
+            header,
+            None,
+            Default::default(),
+        )
+    }
+
+    pub(crate) fn reconvert_supplied<const QUADS: bool>(
+        tree: &Bvh<'_>,
+        minimize: bool,
+        leaf_limit: Index,
+        header: &Storage<Header>,
+        previous: Option<SuppliedWide<M>>,
+    ) -> packed_load::Result<SuppliedWide<M>>
+    where
+        dyn Pool: Provide<WideNode<M>>,
+    {
+        Self::collapse_supplied::<QUADS>(tree, minimize, leaf_limit, header, previous, tree.costs())
+    }
+
+    fn collapse_supplied<const QUADS: bool>(
+        tree: &Bvh<'_>,
+        minimize: bool,
+        leaf_limit: Index,
+        header: &Storage<Header>,
+        previous: Option<SuppliedWide<M>>,
+        weights: crate::SahCosts,
+    ) -> packed_load::Result<SuppliedWide<M>>
+    where
+        dyn Pool: Provide<WideNode<M>>,
+    {
         let context = header.context.unwrap_or_default();
         let ctx = convert_tasks::pool_available(
             tree.conversion_threads(),
@@ -201,26 +272,18 @@ impl<const M: usize> Mbvh<M> {
         let n = source.len();
         let bound = crate::wide_state::pool_bound(n, n, true)
             .ok_or_else(|| std::io::Error::from(OutOfMemory))?;
-        let finish = |mut owner: Storage<WideNode<M>>| {
-            let nodes = std::mem::take(owner.vector());
-            SuppliedWide {
-                tree: Self::from_nodes(tree, nodes, Default::default()),
-                owner,
-            }
-        };
         let root = source[0];
         if root.is_leaf() {
-            let mut owner = header
-                .buffer(WideNodes(if minimize { 2 } else { bound }))
-                .ok_or_else(|| std::io::Error::from(OutOfMemory))?;
+            let capacity = if minimize { 2 } else { bound };
+            let mut result = SuppliedWide::reserve(tree, weights, header, capacity, previous)?;
             let mut parent = WideNode::branch(root);
             parent.child[0] = 1;
             parent.child_count = 1;
             let mut leaf = WideNode::branch(root);
             leaf.first_tri = root.left_first;
             leaf.tri_count = root.tri_count;
-            owner.vector().extend([parent, leaf]);
-            return Ok(finish(owner));
+            result.tree.nodes.extend([parent, leaf]);
+            return Ok(result);
         }
         let slots = n
             .checked_mul(M)
@@ -237,6 +300,7 @@ impl<const M: usize> Mbvh<M> {
         };
         Collapse {
             leaf_limit,
+            weights,
             costs: costs.vector(),
             dist: dist.vector(),
             first: first.vector(),
@@ -253,7 +317,9 @@ impl<const M: usize> Mbvh<M> {
         if capacity > Index::MAX as usize || capacity > bound {
             return Err(std::io::Error::from(InvalidData).into());
         }
-        let mut owner = array::<WideNode<M>>(header, WideNodes(capacity), WideNode::branch(root))?;
+        let mut result = SuppliedWide::reserve(tree, weights, header, capacity, previous)?;
+        let nodes = &mut result.tree.nodes;
+        nodes.resize(capacity, WideNode::branch(root));
         let mut ids = array::<Index>(header, WideSources(capacity), 0)?;
         let mut starts = array::<Index>(header, WideStarts(capacity), 0)?;
         let decoder = WideDecode::<M> {
@@ -266,27 +332,21 @@ impl<const M: usize> Mbvh<M> {
         let mut begin = 0;
         let mut end = 1;
         while begin < end {
-            let next = decoder.level(
-                begin..end,
-                ids.vector(),
-                starts.vector(),
-                owner.vector(),
-                ctx,
-            )?;
+            let next = decoder.level(begin..end, ids.vector(), starts.vector(), nodes, ctx)?;
             begin = end;
             end = next;
         }
         if minimize && end != capacity {
             return Err(std::io::Error::from(InvalidData).into());
         }
-        owner.vector().truncate(end);
+        nodes.truncate(end);
         drop(starts);
         drop(dist);
         drop(first);
         drop(count);
         drop(ids);
         drop(flags);
-        Ok(finish(owner))
+        Ok(result)
     }
 }
 
@@ -382,4 +442,31 @@ impl<const M: usize> WideDecode<'_, M> {
         });
         Ok(next)
     }
+}
+
+#[test]
+fn wide_reuse_respects_requested_slots_and_refreshes_costs() {
+    let header = Storage::<Header>::scratch(None, HandlePart::Header).unwrap();
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    let tree = Bvh::build(&mesh);
+    let mut first =
+        SuppliedWide::<4>::reserve(&tree, Default::default(), &header, 8, None).unwrap();
+    first
+        .tree
+        .nodes
+        .resize(8, WideNode::branch(tree.nodes()[0]));
+    // Model a provider returning additional capacity with its eight slots.
+    first.tree.nodes.reserve(24);
+    let ptr = first.nodes().as_ptr();
+    let weights = crate::SahCosts {
+        traversal: 1.25,
+        intersection: 0.75,
+    };
+    let smaller = SuppliedWide::reserve(&tree, weights, &header, 2, Some(first)).unwrap();
+    assert_eq!(smaller.nodes().as_ptr(), ptr);
+    assert!(smaller.nodes().is_empty());
+    assert_eq!(smaller.owner.slots(), 8);
+    assert_eq!(smaller.costs(), weights);
+    let larger = SuppliedWide::reserve(&tree, weights, &header, 9, Some(smaller)).unwrap();
+    assert_eq!(larger.owner.slots(), 9);
 }

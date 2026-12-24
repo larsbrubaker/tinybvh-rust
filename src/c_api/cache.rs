@@ -1,5 +1,5 @@
 use super::{
-    fail, BvhSlot, Code, CpuBvh, DynamicCpuBvh, Handle, Input, ProtocolGeometry, Settings, Tree,
+    fail, BvhSlot, Code, CpuBvh, Handle, Input, ProtocolCpu, ProtocolGeometry, Settings, Tree,
     LOAD_OP,
 };
 use crate::c_api::{
@@ -235,7 +235,7 @@ fn decode_packed<'a, const M: usize>(
     kernel: CpuKernel,
     ctx: &crate::BvhContext<'_>,
     header: &mut Storage<Header>,
-) -> Result<(DynamicCpuBvh<'a, M>, usize), Code>
+) -> Result<(ProtocolCpu<'a, M>, usize), Code>
 where
     dyn crate::c_api::allocation::Pool: crate::c_api::allocation::Provide<super::WideNode<M>>,
 {
@@ -244,7 +244,7 @@ where
     let count = cpu.source_count();
     check_count(name, count, geometry)?;
     cpu.set_kernel(kernel);
-    Ok((DynamicCpuBvh::from_packed(cpu), count))
+    Ok((ProtocolCpu::from_packed(cpu), count))
 }
 
 fn geometry_count(g: ProtocolGeometry<'_>) -> usize {

@@ -1,3 +1,7 @@
+#[path = "protocol_cpu.rs"]
+mod protocol_cpu;
+use crate::double::{Mbvh, SuppliedWide};
+use protocol_cpu::ProtocolCpu;
 macro_rules! edit_tree {
     ($($tokens:tt)*) => { edit_layout!([Packed], [], $($tokens)*) };
 }
@@ -47,7 +51,7 @@ pub enum Quality {
 )]
 pub(super) enum Tree<'a> {
     Binary(ProtocolBinary<'a>),
-    Packed(Option<DynamicCpuBvh<'a, 4>>),
+    Packed(Option<ProtocolCpu<'a, 4>>),
 }
 
 /// A safe double-precision handle. Geometry must outlive the handle.
@@ -238,7 +242,7 @@ impl<'a> DoubleHandle<'a> {
     }
 
     fn construct(&mut self, input: Input<'a>, quality: Quality) -> Result<(), Code> {
-        let mut s = self
+        let s = self
             .header
             .settings
             .for_build(self.header.kernel, quality)?;
@@ -274,23 +278,7 @@ impl<'a> DoubleHandle<'a> {
                         "tbvh_build: TBVH_QUALITY_QUICK is TBVH_LAYOUT_BVH only",
                     ));
                 }
-                // tbvh_set_build_settings also sets the inner binary's HQ bins.
-                // BVH4_CPU::Build forces the leaf limit and keepSplitting.
-                s.keep_splitting = true;
-                s.hq_leaf_prims = 4;
-                let binary = input.build(s, self.header.context)?;
-                self.header.packed_prim_count = binary.protocol_primitive_count();
-                let mut packed = DynamicCpuBvh::from_configured_binary(
-                    binary,
-                    s,
-                    Some(&self.header.context.unwrap_or_default()),
-                )
-                .map_err(|e| {
-                    self.header.broken = true;
-                    crate::c_api::conversion_error(e)
-                })?;
-                packed.set_kernel(self.header.kernel);
-                *dest = Some(packed);
+                ProtocolCpu::build(dest, input, s, &mut self.header)?;
             }
         }
         if let Tree::Binary(slot) = &mut *self.tree {

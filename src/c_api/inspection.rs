@@ -88,8 +88,8 @@ impl DoubleHandle<'_> {
                 info.index_count = packed.reference_count() as u64;
                 (info.aabb_min, info.aabb_max) = packed.root_bounds();
                 if let Some(source) = tree.intermediates() {
-                    info.node_count = source.wide().nodes().len() as u64;
-                    (packed.is_refittable(), source.binary().is_indexed())
+                    info.node_count = source.1.nodes().len() as u64;
+                    (packed.is_refittable(), source.0.is_indexed())
                 } else {
                     (packed.is_refittable(), false)
                 }

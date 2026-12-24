@@ -130,6 +130,16 @@ fn packed_pool_limits() {
     assert_eq!(gpu4_pool(1, usize::MAX, true), None);
 }
 
+// Both wide and packed buffers are sized in logical slots. The allocator
+// may supply extra capacity, which must never affect reuse decisions.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r == (requested <= slots),
+))]
+pub(crate) fn reuse_supplied(slots: usize, requested: usize) -> bool {
+    slots >= requested
+}
+
 // The high bits of a CPU child reference hold flags. BVH8 also stores
 // one null leaf at the end of the traversal data.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>

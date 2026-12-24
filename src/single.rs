@@ -76,6 +76,7 @@ pub use gpu::{DynamicGpuBvh, GpuBoundsBvh, GpuBvh, GpuInstanceBvh, GpuNode};
 
 #[path = "wide.rs"]
 mod wide;
+pub(crate) use wide::SuppliedWide;
 pub use wide::{BlockLayout, Mbvh, WideDecode, WideNode, WideOptions};
 
 #[path = "dynamic_wide.rs"]
