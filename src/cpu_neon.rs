@@ -4,6 +4,36 @@
 use super::{leaf, read, CpuBvh, Float, Ray, Vec3, LEAF, LEAF_LINES, MASK, S};
 
 impl<const M: usize> CpuBvh<'_, M> {
+    // The caller checked that every ray has identical direction bits.
+    // Select one specialized loop per worker, keeping per-ray distance
+    // limits, origins and opacity handling in the ordinary shadow kernel.
+    pub(super) fn neon_parallel_rays(
+        &self,
+        rays: &[Ray],
+        flags: &mut [bool],
+        stack: &mut Vec<(u32, Float)>,
+    ) {
+        let inv = rays[0].reciprocal();
+        macro_rules! run {
+            ($o:literal) => {{
+                for (&ray, flag) in rays.iter().zip(flags) {
+                    *flag = self.neon::<true, $o>(&mut { ray }, stack, inv) != 0;
+                }
+            }};
+        }
+        match crate::octant_sort::index(inv[0] >= 0., inv[1] >= 0., inv[2] >= 0.) {
+            0 => run!(0),
+            1 => run!(1),
+            2 => run!(2),
+            3 => run!(3),
+            4 => run!(4),
+            5 => run!(5),
+            6 => run!(6),
+            7 => run!(7),
+            _ => unreachable!(),
+        }
+    }
+
     pub(super) fn neon<const ANY: bool, const OCT: usize>(
         &self,
         ray: &mut Ray,

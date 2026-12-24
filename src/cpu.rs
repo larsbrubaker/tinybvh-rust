@@ -422,6 +422,19 @@ impl<const M: usize> CpuBvh<'_, M> {
     pub fn occluded_batch(&self, rays: &[Ray], threads: usize) -> Vec<bool> {
         let run = |chunk: &[Ray], out: &mut [bool]| {
             let mut stack = self.traversal_stack();
+            // Orthographic batches can share the reciprocal and octant.
+            // Bit equality preserves the distinct signs of zero. Stop
+            // checking at the first differing direction in a mixed batch.
+            if self.kernel == CpuKernel::Neon && chunk.len() >= 8 {
+                let direction = chunk[0].direction.map(Float::to_bits);
+                if chunk[1..]
+                    .iter()
+                    .all(|ray| ray.direction.map(Float::to_bits) == direction)
+                {
+                    self.neon_parallel_rays(chunk, out, &mut stack);
+                    return;
+                }
+            }
             for (&r, flag) in chunk.iter().zip(out) {
                 let mut copy = r;
                 *flag = self.trace::<true>(&mut copy, &mut stack) != 0;

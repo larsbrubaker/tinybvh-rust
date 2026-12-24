@@ -70,6 +70,26 @@ template<class F,class I,class V,class Vertex> void run() {
         ray.SetHitPrim(~I(i*17));
         emit(ray.hit.prim); emit(ray.hit.inst);
     }
+    // Orthographic batches with distinct origins and per-ray cutoffs.
+    // The penultimate batch changes the sign of zero on its last ray, then
+    // points that ray away from the mesh in the next batch.
+    for (unsigned batch=0;batch<10;batch++) {
+        for (unsigned i=0;i<1025;i++) {
+            V d((batch&1)?F(.25):F(-.25),(batch&2)?F(.125):F(-.125),(batch&4)?F(1):F(-1));
+            if (batch>=8) d=V(F(0),F(-0.),F(-1));
+            V o(F(i%32)/16-1-4*d.x,F(i/32)/16-1-4*d.y,-4*d.z);
+            if (i==1024 && batch>=8) {
+                o=V(0,0,4);
+                d.x=F(-0.);
+                if (batch==9) d.z=F(1);
+            }
+            const F limit = i%7 ? F(8) : F(1);
+            for (int k=0;k<3;k++) { emit(o[k]); emit(d[k]); }
+            emit(limit);
+            impl::Ray<F,I> ray(o,d,limit);
+            emit(uint8_t(four.IsOccluded(ray)));
+        }
+    }
 }
 
 int main() {

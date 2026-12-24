@@ -135,6 +135,23 @@ macro_rules! check {
                 }
             }
         }
+        for batch in 0..10 {
+            let mut rays = Vec::with_capacity(1025);
+            let mut flags = Vec::with_capacity(1025);
+            for _ in 0..1025 {
+                let mut read = || <$f>::from_ne_bytes(take(&mut $input));
+                let od: [[$f; 2]; 3] = std::array::from_fn(|_| [read(), read()]);
+                rays.push(Ray::new(od.map(|v| v[0]), od.map(|v| v[1]), read()));
+                flags.push(take::<1>(&mut $input)[0] != 0);
+            }
+            assert!(flags.contains(&true) && flags.contains(&false));
+            if batch >= 8 {
+                assert_eq!(flags[1024], batch == 8, "last ray must distinguish mixed directions");
+            }
+            for threads in [1, 3] {
+                assert_eq!(four.occluded_batch(&rays, threads), flags, "batch {batch}, {threads} workers");
+            }
+        }
         assert_eq!(hits, [255; 2]);
         assert!(distinct.into_iter().all(|count| count > 0));
     }};
