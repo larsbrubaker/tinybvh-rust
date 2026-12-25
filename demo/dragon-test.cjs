@@ -9,6 +9,7 @@ const assert=require('node:assert/strict');
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args});
   try{
     const page=await browser.newPage();
+    await require('./pinned-assets.cjs')(page);
     page.setDefaultTimeout(180000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));

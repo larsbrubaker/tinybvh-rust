@@ -13,6 +13,7 @@ const assert=require('node:assert/strict');
   try{
     if(full)cp.execFileSync('python3',['tests/hair.py',exe,'--opencl']);
     const page=await browser.newPage();
+    await require('./pinned-assets.cjs')(page);
     page.setDefaultTimeout(180000);
     page.on('pageerror',e=>console.error(e.message));
     page.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log(m.text().slice(0,300))});

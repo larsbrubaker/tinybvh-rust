@@ -21,6 +21,7 @@ const assert=require('node:assert/strict');
     args:['--enable-unsafe-webgpu',process.env.SOFTWARE?'--use-angle=swiftshader':'--use-angle=metal']});
   try{
     const page=await browser.newPage();
+    await require('./pinned-assets.cjs')(page);
     await page.goto(process.argv[2]||'http://127.0.0.1:8743/');
     let offset=0;
     const diffs=Array(5).fill(0);
