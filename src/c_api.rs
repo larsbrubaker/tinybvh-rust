@@ -45,6 +45,7 @@ mod config;
 mod handle;
 mod index_check;
 pub(crate) mod ray_bits;
+mod ray_records;
 mod settings;
 mod single;
 mod storage_init;
@@ -52,6 +53,7 @@ mod validation;
 pub use crate::shutdown_builtin_pool as shutdown_thread_pool;
 pub use config::*;
 pub use handle::*;
+pub use ray_records::*;
 pub use settings::*;
 pub use single::*;
 

@@ -208,12 +208,16 @@ static void ray_setup(void)
 }
 
 #include "support/c_handle.h"
+#include "support/c_ray_records.h"
 int main(int argc, char** argv)
 {
     if (argc < 2 || !(output = fopen(argv[1], "wb"))) return 1;
     if (!tbvh_abi_ok()) abort();
     check_protocol(output);
     ray_setup();
+    single_records();
+    double_records();
+    ray_reciprocals();
     make_soup();
     make_indexed();
     make_rays();

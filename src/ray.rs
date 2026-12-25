@@ -1,7 +1,7 @@
 use super::geometry::Geometry;
 use super::instance::Blas;
 use super::tree::{max, min};
-use super::{Bvh, Float, Index, Node, Triangle, Vec3, FAR, RCP_LIMIT};
+use super::{saturate_rcp, Bvh, Float, Index, Node, Triangle, Vec3, FAR};
 use crate::c_api::{Code, Layout};
 
 /// Distance parameter, barycentric coordinates and original triangle index.
@@ -38,6 +38,13 @@ pub(super) fn dot(a: Vec3, b: Vec3) -> Float {
 }
 pub(super) fn cross([x, y, z]: Vec3, [a, b, c]: Vec3) -> Vec3 {
     [y * c - z * b, z * a - x * c, x * b - y * a]
+}
+
+/// Signed reciprocal saturated at TinyBVH's precision-specific limit.
+/// For zero or NaN inputs the result retains the input sign.
+#[inline]
+pub fn safe_rcp(x: Float) -> Float {
+    Float::from_bits(saturate_rcp(x.to_bits(), (1. / x).to_bits()))
 }
 
 impl Ray {
@@ -81,15 +88,7 @@ impl Ray {
     }
     /// Signed reciprocal capped at the precision-specific limit, including for zero components.
     pub fn reciprocal(&self) -> Vec3 {
-        let limit = RCP_LIMIT;
-        self.direction.map(|x| {
-            let r = 1. / x;
-            if r.abs() <= limit {
-                r
-            } else {
-                limit.copysign(x)
-            }
-        })
+        self.direction.map(safe_rcp)
     }
     /// Explicitly normalize the direction, preserving a zero direction.
     pub fn normalize(&mut self) {

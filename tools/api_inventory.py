@@ -42,7 +42,7 @@ C_GROUPS = [
     ("Configuration", "layout_supported get_config shutdown_thread_pool abi_ok",
      "[Config](src/c_api/config.rs) reports the reference fields. [ABI tests](tests/support/c_config.rs) compare layout support, sizes and version checks. [Pool tests](tests/build_pool.rs) compare nested jobs, barriers and full sweeps before and after shutdown."),
     ("Ray setup", "safe_rcp safe_rcpd ray_set_dir rayd_set_dir ray_init rayd_init",
-     "[Ray](src/ray.rs) and [axis cases](tests/axis.rs). The [C driver](tests/c_double.rs) compares both inline initializers, setters and reciprocal clamps."),
+     "[Ray](src/ray.rs) and [axis cases](tests/axis.rs). The [C driver](tests/support/c_ray_records.h) checks both [aligned records](src/c_api/ray_records.rs), direction setters, payloads and 18,428 reciprocal inputs per kernel. [Packet errors](tests/support/c_invalid_bundle.rs) check the state returned on partial failure."),
     ("Instances", "instance_init instanced_init build_tlas build_tlasd",
      "[Instance](src/instance.rs), [transform checks](tests/transforms.rs) and TLAS comparisons for [double](tests/support/c_tlas_protocol.rs) and [single](tests/support/c_single_tlas.rs) handles. [Nested instances](tests/support/c_nested.rs) compare masks and instance IDs across two levels. [Active ID tests](tests/support/c_inst_idx.rs) distinguish the input instance from the prior hit. [Bounds tests](tests/tlas_storage.rs) cover missing callbacks and masked instances."),
     ("Lifetime", "context_default create destroy get_layout",

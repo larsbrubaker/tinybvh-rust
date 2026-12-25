@@ -1,4 +1,5 @@
 // Both precision variants compile the same builder and traversal sources.
+use crate::c_api::ray_bits::saturate32 as saturate_rcp;
 use crate::hit_ids::set32 as set_hit_ids;
 use crate::presplit_leaf::shorten32 as shorten_leaf;
 type Float = f32;
@@ -6,7 +7,6 @@ type Index = u32;
 pub type Vec3 = [Float; 3];
 pub type Triangle = [Vec3; 3];
 pub const FAR: Float = 1e30;
-const RCP_LIMIT: Float = Float::from_bits(227 << 23);
 #[path = "ray.rs"]
 mod ray;
 #[path = "sah.rs"]
@@ -15,7 +15,7 @@ mod sah;
 mod stats;
 #[path = "tree.rs"]
 mod tree;
-pub use ray::{Hit, Ray};
+pub use ray::{safe_rcp, Hit, Ray};
 #[path = "packed_hit.rs"]
 mod packed_hit;
 pub use packed_hit::PackedHit;

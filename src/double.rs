@@ -3,6 +3,7 @@
     reason = "Shared precision sources widen f32 and u32 only in the single-precision build"
 )]
 // Both precision variants compile the same builder and traversal sources.
+use crate::c_api::ray_bits::saturate64 as saturate_rcp;
 use crate::hit_ids::set64 as set_hit_ids;
 use crate::presplit_leaf::shorten64 as shorten_leaf;
 type Float = f64;
@@ -10,7 +11,6 @@ type Index = u64;
 pub type Vec3 = [Float; 3];
 pub type Triangle = [Vec3; 3];
 pub const FAR: Float = 1e300;
-const RCP_LIMIT: Float = Float::from_bits(2023 << 52);
 #[path = "ray.rs"]
 mod ray;
 #[path = "sah.rs"]
@@ -19,7 +19,7 @@ mod sah;
 mod stats;
 #[path = "tree.rs"]
 mod tree;
-pub use ray::{Hit, Ray};
+pub use ray::{safe_rcp, Hit, Ray};
 pub use tree::{BoundsBvh, Bvh, Node};
 
 #[path = "geometry.rs"]

@@ -75,8 +75,8 @@ impl Config {
             bundle_rays: 64,
             stack_size: 128,
             // The first member of each ray and instance has 64-byte alignment.
-            sizeof_ray: 128,
-            sizeof_rayd: 192,
+            sizeof_ray: size_of::<super::SingleRay>() as u32,
+            sizeof_rayd: size_of::<super::DoubleRay>() as u32,
             sizeof_instance: 192,
             sizeof_instanced: 320,
             // Five callback pointers and one user pointer.

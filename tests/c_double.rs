@@ -125,11 +125,14 @@ fn ray_setup(input: &mut &[u8]) {
 
 #[path = "support/c_handle.rs"]
 mod handle;
+#[path = "support/c_ray_records.rs"]
+mod ray_records;
 fn compare(kernel: CpuKernel) {
     let data = oracle(kernel);
     let mut input = data.as_slice();
     handle::check(&mut input, kernel);
     ray_setup(&mut input);
+    ray_records::check(&mut input, kernel);
     let mesh: Vec<Triangle> = (0..6000)
         .map(|_| {
             std::array::from_fn(|_| {

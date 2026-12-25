@@ -48,16 +48,40 @@ pub fn check(input: &mut &[u8], kernel: CpuKernel) {
                     }
                     ray
                 });
-                status(input, tree.is_occluded_bundle(&rays, &mut flags));
+                let mut records = rays.map(tinybvh_rust::c_api::SingleRay::from);
+                for (i, record) in records.iter_mut().enumerate() {
+                    record.hit.aux_data = i + 1;
+                    record.hit.user = [i as u8; 56];
+                }
+                let mut record_flags = flags;
+                let shadow = tree.is_occluded_bundle(&rays, &mut flags);
+                status(input, shadow);
+                assert_eq!(
+                    tree.is_occluded_record_bundle(&records, &mut record_flags),
+                    shadow
+                );
+                assert_eq!(record_flags, flags);
                 assert_eq!(
                     read::<64>(input),
                     flags.map(u8::from),
                     "{layout} {loose} {bad}"
                 );
-                status(input, tree.intersect_bundle(&mut rays));
+                let closest = tree.intersect_bundle(&mut rays);
+                status(input, closest);
+                assert_eq!(tree.intersect_record_bundle(&mut records), closest);
                 for (i, ray) in rays.iter().enumerate() {
+                    let record = records[i];
+                    let aux = record.hit.aux_data;
+                    assert_eq!(aux, i + 1);
+                    assert_eq!(record.hit.user, [i as u8; 56]);
+                    assert_eq!(record.inst_idx, ray.inst_idx);
                     let h = ray.hit;
                     let words = [h.t.to_bits(), h.u.to_bits(), h.v.to_bits(), h.prim, h.inst];
+                    let r = record.hit;
+                    assert_eq!(
+                        [r.t.to_bits(), r.u.to_bits(), r.v.to_bits(), r.prim, r.inst],
+                        words
+                    );
                     assert_eq!(
                         words.map(|_| u32::from_ne_bytes(read(input))),
                         words,
