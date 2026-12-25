@@ -1,7 +1,7 @@
 use super::geometry::Geometry;
 use super::ray::{cross, dot, sub};
 use super::{Bvh, Float, Index, Node, Triangle, Vec3};
-use crate::{task_slices::slice_start, BvhContext};
+use crate::{task_slices::metric_slice, BvhContext, EpoWeight};
 
 pub(super) fn area([a, b, c]: Triangle) -> Float {
     let n = cross(sub(b, a), sub(c, a));
@@ -103,10 +103,27 @@ impl Bvh<'_> {
         self.subtree_epo_cost(0, 0)
     }
 
+    /// Score the root with a custom `W_EPO`. Zero threads selects native
+    /// parallelism. Zero total triangle area always returns the SAH cost.
+    pub fn epo_cost_with_weight(&self, weight: EpoWeight, threads: usize) -> Float {
+        self.score_epo(0, threads, None, weight)
+    }
+
+    /// Score the root with a custom `W_EPO` and a borrowed scheduler.
+    /// Use [BvhContext::serial] to suppress parallel dispatch. The hook
+    /// must visit each slice exactly once before returning.
+    pub fn epo_cost_with_weight_and_context(
+        &self,
+        weight: EpoWeight,
+        context: &BvhContext<'_>,
+    ) -> Float {
+        self.score_epo(0, 1, Some(context), weight)
+    }
+
     /// Non-root indices return the raw endpoint overlap sum. Thread limit zero
     /// uses native parallelism. Slice boundaries are independent of thread count.
     pub fn subtree_epo_cost(&self, root: Index, threads: usize) -> Float {
-        self.score_epo(root, threads, None)
+        self.score_epo(root, threads, None, EpoWeight::default())
     }
 
     /// Compute the same metric using a borrowed scheduler. As in TinyBVH,
@@ -121,10 +138,21 @@ impl Bvh<'_> {
         enable_threading: bool,
         context: &BvhContext<'_>,
     ) -> Float {
-        self.score_epo(root, 1, enable_threading.then_some(context))
+        self.score_epo(
+            root,
+            1,
+            enable_threading.then_some(context),
+            EpoWeight::default(),
+        )
     }
 
-    fn score_epo(&self, root: Index, threads: usize, context: Option<&BvhContext<'_>>) -> Float {
+    fn score_epo(
+        &self,
+        root: Index,
+        threads: usize,
+        context: Option<&BvhContext<'_>>,
+        weight: EpoWeight,
+    ) -> Float {
         assert!(matches!(
             self.geometry.view(),
             Geometry::Soup(_)
@@ -143,14 +171,13 @@ impl Bvh<'_> {
             let mut stack = Vec::new();
             for (j, row) in rows.iter_mut().enumerate() {
                 let task = first + j;
-                let range = |n: usize| slice_start(n, task, tasks)..slice_start(n, task + 1, tasks);
-                for &idx in &ids[range(ids.len())] {
+                for &idx in metric_slice(&ids, task, tasks) {
                     let n = self.nodes[idx as usize];
-                    let weight = self.costs.weight(n.tri_count);
-                    row[0] += weight * self.epo_area(idx as usize, &mut stack) as f64;
-                    row[1] += weight * n.surface_area() as f64;
+                    let node_cost = self.costs.weight(n.tri_count);
+                    row[0] += node_cost * self.epo_area(idx as usize, &mut stack) as f64;
+                    row[1] += node_cost * n.surface_area() as f64;
                 }
-                for &p in &self.indices[range(area_count)] {
+                for &p in metric_slice(&self.indices[..area_count], task, tasks) {
                     row[2] += area(self.geometry.view().triangle(p)) as f64;
                 }
             }
@@ -203,8 +230,13 @@ impl Bvh<'_> {
             0.
         };
         if area > 0. {
-            const W: f32 = 0.71;
-            (1. - W) as Float * cost + W as Float * (epo / area) as Float
+            // Both ratios round to the tree precision before promotion.
+            // The subtraction uses the literal type, including on f64 trees.
+            let overlap = (epo / area) as Float;
+            match weight {
+                EpoWeight::F32(w) => (1.0f32 - w) as Float * cost + w as Float * overlap,
+                EpoWeight::F64(w) => ((1.0 - w) * cost as f64 + w * overlap as f64) as Float,
+            }
         } else {
             cost
         }

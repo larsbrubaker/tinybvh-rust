@@ -37,6 +37,26 @@ proof fn covers_prefix(n: int, slices: int, k: int, x: int)
     }
 }
 
+// For either EPO list, every valid position belongs to one task.
+// Some primitive slices are empty when there are more nodes than faces.
+proof fn unique_task(n: int, slices: int, x: int)
+    requires 0 <= x < n, slices > 0,
+    ensures exists |i:int| 0 <= i < slices &&
+        #[trigger] cut(n,i,slices) <= x < cut(n,i+1,slices) &&
+        (forall |j:int| 0 <= j < slices &&
+            #[trigger] cut(n,j,slices) <= x < cut(n,j+1,slices) ==> j == i),
+{
+    endpoints(n,slices);
+    covers_prefix(n,slices,slices,x);
+    let i = choose |i:int| 0 <= i < slices &&
+        #[trigger] cut(n,i,slices) <= x < cut(n,i+1,slices);
+    assert forall |j:int| 0 <= j < slices &&
+        #[trigger] cut(n,j,slices) <= x < cut(n,j+1,slices) implies j == i by {
+        if j < i { ordered(n,j+1,i,slices); }
+        if j > i { ordered(n,i+1,j,slices); }
+    }
+}
+
 proof fn endpoints(n: int, slices: int)
     requires n >= 0, slices > 0,
     ensures cut(n, 0, slices) == 0, cut(n, slices, slices) == n,
@@ -68,6 +88,25 @@ pub(crate) fn slice_start(n: usize, s: usize, slices: usize) -> usize {
     (product / slices as u64) as usize
 }
 
+// Use the same task number for the node and primitive lists, but derive
+// each pair of endpoints from the corresponding list length.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires task < tasks <= 256, list.len() <= u64::MAX as int / 256,
+    ensures out@ == list@.subrange(
+        cut(list@.len() as int, task as int, tasks as int),
+        cut(list@.len() as int, task + 1, tasks as int)),
+))]
+pub(crate) fn metric_slice<T>(list: &[T], task: usize, tasks: usize) -> &[T] {
+    let first = slice_start(list.len(), task, tasks);
+    let last = slice_start(list.len(), task + 1, tasks);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        ordered(list@.len() as int, task as int, task + 1, tasks as int);
+    }
+    &list[first..last]
+}
+
 #[test]
 fn metric_boundaries() {
     for n in [
@@ -95,4 +134,32 @@ fn metric_boundaries() {
     }
     #[cfg(target_pointer_width = "64")]
     assert_eq!(slice_start(usize::MAX, 2, 2), usize::MAX / 2);
+}
+
+#[test]
+fn metric_tasks_preserve_both_input_orders() {
+    for (nodes, slots) in [
+        (1, 1),
+        (13, 7),
+        (255, 128),
+        (256, 129),
+        (257, 129),
+        (997, 500),
+        (513, 1024),
+    ] {
+        let tasks = nodes.min(256);
+        for n in [nodes, slots] {
+            let input: Vec<_> = (0..n).collect();
+            let mut seen = 0;
+            for task in 0..tasks {
+                let slice = metric_slice(&input, task, tasks);
+                assert_eq!(slice, &input[n * task / tasks..n * (task + 1) / tasks]);
+                for &id in slice {
+                    assert_eq!(id, seen);
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, n);
+        }
+    }
 }

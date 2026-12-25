@@ -41,7 +41,7 @@ The 51 declarations below include overloads. The links identify evidence and ope
 | `Intersect`, `IsOccluded`, `IntersectSphere`, `IntersectBundle`, `IsOccludedBundle` | 5 | [Scalar queries](tests/parity.rs), [instance transforms](tests/transforms.rs) and [bundles](tests/support/packets.rs). |
 | `ConvertFrom` | 1 | [Fresh destination](tests/verbose_destination.rs), [spare vertices](tests/verbose_spare.rs) and [editing](tests/verbose.rs). [Presplit conversions](tests/verbose_presplit.rs) check retained settings and fresh receivers. [Verbose pool tests](tests/verbose_pool.rs) cover compact and noncompact destinations and compare downstream MBVH capacities. |
 | `SplitLeafs`, `FitLeafs`, `MergeLeafs`, `Refit`, `Compact`, `Optimize` | 6 | [Maintenance](tests/geometry.rs), [scheduled Compact](tests/context.rs), [scheduled FitLeafs](tests/fit_context.rs), [optimizer example](tests/optimizer.rs), [caller-scheduled optimization](tests/optimize_context.rs) and [parallel optimization](tests/parallel_optimize.rs). |
-| `SAHCost`, `EPOCost`, `CollectNodes`, `NodeCount`, `LeafCount`, `Depth`, `PrimCount` | 7 | [Scalar corpus](tests/support/corpus.rs), [overlap checks](tests/optimizer.rs) and [custom EPO schedulers](tests/context.rs). |
+| `SAHCost`, `EPOCost`, `CollectNodes`, `NodeCount`, `LeafCount`, `Depth`, `PrimCount` | 7 | [Scalar corpus](tests/support/corpus.rs), [overlap checks](tests/optimizer.rs), [custom EPO schedulers](tests/context.rs) and [five W_EPO expressions](tests/epo_weight.rs). |
 | `isTLAS`, `isBLAS`, `isIndexed`, `hasCustomGeom` | 4 | [Geometry queries](src/geometry.rs), [flags](tests/flags.rs) and [fresh conversion](tests/verbose_destination.rs). The indexed build flag can survive removal of the face buffer. |
 
 ## MBVH review

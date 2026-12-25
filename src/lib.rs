@@ -143,6 +143,22 @@ impl Default for PresplitOptions {
     }
 }
 
+/// Precision and value of the C++ `W_EPO` expression. The weight's type
+/// controls rounding independently of the tree's coordinate precision.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EpoWeight {
+    /// A float literal, such as the upstream default `0.71f`.
+    F32(f32),
+    /// A double literal, such as `0.71` without a suffix.
+    F64(f64),
+}
+
+impl Default for EpoWeight {
+    fn default() -> Self {
+        Self::F32(0.71)
+    }
+}
+
 /// TinyBVH c_trav and c_int. Both are f32 even for double-precision trees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SahCosts {
