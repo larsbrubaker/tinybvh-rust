@@ -4,15 +4,8 @@ impl Ray {
     // Woop et al. Preserve the reference's cyclic C,A,B vertex ordering.
     pub(super) fn watertight(&self, [c, a, b]: Triangle, prim: Index, inv: Vec3) -> Option<Hit> {
         let d = self.direction;
-        let mut z = if d[0].abs() > d[1].abs() { 0 } else { 1 };
-        if d[2].abs() > d[z].abs() {
-            z = 2;
-        }
-        let mut x = (1 << z) & 3;
-        let mut y = (1 << x) & 3;
-        if d[z] < 0. {
-            std::mem::swap(&mut x, &mut y);
-        }
+        let z = super::math::max_dim(d);
+        let (x, y) = crate::dominant_axis::projection(z, d[z] < 0.);
         let sz = inv[z];
         let (sx, sy) = (d[x] * sz, d[y] * sz);
         let project = |p| {

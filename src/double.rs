@@ -11,6 +11,8 @@ type Index = u64;
 pub type Vec3 = [Float; 3];
 pub type Triangle = [Vec3; 3];
 pub const FAR: Float = 1e300;
+#[path = "math.rs"]
+pub mod math;
 #[path = "ray.rs"]
 mod ray;
 #[path = "sah.rs"]

@@ -1,22 +1,8 @@
 use super::geometry::{Geometry, Storage};
+pub(super) use super::math::{max, min};
 use super::{sah, Float, Index, Triangle, Vec3, FAR};
 use crate::partition;
 use crate::{BuildMethod, BuildOptions};
-// Preserve operand selection for equal values (especially signed zero).
-pub(super) fn min(a: Float, b: Float) -> Float {
-    if a < b {
-        a
-    } else {
-        b
-    }
-}
-pub(super) fn max(a: Float, b: Float) -> Float {
-    if a > b {
-        a
-    } else {
-        b
-    }
-}
 
 /// Binary node. For a leaf, left_first indexes the primitive permutation.
 /// Otherwise it indexes two consecutive children.
@@ -611,14 +597,7 @@ pub(super) struct Builder<'a, S> {
 }
 
 pub(super) fn longest_axis(n: Node) -> usize {
-    let [x, y, z]: Vec3 = std::array::from_fn(|k| (n.max[k] - n.min[k]).abs());
-    if z > x.max(y) {
-        2
-    } else if x > y {
-        0
-    } else {
-        1
-    }
+    super::math::max_dim(std::array::from_fn(|k| n.max[k] - n.min[k]))
 }
 pub(super) fn prepare_into(geometry: Geometry<'_>, fragments: &mut Vec<Node>) -> Node {
     let count = geometry.count();
@@ -788,4 +767,13 @@ pub(super) fn merge_subtree(nodes: &mut Vec<Node>, slot: usize, mut part: Vec<No
     }
     nodes[slot] = part[0];
     nodes.extend_from_slice(&part[1..]);
+}
+
+#[test]
+fn unordered_y_keeps_second_axis() {
+    let n = Node {
+        max: [4., Float::NAN, 5.],
+        ..Node::default()
+    };
+    assert_eq!(longest_axis(n), 1);
 }

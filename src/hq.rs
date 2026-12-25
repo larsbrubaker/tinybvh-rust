@@ -35,11 +35,7 @@ fn union(mut a: Node, b: Node) -> Node {
     a
 }
 fn area(b: Node) -> Float {
-    if b.max[0] - b.min[0] < -FAR {
-        0.
-    } else {
-        b.surface_area()
-    }
+    super::math::half_area(std::array::from_fn(|k| b.max[k] - b.min[k]))
 }
 #[derive(Clone, Copy)]
 struct SplitCost {

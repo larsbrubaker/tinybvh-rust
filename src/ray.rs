@@ -33,11 +33,10 @@ pub struct Ray {
 pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
     std::array::from_fn(|i| a[i] - b[i])
 }
+pub(super) use super::math::cross;
+#[inline]
 pub(super) fn dot(a: Vec3, b: Vec3) -> Float {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-pub(super) fn cross([x, y, z]: Vec3, [a, b, c]: Vec3) -> Vec3 {
-    [y * c - z * b, z * a - x * c, x * b - y * a]
+    super::math::dot(a, b)
 }
 
 /// Signed reciprocal saturated at TinyBVH's precision-specific limit.
@@ -92,9 +91,7 @@ impl Ray {
     }
     /// Explicitly normalize the direction, preserving a zero direction.
     pub fn normalize(&mut self) {
-        let length = dot(self.direction, self.direction).sqrt();
-        let inv = if length == 0. { 0. } else { 1. / length };
-        self.direction = self.direction.map(|x| x * inv);
+        self.direction = super::math::normalize(self.direction);
     }
     /// Entry parameter for the standalone TinyBVH slab test. A ray starting
     /// inside the box can return a negative entry. Misses return FAR.

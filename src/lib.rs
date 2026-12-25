@@ -27,6 +27,7 @@ pub use context::BvhContext;
 mod arm_stack;
 mod avx_scatter;
 mod decode_order;
+mod dominant_axis;
 mod error_buffer;
 mod fit_count;
 mod hit_ids;

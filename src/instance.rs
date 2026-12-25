@@ -1,3 +1,4 @@
+use super::math::{transform_point, transform_vector};
 use super::{geometry::Geometry, Bvh, CpuBvh, Float, Index, Node, Ray, Vec3};
 
 // The shared tree supports additional layouts at single precision.
@@ -58,18 +59,6 @@ pub struct Instance<'a> {
     inverse: [Float; 16],
     /// Direct visibility mask. Defaults to the low 16 bits set.
     pub mask: u32,
-}
-fn vector(m: &[Float; 16], v: Vec3, i: usize) -> Float {
-    m[i] * v[0] + m[i + 1] * v[1] + m[i + 2] * v[2]
-}
-fn point(m: &[Float; 16], v: Vec3) -> Vec3 {
-    let p = std::array::from_fn(|k| vector(m, v, 4 * k) + m[4 * k + 3]);
-    let w = vector(m, v, 12) + m[15];
-    if w == 1. {
-        p
-    } else {
-        p.map(|x| x * (1. / w))
-    }
 }
 impl<'a> Instance<'a> {
     /// Use nonsingular transforms for ray traversal. For singular matrices
@@ -139,7 +128,7 @@ impl<'a> Instance<'a> {
                     root.min[k]
                 }
             });
-            let p = point(&transform, corner);
+            let p = transform_point(corner, &transform);
             bounds.grow(p, p);
         }
         Self::precomputed(
@@ -185,8 +174,8 @@ impl<'a> Instance<'a> {
     }
     pub fn local_ray(&self, ray: &Ray) -> Ray {
         Ray {
-            origin: point(&self.inverse, ray.origin),
-            direction: std::array::from_fn(|k| vector(&self.inverse, ray.direction, k * 4)),
+            origin: transform_point(ray.origin, &self.inverse),
+            direction: transform_vector(ray.direction, &self.inverse),
             ..*ray
         }
     }

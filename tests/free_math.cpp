@@ -42,7 +42,15 @@ template<class F, class I> void check() {
     }
 }
 
+#include "support/free_vectors.h"
+
 int main() {
+    using namespace tinybvh;
     check<float,uint32_t>();
     check<double,uint64_t>();
+    vectors<double,bvhdbl3,bvhdblmat4>();
+    vectors<float,bvhvec3,bvhmat4>();
+    integer_helpers<int32_t>();
+    integer_helpers<uint32_t>();
+    integer_helpers<uint64_t>();
 }
