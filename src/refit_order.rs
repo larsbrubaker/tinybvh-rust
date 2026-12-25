@@ -54,3 +54,26 @@ pub(crate) fn wide_defer(ids: &mut Vec<usize>, base: usize, local: usize) {
 pub(crate) fn leaf_ids<T>(ids: &[T], first: usize, count: usize) -> &[T] {
     ids.split_at(first).1.split_at(count).0
 }
+
+// Translate a global sibling span into the worker's child row. No slot
+// can alias another band's row, even if the intervening bands are empty.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_some() == (base <= first && first + count <= base + len),
+        r.is_some() ==> (
+            base + r.unwrap().0 == first &&
+            r.unwrap().0 + count == r.unwrap().1 &&
+            r.unwrap().1 <= len
+        ),
+))]
+pub(crate) fn band_children(
+    base: usize,
+    len: usize,
+    first: usize,
+    count: usize,
+) -> Option<(usize, usize)> {
+    let start = first.checked_sub(base)?;
+    let end = crate::decode_order::child_range(start, count, len)?;
+    Some((start, end))
+}

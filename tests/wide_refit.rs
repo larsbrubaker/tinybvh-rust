@@ -1,18 +1,17 @@
 use std::process::Command;
 
-const N: usize = 32_771;
-
 macro_rules! precision {
     ($name:ident, $module:path, $f:ty, $i:ty) => {
         mod $name {
             use $module as b;
-            use super::N;
 
-            fn pose(phase: usize) -> Vec<b::Triangle> {
-                (0..N).map(|i| std::array::from_fn(|k| {
-                    let x = (i % 239) as $f + (k == 1) as u8 as $f / 2.;
-                    let y = (i / 239) as $f + (k == 2) as u8 as $f / 2.;
-                    let z = (i % 11) as $f / 8.;
+            fn pose(phase: usize, n: usize, skew: bool) -> Vec<b::Triangle> {
+                (0..n).map(|i| std::array::from_fn(|k| {
+                    let id = if skew && i < 4096 { 0 } else { i };
+                    let offset = if skew && i % 97 == 0 { 4096. } else { 0. };
+                    let x = (id % 239) as $f + (k == 1) as u8 as $f / 2. + offset;
+                    let y = (id / 239) as $f + (k == 2) as u8 as $f / 2.;
+                    let z = (id % 11) as $f / 8.;
                     match phase {
                         1 => [y - 2. * x, y, if (i+k)%2 == 1 { -0. } else { 0. }],
                         2 => [x, z - x, z],
@@ -21,12 +20,15 @@ macro_rules! precision {
                 })).collect()
             }
 
-            pub(super) fn compare<const M: usize>(input: &mut &[u8], indexed: bool) {
-                let poses = [pose(1), pose(2), pose(0)];
+            pub(super) fn compare<const M: usize>(input: &mut &[u8], indexed: bool, skew: bool) {
+                let n = if skew { 65_539 } else { 32_771 };
+                let poses = [1, 2, 0].map(|phase| pose(phase, n, skew));
                 let mesh = &poses[2];
-                let faces: Vec<[$i;3]> = (0..N)
-                    .map(|i| std::array::from_fn(|k| (3*N-1-3*i-k) as $i)).collect();
-                let mut tree = if indexed {
+                let faces: Vec<[$i;3]> = (0..n)
+                    .map(|i| std::array::from_fn(|k| (3*n-1-3*i-k) as $i)).collect();
+                let mut tree = if skew {
+                    b::Bvh::build_quick_with_threads(mesh, 1)
+                } else if indexed {
                     b::Bvh::build_indexed_with_threads(mesh.as_flattened(), &faces, 1)
                 } else {
                     b::Bvh::build_with_threads(mesh, 1)
@@ -100,10 +102,14 @@ fn repeated_wide_refits_match_cpp() {
     );
     let mut input = output.stdout.as_slice();
     for indexed in [false, true] {
-        single::compare::<4>(&mut input, indexed);
-        single::compare::<8>(&mut input, indexed);
-        double::compare::<4>(&mut input, indexed);
-        double::compare::<8>(&mut input, indexed);
+        single::compare::<4>(&mut input, indexed, false);
+        single::compare::<8>(&mut input, indexed, false);
+        double::compare::<4>(&mut input, indexed, false);
+        double::compare::<8>(&mut input, indexed, false);
     }
+    single::compare::<4>(&mut input, false, true);
+    single::compare::<8>(&mut input, false, true);
+    double::compare::<4>(&mut input, false, true);
+    double::compare::<8>(&mut input, false, true);
     assert!(input.is_empty());
 }

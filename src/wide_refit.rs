@@ -18,8 +18,7 @@ impl<const M: usize> Mbvh<M> {
     pub fn refit_with_threads(&mut self, tree: &Bvh<'_>, threads: usize) {
         let geometry = tree.geometry.view();
         let indices = tree.primitive_indices();
-        // Only leaves run in parallel. Keep enough work per scoped thread
-        // to amortize startup and the handoff to the reverse parent pass.
+        // Keep enough work per scoped thread to amortize startup.
         const GRAIN: usize = 16 * 1024;
         let workers =
             if self.nodes.len() < 2 * GRAIN || tree.has_custom_geometry() || tree.is_tlas() {
@@ -81,31 +80,16 @@ impl<const M: usize> Mbvh<M> {
     }
     fn refit_leaves(&mut self, workers: usize, leaf: impl Fn(&mut WideNode<M>) + Sync) {
         let reduce = |nodes: &mut [WideNode<M>], i: usize| {
-            let n = &nodes[i];
-            // Both DecodeEmit paths append a parent's children consecutively
-            // in slot order. Check the span once instead of gathering each ID.
-            let start = n.child[0] as usize;
-            let count = n.child_count as usize;
-            let end = crate::decode_order::child_range(start, count, nodes.len())
-                .expect("invalid wide child range");
-            debug_assert!(n.child[..count]
-                .iter()
-                .enumerate()
-                .all(|(slot, &id)| id as usize == start + slot));
-            let (first, rest) = nodes[start..end].split_first().expect("empty branch");
-            let mut bounds = Node {
-                min: first.min,
-                max: first.max,
-                ..Default::default()
-            };
-            for c in rest {
-                bounds.grow(c.min, c.max);
-            }
-            nodes[i].min = bounds.min;
-            nodes[i].max = bounds.max;
+            let (before, after) = nodes.split_at_mut(i + 1);
+            reduce_children(&mut before[i], after, i + 1);
         };
-        if workers == 1 {
-            for i in (0..self.nodes.len()).rev() {
+        let prefix = if workers == 1 {
+            Some(self.nodes.len())
+        } else {
+            bands::run(&mut self.nodes, workers, &leaf)
+        };
+        if let Some(end) = prefix {
+            for i in (0..end).rev() {
                 if self.nodes[i].is_leaf() {
                     leaf(&mut self.nodes[i]);
                 } else {
@@ -132,4 +116,30 @@ impl<const M: usize> Mbvh<M> {
             reduce(&mut self.nodes, i);
         }
     }
+}
+
+#[path = "wide_bands.rs"]
+mod bands;
+
+#[inline]
+fn reduce_children<const M: usize>(n: &mut WideNode<M>, children: &[WideNode<M>], base: usize) {
+    let first = n.child[0] as usize;
+    let count = n.child_count as usize;
+    let (start, end) = crate::refit_order::band_children(base, children.len(), first, count)
+        .expect("invalid wide child range");
+    debug_assert!(n.child[..count]
+        .iter()
+        .enumerate()
+        .all(|(slot, &id)| id as usize == first + slot));
+    let (first, rest) = children[start..end].split_first().expect("empty branch");
+    let mut bounds = Node {
+        min: first.min,
+        max: first.max,
+        ..Default::default()
+    };
+    for c in rest {
+        bounds.grow(c.min, c.max);
+    }
+    n.min = bounds.min;
+    n.max = bounds.max;
 }

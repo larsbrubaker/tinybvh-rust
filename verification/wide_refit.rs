@@ -147,4 +147,48 @@ proof fn child_ready(ids:Seq<usize>, leaf:Seq<bool>, pos:int, child:usize)
         assert(j < pos);
     }
 }
+
+// In breadth-first emission edge[i] is the queue length before node i
+// appends its children. A leaf appends none. Thus the difference between
+// two edges is the number of children emitted by that entire interval.
+spec fn ordered_edges(edge:Seq<usize>) -> bool {
+    forall|i:int,j:int| 0 <= i <= j < edge.len() ==> #[trigger] edge[i] <= #[trigger] edge[j]
+}
+
+// A scan finding its first branch at stop (or none before end) may
+// skip every leading leaf without changing the projected boundary.
+proof fn skip_leaves(edge:Seq<usize>, start:int, stop:int, end:int)
+    requires
+        0 <= start <= stop <= end < edge.len(),
+        forall|i:int| start <= i < stop ==> #[trigger] edge[i] == edge[i+1],
+    ensures
+        edge[start] == edge[stop],
+        stop == end ==> edge[start] == edge[end],
+    decreases stop - start,
+{
+    if start < stop {
+        skip_leaves(edge,start+1,stop,end);
+        assert(edge[start] == edge[start+1]);
+    }
+}
+
+// Adjacent source intervals have disjoint images. A zero-width band
+// cannot acquire descendants, and a nonempty sibling group is read
+// from precisely the same slot as in the serial reverse sweep.
+fn projected_child(edge:&[usize], lo:usize, mid:usize, hi:usize, parent:usize, slot:usize)
+    requires
+        ordered_edges(edge@),
+        lo <= parent < mid <= hi < edge.len(),
+        edge@[parent as int] + slot < edge@[parent + 1],
+{
+    let base = edge[lo];
+    let limit = edge[mid];
+    let first = edge[parent];
+    let end = edge[parent+1];
+    assert(base <= first < end <= limit <= edge@[hi as int]);
+    let (a,b) = crate::refit_order::band_children(base,limit-base,first,end-first).unwrap();
+    assert(a + slot < b);
+    assert(base + a + slot == first + slot);
+    assert(base + a + slot < edge@[mid as int]);
+}
 }
