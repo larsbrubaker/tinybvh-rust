@@ -156,7 +156,7 @@ static void chain(int i, int dbl) {
 int main(int argc, char **argv) {
     if(argc==3){ transitions(argv[1]); dobb_allocations(); return 0; }
     CHECK(argc == 2);
-    for(int mode=0;mode<24;mode++){
+    for(int mode=0;mode<25;mode++){
         wide_build(TBVH_LAYOUT_BVH4_GPU,mode);
         wide_build(TBVH_LAYOUT_BVH4_AMD_HW,mode);
         wide_build(TBVH_LAYOUT_CWBVH8_AMD_HW,mode);

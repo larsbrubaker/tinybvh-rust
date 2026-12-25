@@ -2,7 +2,7 @@ use super::{
     cache_alloc::{status, Pool},
     take,
 };
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use tinybvh_rust::{c_api::*, BvhContext};
 
 static ACTIVE: Mutex<Weak<Pool>> = Mutex::new(Weak::new());
@@ -22,36 +22,79 @@ fn barrier() {
 }
 // Wait outside the queue lock so a running worker can enqueue descendants.
 // This fixture runs one handle at a time. Every worker owns its job.
-static JOBS: Mutex<Vec<std::thread::JoinHandle<bool>>> = Mutex::new(Vec::new());
+static JOBS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+static PARENTS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static HOLD: Mutex<bool> = Mutex::new(false);
+static GATE: Condvar = Condvar::new();
 thread_local! {
-    static WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WORKER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-fn submit_async(job: Box<dyn FnOnce() + Send>) {
-    let nested = WORKER.get();
+fn submit_async<const DEFER: bool, const LOG_NESTED: bool>(job: Box<dyn FnOnce() + Send>) {
+    let parent = WORKER.get();
     let mut jobs = JOBS.lock().unwrap();
-    ACTIVE.lock().unwrap().upgrade().unwrap().job(" S");
+    // A worker can submit descendants on either side of root scratch
+    // release. The gated run fixes that order and checks every event inline.
+    if parent == 0 || LOG_NESTED {
+        ACTIVE.lock().unwrap().upgrade().unwrap().job(" S");
+    }
+    let id = {
+        let mut parents = PARENTS.lock().unwrap();
+        parents.push(parent);
+        parents.len()
+    };
     jobs.push(std::thread::spawn(move || {
-        WORKER.set(true);
+        WORKER.set(id);
+        if DEFER {
+            drop(GATE.wait_while(HOLD.lock().unwrap(), |hold| *hold).unwrap());
+        }
         job();
-        nested
     }));
 }
+
+fn children(parents: &[usize], parent: usize, trace: &mut String) {
+    for (i, &p) in parents.iter().enumerate() {
+        if p == parent {
+            trace.push('(');
+            children(parents, i + 1, trace);
+            trace.push(')');
+        }
+    }
+}
+
+#[test]
+fn submission_tree_preserves_parent_and_sibling_order() {
+    let shape = |parents: &[usize]| {
+        let mut result = String::new();
+        children(parents, 0, &mut result);
+        result
+    };
+    // Three root submissions and four nested jobs. The same tree can be
+    // published depth first or after the root releases its private bins.
+    let deferred = shape(&[0, 0, 0, 1, 1, 2, 4]);
+    assert_eq!(deferred, shape(&[0, 1, 2, 1, 0, 5, 0]));
+    assert_ne!(deferred, shape(&[0, 0, 0, 1, 1, 2, 5]));
+    assert_ne!(deferred, shape(&[0, 0, 0, 1, 1, 3, 4]));
+}
+
 fn wait() {
-    assert!(!WORKER.get());
-    let (mut joined, mut nested) = (0, 0);
+    assert_eq!(WORKER.get(), 0);
+    *HOLD.lock().unwrap() = false;
+    GATE.notify_all();
+    let mut joined = 0;
     loop {
         let next = JOBS.lock().unwrap().pop();
         let Some(thread) = next else { break };
-        nested += usize::from(thread.join().unwrap());
+        thread.join().unwrap();
         joined += 1;
     }
-    ACTIVE
-        .lock()
-        .unwrap()
-        .upgrade()
-        .unwrap()
-        .job(&format!(" B{joined}/{nested}"));
+    let parents = std::mem::take(&mut *PARENTS.lock().unwrap());
+    assert_eq!(joined, parents.len());
+    let nested = parents.iter().filter(|&&p| p != 0).count();
+    let mut trace = format!(" B{joined}/{nested}");
+    children(&parents, 0, &mut trace);
+    ACTIVE.lock().unwrap().upgrade().unwrap().job(&trace);
 }
+
 fn parallel(n: u32, body: &(dyn Fn(u32) + Sync)) {
     assert!(n > 1);
     let pool = ACTIVE.lock().unwrap().upgrade().unwrap();
@@ -173,9 +216,9 @@ macro_rules! check_stream {
 }
 
 pub fn direct(input: &mut &[u8], path: &str) {
-    for mode in 0..24 {
+    for mode in 0..25 {
         let steps = match mode {
-            3 | 19..=23 => 1,
+            3 | 19..=24 => 1,
             4 => 3,
             _ => 4,
         };
@@ -188,7 +231,7 @@ pub fn direct(input: &mut &[u8], path: &str) {
                     15 => 8192,
                     16..=18 => 997,
                     19 => 50000,
-                    20..=23 => 50003,
+                    20..=24 => 50003,
                     _ => 64,
                 };
                 let mesh: Vec<_> = (0..n)
@@ -262,7 +305,7 @@ pub fn direct(input: &mut &[u8], path: &str) {
                 if mode == 21 {
                     settings.flags |= BUILD_FULL_SWEEP;
                 }
-                if mode == 23 {
+                if mode >= 23 {
                     settings.flags |= BUILD_SPATIAL_SPLITS;
                 }
                 let (mut fail, mut count) = (0, 0);
@@ -274,7 +317,12 @@ pub fn direct(input: &mut &[u8], path: &str) {
                         ctx.barrier = Some(&barrier);
                     }
                     if mode >= 20 {
-                        ctx.spawn = Some(&submit_async);
+                        *HOLD.lock().unwrap() = mode == 24;
+                        ctx.spawn = match mode {
+                            23 => Some(&submit_async::<false, false>),
+                            24 => Some(&submit_async::<true, true>),
+                            _ => Some(&submit_async::<false, true>),
+                        };
                         ctx.barrier = Some(&wait);
                     }
                     if mode == 11 || mode >= 15 {
@@ -324,6 +372,7 @@ pub fn direct(input: &mut &[u8], path: &str) {
                             _ => h.optimize(1),
                         };
                         assert!(JOBS.lock().unwrap().is_empty());
+                        assert!(PARENTS.lock().unwrap().is_empty());
                         pool.trace(input);
                         status(input, r);
                         status(input, h.info().map(|_| ()));

@@ -31,7 +31,7 @@ static void wide_build(int layout, int mode) {
         case 15: n=8192; break;
         case 16: case 17: case 18: n=997; break;
         case 19: n=50000; break;
-        case 20: case 21: case 22: case 23: n=50003; break;
+        case 20: case 21: case 22: case 23: case 24: n=50003; break;
     }
     int steps=(mode==3 || mode>=19)?1:mode==4?3:4;
     for (int i=0;i<3*n;i++) {
@@ -64,7 +64,7 @@ static void wide_build(int layout, int mode) {
     if(mode==18) s.flags|=TBVH_BUILD_SPATIAL_SPLITS;
     if(mode>=20 && mode!=22) s.flags&=~TBVH_BUILD_USE_SIMD;
     if(mode==21) s.flags|=TBVH_BUILD_FULL_SWEEP;
-    if(mode==23) s.flags|=TBVH_BUILD_SPATIAL_SPLITS;
+    if(mode>=23) s.flags|=TBVH_BUILD_SPATIAL_SPLITS;
     int count=0;
     for(int fail=0;fail<=count;){
         cache_pool p={0};
@@ -74,6 +74,8 @@ static void wide_build(int layout, int mode) {
         if(mode==19){ ctx.spawn=wide_submit; ctx.barrier=wide_barrier; }
         if(mode>=20){
             wide_started=wide_joined=wide_nested=0;
+            wide_deferred=wide_hold=mode==24;
+            wide_log_nested=mode!=23;
             ctx.spawn=wide_async;
             ctx.barrier=wide_wait;
         }
