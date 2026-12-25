@@ -625,6 +625,10 @@ pub(super) fn split<const SIGNED: bool, const AVX: bool>(
     binned::<SIGNED, AVX, false>(node, root, frags, ids, force, costs, area, None)
 }
 
+#[path = "neon_histogram.rs"]
+mod histogram;
+use histogram::union;
+
 #[path = "neon_slices.rs"]
 pub(super) mod slices;
 
@@ -672,26 +676,15 @@ fn binned<const SIGNED: bool, const AVX: bool, const SLICED: bool>(
             (8. * 0.49999) / d
         }
     });
-    let bin = |f: Node, k: usize| {
-        (((f.min[k] + f.max[k] - 2. * node.min[k]) * scale[k]) as u32).min(7) as usize
-    };
+    // Borrow the fragment so selecting the winning axis can load the two
+    // coordinates directly instead of indexing a temporary copy.
+    let bin = |f: &Node, k: usize| ((f.min[k] + f.max[k] - 2. * node.min[k]) * scale[k]) as u32;
     // Negated minima and maxima share the same reduction, as on ARM.
     // Keep counts separate so the eight floating lanes can vectorize.
     let mut bins = [[[-FAR; 8]; 8]; 3];
     let mut counts = [[0u32; 8]; 3];
-    let union = |a: [f32; 8], b: [f32; 8]| -> [f32; 8] { std::array::from_fn(|i| a[i].max(b[i])) };
     let fill = |source: &[u32], bins: &mut slices::Bins, counts: &mut slices::Counts| {
-        for &id in source {
-            let f = frags[id as usize];
-            let packed = [
-                -f.min[0], -f.min[1], -f.min[2], 0., f.max[0], f.max[1], f.max[2], 0.,
-            ];
-            for (k, list) in bins.iter_mut().enumerate() {
-                let j = bin(f, k);
-                list[j] = union(list[j], packed);
-                counts[k][j] += 1;
-            }
-        }
+        histogram::fill(source, bins, counts, frags, bin);
     };
     if SLICED {
         schedule
@@ -758,14 +751,14 @@ fn binned<const SIGNED: bool, const AVX: bool, const SLICED: bool>(
     let mut a = Node::empty();
     let mut b = a;
     if AVX && SLICED {
-        (i, a, b) = schedule
-            .unwrap()
-            .partition(ids, frags, |f| bin(f, axis) <= pos);
+        (i, a, b) = schedule.unwrap().partition(ids, frags, |f| {
+            crate::plane_sides::on_left(bin(&f, axis), pos)
+        });
     } else {
         // Accumulate the boxes in each kernel's actual visitation order.
         let classify = |id: u32| {
-            let f = frags[id as usize];
-            let left = bin(f, axis) <= pos;
+            let f = &frags[id as usize];
+            let left = crate::plane_sides::on_left(bin(f, axis), pos);
             grow::<SIGNED>(if left { &mut a } else { &mut b }, f.min, f.max);
             left
         };
@@ -780,7 +773,7 @@ fn binned<const SIGNED: bool, const AVX: bool, const SLICED: bool>(
         a = Node::empty();
         b = a;
         for (k, &id) in ids.iter().enumerate() {
-            let f = frags[id as usize];
+            let f = &frags[id as usize];
             grow::<SIGNED>(if k < i { &mut a } else { &mut b }, f.min, f.max);
         }
     }

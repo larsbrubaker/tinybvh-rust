@@ -1,5 +1,6 @@
 // Reuse the upstream scene factories and transform generators. Send the
 // inputs as well as results since argument evaluation order varies by compiler.
+#include <cmath>
 #define main upstream_simd_main
 #include "tests/tiny_bvh_simd_reference_test.cpp"
 #undef main
@@ -229,6 +230,25 @@ int main() {
 #endif
     }
 #if defined(BVH_USEAVX2) || defined(BVH_USENEON)
+    // Centers on either side of all seven bin boundaries. The extent is
+    // exactly eight, with flat triangles normal to the selected axis.
+    for (int axis=0; axis<3; ++axis) for (int plane=1; plane<8; ++plane)
+    for (bool signedZero : {false,true}) {
+        Scene edge;
+        const float x = float(plane) / (2.f * 0.49999f);
+        for (float center : {0.f, 8.f, std::nextafter(x, 0.f), x, std::nextafter(x, 8.f)}) {
+            for (int v=0; v<3; ++v) {
+                float p[3] = {};
+                p[axis] = center;
+                p[(axis+1)%3] = v==1 ? 1.f : 0.f;
+                p[(axis+2)%3] = v==2 ? 1.f : signedZero ? -0.f : 0.f;
+                edge.verts.emplace_back(p[0],p[1],p[2],0.f);
+                for (float f : p) emit(f);
+            }
+            ++edge.triCount;
+        }
+        for (bool force : {false,true}) builder(edge,force,false,0);
+    }
     // Exercise the 1024-fragment threshold on either side. Long,
     // skinny triangles cross several successive partition planes.
     Scene strips;
@@ -248,7 +268,7 @@ int main() {
     if (fread(bunny.verts.data(),16,bunny.verts.size(),file)!=bunny.verts.size()) std::abort();
     fclose(file);
     for (bool threaded : {false, true})
-        for (int mode : {1,6,7,8,9,10,13,14,15,16,17,18,19,20})
+        for (int mode : {0,1,6,7,8,9,10,13,14,15,16,17,18,19,20})
             builder(bunny,false,false,mode,threaded);
 #endif
 }

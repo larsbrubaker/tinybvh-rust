@@ -63,6 +63,26 @@ fn configured(mode: u8, opts: SimdBuildOptions) -> BuildSettings {
 }
 
 pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
+    for axis in 0..3 {
+        for plane in 1..8 {
+            for signed_zero in [false, true] {
+                let triangles: [tinybvh_rust::Triangle; 5] = std::array::from_fn(|_| {
+                    std::array::from_fn(|_| std::array::from_fn(|_| input.component()))
+                });
+                let scaled = |i: usize| (triangles[i][0][axis] * 2. * 0.49999) as usize;
+                assert!(scaled(2) < plane && scaled(4) >= plane);
+                assert_eq!(
+                    triangles[0][0][(axis + 2) % 3].is_sign_negative(),
+                    signed_zero
+                );
+                for force in [false, true] {
+                    let opts = options(kernel, 0, force, 1);
+                    let tree = Bvh::build_simd(&triangles, opts);
+                    check(input, &tree, opts, 0, false);
+                }
+            }
+        }
+    }
     let strips: Vec<_> = (0..4097)
         .map(|i| {
             let x = ((i * 2371) % 128) as f32;
@@ -95,7 +115,7 @@ pub(super) fn bunny(input: &mut Records<'_>, kernel: CpuKernel) {
         .collect();
     // AVX uses a different partition order when threading is enabled.
     for threads in [1, 4] {
-        for mode in [1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20] {
+        for mode in [0, 1, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 20] {
             let opts = options(kernel, mode, false, threads);
             let mut tree = if mode >= 14 {
                 Bvh::build_configured(&triangles, configured(mode, opts))
