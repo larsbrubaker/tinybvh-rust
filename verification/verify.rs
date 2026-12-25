@@ -85,6 +85,22 @@ mod state;
 mod hair_indices;
 use vstd::prelude::*;
 verus! {
+// Given bounded, truncated barycentrics and a nonnegative mathematical
+// index, closed edges require at most (n+1)^2 + 1 addressable bits.
+// This is an integer bound, not a proof of floating-point truncation.
+fn closed_map_index(row: u32, diag: u32, col: u32, n: u32)
+    requires 1 <= n <= 46340, row <= n, diag <= n, col <= n,
+        row * row + col + diag + row + 1 >= n,
+{
+    let i = opacity_bits::index(row, diag, col, n);
+    assert(row * row <= n * n) by(nonlinear_arith) requires 0 <= row <= n;
+    assert((n + 1) * (n + 1) == n * n + 2 * n + 1) by(nonlinear_arith);
+    assert(i <= (n + 1) * (n + 1));
+    assert(row == n && diag == n && col == n ==> i == (n + 1) * (n + 1));
+    assert(n <= 256 ==> n * n <= 65536) by(nonlinear_arith);
+    assert(n <= 256 ==> i + 1 < 131072);
+}
+
 // All f32 bit patterns are admissible, including both zero signs and
 // NaN payloads. This concerns the integer encoding after the distance sum.
 fn octant_lane_round_trip(bits:i32, i:i32)

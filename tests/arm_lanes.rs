@@ -152,6 +152,58 @@ macro_rules! check {
                 }
             }
         }
+        for lane in 0..4 {
+            cache[n - payload..].copy_from_slice(take(&mut $data, payload));
+            loop {
+                let resolution = read!(u32);
+                if resolution == 0 {
+                    break;
+                }
+                let count = read!(u32);
+                let points: Vec<_> = (0..count).map(|_| (read!($f), read!($f))).collect();
+                let stride = (resolution * resolution).div_ceil(32) as usize;
+                for bit in 0..17 {
+                    let mut map = vec![0u32; 16 * stride];
+                    for i in 0..=(resolution + 1).pow(2) {
+                        if (i + 1) & (1 << bit) != 0 {
+                            map[lane * stride + i as usize / 32] |= 1 << (i % 32);
+                        }
+                    }
+                    let mut tree = CpuBvh::<4>::load(&cache).unwrap();
+                    tree.set_kernel($kernel);
+                    tree.set_opacity_micro_maps(&map, resolution);
+                    for &(u, v) in &points {
+                        let mut ray = Ray::new([u, v, 1.], [0., 0., -1.], 2.);
+                        ray.hit.prim = 81;
+                        ray.hit.u = -1.;
+                        ray.hit.v = -2.;
+                        let shadow = tree.is_occluded(&ray);
+                        let cost = tree.intersect(&mut ray);
+                        let h = ray.hit;
+                        assert_eq!(
+                            (
+                                shadow,
+                                cost,
+                                h.t.to_bits(),
+                                h.u.to_bits(),
+                                h.v.to_bits(),
+                                h.prim
+                            ),
+                            (
+                                read!(u8) != 0,
+                                read!(i32),
+                                read!($f).to_bits(),
+                                read!($f).to_bits(),
+                                read!($f).to_bits(),
+                                read!($idx)
+                            ),
+                            "{} lane={lane} resolution={resolution} bit={bit} u={u} v={v}",
+                            stringify!($f)
+                        );
+                    }
+                }
+            }
+        }
         assert!(orders.iter().all(|seen| seen.len() == 24));
     }};
 }

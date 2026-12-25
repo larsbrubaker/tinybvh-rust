@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -120,6 +121,59 @@ template<class F, class I, class V> void run(const char* path) {
         }
         first = false;
     } while (std::next_permutation(order.begin(),order.end()));
+    // A single unit triangle at a time. Keep the other primitives allocated
+    // so a closed edge may address a word past the nominal map.
+    for (int lane=0; lane<4; ++lane) {
+        auto& root = data.root;
+        for (int j=0; j<4; ++j) {
+            root.perm[j] = 0x5555u*j;
+            root.xmin[j] = j ? 7 : -1; root.xmax[j] = 9;
+            root.ymin[j] = -1; root.ymax[j] = 2;
+            root.zmin[j] = root.zmax[j] = 0;
+            for (int k=0; k<4; ++k)
+                data.leaves[j].SetData(V(!j && lane==k ? 0 : 7,0,0),V(1,0,0),V(0,1,0),I(4*j+k),k);
+        }
+        if (std::fwrite(&data,sizeof(data),1,stdout) != 1) std::abort();
+        for (unsigned n : {1,2,3,4,5,7,8,9,15,16,17,31,32,33,63,64,65,127,128,255,256}) {
+            const unsigned stride = (n*n+31)/32;
+            std::vector<std::pair<F,F>> points;
+            for (unsigned k : {0u,1u,n/2,n-1,n}) {
+                const F a = F(k)/F(n);
+                for (F b : {std::nextafter(a,F(0)),a,std::nextafter(a,F(2))}) {
+                    points.emplace_back(b,0);
+                    points.emplace_back(0,b);
+                    points.emplace_back(b,1-a);
+                    points.emplace_back(a/2,b/2);
+                }
+            }
+            emit(n);
+            emit(uint32_t(points.size()));
+            for (auto [u,v] : points) { emit(u); emit(v); }
+            // Stripe p encodes bit p of (microtriangle index + 1).
+            // Thus even index zero is distinguishable from a miss.
+            std::vector<uint32_t> map(16*stride);
+            for (unsigned bit=0; bit<17; ++bit) {
+                std::fill(map.begin(),map.end(),0u);
+                for (unsigned i=0; i<=(n+1)*(n+1); ++i)
+                    map[lane*stride+i/32] |= (((i+1)>>bit)&1u) << (i%32);
+                tree.SetOpacityMicroMaps(map.data(),n);
+                for (auto [u,v] : points) {
+                    impl::Ray<F,I> ray(V(u,v,1),V(0,0,-1),F(2));
+                    ray.hit.prim = 81; ray.hit.u = F(-1); ray.hit.v = F(-2);
+                    const bool shadow = tree.IsOccluded(ray);
+                    const int cost = tree.Intersect(ray);
+                    const auto idx = impl::tinybvh_opmap_index(u,v,n);
+                    const bool expected = u+v <= F(1) && (((idx+1)>>bit)&1u);
+                    if (shadow != expected || (ray.hit.t < F(2)) != expected ||
+                        (expected && ray.hit.prim != I(lane))) std::abort();
+                    emit(uint8_t(shadow)); emit(int32_t(cost));
+                    emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim);
+                }
+            }
+            tree.SetOpacityMicroMaps(nullptr,0);
+        }
+        emit(uint32_t(0));
+    }
     tree.bvh4Data = nullptr;
 }
 
