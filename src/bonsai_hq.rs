@@ -1,7 +1,7 @@
 // Bonsai HQ (Ganestam & Doggett). Compare keeping a straddling primitive
 // intact with clipping it at the current plane. Child budgets include room
 // for new fragments. Each child owns its inputs and retains emission order.
-use super::{geometry::Geometry, hq::Fragment, tree::longest_axis, Node};
+use super::{geometry::Geometry, tree::longest_axis, Fragment, Node};
 
 #[path = "bonsai_hq_context.rs"]
 pub(crate) mod context;
@@ -18,11 +18,11 @@ impl Plane {
         (twice > bounds.min[axis]).then_some(Self { axis, twice })
     }
     fn side(self, f: Fragment) -> usize {
-        usize::from(f.bounds.min[self.axis] + f.bounds.max[self.axis] >= self.twice)
+        usize::from(f.min[self.axis] + f.max[self.axis] >= self.twice)
     }
     fn crosses(self, f: Fragment) -> bool {
         let p = self.twice * 0.5;
-        f.bounds.min[self.axis] < p && f.bounds.max[self.axis] > p
+        f.min[self.axis] < p && f.max[self.axis] > p
     }
     // Upstream classifies children while distributing their parent.
     // Use the same predicted plane unless it puts every center on one side.
@@ -37,7 +37,7 @@ impl Plane {
 }
 
 fn accumulate(n: &mut Node, f: Fragment) {
-    n.grow(f.bounds.min, f.bounds.max);
+    n.grow(f.min, f.max);
     n.tri_count += 1;
 }
 
@@ -158,7 +158,7 @@ impl Partition<'_> {
         }
         let mut bounds = Node::empty();
         for f in &source {
-            let c = std::array::from_fn(|i| f.bounds.min[i] + f.bounds.max[i]);
+            let c = std::array::from_fn(|i| f.min[i] + f.max[i]);
             bounds.grow(c, c);
         }
         let Some(plane) = predicted

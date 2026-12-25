@@ -217,6 +217,24 @@ fn avx_scatter_endpoints() {
     }
 }
 
+// SplitFrag uses the same three <= results for vertex routing and
+// edge crossings. The floating comparisons themselves are inputs.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(side =>
+    ensures
+        side[0] == if a { 0int } else { 1int },
+        side[1] == if b { 0int } else { 1int },
+        side[2] == if c { 0int } else { 1int },
+        forall |i: int| 0 <= i < 3 ==> side[i] < 2,
+        (if side[0] != side[1] { 1int } else { 0int }) +
+        (if side[1] != side[2] { 1int } else { 0int }) +
+        (if side[2] != side[0] { 1int } else { 0int }) ==
+            if a == b && b == c { 0int } else { 2int },
+))]
+pub(crate) fn split_sides(a: bool, b: bool, c: bool) -> [usize; 3] {
+    [(!a) as usize, (!b) as usize, (!c) as usize]
+}
+
 // ClipFragToBins visits all polygon edges, including last to first.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>

@@ -91,11 +91,12 @@ impl Workspace {
             }
         }
         let mut src = Vec::with_capacity(capacity);
-        src.extend(bounds.iter().enumerate().map(|(id, &bounds)| Fragment {
-            bounds,
-            id: id as Index,
-            clipped: false,
-        }));
+        src.extend(
+            bounds
+                .iter()
+                .enumerate()
+                .map(|(id, &bounds)| Fragment::new(bounds, id as Index)),
+        );
         src.resize(capacity, Fragment::default());
         Some(Box::new(Self {
             failed,
@@ -174,11 +175,7 @@ pub(super) fn native(g: Geometry<'_>, capacity: usize, workers: usize) -> (Node,
         for id in 0..n as Index {
             let bounds = g.fragment(id);
             root.grow(bounds.min, bounds.max);
-            src.push(Fragment {
-                bounds,
-                id,
-                clipped: false,
-            });
+            src.push(Fragment::new(bounds, id));
         }
         src.resize(capacity, Fragment::default());
     } else {
@@ -190,11 +187,7 @@ pub(super) fn native(g: Geometry<'_>, capacity: usize, workers: usize) -> (Node,
                 let id = (start + i) as Index;
                 let bounds = g.fragment(id);
                 result.grow(bounds.min, bounds.max);
-                *f = Fragment {
-                    bounds,
-                    id,
-                    clipped: false,
-                };
+                *f = Fragment::new(bounds, id);
             }
             result
         };

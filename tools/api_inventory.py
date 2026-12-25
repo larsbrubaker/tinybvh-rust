@@ -26,7 +26,7 @@ AREAS = {
     "DOBB_LUT": ("dobb/lut", "dobb"),
     "BVH_DOBB": ("dobb/mod", "dobb"),
     "BLASInstance": ("instance", "transforms"),
-    "BVHBase::Fragment": ("hq", "parity"),
+    "BVHBase::Fragment": ("fragment", "fragment"),
     "BVH::BVHNode": ("sphere", "parity"),
     "BVH_GPU::BVHNode": ("gpu", "gpu_dynamic"),
     "BVH_Verbose::BVHNode": ("verbose", "verbose"),

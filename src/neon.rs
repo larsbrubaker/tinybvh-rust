@@ -312,11 +312,7 @@ impl<'a> Bvh<'a> {
             let source = fragments
                 .into_iter()
                 .enumerate()
-                .map(|(id, bounds)| super::hq::Fragment {
-                    bounds,
-                    id: id as u32,
-                    clipped: false,
-                })
+                .map(|(id, bounds)| super::Fragment::new(bounds, id as u32))
                 .collect();
             let clipped = if hq {
                 let (all, groups) = match threaded {
@@ -339,7 +335,7 @@ impl<'a> Bvh<'a> {
                 root = new_root;
                 all
             };
-            fragments = clipped.iter().map(|f| f.bounds).collect();
+            fragments = clipped.iter().map(|f| f.bounds()).collect();
             pieces = Some(clipped);
         }
         // Bonsai HQ reads the atomic count into a local F. Only serial

@@ -61,7 +61,7 @@ pub(in super::super) fn divide(
     assert!(n > 0 && n.saturating_add(remaining) <= Index::MAX as usize / 3);
     let priorities = crate::parallel::map_chunks(&fragments, workers, |items, out| {
         for (f, p) in items.iter().zip(out) {
-            *p = priority(f.bounds, g.triangle(f.id));
+            *p = priority(f.bounds(), g.triangle(f.id));
         }
     });
     let mut counts = Vec::with_capacity(n);
@@ -95,16 +95,15 @@ impl Piece for Fragment {
 impl Piece for Node {
     fn unpack(self) -> Fragment {
         Fragment {
-            bounds: self,
-            id: self.left_first,
-            clipped: self.tri_count != 0,
+            clipped: u32::from(self.tri_count != 0),
+            ..Fragment::new(self, self.left_first)
         }
     }
     fn pack(f: Fragment) -> Self {
         Node {
             left_first: f.id,
             tri_count: Index::from(f.clipped),
-            ..f.bounds
+            ..f.bounds()
         }
     }
 }
@@ -177,11 +176,11 @@ fn split<T: Piece>(
         let count = counts[i];
         if count > 1 {
             let f = fragments[i].unpack();
-            let k = longest_axis(f.bounds);
-            if let Some(pos) = split_plane(root, f.bounds, k) {
+            let k = longest_axis(f.bounds());
+            if let Some(pos) = split_plane(root, f.bounds(), k) {
                 if let [Some(a), Some(b)] = f.cut(g.triangle(f.id), k, pos) {
-                    let da = largest(a.bounds);
-                    let sum = da + largest(b.bounds);
+                    let da = largest(a.bounds());
+                    let sum = da + largest(b.bounds());
                     let first = if sum > 0. {
                         (count as Float * da / sum) as usize
                     } else {
@@ -279,7 +278,7 @@ impl<'a> Bvh<'a> {
         let threaded_build = pool.threaded_build(frags.len(), settings);
         let (mut nodes, mut indices) = build_fragments(
             root,
-            frags.iter().map(|f| f.bounds).collect(),
+            frags.iter().map(|f| f.bounds()).collect(),
             settings,
             costs,
             bins,

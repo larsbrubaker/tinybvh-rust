@@ -64,6 +64,10 @@ pub use dynamic_wide::{DynamicMbvh, LayoutState, MbvhSlot};
 mod verbose;
 pub use verbose::{VerboseBvh, VerboseNode};
 
+#[path = "fragment.rs"]
+mod fragment;
+pub use fragment::Fragment;
+
 #[path = "hq.rs"]
 pub(crate) mod hq;
 

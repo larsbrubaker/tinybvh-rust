@@ -161,6 +161,10 @@ impl Bvh<'_> {
 mod verbose;
 pub use verbose::{VerboseBvh, VerboseNode};
 
+#[path = "fragment.rs"]
+mod fragment;
+pub use fragment::Fragment;
+
 #[path = "hq.rs"]
 pub(crate) mod hq;
 

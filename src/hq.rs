@@ -3,15 +3,9 @@
 use super::{
     geometry::Geometry,
     tree::{max, merge_subtree, min},
-    Bvh, Float, Index, Node, Triangle, Vec3, FAR,
+    Bvh, Float, Fragment, Index, Node, Triangle, Vec3, FAR,
 };
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Fragment {
-    pub(super) bounds: Node,
-    pub(super) id: Index,
-    pub(super) clipped: bool,
-}
 #[derive(Clone, Copy)]
 struct Bin<const NEON: bool> {
     bounds: Node,
@@ -74,34 +68,31 @@ fn restrict(a: Node, b: Node) -> Node {
 }
 impl Fragment {
     pub(super) fn cut(self, tri: Triangle, k: usize, pos: Float) -> [Option<Self>; 2] {
-        // Fragment::Extend puts the point first. On equal coordinates
-        // this preserves the existing bound, including its zero sign.
-        let extend = |n: &mut Node, p: Vec3| {
-            n.min = std::array::from_fn(|i| min(p[i], n.min[i]));
-            n.max = std::array::from_fn(|i| max(p[i], n.max[i]));
-        };
-        let mut bounds = [Node::empty(); 2];
-        for p in tri {
-            extend(&mut bounds[usize::from(p[k] > pos)], p);
+        let mut halves = [Self {
+            clipped: 1,
+            ..Self::new(Node::empty(), self.id)
+        }; 2];
+        let sides =
+            crate::hq_tasks::split_sides(tri[0][k] <= pos, tri[1][k] <= pos, tri[2][k] <= pos);
+        for j in 0..3 {
+            halves[sides[j]].extend(tri[j]);
         }
         for j in 0..3 {
-            let (a, b) = (tri[j], tri[(j + 1) % 3]);
-            if (a[k] <= pos) != (b[k] <= pos) {
-                let c = edge(a, b, k, pos);
-                for n in &mut bounds {
-                    extend(n, c);
+            let next = crate::hq_tasks::next_vertex(j, 3);
+            if sides[j] != sides[next] {
+                let c = edge(tri[j], tri[next], k, pos);
+                for half in &mut halves {
+                    half.extend(c);
                 }
             }
         }
-        bounds.map(|mut b| {
-            if self.clipped {
-                b = restrict(self.bounds, b);
+        halves.map(|mut half| {
+            if self.clipped != 0 {
+                let b = restrict(self.bounds(), half.bounds());
+                half.min = b.min;
+                half.max = b.max;
             }
-            ((0..3).all(|i| b.max[i] >= b.min[i]) && area(b) > 0.).then_some(Self {
-                bounds: b,
-                id: self.id,
-                clipped: true,
-            })
+            ((0..3).all(|i| half.max[i] >= half.min[i]) && area(half.bounds()) > 0.).then_some(half)
         })
     }
 }
@@ -143,11 +134,11 @@ impl Grid {
         bins: &mut [Bin<NEON>],
     ) {
         let k = K;
-        let (start, end) = (self.bin(f.bounds.min), self.bin(f.bounds.max));
+        let (start, end) = (self.bin(f.min), self.bin(f.max));
         bins[start].enter += 1;
         bins[end].exit += 1;
         if start == end {
-            bins[start].bounds = Bin::<NEON>::merge(bins[start].bounds, f.bounds);
+            bins[start].bounds = Bin::<NEON>::merge(bins[start].bounds, f.bounds());
             return;
         }
         let [a, b, c] = g.triangle(f.id);
@@ -162,10 +153,10 @@ impl Grid {
             // strictly below it passes every vertex to the right. At the
             // far plane equality belongs to the left. Previously clipped
             // fragments can have original vertices outside their bounds.
-            if plane == start && !f.clipped && pos < f.bounds.min[k] {
+            if plane == start && f.clipped == 0 && pos < f.min[k] {
                 continue;
             }
-            if plane == end + 1 && !f.clipped && f.bounds.max[k] <= pos {
+            if plane == end + 1 && f.clipped == 0 && f.max[k] <= pos {
                 let mut left = Node::empty();
                 for &a in &poly[..n] {
                     left.grow(a, a);
@@ -194,8 +185,8 @@ impl Grid {
                 }
             }
             if plane > start {
-                if f.clipped {
-                    left = restrict(left, f.bounds);
+                if f.clipped != 0 {
+                    left = restrict(left, f.bounds());
                 }
                 if area(left) > 0. {
                     let bin = &mut bins[plane - 1];
@@ -330,7 +321,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
         let scale = extent.map(|x| count as Float / x);
         let fill = |f: &[Fragment], bins: &mut [[Bin<NEON>; BINS]; 3]| {
             for item in f {
-                let b = item.bounds;
+                let b = item.bounds();
                 for k in 0..3 {
                     let j = object_bin(count, b, k, n.min[k], scale[k]);
                     let bin = &mut bins[k][j];
@@ -422,7 +413,7 @@ fn object_bin(count: usize, b: Node, k: usize, base: Float, scale: Float) -> usi
 }
 
 fn bounds(f: &[Fragment]) -> Node {
-    f.iter().fold(Node::empty(), |n, v| union(n, v.bounds))
+    f.iter().fold(Node::empty(), |n, v| union(n, v.bounds()))
 }
 
 impl Plan {
@@ -433,7 +424,7 @@ impl Plan {
         f: Fragment,
     ) -> [Option<Fragment>; 2] {
         if self.nr > 1 {
-            let l = union(self.left, f.bounds);
+            let l = union(self.left, f.bounds());
             let score = split_cost.score(l, self.nl, self.right, self.nr - 1);
             if score <= self.score {
                 self.nr -= 1;
@@ -443,7 +434,7 @@ impl Plan {
             }
         }
         if self.nl > 1 {
-            let r = union(self.right, f.bounds);
+            let r = union(self.right, f.bounds());
             let score = split_cost.score(self.left, self.nl - 1, r, self.nr);
             if score <= self.score {
                 self.nl -= 1;
@@ -485,7 +476,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
             if !p.spatial {
                 let scale = count as Float / (n.max[k] - n.min[k]);
                 for &item in f {
-                    if object_bin(count, item.bounds, k, n.min[k], scale) <= p.pos {
+                    if object_bin(count, item.bounds(), k, n.min[k], scale) <= p.pos {
                         out[a] = item;
                         a += 1;
                     } else {
@@ -500,9 +491,9 @@ impl<const NEON: bool> Builder<'_, NEON> {
                 let grid = Grid::new(n, k, count);
                 let split_cost = self.split_cost(n);
                 for &item in f {
-                    let pair = if grid.bin(item.bounds.max) <= p.pos {
+                    let pair = if grid.bin(item.max) <= p.pos {
                         [Some(item), None]
-                    } else if grid.bin(item.bounds.min) > p.pos {
+                    } else if grid.bin(item.min) > p.pos {
                         [None, Some(item)]
                     } else {
                         p.crossing(self.g, split_cost, item)
@@ -523,7 +514,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
             if z > x.max(y) {
                 k = 2;
             }
-            let side = |v: &Fragment| v.bounds.min[k] + v.bounds.max[k] < n.min[k] + n.max[k];
+            let side = |v: &Fragment| v.min[k] + v.max[k] < n.min[k] + n.max[k];
             let count = f.iter().filter(|v| side(v)).count();
             for (i, &item) in f.iter().enumerate() {
                 if if count == 0 || count == f.len() {
@@ -543,7 +534,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
                 out[b..]
                     .iter()
                     .rev()
-                    .fold(Node::empty(), |n, v| union(n, v.bounds)),
+                    .fold(Node::empty(), |n, v| union(n, v.bounds())),
                 a,
                 b,
             ));
@@ -617,16 +608,7 @@ impl<'a> Bvh<'a> {
             (s.root, std::mem::take(&mut s.src), s.jobs.take())
         } else if let Some(ctx) = &threaded {
             let mut src = vec![Fragment::default(); capacity];
-            let (root, jobs) = schedule::prepare(
-                geometry,
-                &mut src,
-                |bounds, id| Fragment {
-                    bounds,
-                    id,
-                    clipped: false,
-                },
-                ctx,
-            );
+            let (root, jobs) = schedule::prepare(geometry, &mut src, Fragment::new, ctx);
             (root, src, Some(jobs))
         } else {
             let (root, src) = prepare(geometry, capacity, workers);

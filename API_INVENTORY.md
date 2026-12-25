@@ -12,6 +12,10 @@ Use this list alongside the [parity plan](PORTING_PLAN.md) when reviewing the up
 - **Inherited opacity methods.** [CPU layers](tests/flags.rs), [wide and DOBB maps](tests/dobb_flags.rs), [GPU reload](tests/gpu_reload.rs) and [voxel flags](tests/support/voxel.rs) exercise destination-local changes. [Reconversion](tests/map_conflict.rs) checks matching and conflicting inputs on MBVH, CPU and GPU layouts. Rust snapshots the words for a standalone wide tree.
 - **Other configurations.** Check nonmember functions, compile-time switches, SIMD headers and hardware-specific kernels separately.
 
+## BVHBase nested record
+
+[Fragment::extend](src/fragment.rs) updates the same record used by the spatial builders. [Direct comparisons](tests/fragment.rs) check the layout, all six bound coordinates, primitive index and clip flag after each extension in both precisions.
+
 ## BVH review
 
 The 51 declarations below include overloads. The links identify evidence and open questions for each group.
@@ -120,7 +124,7 @@ Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. T
 | `DOBB_LUT` | 2 | [dobb/lut](src/dobb/lut.rs) | [dobb](tests/dobb.rs) | `GetRawEntry`, `GetRotationForBasis` |
 | `BVH_DOBB` | 10 | [dobb/mod](src/dobb/mod.rs) | [dobb](tests/dobb.rs) | `operator=`, `Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded`, `GetLUT`, `GetLUTEntry` |
 | `BLASInstance` | 2 | [instance](src/instance.rs) | [transforms](tests/transforms.rs) | `Update`, `InvertTransform` |
-| `BVHBase::Fragment` | 1 | [hq](src/hq.rs) | [parity](tests/parity.rs) | `Extend` |
+| `BVHBase::Fragment` | 1 | [fragment](src/fragment.rs) | [fragment](tests/fragment.rs) | `Extend` |
 | `BVH::BVHNode` | 3 | [sphere](src/sphere.rs) | [parity](tests/parity.rs) | `isLeaf`, `Intersect`, `SurfaceArea` |
 | `BVH_GPU::BVHNode` | 1 | [gpu](src/gpu.rs) | [gpu_dynamic](tests/gpu_dynamic.rs) | `isLeaf` |
 | `BVH_Verbose::BVHNode` | 2 | [verbose](src/verbose.rs) | [verbose](tests/verbose.rs) | `isLeaf`, `SA` |

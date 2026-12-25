@@ -18,11 +18,7 @@ fn spatial_clip_matches_every_bin() {
     let triangle = [[-1., 0., 0.], [1., 0., 0.], [-1., 2., 0.]];
     let mesh = [triangle];
     let geometry = Geometry::Soup(&mesh);
-    let fragment = Fragment {
-        bounds: geometry.fragment(0),
-        id: 0,
-        clipped: false,
-    };
+    let fragment = Fragment::new(geometry.fragment(0), 0);
     let grid = Grid::new(
         Node {
             min: [-1.; 3],
@@ -101,9 +97,8 @@ fn compare_cpp() {
         let mut bins = vec![Bin::<false>::empty(); count];
         grid.insert(
             Fragment {
-                bounds,
-                id: 0,
-                clipped,
+                clipped: u32::from(clipped),
+                ..Fragment::new(bounds, 0)
             },
             Geometry::Soup(&mesh),
             &mut bins,

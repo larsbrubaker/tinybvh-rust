@@ -248,11 +248,7 @@ pub(in super::super::super) fn build(
         .as_slice()
         .iter()
         .enumerate()
-        .map(|(id, &bounds)| Fragment {
-            bounds,
-            id: id as u32,
-            clipped: false,
-        })
+        .map(|(id, &bounds)| Fragment::new(bounds, id as u32))
         .collect();
     let (pieces, cells, tmp) = partition_in(
         geometry,
@@ -266,9 +262,9 @@ pub(in super::super::super) fn build(
     main.presplit = Some(root);
     let frags = main.fragments.vector();
     frags.clear();
-    frags.extend(pieces.into_iter().map(|mut f| {
-        f.bounds.left_first = f.id;
-        f.bounds
+    frags.extend(pieces.into_iter().map(|f| Node {
+        left_first: f.id,
+        ..f.bounds()
     }));
     if cells.len() < 2 {
         if ctx.is_some() {

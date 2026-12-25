@@ -313,8 +313,8 @@ pub(crate) trait Pool:
     + Provide<u8>
     + Provide<crate::Node>
     + Provide<crate::double::Node>
-    + Provide<crate::single::hq::Fragment>
-    + Provide<crate::double::hq::Fragment>
+    + Provide<crate::single::Fragment>
+    + Provide<crate::double::Fragment>
     + Provide<crate::single::maintenance::compact::Job>
     + Provide<crate::double::maintenance::compact::Job>
     + Provide<std::sync::atomic::AtomicU8>

@@ -39,7 +39,7 @@ fn ranges(n: usize, slices: usize) -> impl Iterator<Item = std::ops::Range<usize
 fn bounds(source: &[Fragment]) -> Node {
     let mut b = Node::empty();
     for f in source {
-        let c = std::array::from_fn(|i| f.bounds.min[i] + f.bounds.max[i]);
+        let c = std::array::from_fn(|i| f.min[i] + f.max[i]);
         b.grow(c, c);
     }
     b
