@@ -8,6 +8,10 @@ use super::{
 #[path = "neon_context.rs"]
 pub(super) mod context;
 
+#[path = "neon_zero.rs"]
+mod zero;
+use zero::has_negative_zero;
+
 /// The two single-precision SIMD construction algorithms in TinyBVH.
 /// Both are available on every host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,13 +243,12 @@ impl<'a> Bvh<'a> {
         }
         // Only signed zero can distinguish total order from ordinary
         // comparisons on finite geometry. Ignore padding in strided records.
-        let negative_zero = |v: &f32| v.to_bits() == (-0f32).to_bits();
         let signed = match geometry {
-            Geometry::Soup(mesh) => mesh.as_flattened().as_flattened().iter().any(negative_zero),
+            Geometry::Soup(mesh) => has_negative_zero(mesh.as_flattened().as_flattened()),
             Geometry::Triples(vertices, _) | Geometry::Indexed(vertices, _) => {
-                vertices.as_flattened().iter().any(negative_zero)
+                has_negative_zero(vertices.as_flattened())
             }
-            Geometry::Strided(v, _) => (0..v.count).any(|i| v.vertex(i).iter().any(negative_zero)),
+            Geometry::Strided(v, _) => (0..v.count).any(|i| has_negative_zero(&v.vertex(i))),
             _ => unreachable!(),
         };
         if signed {

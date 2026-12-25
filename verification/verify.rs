@@ -48,6 +48,8 @@ mod direct_octants;
 mod partition;
 #[path="../src/plane_sides.rs"]
 mod plane_sides;
+#[path="../src/zero_block.rs"]
+mod zero_block;
 #[path="../src/pool_ranges.rs"]
 mod pool_ranges;
 #[path="../src/sweep_partition.rs"] mod sweep_partition;
