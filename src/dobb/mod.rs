@@ -5,9 +5,14 @@ use super::{
     tree::{max, min},
     Bvh, Mbvh, Ray, Triangle, Vec3, VertexSlice, WideNode, FAR,
 };
+use crate::packed_load::Data;
+
 mod build;
 mod lut;
+mod protocol;
+pub(crate) use build::Decision;
 pub use lut::DobbLut;
+pub(crate) use protocol::ProtocolDobb;
 
 fn unit(v: Vec3) -> Vec3 {
     let len = dot(v, v).sqrt();
@@ -58,8 +63,9 @@ fn basis(a: Triangle, b: Option<Triangle>) -> [Vec3; 3] {
     }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy)]
-struct Side {
+pub(crate) struct Side {
     extent: [[f32; 2]; 13],
     rotation: u8,
     area: f32,
@@ -104,8 +110,8 @@ impl Side {
         [[-h[1], -h[3], -h[5]], [h[0], h[2], h[4]]]
     }
 }
-fn project(tree: &Bvh<'_>, nodes: &[WideNode<8>], lut: &DobbLut, threads: usize) -> Vec<Side> {
-    let mut all = crate::parallel::map_chunks(nodes, threads, |part, out: &mut [Side]| {
+fn project(tree: &Bvh<'_>, nodes: &[WideNode<8>], lut: &DobbLut, threads: usize, all: &mut [Side]) {
+    crate::parallel::map_into(nodes, all, threads, |part, out: &mut [Side]| {
         for (n, s) in part.iter().zip(out) {
             if !n.is_leaf() {
                 continue;
@@ -156,7 +162,6 @@ fn project(tree: &Bvh<'_>, nodes: &[WideNode<8>], lut: &DobbLut, threads: usize)
         }
         all[i] = s;
     }
-    all
 }
 
 /// An 80-byte, eight-way node. Rotation 255 uses the world axes.
@@ -248,8 +253,9 @@ pub struct DobbBvh<'a> {
     geometry: super::geometry::Storage<'a>,
     opacity: Option<super::triangle::Opacity<'a>>,
     refittable: bool,
-    nodes: Vec<DobbNode>,
-    indices: Vec<u32>,
+    nodes: Data<DobbNode>,
+    indices: Data<u32>,
+    traversal: i32,
 }
 impl<'a> DobbBvh<'a> {
     /// Native cache header for LAYOUT_DOBB (12), relative to LAYOUT_BVH (1).
@@ -329,7 +335,8 @@ impl<'a> DobbBvh<'a> {
         )
     }
     /// Compact, pair, refit and widen an existing triangle tree. This also
-    /// accepts Bonsai input. Spatial splits and presplitting are unsupported.
+    /// uses the binary tree's SAH costs for widening and traversal. Bonsai
+    /// input is supported. Spatial splits and presplitting are unsupported.
     pub fn from_bvh(tree: Bvh<'a>, force_internal_aabb: bool) -> Self {
         Self::build_tree(tree, 0, force_internal_aabb)
     }
@@ -348,20 +355,44 @@ impl<'a> DobbBvh<'a> {
             None => tree.compact_with_threads(threads),
         }
         let wide = build::widen(tree, threads);
-        Self::pack(tree, &wide, threads, force)
+        Self::pack(tree, &wide, threads, force, tree.costs().traversal)
     }
     /// Convert an ordered MBVH8 of the same geometry with at most three
-    /// triangles per leaf. The root must be an interior node.
+    /// triangles per leaf. The root must be an interior node. Like a fresh
+    /// C++ ConvertFrom destination, the result uses unit traversal cost.
     pub fn from_wide(tree: &Bvh<'a>, wide: &Mbvh<8>, force_internal_aabb: bool) -> Self {
-        Self::pack(tree, wide.nodes(), 0, force_internal_aabb)
+        Self::pack(tree, wide.nodes(), 0, force_internal_aabb, 1.)
     }
-    fn pack(tree: &Bvh<'a>, wide: &[WideNode<8>], threads: usize, force: bool) -> Self {
+    fn pack(
+        tree: &Bvh<'a>,
+        wide: &[WideNode<8>],
+        threads: usize,
+        force: bool,
+        traversal: f32,
+    ) -> Self {
         assert!(!wide[0].is_leaf());
         let lut = DobbLut::get();
-        let side = project(tree, wide, lut, threads);
-        let mut stack = vec![(0, 0)];
-        let mut nodes = vec![DobbNode::default()];
+        let mut side = vec![Side::default(); wide.len()];
+        project(tree, wide, lut, threads, &mut side);
+        let mut nodes = Vec::new();
         let mut indices = Vec::with_capacity(tree.indices.len());
+        Self::emit(tree, wide, &side, force, &mut nodes, &mut indices);
+        Self::from_buffers(tree, nodes.into(), indices.into(), traversal)
+    }
+
+    fn emit(
+        tree: &Bvh<'a>,
+        wide: &[WideNode<8>],
+        side: &[Side],
+        force: bool,
+        nodes: &mut Vec<DobbNode>,
+        indices: &mut Vec<u32>,
+    ) {
+        let lut = DobbLut::get();
+        let mut stack = vec![(0, 0)];
+        nodes.clear();
+        nodes.push(DobbNode::default());
+        indices.clear();
         while let Some((i, out)) = stack.pop() {
             let n: &WideNode<8> = &wide[i];
             let children = &n.child[..n.child_count as usize];
@@ -411,7 +442,16 @@ impl<'a> DobbBvh<'a> {
             packed.set_child_base_index_rotation(base, rotation);
             nodes[out] = packed;
         }
+    }
+
+    fn from_buffers(
+        tree: &Bvh<'a>,
+        nodes: Data<DobbNode>,
+        indices: Data<u32>,
+        traversal: f32,
+    ) -> Self {
         Self {
+            traversal: traversal as i32,
             geometry: tree.geometry.clone(),
             opacity: tree.opacity,
             refittable: tree.is_refittable(),
@@ -430,7 +470,7 @@ impl DobbBvh<'_> {
         self.trace::<true>(&mut copy, |_, _| {}).1
     }
     /// Visit each entered node with None and each tested leaf with its
-    /// slot in that node. Upstream traversal cost counts interiors only.
+    /// slot in that node. Each visited interior adds the integer part of the traversal cost.
     #[cfg(feature = "diagnostics")]
     pub fn intersect_with_visit(
         &self,
@@ -444,7 +484,7 @@ impl DobbBvh<'_> {
         ray: &mut Ray,
         mut visit: impl FnMut(usize, Option<usize>),
     ) -> (i32, bool) {
-        let mut steps = 0;
+        let mut steps = 0i32;
         // Child addresses fit in 24 bits. Spill only on exceptionally deep
         // traversals rather than clearing 512 entries for every ray.
         let mut stack = [(0u32, 0f32); 32];
@@ -463,7 +503,7 @@ impl DobbBvh<'_> {
             if !ANY && entry >= ray.hit.t {
                 continue;
             }
-            steps += 1;
+            steps = steps.wrapping_add(self.traversal);
             visit(i, None);
             let n = &self.nodes[i];
             let mut local = *ray;

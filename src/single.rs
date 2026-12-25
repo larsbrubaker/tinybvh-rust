@@ -199,7 +199,7 @@ mod voxel;
 pub use voxel::VoxelSet;
 
 #[path = "dobb/mod.rs"]
-mod dobb;
+pub(crate) mod dobb;
 pub use dobb::{DobbBvh, DobbLut, DobbNode};
 
 impl Bvh<'_> {

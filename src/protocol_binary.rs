@@ -320,6 +320,27 @@ impl<'a> ProtocolBinary<'a> {
         Ok(())
     }
 
+    // DOBB always compacts before pairing, even for an ordered source.
+    #[allow(dead_code, reason = "DOBB is single precision only")]
+    pub(crate) fn compact_for_dobb(
+        &mut self,
+        header: &mut Buffer<Header>,
+        enabled: bool,
+    ) -> Result<(), Code> {
+        let storage = self.buffers.as_mut().expect("supplied binary pools");
+        let tree = self.slot.tree_mut().unwrap();
+        compact_supplied(
+            &mut storage.nodes,
+            &mut storage.indices,
+            header,
+            tree,
+            enabled,
+        )
+        .ok_or_else(|| header.allocation_failed())?;
+        tree.ordered = true;
+        Ok(())
+    }
+
     pub(crate) fn prepare_wide_build(
         &mut self,
         header: &Buffer<Header>,

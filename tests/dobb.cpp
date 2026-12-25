@@ -51,6 +51,7 @@ int main() {
         BVH_DOBB b;
         b.settings.enableThreading = tree.settings.enableThreading = wide.settings.enableThreading = false;
         b.settings.useSIMDifavailable = tree.settings.useSIMDifavailable = false;
+        if (flags & 32) b.c_trav = 3.5f, b.c_int = 1.25f;
         if (flags & 16) b.settings.useSIMDifavailable = true;
         b.forceInternalAABB = flags & 2;
         if (flags & 4) {

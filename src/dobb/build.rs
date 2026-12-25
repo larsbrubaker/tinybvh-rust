@@ -12,7 +12,7 @@ fn area([x, y, z]: Vec3) -> f32 {
 
 // Pair the first triangle with the one that adds the least bounding area.
 // Preserve the first candidate on equal costs, then continue with the tail.
-fn quadify(tree: &mut Bvh<'_>, threads: usize) {
+pub(super) fn quadify(tree: &mut Bvh<'_>, threads: usize) {
     let mut stack = vec![0];
     while let Some(i) = stack.pop() {
         let n = tree.nodes[i];
@@ -40,11 +40,13 @@ fn quadify(tree: &mut Bvh<'_>, threads: usize) {
         super::super::maintenance::split_at(&mut tree.nodes, i, 2);
         stack.push(tree.nodes.len() - 1);
     }
+    tree.leaf_limit = 2;
     tree.update_bounds(tree.geometry.clone(), threads);
 }
 
+#[repr(C)]
 #[derive(Default, Clone)]
-struct Decision {
+pub(crate) struct Decision {
     cost: [f32; 8],
     left: [u8; 8],
     internal: u8,
@@ -52,23 +54,28 @@ struct Decision {
     first: u32,
     count: u32,
 }
-fn gather(tree: &Bvh<'_>, table: &[Decision], i: usize, mut budget: usize, out: &mut Vec<usize>) {
-    while budget > 1 {
-        let take = table[i].left[budget - 1] as usize;
-        if take != 0 {
-            let left = tree.nodes[i].left_first as usize;
-            gather(tree, table, left, take, out);
-            gather(tree, table, left + 1, budget - take, out);
-            return;
-        }
-        budget -= 1;
+fn gather(tree: &Bvh<'_>, table: &[Decision], i: usize, budget: usize, out: &mut Vec<u32>) {
+    if let Some((a, b)) = crate::wide_state::dobb_slots(&table[i].left, budget) {
+        let left = tree.nodes[i].left_first as usize;
+        gather(tree, table, left, a, out);
+        gather(tree, table, left + 1, b, out);
+    } else {
+        out.push(i as u32);
     }
-    out.push(i);
 }
 pub(super) fn widen(tree: &mut Bvh<'_>, threads: usize) -> Vec<WideNode<8>> {
     quadify(tree, threads);
     assert!(!tree.nodes[0].is_leaf(), "DOBB requires an interior root");
-    let mut table = vec![Decision::default(); tree.nodes.len()];
+    let mut table = Vec::new();
+    decisions(tree, &mut table);
+    let mut wide = Vec::new();
+    emit(tree, &table, &mut Vec::new(), &mut wide);
+    wide
+}
+
+pub(super) fn decisions(tree: &Bvh<'_>, table: &mut Vec<Decision>) {
+    table.resize(tree.nodes.len(), Decision::default());
+    let costs = tree.costs();
     for (i, n) in tree.nodes.iter().enumerate().rev() {
         if i == 1 {
             continue;
@@ -76,7 +83,7 @@ pub(super) fn widen(tree: &mut Bvh<'_>, threads: usize) -> Vec<WideNode<8>> {
         let sa = 2. * area(sub(n.max, n.min));
         let mut d = Decision::default();
         if n.is_leaf() {
-            d.cost.fill(sa * n.tri_count as f32);
+            d.cost.fill(sa * n.tri_count as f32 * costs.intersection);
             d.leaf = true;
             d.count = n.tri_count;
             d.first = n.left_first;
@@ -97,11 +104,11 @@ pub(super) fn widen(tree: &mut Bvh<'_>, threads: usize) -> Vec<WideNode<8>> {
                 }
             }
             let collapse = if d.count <= 2 {
-                sa * d.count as f32
+                sa * d.count as f32 * costs.intersection
             } else {
                 FAR
             };
-            let internal = sa + split[8].0;
+            let internal = sa * costs.traversal + split[8].0;
             d.leaf = collapse <= internal;
             d.cost[0] = if d.leaf { collapse } else { internal };
             d.internal = split[8].1;
@@ -117,10 +124,18 @@ pub(super) fn widen(tree: &mut Bvh<'_>, threads: usize) -> Vec<WideNode<8>> {
         }
         table[i] = d;
     }
-    let mut order = vec![0usize];
-    let mut wide = Vec::new();
+}
+
+pub(super) fn emit(
+    tree: &Bvh<'_>,
+    table: &[Decision],
+    order: &mut Vec<u32>,
+    wide: &mut Vec<WideNode<8>>,
+) {
+    order.push(0);
+    wide.clear();
     while wide.len() < order.len() {
-        let idx = order[wide.len()];
+        let idx = order[wide.len()] as usize;
         let binary = tree.nodes[idx];
         let d = &table[idx];
         let mut node = WideNode::<8>::branch(binary);
@@ -130,8 +145,8 @@ pub(super) fn widen(tree: &mut Bvh<'_>, threads: usize) -> Vec<WideNode<8>> {
         } else {
             let first = order.len();
             let left = binary.left_first as usize;
-            gather(tree, &table, left, d.internal as usize, &mut order);
-            gather(tree, &table, left + 1, 8 - d.internal as usize, &mut order);
+            gather(tree, table, left, d.internal as usize, order);
+            gather(tree, table, left + 1, 8 - d.internal as usize, order);
             node.child_count = (order.len() - first) as u32;
             for i in first..order.len() {
                 node.child[i - first] = i as u32
@@ -139,5 +154,4 @@ pub(super) fn widen(tree: &mut Bvh<'_>, threads: usize) -> Vec<WideNode<8>> {
         }
         wide.push(node);
     }
-    wide
 }

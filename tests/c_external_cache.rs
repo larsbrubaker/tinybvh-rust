@@ -13,11 +13,16 @@ mod depth;
 mod gpu_convert;
 #[path = "support/c_packed_alloc.rs"]
 mod packed_alloc;
+#[path = "support/c_cache_transition.rs"]
+mod transition;
 #[path = "support/c_wide_convert.rs"]
 mod wide_convert;
 
-fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str) -> Vec<u8> {
-    let exe = format!("target/c-external-cache-{}", std::process::id());
+fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str, transitions: bool) -> Vec<u8> {
+    let exe = format!(
+        "target/c-external-cache-{transitions}-{}",
+        std::process::id()
+    );
     let obj = format!("{exe}.o");
     assert!(
         Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
@@ -58,6 +63,7 @@ fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str) -> Vec<u8> {
     let out = Command::new(std::fs::canonicalize(&exe).unwrap())
         .current_dir(dir)
         .arg(prefix)
+        .args(transitions.then_some("transitions"))
         .output()
         .unwrap();
 
@@ -224,7 +230,7 @@ fn caller_geometry_overrides_cache_trailer() {
     let path = dir.join("prefix");
     let prefix = path.to_str().unwrap();
     depth::write(&dir);
-    let data = oracle(CpuKernel::native(), &dir, prefix);
+    let data = oracle(CpuKernel::native(), &dir, prefix, false);
     let mut remaining = &data[..];
     wide_convert::direct(&mut remaining, prefix);
     let mut disk_data = remaining;

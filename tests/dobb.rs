@@ -47,7 +47,18 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray]) {
         raw.extend([0x9a; 20]);
     }
     let force = flags & 2 != 0;
-    let tree = if flags & 16 != 0 {
+    let tree = if flags & 32 != 0 {
+        let settings = tinybvh_rust::BuildSettings {
+            costs: tinybvh_rust::SahCosts {
+                traversal: 3.5,
+                intersection: 1.25,
+            },
+            threads: 1,
+            simd: None,
+            ..Default::default()
+        };
+        DobbBvh::from_bvh(Bvh::build_configured(mesh, settings), force)
+    } else if flags & 16 != 0 {
         DobbBvh::from_bvh(Bvh::build_bonsai(mesh, 4, false), false)
     } else if flags & 4 != 0 {
         let mut tree = Bvh::build(mesh);
@@ -198,6 +209,8 @@ fn oriented_boxes() {
         (0, &flat),
         (0, &coincident),
         (0, &random),
+        (32, &random),
+        (32, &bunny),
         (1, &random),
         (8, &random),
         (9, &random),

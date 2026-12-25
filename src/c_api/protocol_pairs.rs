@@ -4,7 +4,8 @@ use super::{fail, not_built, Code, Input, Layout, Quality, SingleBuffer};
 use crate::c_api::allocation::{Header, Storage};
 use crate::{
     c_api::{Buffer, Info, INFO_BUILT, INFO_INDEXED, INFO_REFITTABLE},
-    BuildSettings, Bvh, BvhSlot, DobbBvh, GpuBvh, Ray,
+    single::dobb::ProtocolDobb,
+    BuildSettings, Bvh, GpuBvh, Ray,
 };
 
 #[path = "protocol_gpu.rs"]
@@ -14,7 +15,7 @@ pub(in crate::c_api) enum Pair<'a> {
     Empty(Layout),
     Gpu(gpu::Gpu<'a>),
     Loaded((gpu::Output, Info)),
-    Dobb((Bvh<'a>, DobbBvh<'a>)),
+    Dobb(ProtocolDobb<'a>),
 }
 
 fn fatal(line: u32, reason: &str) -> Code {
@@ -116,29 +117,13 @@ impl<'a> Pair<'a> {
                 "BVH_DOBB::Build( .. ), presplitting is not supported.",
             ));
         }
-        let mut slot = match std::mem::replace(self, Self::Empty(Layout::Dobb)) {
-            Self::Dobb(d) => BvhSlot::from(d.0),
-            Self::Empty(Layout::Dobb) => BvhSlot::default(),
-            _ => unreachable!("DOBB layout"),
-        };
-        input.rebuild(&mut slot, settings, false, header.context);
-        let mut source = slot.into_tree().expect("rebuilt binary source");
-        let root = source.nodes()[0];
-        // Quadify splits a root leaf with more than two primitives.
-        if root.is_leaf() && root.tri_count <= 2 {
-            return Err(fatal(
-                8812,
-                "BVH_DOBB::WidenSAHOptimal(), binary root is a leaf.",
-            ));
+        if !matches!(self, Self::Dobb(_)) {
+            *self = Self::Dobb(ProtocolDobb::default());
         }
-        let oriented = DobbBvh::build_from_source(
-            &mut source,
-            settings.threads,
-            false,
-            header.context.as_ref(),
-        );
-        *self = Self::Dobb((source, oriented));
-        Ok(())
+        let Self::Dobb(dobb) = self else {
+            unreachable!()
+        };
+        dobb.build(input, settings, header)
     }
 
     pub(super) fn set_settings(&mut self, s: BuildSettings) {
@@ -146,6 +131,7 @@ impl<'a> Pair<'a> {
         // its original SAH weights until the next build.
         match self {
             Self::Gpu(g) => g.output.set_traversal_costs(s.costs),
+            Self::Dobb(d) => d.set_cost(s.costs.traversal),
             Self::Loaded(g) => g.0.set_traversal_costs(s.costs),
             _ => (),
         }
@@ -161,7 +147,7 @@ impl<'a> Pair<'a> {
             },
             Self::Loaded(g) => g.1,
             Self::Gpu(g) => metadata(layout, g.binary(), g.output.packed().nodes().len()),
-            Self::Dobb(d) => metadata(layout, &d.0, d.1.nodes().len()),
+            Self::Dobb(d) => metadata(layout, d.binary(), d.packed().nodes().len()),
         }
     }
 
@@ -175,9 +161,9 @@ impl<'a> Pair<'a> {
                 g.output.ordered_vertices().map(SingleBuffer::Vertices)
             }
             (Self::Gpu(g), _) => gpu_buffer(g.output.packed(), which),
-            (Self::Dobb(d), Buffer::Nodes) => Some(SingleBuffer::DobbNodes(d.1.nodes())),
+            (Self::Dobb(d), Buffer::Nodes) => Some(SingleBuffer::DobbNodes(d.packed().nodes())),
             (Self::Dobb(d), Buffer::PrimIndices) => {
-                Some(SingleBuffer::PrimIndices(d.1.primitive_indices()))
+                Some(SingleBuffer::PrimIndices(d.packed().primitive_indices()))
             }
             _ => None,
         }
@@ -218,7 +204,7 @@ impl<'a> Pair<'a> {
         match self {
             Self::Loaded(g) => Ok(g.0.packed().intersect(ray)),
             Self::Gpu(g) => Ok(g.output.packed().intersect(ray)),
-            Self::Dobb(d) => Ok(d.1.intersect(ray)),
+            Self::Dobb(d) => Ok(d.packed().intersect(ray)),
             Self::Empty(_) => Err(not_built()),
         }
     }
@@ -230,7 +216,7 @@ impl<'a> Pair<'a> {
         match self {
             Self::Loaded(g) => Ok(g.0.packed().is_occluded(ray)),
             Self::Gpu(g) => Ok(g.output.packed().is_occluded(ray)),
-            Self::Dobb(d) => Ok(d.1.is_occluded(ray)),
+            Self::Dobb(d) => Ok(d.packed().is_occluded(ray)),
             Self::Empty(_) => Err(not_built()),
         }
     }

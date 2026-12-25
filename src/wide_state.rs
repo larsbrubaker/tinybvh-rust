@@ -211,3 +211,42 @@ pub(crate) fn doubled_stack(capacity: usize) -> Option<usize> {
         Some(capacity * 2)
     }
 }
+
+// GatherSlots walks down the table until splitting is cheaper than reusing
+// the result for a smaller budget. A one-slot result emits the node itself.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 1 <= budget <= 8,
+        forall|i:int| 1 <= i < 8 ==> left@[i] <= i,
+    ensures
+        r.is_none() == (forall|i:int| 1 <= i < budget ==> left@[i] == 0),
+        r.is_some() ==> 0 < r.unwrap().0 < budget && 0 < r.unwrap().1 < budget,
+        r.is_some() ==> r.unwrap().0 + r.unwrap().1 <= budget,
+        r.is_some() ==> left@[r.unwrap().0 + r.unwrap().1 - 1] == r.unwrap().0,
+        r.is_some() ==> forall|i:int| r.unwrap().0 + r.unwrap().1 <= i < budget ==> left@[i] == 0,
+))]
+pub(crate) fn dobb_slots(left: &[u8; 8], budget: usize) -> Option<(usize, usize)> {
+    let mut slots = budget;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= slots <= budget <= 8,
+            forall|i:int| 1 <= i < 8 ==> left@[i] <= i,
+            forall|i:int| slots <= i < budget ==> left@[i] == 0,
+        decreases slots,
+    ))]
+    while slots > 1 {
+        let take = left[slots - 1] as usize;
+        if take != 0 {
+            return Some((take, slots - take));
+        }
+        slots -= 1;
+    }
+    None
+}
+
+#[test]
+fn dobb_slot_fallback() {
+    let choices = [0, 0, 1, 0, 3, 0, 0, 0];
+    assert_eq!(dobb_slots(&choices, 8), Some((3, 2)));
+    assert_eq!(dobb_slots(&choices, 4), Some((1, 2)));
+    assert_eq!(dobb_slots(&choices, 2), None);
+}

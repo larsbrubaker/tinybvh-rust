@@ -151,8 +151,10 @@ static void chain(int i, int dbl) {
 #include "support/c_wide_convert.h"
 
 #include "support/c_wide_build.h"
+#include "support/c_cache_transition.h"
 
 int main(int argc, char **argv) {
+    if(argc==3){ transitions(argv[1]); dobb_allocations(); return 0; }
     CHECK(argc == 2);
     for(int mode=0;mode<24;mode++){
         wide_build(TBVH_LAYOUT_BVH4_GPU,mode);

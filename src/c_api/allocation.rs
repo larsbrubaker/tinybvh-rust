@@ -16,6 +16,13 @@ pub enum HandlePart {
     Nodes(usize),
     /// Two child bounds and references per binary GPU node.
     GpuNodes(usize),
+    /// Per-binary-node costs and breadth-first queue for DOBB widening.
+    DobbDecisions(usize),
+    DobbOrder(usize),
+    /// Projected bounds, packed oriented nodes and primitive order.
+    DobbSideband(usize),
+    DobbNodes(usize),
+    DobbIndices(usize),
     /// Ordered four-word vertex records (three per reference).
     GpuVertices(usize),
     /// Primitive permutation in the selected index width.
@@ -140,6 +147,11 @@ impl HandlePart {
             Self::BlasList(n)
             | Self::Nodes(n)
             | Self::GpuNodes(n)
+            | Self::DobbDecisions(n)
+            | Self::DobbOrder(n)
+            | Self::DobbSideband(n)
+            | Self::DobbNodes(n)
+            | Self::DobbIndices(n)
             | Self::GpuVertices(n)
             | Self::Indices(n)
             | Self::CpuLines(n)
@@ -222,6 +234,8 @@ impl HandlePart {
 /// Native packed loads request CPU lines or GPU blocks and any separate
 /// CWBVH triangle stream.
 /// Binary GPU builds also request converted nodes and ordered vertices.
+/// DOBB requests binary and wide nodes, widening decisions, queue entries,
+/// projected bounds and the final oriented nodes and primitive IDs.
 /// Binary and binary GPU optimization also request verbose nodes, reinsertion
 /// scratch and depth-first sorting storage.
 /// Other layouts and auxiliary scratch can still use separate storage.
@@ -289,6 +303,9 @@ pub(crate) trait Pool:
     + Provide<crate::double::CacheLine>
     + Provide<[u32; 4]>
     + Provide<crate::GpuNode>
+    + Provide<crate::DobbNode>
+    + Provide<crate::single::dobb::Decision>
+    + Provide<crate::single::dobb::Side>
     + Provide<[f32; 4]>
     + Provide<crate::VerboseNode>
     + Provide<crate::double::VerboseNode>

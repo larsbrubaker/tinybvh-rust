@@ -46,6 +46,8 @@ fn capacity(part: HandlePart) -> usize {
         + match part {
             HandlePart::CpuLines(_)
             | HandlePart::GpuBlocks(_)
+            | HandlePart::DobbNodes(_)
+            | HandlePart::DobbIndices(_)
             | HandlePart::GpuTriangleBlocks(_) => 7,
             _ => 0,
         }

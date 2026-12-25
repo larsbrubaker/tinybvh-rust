@@ -45,10 +45,21 @@ pub(crate) fn map_chunks<T: Sync, U: Send + Default + Clone>(
     threads: usize,
     process: impl Fn(&[T], &mut [U]) + Sync,
 ) -> Vec<U> {
-    let process = &process;
     let mut result = vec![U::default(); input.len()];
+    map_into(input, &mut result, threads, process);
+    result
+}
+
+pub(crate) fn map_into<T: Sync, U: Send>(
+    input: &[T],
+    result: &mut [U],
+    threads: usize,
+    process: impl Fn(&[T], &mut [U]) + Sync,
+) {
+    assert_eq!(input.len(), result.len());
+    let process = &process;
     if input.is_empty() {
-        return result;
+        return;
     }
     let n = if input.len() < 512 {
         1
@@ -56,7 +67,7 @@ pub(crate) fn map_chunks<T: Sync, U: Send + Default + Clone>(
         workers(threads).min(input.len() / 256)
     };
     if n == 1 {
-        process(input, &mut result)
+        process(input, result)
     } else {
         let size = input.len().div_ceil(n);
         std::thread::scope(|scope| {
@@ -68,7 +79,6 @@ pub(crate) fn map_chunks<T: Sync, U: Send + Default + Clone>(
             process(first, out);
         });
     }
-    result
 }
 
 macro_rules! batch_queries {
