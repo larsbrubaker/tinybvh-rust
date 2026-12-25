@@ -141,11 +141,27 @@ fn collapse_stack_boundary() {
         !ok ==> final(work)@ == old(work)@,
 ))]
 pub(crate) fn push_children<T>(work: &mut Vec<T>, left: T, right: T, bounded: bool) -> bool {
+    if !defer_right(work, right, bounded) {
+        return false;
+    }
+    work.push(left);
+    true
+}
+
+// The fused conversion descends left immediately, so only a deferred
+// right branch occupies a slot in the reference stack.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures
+        ok == (!bounded || 2 * old(work)@.len() + 2 <= 256),
+        ok ==> final(work)@ == old(work)@.push(right),
+        !ok ==> final(work)@ == old(work)@,
+))]
+pub(crate) fn defer_right<T>(work: &mut Vec<T>, right: T, bounded: bool) -> bool {
     if bounded && work.len() >= 128 {
         return false;
     }
     work.push(right);
-    work.push(left);
     true
 }
 

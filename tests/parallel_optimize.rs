@@ -66,7 +66,11 @@ macro_rules! cases {
                 let (count, data) = result.stdout.split_at(width);
                 let count = <$index>::from_ne_bytes(count.try_into().unwrap()) as usize;
                 let (nodes, ids) = data.split_at(count * 11 * width);
-                assert_eq!(ids.len(), TRIANGLES * width);
+                let (ids, binary) = ids.split_at(TRIANGLES * width);
+                let (len, binary) = binary.split_at(width);
+                let binary_count = <$index>::from_ne_bytes(len.try_into().unwrap()) as usize;
+                let (blocks, sorted) = binary.split_at((binary_count - 1) * 8 * width);
+                assert_eq!(sorted.len(), TRIANGLES * width);
                 for workers in [2, 7] {
                     let mut tree = b::VerboseBvh::from_bvh(&source);
                     tree.optimize_with_threads(iterations, mu, epsilon, workers);
@@ -79,6 +83,34 @@ macro_rules! cases {
                         .skip(2)
                         .any(|(i, n)| n.parent as usize > i));
                     verify(&tree);
+                    let mut optimized = b::Bvh::build_quick_with_threads(&mesh, 1);
+                    optimized.optimize_with_threads(iterations, mu, epsilon, workers);
+                    assert_eq!(optimized.nodes().len(), binary_count);
+                    let mut expected = blocks.chunks_exact(width);
+                    for (i, node) in optimized.nodes().iter().enumerate() {
+                        if i == 1 {
+                            continue;
+                        }
+                        for bytes in node
+                            .min
+                            .map(<$float>::to_ne_bytes)
+                            .into_iter()
+                            .chain([node.left_first.to_ne_bytes()])
+                            .chain(node.max.map(<$float>::to_ne_bytes))
+                            .chain([node.tri_count.to_ne_bytes()])
+                        {
+                            assert_eq!(bytes, expected.next().unwrap(), "binary node {i}");
+                        }
+                    }
+                    assert!(expected.next().is_none());
+                    assert_eq!(optimized.primitive_indices().len(), TRIANGLES);
+                    for (id, cpp) in optimized
+                        .primitive_indices()
+                        .iter()
+                        .zip(sorted.chunks_exact(width))
+                    {
+                        assert_eq!(id.to_ne_bytes(), cpp);
+                    }
                     let mut row = Vec::with_capacity(11 * width);
                     for (i, (node, cpp)) in tree
                         .nodes()
@@ -150,4 +182,64 @@ fn parallel_reinsertion_preserves_topology_and_matches_cpp() {
     single::run(&exe);
     double::run(&exe);
     std::fs::remove_file(exe).unwrap();
+}
+
+// Exercise detached pairs, unordered subtrees, presplit gaps and spare
+// root slots against the independent, unfused conversion sequence.
+#[test]
+fn binary_optimization_preserves_unused_slots() {
+    use tinybvh_rust::{BonsaiOptions, Bvh, PresplitOptions, VerboseBvh};
+    let mesh: Vec<_> = (0..257)
+        .map(|i| {
+            let x = (i * 13 % 23) as f32;
+            let y = (i / 23) as f32;
+            [[x, y, -0.], [x + 1.5, y, 0.], [x, y + 1., 0.]]
+        })
+        .collect();
+    for rounds in [0, 1, 4] {
+        let mut fitted = Bvh::build(&mesh);
+        fitted.fit_leaves(8);
+        let root = [mesh[0]; 9];
+        let mut unordered = Bvh::build(&mesh);
+        unordered.fit_leaves(6);
+        let before = unordered.nodes().len();
+        unordered.split_leaves(1);
+        assert!(unordered.nodes().len() > before);
+        for mut tree in [
+            fitted,
+            unordered,
+            Bvh::build_hq_with_threads(&root, 1, false),
+            Bvh::build_presplit(
+                &mesh,
+                PresplitOptions {
+                    factor: 1.5,
+                    ..Default::default()
+                },
+            ),
+            Bvh::build_bonsai_with_options(
+                &mesh,
+                1,
+                false,
+                BonsaiOptions {
+                    grid_prims: 16,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let mut expected = VerboseBvh::from_bvh_with_costs(&tree, tree.costs());
+            expected.optimize_with_threads(rounds, 8, 0.1, 1);
+            expected.sort_indices();
+            let mut reference = Vec::new();
+            expected.to_bvh().save(&mut reference, true).unwrap();
+            tree.optimize_with_threads(rounds, 8, 0.1, 1);
+            let mut output = Vec::new();
+            tree.save(&mut output, true).unwrap();
+            assert_eq!(output.len(), reference.len());
+            assert_eq!(
+                output.iter().zip(&reference).position(|(a, b)| a != b),
+                None,
+                "rounds={rounds}"
+            );
+        }
+    }
 }

@@ -1,5 +1,8 @@
 #[path = "../src/optimize_schedule.rs"]
 mod optimize_schedule;
+#[allow(dead_code)]
+#[path = "../src/spawn_rules.rs"]
+mod spawn_rules;
 #[path = "../src/task_slices.rs"]
 mod task_slices;
 
@@ -85,5 +88,17 @@ fn winner_prefixes_preserve_order_with_gaps_and_overlap() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn sorted_prefix_keeps_spare_references() {
+    let original = [11u64, 23, 41, 97, u64::MAX];
+    let sorted = [41, 11, 11, 23, 97];
+    for n in 0..=original.len() {
+        let mut out = original;
+        optimize_schedule::publish_sorted(&mut out, &sorted[..n]);
+        assert_eq!(&out[..n], &sorted[..n]);
+        assert_eq!(&out[n..], &original[n..]);
     }
 }

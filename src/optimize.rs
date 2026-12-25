@@ -1,6 +1,8 @@
 // Sparse insertion-based optimization, Meister & Bittner (2018).
 use super::{Bvh, Float, Index, Node, VerboseBvh, VerboseNode};
 
+#[path = "optimize_convert.rs"]
+mod convert;
 #[path = "optimize_context.rs"]
 mod scheduled;
 #[path = "optimize_storage.rs"]
@@ -250,36 +252,12 @@ impl VerboseBvh<'_> {
         threads: usize,
         ctx: Option<&crate::BvhContext<'_>>,
     ) {
-        // Optimize runs Compact only after its early returns. An already
-        // compact pool skips relocation here but must still clear the flag.
-        if iterations != 0 && self.nodes.len() >= 6 && !self.nodes[0].is_leaf() {
-            self.pool = self.nodes.len();
-            self.holes = false;
-        }
-        Self::optimize_nodes(
-            &mut self.nodes,
-            self.costs,
-            iterations,
-            mu,
-            epsilon,
-            threads,
-            ctx,
-        );
-    }
-    // Reinsertion works on topology and bounds alone. The AABB builder
-    // never has triangle vertices, even during optimization.
-    fn optimize_nodes(
-        pool: &mut Vec<VerboseNode>,
-        costs: crate::SahCosts,
-        iterations: u32,
-        mut mu: u32,
-        epsilon: Float,
-        threads: usize,
-        ctx: Option<&crate::BvhContext<'_>>,
-    ) {
+        let pool = &mut self.nodes;
         if iterations == 0 || pool.len() < 6 || pool[0].is_leaf() {
             return;
         }
+        self.pool = pool.len();
+        self.holes = false;
         // Most binary builders already allocate pairs in compact order.
         let mut next = 2;
         let mut pending = vec![0usize];
@@ -297,6 +275,21 @@ impl VerboseBvh<'_> {
         if next != pool.len() {
             Self::compact_nodes(pool);
         }
+        Self::optimize_compact(pool, self.costs, iterations, mu, epsilon, threads, ctx);
+    }
+
+    // Reinsertion works on topology and bounds alone. The AABB builder
+    // never has triangle vertices, even during optimization.
+    fn optimize_compact(
+        pool: &mut Vec<VerboseNode>,
+        costs: crate::SahCosts,
+        iterations: u32,
+        mut mu: u32,
+        epsilon: Float,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) {
+        let mut pending = Vec::new();
         pool[1] = VerboseNode {
             parent: NONE,
             ..Default::default()
@@ -559,25 +552,21 @@ impl Bvh<'_> {
         ctx: Option<&crate::BvhContext<'_>>,
         bounded: bool,
     ) -> Result<(), crate::convert_tasks::TooDeep> {
-        // BVH::Optimize calls PassSettingsTo before ConvertFrom.
-        let mut tree = VerboseBvh::try_from_binary(self, self.costs(), bounded)?;
-        tree.optimize_in(iterations, mu, epsilon, threads, ctx);
-        tree.sort_indices();
-        // CopyBasePropertiesFrom resets the leaf hint during conversion,
-        // but configuration belongs to the destination.
-        let settings = self.saved_settings.take();
-        // The original receiver preserves its logical high-water mark.
-        // Never allocate from a capacity supplied by a cache header.
+        let pool = VerboseBvh::optimized_pool(
+            &self.nodes,
+            self.costs(),
+            iterations,
+            mu,
+            epsilon,
+            (threads, ctx),
+            bounded,
+        )?;
         let allocated = self.allocated_nodes();
-        let reusable_pool = self.reusable_pool;
-        // Convert back into the receiver's buffers, including caller storage.
-        *self = tree.collapse_into(
-            settings,
-            std::mem::take(&mut self.nodes),
-            std::mem::take(&mut self.indices),
-        );
-        self.pool = Some(allocated.max(self.allocated_nodes()));
-        self.reusable_pool = reusable_pool;
+        self.nodes =
+            VerboseBvh::collapse_sorted(&pool, std::mem::take(&mut self.nodes), &mut self.indices);
+        self.pool = Some(allocated.max(self.nodes.len()));
+        self.ordered = true;
+        self.leaf_limit = 0;
         Ok(())
     }
 }
@@ -592,10 +581,17 @@ impl VerboseBvh<'_> {
         epsilon: Float,
         ctx: &crate::BvhContext<'_>,
     ) -> Vec<Node> {
-        let mut pool = Self::expand(source);
-        Self::optimize_nodes(&mut pool, costs, iterations, mu, epsilon, 0, Some(ctx));
-        Self::sort_leaf_indices(&mut pool, indices);
-        Self::collapse(&pool)
+        let pool = Self::optimized_pool(
+            source,
+            costs,
+            iterations,
+            mu,
+            epsilon,
+            (0, Some(ctx)),
+            false,
+        )
+        .expect("growable conversion stack");
+        Self::collapse_sorted(&pool, Vec::with_capacity(pool.len()), indices)
     }
     pub(in super::super) fn optimize_bounds(
         source: &[Node],
@@ -606,10 +602,17 @@ impl VerboseBvh<'_> {
         epsilon: Float,
         threads: usize,
     ) -> Vec<Node> {
-        let mut pool = Self::expand(source);
-        Self::optimize_nodes(&mut pool, costs, iterations, mu, epsilon, threads, None);
-        Self::sort_leaf_indices(&mut pool, indices);
-        Self::collapse(&pool)
+        let pool = Self::optimized_pool(
+            source,
+            costs,
+            iterations,
+            mu,
+            epsilon,
+            (threads, None),
+            false,
+        )
+        .expect("growable conversion stack");
+        Self::collapse_sorted(&pool, Vec::with_capacity(pool.len()), indices)
     }
 }
 

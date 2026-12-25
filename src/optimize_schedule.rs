@@ -136,3 +136,17 @@ pub(crate) fn pack_winners<'a>(slots: &'a mut [usize], counts: &[usize]) -> &'a 
     }
     &slots[..used]
 }
+
+// SortIndices writes the reachable references only. The rest of the
+// original array is observable in saved presplit and root-only trees.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires ids@.len() <= old(out)@.len(),
+    ensures
+        final(out)@ == ids@ + old(out)@.skip(ids@.len() as int),
+        final(out)@.len() == old(out)@.len(),
+        forall|i: int| ids@.len() <= i < old(out)@.len() ==> final(out)@[i] == old(out)@[i],
+))]
+pub(crate) fn publish_sorted<T: Copy>(out: &mut [T], ids: &[T]) {
+    crate::spawn_rules::publish(out, 0, ids);
+}

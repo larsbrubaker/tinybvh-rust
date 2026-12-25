@@ -103,9 +103,6 @@ impl<'a> VerboseBvh<'a> {
     pub fn primitive_indices(&self) -> &[Index] {
         &self.indices
     }
-    fn expand(source: &[Node]) -> Vec<VerboseNode> {
-        Self::try_expand(source, false).expect("growable conversion stack")
-    }
     fn try_expand(
         source: &[Node],
         bounded: bool,
@@ -270,29 +267,44 @@ impl<'a> VerboseBvh<'a> {
             over_indices: self.over_indices,
         }
     }
-    fn collapse(source: &[VerboseNode]) -> Vec<Node> {
-        Self::collapse_nodes(source, Vec::with_capacity(source.len()))
+    fn collapse_nodes(source: &[VerboseNode], nodes: Vec<Node>) -> Vec<Node> {
+        Self::collapse_with(source, nodes, |leaf| leaf.first_tri)
     }
-    fn collapse_nodes(source: &[VerboseNode], mut nodes: Vec<Node>) -> Vec<Node> {
-        nodes.clear();
-        nodes.extend([Node::default(); 2]);
-        let mut stack = vec![(0, 0)];
-        while let Some((i, dst)) = stack.pop() {
+
+    fn collapse_with(
+        source: &[VerboseNode],
+        mut nodes: Vec<Node>,
+        mut first_tri: impl FnMut(&VerboseNode) -> Index,
+    ) -> Vec<Node> {
+        // Reuse initialized slots when collapsing into the original BVH.
+        // Every reachable slot except the reserved node is overwritten.
+        nodes.resize(source.len(), Node::default());
+        nodes[1] = Node::default();
+        let mut used = 2;
+        let mut stack = Vec::new();
+        let (mut i, mut dst) = (0usize, 0usize);
+        loop {
             let n = &source[i];
-            let mut out = Node {
+            nodes[dst] = Node {
                 min: n.min,
                 max: n.max,
-                left_first: n.first_tri,
+                left_first: if n.is_leaf() {
+                    first_tri(n)
+                } else {
+                    used as Index
+                },
                 tri_count: n.tri_count,
             };
-            if !n.is_leaf() {
-                let j = nodes.len();
-                out.left_first = j as Index;
-                nodes.extend([Node::default(); 2]);
-                stack.extend([(n.right as usize, j + 1), (n.left as usize, j)]);
+            if n.is_leaf() {
+                let Some(next) = stack.pop() else { break };
+                (i, dst) = next;
+            } else {
+                stack.push((n.right as usize, used + 1));
+                (i, dst) = (n.left as usize, used);
+                used += 2;
             }
-            nodes[dst] = out;
         }
+        nodes.truncate(used);
         nodes
     }
     pub fn compact(&mut self) {
@@ -357,7 +369,7 @@ impl<'a> VerboseBvh<'a> {
         }
         // SortIndices overwrites only the reachable prefix. Preserve unused
         // slots from a root-only SBVH or a presplit post-pass.
-        indices[..ids.len()].copy_from_slice(ids);
+        crate::optimize_schedule::publish_sorted(indices, ids);
     }
     pub fn split_leaves(&mut self, limit: Index) {
         assert!(limit > 0);

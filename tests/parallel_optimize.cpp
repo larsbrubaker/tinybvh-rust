@@ -43,6 +43,18 @@ template<class F,class I,class V> void run(bool sparse) {
         emit(node.firstTri); emit(node.parent);
     }
     for(I i=0;i<n;i++) emit(tree.primIdx[i]);
+    // The two final passes of BVH::Optimize visit leaves left first.
+    tree.SortIndices();
+    source.ConvertFrom(tree);
+    emit(source.usedNodes);
+    for(I i=0;i<source.usedNodes;i++) if(i!=1) {
+        const auto& node=source.bvhNode[i];
+        for(int k=0;k<3;k++) emit(node.aabbMin[k]);
+        emit(node.leftFirst);
+        for(int k=0;k<3;k++) emit(node.aabbMax[k]);
+        emit(node.triCount);
+    }
+    for(I i=0;i<n;i++) emit(source.primIdx[i]);
 }
 int main(int, char** argv){
     bool sparse=argv[2][0]=='1';
