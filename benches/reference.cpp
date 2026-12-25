@@ -42,7 +42,29 @@ void run(unsigned threads,bool native){
     };
 #ifdef PACKED
     using I=std::conditional_t<sizeof(F)==4,uint32_t,uint64_t>;
+    // Two words per triangle at resolution eight, plus one edge guard.
+    std::vector<uint32_t> maps(2*n+1);
+    for(uint32_t j=0;j<maps.size();++j)maps[j]=0x5a3c9741u^(j*0x9e3779b9u);
     for(int repeat=0;repeat<6;repeat++){
+        auto queries=[&](auto& cpu){
+            auto out=rays;
+            auto start=Clock::now();
+            std::vector<int> costs(m);
+            batch([&](unsigned i){costs[i]=cpu.Intersect(out[i]);});
+            double closest=ms(start);
+            start=Clock::now();
+            std::vector<unsigned char> shadow(m);
+            batch([&](unsigned i){shadow[i]=cpu.IsOccluded(rays[i]);});
+            double any=ms(start);
+            std::fprintf(stderr," %f %f",closest,any);
+            if(repeat==5)for(unsigned i=0;i<m;i++){
+                const auto& h=out[i].hit;
+                for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
+                std::fwrite(&h.prim,sizeof(I),1,stdout);
+                std::fwrite(&shadow[i],1,1,stdout);
+                std::fwrite(&costs[i],4,1,stdout);
+            }
+        };
         auto profile=[&](auto& cpu){
             cpu.settings.enableThreading=threads>1;
             constexpr bool hq=std::is_same_v<std::decay_t<decltype(cpu)>,Tree>;
@@ -51,22 +73,14 @@ void run(unsigned threads,bool native){
             if constexpr (hq) cpu.BuildHQ(triangles.data(),n);
             else cpu.Build(triangles.data(),n);
             double build=ms(start);
-            auto out=rays;
-            start=Clock::now();
-            std::vector<int> costs(m);
-            batch([&](unsigned i){costs[i]=cpu.Intersect(out[i]);});
-            double closest=ms(start);
-            start=Clock::now();
-            std::vector<unsigned char> shadow(m);
-            batch([&](unsigned i){shadow[i]=cpu.IsOccluded(rays[i]);});
-            double any=ms(start);
-            std::fprintf(stderr," %f %f %f",build,closest,any);
-            if(repeat==5)for(unsigned i=0;i<m;i++){
-                const auto& h=out[i].hit;
-                for(F x:{h.t,h.u,h.v})std::fwrite(&x,sizeof(F),1,stdout);
-                std::fwrite(&h.prim,sizeof(I),1,stdout);
-                std::fwrite(&shadow[i],1,1,stdout);
-                std::fwrite(&costs[i],4,1,stdout);
+            std::fprintf(stderr," %f",build);
+            queries(cpu);
+            using Layout=std::decay_t<decltype(cpu)>;
+            if constexpr(std::is_same_v<Layout,impl::BVH4_CPU<F,I>> ||
+                         std::is_same_v<Layout,impl::BVH8_CPU<F,I>>) {
+                cpu.SetOpacityMicroMaps(maps.data(),8);
+                queries(cpu);
+                cpu.SetOpacityMicroMaps(nullptr,0);
             }
         };
         F costs[4];

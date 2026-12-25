@@ -42,10 +42,10 @@ def measure(packed):
             continue
         precision, count, cpp, rust, differences = match.groups()
         layouts = 4 if precision == "f32" else 2
-        if differences != (f"differences {[[0, 0, 0]] * layouts}" if packed else "0 hit differences"):
+        if differences != (f"differences {[[0, 0, 0]] * (layouts + 2)}" if packed else "0 hit differences"):
             raise SystemExit(f"Reference differences for {precision}, {count} workers. README unchanged.")
         values = list(zip(ast.literal_eval(cpp), ast.literal_eval(rust)))
-        if len(values) != (3 * layouts + 4 if packed else 17) or min(min(pair) for pair in values) <= 0:
+        if len(values) != (3 * layouts + 8 if packed else 17) or min(min(pair) for pair in values) <= 0:
             raise SystemExit("Unusable benchmark timings")
         times[int(count), precision] = values
     return times
@@ -58,7 +58,7 @@ def table(times, count):
              "Optimize", "Spatial HQ build", "Refit", "Fit leaves", "Compact", "Verbose refit",
              "MBVH4 refit", "MBVH8 refit", "Full sweep build", "H-PLOC build",
              "Binned build with presplitting", "Binned build"] + [f"BVH{n} CPU {op}" for n in (4, 8)
-             for op in ("build", "closest hit", "occlusion", "refit", "optimize")]
+             for op in ("build", "closest hit", "occlusion", "closest hit with opacity", "occlusion with opacity", "refit", "optimize")]
     names.extend(["DOBB build", "DOBB closest hit", "DOBB occlusion"])
     names.extend(["Bonsai HQ build", "Bonsai HQ closest hit", "Bonsai HQ occlusion"])
     for i, name in enumerate(names):

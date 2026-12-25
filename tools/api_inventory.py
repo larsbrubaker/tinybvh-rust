@@ -98,7 +98,7 @@ FREE_GROUPS = [
     ("Internal subtree callbacks", "impl::BVHBuildAVXSubtree impl::BVHBuildNEONSubtree",
      "[SIMD construction](tests/simd_context.rs) compares the scheduled builds. These are forward declarations in the scalar pass."),
     ("Internal opacity helpers", "impl::tinybvh_opmap_index impl::tinybvh_opmap_opaque",
-     "[Scalar comparisons](src/opacity_test.rs) sample boundary indices for every supported resolution and check bit selection through resolution 256. [Word addressing](src/opacity_bits.rs) is verified separately. SIMD index calculations need their own coverage."),
+     "[Scalar comparisons](src/opacity_test.rs) sample boundary indices for every supported resolution and check bit selection through resolution 256. [Word addressing](src/opacity_bits.rs) is verified separately. [Four-lane indices](tests/opacity.cpp) and [packed ray tests](tests/support/simd_opacity.rs) compare native kernels on supported hosts. Run the AVX2 cases on x86 hardware."),
 ]
 
 

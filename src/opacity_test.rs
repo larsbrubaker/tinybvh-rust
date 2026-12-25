@@ -36,26 +36,54 @@ fn all_map_resolutions_match_the_header() {
     } else {
         "-DCOORD=double"
     };
-    assert!(
-        Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
-            .args([
-                "-std=c++17",
-                "-O2",
-                "-ffp-contract=off",
-                ty,
-                "-Icpp-reference",
-                "tests/opacity.cpp",
-                "-o",
-                &exe
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let mut compiler = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
+    let native = match crate::CpuKernel::native() {
+        crate::CpuKernel::Neon => true,
+        crate::CpuKernel::Avx2 => {
+            compiler.args(["-mavx2", "-mfma"]);
+            true
+        }
+        crate::CpuKernel::Sse42 if width == 4 => {
+            compiler.arg("-msse4.2");
+            true
+        }
+        _ => false,
+    };
+    if native {
+        compiler.args(["-DNATIVE_LANES", "-pthread"]);
+        if width == 8 {
+            compiler.arg("-DWIDE_LANES");
+        }
+    }
+    assert!(compiler
+        .args([
+            "-std=c++17",
+            "-O2",
+            "-ffp-contract=off",
+            ty,
+            "-Icpp-reference",
+            "tests/opacity.cpp",
+            "-o",
+            &exe
+        ])
+        .status()
+        .unwrap()
+        .success());
     let result = Command::new(&exe).output().unwrap();
     std::fs::remove_file(&exe).unwrap();
     assert!(result.status.success());
     let input = &mut result.stdout.as_slice();
+    if width == 4 {
+        for n in 1..=46340 {
+            assert_eq!(overflow_indices(n), [0x8000_0001 - n; 4]);
+        }
+    }
+    if width == 4 && crate::CpuKernel::native() == crate::CpuKernel::Avx2 {
+        for n in [1, 8, 46340] {
+            let expected = std::array::from_fn(|_| u32::from_ne_bytes(take(input)));
+            assert_eq!(overflow_indices(n), expected);
+        }
+    }
     for n in 1..=46340u32 {
         let mut words = Vec::new();
         let mut count = 8;
@@ -74,7 +102,9 @@ fn all_map_resolutions_match_the_header() {
             }
         }
         let map = (!words.is_empty()).then(|| Opacity::new(&words, n, 3).unwrap());
-        for _ in 0..count {
+        let mut us = [0.; 4];
+        let mut vs = [0.; 4];
+        for i in 0..count {
             let u = Float::from_ne_bytes(take(input));
             let v = Float::from_ne_bytes(take(input));
             let idx = u32::from_ne_bytes(take(input));
@@ -95,7 +125,37 @@ fn all_map_resolutions_match_the_header() {
                     );
                 }
             }
+            if native {
+                let lane = i as usize % 4;
+                us[lane] = u;
+                vs[lane] = v;
+                if lane == 3 || i + 1 == count {
+                    // Repeat the first point to fill the final partial quad.
+                    for k in lane + 1..4 {
+                        us[k] = us[0];
+                        vs[k] = vs[0];
+                    }
+                    let expected = std::array::from_fn(|_| u32::from_ne_bytes(take(input)));
+                    if width == 4 {
+                        assert_eq!(
+                            super::opmap_indices::<true>(us, vs, n),
+                            expected,
+                            "BVH8 N={n} {us:?} {vs:?}"
+                        );
+                    }
+                    assert_eq!(
+                        super::opmap_indices::<false>(us, vs, n),
+                        expected,
+                        "N={n} {us:?} {vs:?}"
+                    );
+                }
+            }
         }
     }
     assert!(input.is_empty());
+}
+
+fn overflow_indices(n: u32) -> [u32; 4] {
+    let (inf, nan) = (Float::INFINITY, Float::NAN);
+    super::opmap_indices::<true>([inf, nan, inf, nan], [inf, nan, nan, inf], n)
 }

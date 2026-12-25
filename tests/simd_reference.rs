@@ -4,6 +4,8 @@ mod kernels;
 mod packets;
 #[path = "support/simd_build.rs"]
 mod simd_build;
+#[path = "support/simd_opacity.rs"]
+mod simd_opacity;
 use tinybvh_rust::CpuKernel;
 // The original SIMD regression compares different layouts with tolerances.
 // Compare each Rust layout against the same C++ layout, bit for bit.
@@ -151,6 +153,7 @@ fn run(kernel: tinybvh_rust::CpuKernel) {
     std::fs::remove_file(exe).unwrap();
     assert!(out.status.success());
     let mut input = Records(&out.stdout);
+    simd_opacity::compare(&mut input, kernel);
     if kernel == CpuKernel::Avx2 {
         for (shadow, cost, hit) in [1., 2f32.powi(-65)].into_iter().flat_map(tiny_determinant) {
             assert_eq!(input.count(), usize::from(shadow));
@@ -284,4 +287,21 @@ fn avx2_tests_numerators_before_reciprocal_overflow() {
     assert!(!endpoint.0);
     assert!(inside.0);
     assert_eq!(inside.2.t, f32::INFINITY);
+}
+
+#[test]
+fn avx2_opacity_reciprocal_overflow_skips_missing_words() {
+    // The determinant survives the numerator tests but its reciprocal
+    // overflows. On x86 the SIMD opacity index for these lanes is 2^31.
+    let w = 2f32.powi(-65);
+    let mut tree = single::CpuBvh::<8>::build(&[[[0., 0., 0.], [w, 0., 0.], [0., w, 0.]]], 1);
+    tree.set_kernel(CpuKernel::Avx2);
+    tree.set_opacity_micro_maps(&[u32::MAX], 1);
+    for q in [0.25, 0.] {
+        let mut ray = single::Ray::new([w * q, w * q, 1.], [0., 0., -1.], 2.);
+        let original = ray.hit;
+        assert!(!tree.is_occluded(&ray), "shadow q={q}");
+        tree.intersect(&mut ray);
+        assert_eq!(ray.hit, original, "closest q={q}");
+    }
 }

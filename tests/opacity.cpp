@@ -1,5 +1,9 @@
-// Test the scalar helpers with valid barycentrics and defined integer casts.
+// Test scalar and native helpers with valid barycentrics and defined integer casts.
+#ifdef NATIVE_LANES
+#define TINYBVH_IMPLEMENTATION
+#else
 #define TINYBVH_NO_SIMD
+#endif
 #include "tiny_bvh.h"
 #include <cmath>
 #include <cstdio>
@@ -10,9 +14,36 @@ template<class T> void emit(T x) {
     if (std::fwrite(&x,sizeof x,1,stdout)!=1) std::abort();
 }
 
+#ifdef NATIVE_LANES
+static void four(const COORD* u, const COORD* v, uint32_t n) {
+    using namespace tinybvh;
+    uint32_t idx[4];
+#if defined(BVH_USENEON) && defined(WIDE_LANES)
+    tinybvh_opmap_idx4(vld1q_f64(u),vld1q_f64(u+2),vld1q_f64(v),vld1q_f64(v+2),n,idx);
+#elif defined(BVH_USENEON)
+    tinybvh_opmap_idx4(vld1q_f32(u),vld1q_f32(v),n,idx);
+#elif defined(BVH_USEAVX2) && defined(WIDE_LANES)
+    tinybvh_opmap_idx4(_mm256_loadu_pd(u),_mm256_loadu_pd(v),n,idx);
+#elif defined(BVH_USESSE) && !defined(WIDE_LANES)
+    tinybvh_opmap_idx4(_mm_loadu_ps(u),_mm_loadu_ps(v),n,idx);
+#else
+#error Missing SIMD opacity implementation
+#endif
+    for (auto i : idx) emit(i);
+}
+#endif
+
 int main() {
     using namespace tinybvh::impl;
     using F = COORD;
+#if defined(NATIVE_LANES) && defined(BVH_USEAVX2) && !defined(WIDE_LANES)
+    // AVX2 BVH8 can accept the unscaled numerators before a reciprocal
+    // overflows. Check the index only, never gather from a short map.
+    volatile F zero=0, one=1;
+    F inf=one/zero, nan=zero/zero;
+    const F u[4]={inf,nan,inf,nan}, v[4]={inf,nan,nan,inf};
+    for (uint32_t n : {1u,8u,46340u}) four(u,v,n);
+#endif
     for (uint32_t n=1;n<=46340;++n) {
         // Store padding for the last primitive. Indexing a shared edge
         // can select bits after the nominal n*n microtriangles.
@@ -26,6 +57,10 @@ int main() {
                 w=seed;
             }
         }
+#ifdef NATIVE_LANES
+        F us[4], vs[4];
+        int used=0;
+#endif
         auto point=[&](F u,F v) {
             const uint32_t idx=tinybvh_opmap_index(u,v,n);
             emit(u); emit(v); emit(idx);
@@ -35,6 +70,10 @@ int main() {
                     emit(uint8_t(tinybvh_opmap_opaque(words.data(),n,p,idx)));
                 }
             }
+#ifdef NATIVE_LANES
+            us[used]=u; vs[used]=v;
+            if (++used==4) { four(us,vs,n); used=0; }
+#endif
         };
         point(0,0); point(0,1); point(1,0); point(F(.5),F(.5));
         const F edge=F(n/2)/F(n);
@@ -50,5 +89,11 @@ int main() {
                 if (row+1<n) point((F(row-v)+F(2)/3)/n,(F(v)+F(2)/3)/n);
             }
         }
+#ifdef NATIVE_LANES
+        if (used) {
+            for (int j=used;j<4;++j) { us[j]=us[0]; vs[j]=vs[0]; }
+            four(us,vs,n);
+        }
+#endif
     }
 }

@@ -69,16 +69,19 @@ macro_rules! bench {
         for r in &rays{for x in r.origin.into_iter().chain(r.direction){input.extend(x.to_ne_bytes());}}
         let width=size_of::<F>();
         if std::env::var_os("PACKED").is_some(){
-            let (baseline,expected)=cpp::<{3*$layouts+4}>(&input,width,$threads,$native);
+            let (baseline,expected)=cpp::<{3*$layouts+8}>(&input,width,$threads,$native);
             let mut times=Vec::new();
             let mut bytes=Vec::new();
             let mut maintenance=Vec::new();
+            // The same 8x8 maps and final edge word as reference.cpp.
+            let maps:Vec<u32>=(0..2*triangles.len()+1)
+                .map(|j|0x5a3c9741^(j as u32).wrapping_mul(0x9e3779b9)).collect();
             let mut moved=triangles.clone();
             for v in moved.iter_mut().flatten(){v[2]+=0.25;}
             for rep in 0..6 {
-                let mut row=[0.;3*$layouts+4];
+                let mut row=[0.;3*$layouts+8];
                 macro_rules! queries {
-                    ($tree:expr,$offset:literal)=>{{
+                    ($tree:expr,$offset:expr)=>{{
                         let tree=$tree;
                         let mut out=rays.clone();
                         let start=Instant::now();
@@ -102,10 +105,13 @@ macro_rules! bench {
                         row[$offset]=start.elapsed().as_secs_f64()*1000.;
                         if $native { tree.set_kernel(tinybvh_rust::CpuKernel::native()); }
                         queries!(tree.packed(),$offset);
+                        tree.set_opacity_micro_maps(&maps,8);
+                        queries!(tree.packed(),$offset+2);
+                        tree.set_opacity_micro_maps(&[],0);
                         for step in 0..2 {
                             let start=Instant::now();
                             if step==0 {tree.refit(&moved)} else {tree.optimize(4,8)}
-                            row[$offset+3+step]=start.elapsed().as_secs_f64()*1000.;
+                            row[$offset+5+step]=start.elapsed().as_secs_f64()*1000.;
                             if rep==5 {
                                 maintenance.extend(tree.packed().sah_cost().to_ne_bytes());
                                 maintenance.extend((tree.packed().lines().len() as u32).to_ne_bytes());
@@ -114,7 +120,7 @@ macro_rules! bench {
                     }}
                 }
                 cpu!(4,0);
-                cpu!(8,5);
+                cpu!(8,7);
                 #[allow(unused_macros)]
                 macro_rules! profile {
                     ($builder:expr,$offset:literal)=>{{
@@ -125,7 +131,7 @@ macro_rules! bench {
                     }}
                 }
                 macro_rules! oriented {
-                    (single)=>{profile!(single::DobbBvh::build(&triangles,$threads),10)};
+                    (single)=>{profile!(single::DobbBvh::build(&triangles,$threads),14)};
                     (double)=>{};
                 }
                 oriented!($module);
@@ -134,7 +140,7 @@ macro_rules! bench {
                         let mut options=single::SimdBuildOptions::new(SimdBuilder::native().unwrap());
                         options.threads=$threads;
                         options.spatial_splits=true;
-                        profile!(Bvh::build_simd(&triangles, options),13);
+                        profile!(Bvh::build_simd(&triangles, options),17);
                     }};
                     (3)=>{};
                     (2)=>{};
@@ -145,9 +151,9 @@ macro_rules! bench {
             let (expected,stats)=expected.split_at(bytes.len());
             assert_eq!(stats,maintenance,"refit and optimization SAH and block counts");
             let result=median(times);
-            let ratio:[f64;3*$layouts+4]=std::array::from_fn(|i|result[i]/baseline[i]);
+            let ratio:[f64;3*$layouts+8]=std::array::from_fn(|i|result[i]/baseline[i]);
             let stride=4*width+5;
-            let mut diffs=[[0usize;3];$layouts];
+            let mut diffs=[[0usize;3];$layouts+2];
             for (i,(a,b)) in bytes.chunks(stride).zip(expected.chunks(stride)).enumerate(){
                 let d=&mut diffs[i/rays.len()];
                 d[0]+=usize::from(a[..4*width]!=b[..4*width]);
@@ -155,7 +161,7 @@ macro_rules! bench {
                 d[2]+=usize::from(a[stride-4..]!=b[stride-4..]);
             }
             println!("{} {:2} workers | C++ {:6.2?} Rust {:6.2?} ratio {:4.2?} | differences {diffs:?}",stringify!($float),$threads,baseline,result,ratio);
-            assert_eq!(diffs,[[0;3];$layouts]);
+            assert_eq!(diffs,[[0;3];$layouts+2]);
         }else{
         let (baseline,expected)=cpp::<17>(&input,width,$threads,$native);
         let mut times=Vec::new();
@@ -316,7 +322,7 @@ fn main() {
     let count = std::thread::available_parallelism().map_or(1, usize::from);
     let raw = std::fs::read("cpp-reference/testdata/bunny.bin").unwrap();
     if packed {
-        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion, refit, optimize] for CPU4 and CPU8, then [build, closest, occlusion] for f32 DOBB and native f32 Bonsai HQ. Differences [hit, occlusion, cost].");
+        println!("Bunny, 65536 rays, native C++ kernels={native}. Median ms [build, closest, occlusion, mapped closest, mapped occlusion, refit, optimize] for CPU4 and CPU8, then [build, closest, occlusion] for f32 DOBB and native f32 Bonsai HQ. Differences [hit, occlusion, cost].");
     } else {
         println!("Bunny, 65536 rays, native C++ builder={native}. Median ms [build, closest, occlusion, MBVH4, MBVH8, optimize, HQ, refit, fit leaves, compact, verbose refit, MBVH4 refit, MBVH8 refit, full sweep, H-PLOC, presplit binned, binned] after warmup.");
     }

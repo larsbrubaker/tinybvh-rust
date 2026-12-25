@@ -121,7 +121,11 @@ impl<'a> Opacity<'a> {
     }
     pub(super) fn opaque(&self, h: Hit) -> bool {
         let index = opmap_index(h.u, h.v, self.n);
-        let Some((word, bit)) = crate::opacity_bits::location(h.prim as usize, self.stride, index)
+        self.opaque_at(h.prim, index)
+    }
+    #[inline]
+    pub(super) fn opaque_at(&self, prim: Index, index: u32) -> bool {
+        let Some((word, bit)) = crate::opacity_bits::location(prim as usize, self.stride, index)
         else {
             return false;
         };
@@ -138,6 +142,39 @@ fn opmap_index(u: Float, v: Float, resolution: u32) -> u32 {
     let diag = ((1. - u) * n) as i64;
     (row * row + (v * n) as i64 + diag - (resolution as i64 - 1 - row)) as u32
 }
+// The four coordinates are independent until the masked gather in the
+// packed leaf. Compute only the low 32 bits, as in the NEON and x86 headers.
+#[inline(always)]
+pub(super) fn opmap_indices<const AVX8: bool>(
+    u: [Float; 4],
+    v: [Float; 4],
+    resolution: u32,
+) -> [u32; 4] {
+    let n = resolution as Float;
+    std::array::from_fn(|i| {
+        // NEON converts doubles to signed 64-bit lanes before narrowing.
+        let truncate = |x: Float| {
+            if AVX8 {
+                // CVTTPS2DQ returns the signed indefinite value for NaN
+                // and out-of-range inputs. Rust already saturates below MIN.
+                if x < 2147483648. {
+                    x as i32 as u32
+                } else {
+                    i32::MIN as u32
+                }
+            } else if size_of::<Float>() == 8 && cfg!(target_arch = "aarch64") {
+                x as i64 as u32
+            } else {
+                x as i32 as u32
+            }
+        };
+        let row = truncate((u[i] + v[i]) * n);
+        let diag = truncate((1. - u[i]) * n);
+        let col = truncate(v[i] * n);
+        crate::opacity_bits::index(row, diag, col, resolution)
+    })
+}
+
 impl<'a> Bvh<'a> {
     /// Select the upstream WATERTIGHT_TRITEST triangle routine on this tree.
     pub fn set_watertight(&mut self, enabled: bool) {

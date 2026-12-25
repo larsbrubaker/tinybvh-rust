@@ -95,17 +95,37 @@ pub(super) fn test<
                 (u[i] >= 0.) & (v[i] >= 0.) & (u[i] + v[i] <= 1.) & (t[i] > 0.) & (t[i] < limit);
         }
     }
+    let prim = |i: usize| Index::from_ne_bytes(read(data, (36 + i) * S));
     let hit = |i: usize| Hit {
         t: t[i],
         u: u[i],
         v: v[i],
-        prim: Index::from_ne_bytes(read(data, (36 + i) * S)),
+        prim: prim(i),
         inst: ray.inst_idx,
     };
     if let Some(map) = opacity {
-        for (i, flag) in valid.iter_mut().enumerate() {
-            if *flag {
-                *flag = map.opaque(hit(i));
+        // AVX2 BVH8 tests numerators before division. Both query modes
+        // need x86 conversion semantics if the reciprocal overflows.
+        if SIMD && (!ANY || (X86 && M == 8)) {
+            if !any(valid) {
+                return false;
+            }
+            let indices = if X86 && M == 8 {
+                super::super::triangle::opmap_indices::<true>(u, v, map.resolution())
+            } else {
+                super::super::triangle::opmap_indices::<false>(u, v, map.resolution())
+            };
+            for (i, flag) in valid.iter_mut().enumerate() {
+                // Ignore the index of a missed or degenerate triangle.
+                if *flag {
+                    *flag = map.opaque_at(prim(i), indices[i]);
+                }
+            }
+        } else {
+            for (i, flag) in valid.iter_mut().enumerate() {
+                if *flag {
+                    *flag = map.opaque(hit(i));
+                }
             }
         }
     }

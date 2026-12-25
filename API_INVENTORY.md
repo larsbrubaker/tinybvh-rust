@@ -170,7 +170,7 @@ The scalar header declares **120 functions and operators under 51 names**, inclu
 | Transforms | 6 | `tinybvh_transform_point` ×3, `tinybvh_transform_vector` ×3 | [Instance code](src/instance.rs) shares [point and vector helpers](src/math.rs). [C++ comparisons](tests/support/free_vectors.h) exercise both matrix types and the double pointer overloads. |
 | Scheduling | 7 | `tinybvh_builtin_spawn`, `tinybvh_builtin_barrier`, `tinybvh_builtin_parallel_for`, `tinybvh_shutdown_builtin_pool`, `tinybvh_spawn`, `tinybvh_barrier`, `tinybvh_parallel_for` | [Pool tests](tests/build_pool.rs) and [context comparisons](tests/context.rs) exercise worker and caller hooks. |
 | Internal subtree callbacks | 2 | `impl::BVHBuildAVXSubtree`, `impl::BVHBuildNEONSubtree` | [SIMD construction](tests/simd_context.rs) compares the scheduled builds. These are forward declarations in the scalar pass. |
-| Internal opacity helpers | 2 | `impl::tinybvh_opmap_index`, `impl::tinybvh_opmap_opaque` | [Scalar comparisons](src/opacity_test.rs) sample boundary indices for every supported resolution and check bit selection through resolution 256. [Word addressing](src/opacity_bits.rs) is verified separately. SIMD index calculations need their own coverage. |
+| Internal opacity helpers | 2 | `impl::tinybvh_opmap_index`, `impl::tinybvh_opmap_opaque` | [Scalar comparisons](src/opacity_test.rs) sample boundary indices for every supported resolution and check bit selection through resolution 256. [Word addressing](src/opacity_bits.rs) is verified separately. [Four-lane indices](tests/opacity.cpp) and [packed ray tests](tests/support/simd_opacity.rs) compare native kernels on supported hosts. Run the AVX2 cases on x86 hardware. |
 
 ### C entry points
 

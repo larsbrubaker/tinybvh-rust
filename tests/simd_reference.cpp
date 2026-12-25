@@ -158,7 +158,9 @@ template<class Acc> void compare(const Scene& scene, bool instances) {
     tlas.Build(group, INSTANCES, &blas, 1);
     trace<R>(tlas, INSTANCES);
 }
+#include "support/simd_opacity.h"
 int main() {
+    compare_opacity();
 #ifdef BVH_USEAVX2
     // The numerator test passes for this subnormal triangle, even though
     // the reciprocal of its determinant overflows in single precision.
