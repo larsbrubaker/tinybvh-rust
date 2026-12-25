@@ -228,6 +228,7 @@ impl HandlePart {
 /// full sweep, spatial, Bonsai and Bonsai HQ builds request nodes, indices, fragments
 /// and applicable scratch for scheduling, presplitting, grid construction, pruning,
 /// adaptive partitioning and top-tree selection.
+/// TLAS, custom and AABB builds reserve all three arrays before computing bounds.
 /// Binary loads request nodes, primitive IDs and any embedded geometry.
 /// Conversions from binary caches into wide CPU and GPU layouts request
 /// wide nodes, conversion scratch and retained CPU lines or GPU blocks.

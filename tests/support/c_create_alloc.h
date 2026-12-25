@@ -4,8 +4,8 @@ typedef struct {
     tbvh_context base;
     FILE *out;
     int next, deny;
-    void *live[4];
-    int list;
+    void *live[7];
+    int list, pool_index;
 } create_pool;
 
 static void *create_request(size_t size, void *user)
@@ -15,10 +15,15 @@ static void *create_request(size_t size, void *user)
     if (!size) abort();
     if (i >= 2) {
         // Only the first allocation after validating the TLAS is its list.
-        if (!p->list) return p->base.alloc(size, p->base.userdata);
-        if (size != 2 * sizeof(void *)) abort();
-        i = p->list;
-        p->list = 0;
+        if (!p->list) {
+            if (!p->pool_index) return p->base.alloc(size, p->base.userdata);
+            i = p->pool_index++;
+            if (i >= 7) abort(); // same-size rebuild must reuse all three pools
+        } else {
+            if (size != 2 * sizeof(void *)) abort();
+            i = p->list;
+            p->list = 0;
+        }
     }
     fputc('A' + i, p->out);
     if (i == p->deny) return NULL;
@@ -29,7 +34,7 @@ static void create_release(void *ptr, void *user)
 {
     create_pool *p = user;
     if (!ptr) abort();
-    for (int i = 0; i < 4; ++i) if (ptr == p->live[i]) {
+    for (int i = 0; i < 7; ++i) if (ptr == p->live[i]) {
         fputc('a' + i, p->out);
         p->live[i] = NULL;
         break;
@@ -48,6 +53,7 @@ static void scene_storage(create_pool *p, tbvh_bvh *h, int dbl)
     if (dbl ? tbvh_buildd(leaf, &gd, TBVH_QUALITY_DEFAULT)
             : tbvh_build(leaf, &g, TBVH_QUALITY_DEFAULT)) abort();
     tbvh_bvh *blases[2] = {leaf,leaf};
+    p->pool_index = 4;
     tbvh_instance placements[4];
     tbvh_instanced placementsd[4];
     for (int i = 0; i < 4; ++i) {
@@ -111,7 +117,7 @@ static void check_create_alloc(FILE *out)
             if (h && (layouts[j] == 1 || layouts[j] == 101)) scene_storage(&p,h,layouts[j] == 101);
             else if (h && layouts[j] == 9) broken_storage(&p,h);
             else tbvh_destroy(h);
-            for (int i = 0; i < 4; ++i) if (p.live[i]) abort();
+            for (int i = 0; i < 7; ++i) if (p.live[i]) abort();
         }
     tbvh_set_error_callback(NULL, NULL);
 }

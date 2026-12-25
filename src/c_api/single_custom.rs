@@ -1,11 +1,15 @@
 use super::{fail, Code, ProtocolBinary, SingleHandle, Tree};
-use crate::{BoundsBvh, Bvh, CustomGeometry, Vec3};
+use crate::c_api::allocation::{Header, Storage};
+use crate::{CustomGeometry, Vec3};
 
 impl<'a> SingleHandle<'a> {
-    fn binary_mut(&mut self, op: &str) -> Result<&mut ProtocolBinary<'a>, Code> {
+    fn binary_mut(
+        &mut self,
+        op: &str,
+    ) -> Result<(&mut ProtocolBinary<'a>, &mut Storage<Header>), Code> {
         self.ensure_valid(op)?;
         match &mut *self.tree {
-            Tree::Binary(slot) => Ok(slot),
+            Tree::Binary(slot) => Ok((slot, &mut self.header)),
             _ => Err(fail(
                 Code::Unsupported,
                 &format!("{op}: TBVH_LAYOUT_BVH only"),
@@ -20,7 +24,7 @@ impl<'a> SingleHandle<'a> {
         &mut self,
         callbacks: Option<&'a dyn CustomGeometry>,
     ) -> Result<(), Code> {
-        let slot = self.binary_mut("tbvh_set_custom_geometry")?;
+        let (slot, _) = self.binary_mut("tbvh_set_custom_geometry")?;
         if let Some(tree) = slot.tree().filter(|b| !b.is_tlas() && !b.is_indexed()) {
             check_count(callbacks, tree.source_count())?;
         }
@@ -33,8 +37,7 @@ impl<'a> SingleHandle<'a> {
     /// construction. Install query callbacks with [Self::set_custom_geometry].
     pub fn build_custom(&mut self, source: &dyn CustomGeometry) -> Result<(), Code> {
         let settings = self.header.settings;
-        let context = self.header.context;
-        let slot = self.binary_mut("tbvh_build_custom")?;
+        let (slot, header) = self.binary_mut("tbvh_build_custom")?;
         let count = source.primitive_count();
         if count == 0 {
             return Err(fail(
@@ -43,17 +46,16 @@ impl<'a> SingleHandle<'a> {
             ));
         }
         check_count(slot.callbacks, count)?;
-        let tree = BoundsBvh::from_callback_bounds(source, settings.to_build_settings()?, context);
-        slot.replace_bounds(tree.unbound());
-        Ok(())
+        slot.build_bounds(count, settings.to_build_settings()?, header, |i| {
+            source.bounds(i as u32)
+        })
     }
 
     /// Build from min/max pairs. The input boxes can be dropped immediately.
     /// Traversal requires [Self::set_custom_geometry].
     pub fn build_aabbs(&mut self, boxes: &[[Vec3; 2]]) -> Result<(), Code> {
         let settings = self.header.settings;
-        let context = self.header.context;
-        let slot = self.binary_mut("tbvh_build_aabbs")?;
+        let (slot, header) = self.binary_mut("tbvh_build_aabbs")?;
         if boxes.is_empty() {
             return Err(fail(
                 Code::InvalidArgument,
@@ -62,12 +64,9 @@ impl<'a> SingleHandle<'a> {
         }
         check_count(slot.callbacks, boxes.len())?;
         let settings = settings.to_build_settings()?;
-        let tree = match context {
-            Some(ctx) => Bvh::build_aabb_with_context(boxes, settings, &ctx),
-            None => Bvh::build_aabb_configured(boxes, settings),
-        };
-        slot.replace_bounds(tree.unbound());
-        Ok(())
+        slot.build_bounds(boxes.len(), settings, header, |i| {
+            (boxes[i][0], boxes[i][1])
+        })
     }
 }
 

@@ -10,7 +10,7 @@ use tinybvh_rust::{c_api::*, BvhContext};
 struct Pool {
     deny: usize,
     lists: AtomicUsize,
-    live: Mutex<[Option<usize>; 4]>,
+    live: Mutex<[Option<usize>; 7]>,
     log: Mutex<Vec<u8>>,
 }
 
@@ -18,6 +18,9 @@ fn index(part: HandlePart) -> usize {
     match part {
         HandlePart::Header => 0,
         HandlePart::Layout(_) => 1,
+        HandlePart::Nodes(2) => 4,
+        HandlePart::Indices(1) => 5,
+        HandlePart::Fragments(1) => 6,
         _ => unreachable!(),
     }
 }
@@ -168,7 +171,7 @@ pub(super) fn check(input: &mut &[u8]) {
             }
             assert!(set_error_callback(None).is_some());
             assert_eq!(Arc::strong_count(&pool), 1);
-            assert_eq!(*pool.live.lock().unwrap(), [None; 4]);
+            assert_eq!(*pool.live.lock().unwrap(), [None; 7]);
             let log = pool.log.lock().unwrap();
             assert_eq!(
                 log.as_slice(),

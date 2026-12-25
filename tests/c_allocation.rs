@@ -88,6 +88,9 @@ fn failed_list_and_placement_replacement_keep_the_previous_tree() {
         [
             BlasList(2),
             BlasList(3),
+            HandlePart::Nodes(2),
+            HandlePart::Indices(1),
+            HandlePart::Fragments(1),
             HandlePart::Layout(tinybvh_rust::c_api::Layout::Double),
             BlasList(1),
             Header
@@ -768,3 +771,6 @@ fn gpu_optimize_replaces_ordered_vertices_and_propagates_refusal() {
     assert_eq!(pool.vertices.load(Relaxed), 2);
     assert_eq!(pool.live.load(Relaxed), 0);
 }
+
+#[path = "support/c_bounds_storage.rs"]
+mod bounds_storage;

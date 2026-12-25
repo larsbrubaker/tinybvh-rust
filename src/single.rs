@@ -252,24 +252,6 @@ fn configured_simd<'a>(
     Bvh::simd_weighted(g, settings, costs, pool)
 }
 
-impl BoundsBvh {
-    pub(crate) fn from_callback_bounds(
-        source: &dyn CustomGeometry,
-        settings: crate::BuildSettings,
-        context: Option<crate::BvhContext<'static>>,
-    ) -> Self {
-        Self::detach(match context {
-            Some(ctx) => Bvh::build_custom_with_context(source, settings, &ctx),
-            None => Bvh::build_custom_configured(source, settings),
-        })
-    }
-
-    pub(crate) fn unbound<'a>(self) -> Bvh<'a> {
-        let n = self.indices.len();
-        self.attach(geometry::Geometry::Custom(None, n))
-    }
-}
-
 pub(crate) enum BundleTree<'b, 'a> {
     Top(&'b Bvh<'a>),
     Cpu4(&'b CpuBvh<'a, 4>),

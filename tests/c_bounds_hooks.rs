@@ -10,6 +10,24 @@ thread_local! {
     static EVENTS: RefCell<Vec<u8>> = const {RefCell::new(Vec::new())};
 }
 
+struct Pool;
+impl HandleAllocator for Pool {
+    fn allocate<T>(&self, part: HandlePart) -> Option<Vec<T>> {
+        let event = match part {
+            HandlePart::Header | HandlePart::Layout(_) => None,
+            HandlePart::BlasList(1) | HandlePart::NodeCounter => Some(3),
+            HandlePart::Nodes(_) | HandlePart::Indices(_) | HandlePart::Fragments(_) => {
+                let bytes = size_of::<T>() * part.count();
+                assert_eq!(bytes % N, 0);
+                Some(u8::try_from(bytes / N).unwrap())
+            }
+            _ => panic!("unexpected request {part:?}"),
+        };
+        EVENTS.with_borrow_mut(|v| v.extend(event));
+        Some(Vec::with_capacity(part.count()))
+    }
+}
+
 fn inline(job: Box<dyn FnOnce() + Send>) {
     EVENTS.with_borrow_mut(|v| v.push(1));
     job();
@@ -58,7 +76,7 @@ macro_rules! snapshot {
         $input = &$input[end + 1..];
         assert_eq!(read::<1>(&mut $input), [status as u8]);
         if status == Code::Success {
-            assert_eq!(events, [1, 1, 1, 1, 1, 1, 1, 2]);
+            assert!(events.ends_with(&[1, 1, 1, 1, 1, 1, 1, 2]));
         } else {
             assert_eq!(status, Code::InvalidArgument);
             assert!(events.is_empty());
@@ -125,6 +143,29 @@ macro_rules! tlas {
 fn handle_bounds_and_instances_obey_copied_hooks() {
     let output = oracle();
     let mut input = output.as_slice();
+    macro_rules! layout {
+        ($ty:ty,$id:expr) => {{
+            use std::mem::{align_of, offset_of};
+            for offset in [
+                size_of::<$ty>(),
+                align_of::<$ty>(),
+                offset_of!($ty, transform),
+                offset_of!($ty, inverse),
+                offset_of!($ty, aabb_min),
+                offset_of!($ty, blas_index),
+                offset_of!($ty, aabb_max),
+                offset_of!($ty, mask),
+            ] {
+                assert_eq!(offset as u32, u32::from_ne_bytes(read(&mut input)));
+            }
+            let initialized = offset_of!($ty, mask) + size_of::<u32>();
+            let (record, rest) = input.split_at(initialized);
+            assert_eq!(record, &<$ty>::new($id).to_ne_bytes()[..initialized]);
+            input = rest;
+        }};
+    }
+    layout!(SingleInstance, u32::MAX);
+    layout!(DoubleInstance, u64::MAX);
     let settings = Settings {
         flags: BUILD_THREADED | BUILD_FULL_SWEEP,
         ..Default::default()
@@ -143,8 +184,14 @@ fn handle_bounds_and_instances_obey_copied_hooks() {
             parallel_for: None,
         };
         (
-            SingleHandle::new_with_context(Layout::Bvh as i32, &ctx).unwrap(),
-            DoubleHandle::new_with_context(Layout::Double as i32, &ctx).unwrap(),
+            SingleHandle::new_with_allocator(Layout::Bvh as i32, &ctx, std::sync::Arc::new(Pool))
+                .unwrap(),
+            DoubleHandle::new_with_allocator(
+                Layout::Double as i32,
+                &ctx,
+                std::sync::Arc::new(Pool),
+            )
+            .unwrap(),
         )
     };
     top.set_settings(settings).unwrap();

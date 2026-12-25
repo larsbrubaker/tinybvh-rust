@@ -1,6 +1,7 @@
 // Exercise the C handle's copied scheduler on BuildFromBounds, including
 // failed replacements. Only the binary layouts can build a TLAS.
 #include "tiny_bvh_c.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -9,6 +10,31 @@ static _Alignas(16) float boxes[N][8];
 static _Alignas(64) tbvh_instance items[N];
 static _Alignas(64) tbvh_instanced items_d[N];
 static uint32_t next;
+
+static tbvh_context base;
+static int recording;
+static void *request(size_t bytes, void *user) {
+    (void)user;
+    if (recording) {
+        // Small requests are the list and atomic counter. Both have
+        // language-specific representations. The three pools match exactly.
+        if (bytes < N) putchar(3);
+        else {
+            if (bytes % N || bytes / N > 255) abort();
+            putchar((int)(bytes / N));
+        }
+    }
+    return base.alloc(bytes, base.userdata);
+}
+
+#define INSTANCE_LAYOUT(T, init, id) do { \
+    uint32_t fields[] = { sizeof(T), _Alignof(T), offsetof(T, transform), \
+        offsetof(T, invTransform), offsetof(T, aabbMin), offsetof(T, blasIdx), \
+        offsetof(T, aabbMax), offsetof(T, mask) }; \
+    fwrite(fields, sizeof fields, 1, stdout); \
+    T record; init(&record, id); \
+    fwrite(&record, offsetof(T, mask) + sizeof record.mask, 1, stdout); \
+} while (0)
 
 static void spawn(void (*fn)(void*), const void* args, uint32_t bytes, void* user) {
     (void)bytes; (void)user;
@@ -50,6 +76,9 @@ static void snapshot(tbvh_bvh* h, tbvh_result status, size_t word) {
 }
 
 int main(void) {
+    INSTANCE_LAYOUT(tbvh_instance, tbvh_instance_init, UINT32_MAX);
+    INSTANCE_LAYOUT(tbvh_instanced, tbvh_instanced_init, UINT64_MAX);
+    tbvh_context_default(&base);
     for (uint32_t i = 0; i < N; ++i) {
         tbvh_instance_init(items+i, 0);
         tbvh_instanced_init(items_d+i, 0);
@@ -70,10 +99,12 @@ int main(void) {
         tbvh_bvh *h, *blas;
         tbvh_context ctx;
         tbvh_context_default(&ctx);
+        ctx.alloc = request;
         ctx.spawn = spawn;
         ctx.barrier = barrier;
         ctx.parallel_for = NULL;
         if (tbvh_create(layout, &ctx, &h) || tbvh_create(layout, NULL, &blas)) abort();
+        recording = 1;
         ctx.spawn = NULL;
         ctx.barrier = NULL;
         tbvh_build_settings s;
@@ -94,6 +125,7 @@ int main(void) {
                                      : tbvh_build_tlas(h, items, n, &blas, 1);
             snapshot(h, status, dbl ? 8 : 4);
         }
+        recording = 0;
         tbvh_destroy(h);
         tbvh_destroy(blas);
     }

@@ -77,11 +77,11 @@ impl Config {
             // The first member of each ray and instance has 64-byte alignment.
             sizeof_ray: size_of::<super::SingleRay>() as u32,
             sizeof_rayd: size_of::<super::DoubleRay>() as u32,
-            sizeof_instance: 192,
-            sizeof_instanced: 320,
+            sizeof_instance: size_of::<super::SingleInstance>() as u32,
+            sizeof_instanced: size_of::<super::DoubleInstance>() as u32,
             // Five callback pointers and one user pointer.
             sizeof_context: (6 * size_of::<usize>()) as u32,
-            sizeof_build_settings: 48,
+            sizeof_build_settings: size_of::<super::Settings>() as u32,
         }
     }
 

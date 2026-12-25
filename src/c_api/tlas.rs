@@ -1,5 +1,5 @@
 use super::{
-    fail, valid_placements, Bvh, Code, Handle, Instance, Placement, ProtocolIndex, Tree, FAR,
+    fail, valid_placements, Code, Handle, Instance, Placement, ProtocolIndex, Tree, FAR,
     TLAS_LAYOUT, TLAS_OP,
 };
 
@@ -64,7 +64,7 @@ impl<'a> Handle<'a> {
     /// Returning `None` or insufficient capacity reports [`Code::OutOfMemory`]
     /// without updating the instance records or replacing the previous tree.
     /// The handle allocator supplies the BLAS list before this callback
-    /// runs. Tree nodes still use standard Rust storage.
+    /// runs. A subsequent tree storage failure invalidates the handle.
     pub fn build_tlas_with_allocator(
         &mut self,
         instances: &mut [Placement],
@@ -122,18 +122,21 @@ impl<'a> Handle<'a> {
             .filter(|v| v.capacity() >= instances.len())
             .ok_or_else(oom)?;
         placements.clear();
-        for record in instances {
-            let mut instance =
-                list.as_slice()[record.blas_index as usize].placement(record.transform);
-            instance.mask = record.mask;
-            record.inverse = *instance.inverse();
-            (record.aabb_min, record.aabb_max) = instance.bounds();
-            placements.push(instance);
-        }
-        slot.replace_bounds(match self.header.context {
-            Some(ctx) => Bvh::build_owned_instances_with_context(placements, settings, &ctx),
-            None => Bvh::build_owned_instances(placements, settings),
-        });
+        slot.build_placements(
+            instances.len(),
+            settings,
+            &mut self.header,
+            placements,
+            |i| {
+                let record = &mut instances[i];
+                let mut instance =
+                    list.as_slice()[record.blas_index as usize].placement(record.transform);
+                instance.mask = record.mask;
+                record.inverse = *instance.inverse();
+                (record.aabb_min, record.aabb_max) = instance.bounds();
+                instance
+            },
+        )?;
         self.blases = Some(list);
         Ok(())
     }

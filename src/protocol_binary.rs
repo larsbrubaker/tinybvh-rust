@@ -49,12 +49,84 @@ impl<'a> ProtocolBinary<'a> {
         self.slot = next;
     }
 
-    pub(crate) fn replace_bounds(&mut self, next: Bvh<'a>) {
+    fn reserve_nodes(
+        &mut self,
+        header: &mut Buffer<Header>,
+        slots: usize,
+    ) -> Result<Box<BinaryBuffers>, Code> {
+        if let Some(storage) = self.buffers.take().filter(|b| b.slots >= slots) {
+            return Ok(storage);
+        }
+        BinaryBuffers::reserve(header, slots).ok_or_else(|| header.allocation_failed())
+    }
+
+    // BuildFromBounds reserves all three arrays before the first callback
+    // or instance update. Only the binned split phase can submit jobs.
+    pub(crate) fn build_bounds(
+        &mut self,
+        count: usize,
+        settings: crate::BuildSettings,
+        header: &mut Buffer<Header>,
+        mut bounds: impl FnMut(usize) -> (Vec3, Vec3),
+    ) -> Result<(), Code> {
+        let slots = crate::reload_policy::node_slots(count, true)
+            .ok_or_else(|| header.allocation_failed())?;
+        self.recover_buffers();
+        let mut storage = self.reserve_nodes(header, slots)?;
+        let previous = self.slot.release_ownership();
+        let mut root = Node {
+            tri_count: count as Index,
+            ..Node::empty()
+        };
+        let fragments = storage.fragments.vector();
+        fragments.clear();
+        fragments.extend((0..count).map(|i| {
+            let (min, max) = bounds(i);
+            root.grow(min, max);
+            Node {
+                min,
+                max,
+                ..Node::default()
+            }
+        }));
+        storage.presplit = Some(root);
+        let mut pool = previous.map(Bvh::into_build_pool).unwrap_or_default();
+        pool.context = header.context;
+        if pool.context.is_some() && pool.use_threads(count, settings.threads) {
+            storage.reserve_counter(header)?;
+        }
+        storage.attach(&mut pool);
+        let mut next = Bvh::build_in(
+            Geometry::Custom(self.callbacks, count),
+            settings.bounds_options(),
+            settings.costs,
+            settings.bins,
+            pool,
+        );
+        next.pool = Some(storage.slots);
         self.cache_faces = None;
         self.original = None;
-        self.release_buffers();
         self.slot = next.into();
-        self.bind();
+        self.buffers = Some(storage);
+        Ok(())
+    }
+
+    pub(crate) fn build_placements(
+        &mut self,
+        count: usize,
+        settings: crate::BuildSettings,
+        header: &mut Buffer<Header>,
+        mut placements: Vec<super::Instance<'a>>,
+        mut update: impl FnMut(usize) -> super::Instance<'a>,
+    ) -> Result<(), Code> {
+        self.build_bounds(count, settings, header, |i| {
+            let instance = update(i);
+            let bounds = instance.bounds();
+            placements.push(instance);
+            bounds
+        })?;
+        self.slot.tree_mut().unwrap().geometry = Storage::Instances(placements.into());
+        Ok(())
     }
 
     pub(crate) fn has_vertices(&self) -> bool {
@@ -188,6 +260,16 @@ pub(super) struct BinaryBuffers {
 }
 
 impl BinaryBuffers {
+    fn reserve_counter(&mut self, header: &mut Buffer<Header>) -> Result<(), Code> {
+        let mut counter: super::scheduled::Counter = header
+            .buffer(HandlePart::NodeCounter)
+            .ok_or_else(|| header.allocation_failed())?;
+        counter
+            .vector()
+            .push(std::sync::atomic::AtomicUsize::new(2));
+        self.counter = Some(counter);
+        Ok(())
+    }
     fn reserve(header: &Buffer<Header>, slots: usize) -> Option<Box<Self>> {
         let nodes = header.buffer(HandlePart::Nodes(slots))?;
         let indices = header.buffer(HandlePart::Indices(slots / 2))?;
@@ -487,13 +569,7 @@ impl<'a> ProtocolBinary<'a> {
             crate::reload_policy::node_slots(capacity, !spatial)
         }
         .ok_or_else(|| header.allocation_failed())?;
-        if self.buffers.as_ref().is_none_or(|b| b.slots < slots) {
-            self.buffers = None;
-            self.buffers = Some(
-                BinaryBuffers::reserve(header, slots).ok_or_else(|| header.allocation_failed())?,
-            );
-        }
-        let mut storage = self.buffers.take().unwrap();
+        let mut storage = self.reserve_nodes(header, slots)?;
         let mut actual = count;
         if let Some(factor) = factor.filter(|_| scalar) {
             let root = super::tree::prepare_into(geometry, storage.fragments.vector());
@@ -529,13 +605,7 @@ impl<'a> ProtocolBinary<'a> {
                     .ok_or_else(|| header.allocation_failed())?,
             );
         } else if !quick && scheduled {
-            let mut counter: super::scheduled::Counter = header
-                .buffer(HandlePart::NodeCounter)
-                .ok_or_else(|| header.allocation_failed())?;
-            counter
-                .vector()
-                .push(std::sync::atomic::AtomicUsize::new(2));
-            storage.counter = Some(counter);
+            storage.reserve_counter(header)?;
         }
         if supplied_simd {
             let builder = settings.simd.unwrap();
