@@ -84,6 +84,19 @@ macro_rules! check {
         // after early shadow exits, including exits with 255 pending children.
         tree.set_kernel(CpuKernel::Neon);
         let shadows = tree.occluded_batch(&rays, 1);
+        // One direction per 512-ray group. Each worker alternates between
+        // a deep early exit, a full drain, and hits around the inline limit.
+        for group in rays.chunks_exact(512) {
+            let order = [0, 256, 238, 239, 240, 241, 255, 256];
+            let input: Vec<_> = order.iter().cycle().take(1024).map(|&i| group[i]).collect();
+            for workers in [1, 4] {
+                let actual = tree.occluded_batch(&input, workers);
+                assert_eq!(actual.len(), input.len());
+                for (i, hit) in actual.into_iter().enumerate() {
+                    assert_eq!(hit, shadows[order[i % order.len()]]);
+                }
+            }
+        }
         let costs = tree.intersect_batch(&mut rays, 1);
         for (i, result) in expected.into_iter().enumerate() {
             assert_eq!((shadows[i], record(rays[i])), result, "query={i}");

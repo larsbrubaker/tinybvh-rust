@@ -3,6 +3,22 @@ use vstd::prelude::*;
 
 verus! {
 
+// A deferred child may cross the inline boundary. Only the prefix below
+// top is live on return. The popped slot itself may contain stale data.
+fn shadow_round_trip<const N: usize>(
+    local: &mut [u32; N], spill: &mut Vec<u32>, top: usize, child: u32,
+) -> (r: u32)
+    requires old(spill)@.len() == if top > N { top - N } else { 0int },
+    ensures
+        r == child,
+        final(spill)@ == old(spill)@,
+        forall|i:int| 0 <= i < N && i < top ==> final(local)@[i] == old(local)@[i],
+{
+    crate::arm_stack::push(local, spill, top, child);
+    crate::arm_stack::pop(local, spill, top)
+}
+
+
 // Model the low bit of each little-endian slab byte. The upper bits
 // are unconstrained, so both 0/1 and 0/255 byte encodings are covered.
 spec fn packed(a: bool, b: bool, c: bool, d: bool) -> u32 {

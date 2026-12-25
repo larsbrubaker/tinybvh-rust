@@ -11,7 +11,7 @@ impl<const M: usize> CpuBvh<'_, M> {
         &self,
         rays: &[Ray],
         flags: &mut [bool],
-        stack: &mut Vec<(u32, Float)>,
+        stack: &mut super::TraversalStack,
     ) {
         let inv = rays[0].reciprocal();
         macro_rules! run {
@@ -37,7 +37,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     pub(super) fn neon<const ANY: bool, const OCT: usize>(
         &self,
         ray: &mut Ray,
-        stack: &mut Vec<(u32, Float)>,
+        stack: &mut super::TraversalStack,
         inv: Vec3,
     ) -> i32 {
         debug_assert_eq!(M, 4);
@@ -47,7 +47,12 @@ impl<const M: usize> CpuBvh<'_, M> {
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
         // Only deeper paths need the worker's reusable spill vector.
         // A previous shadow ray may have returned with children pending.
-        stack.clear();
+        if ANY {
+            stack.shadows.clear();
+        } else {
+            stack.entries.clear();
+        }
+        let mut shadows = [0u32; 16];
         let mut local = [(0u32, 0. as Float); 8];
         let mut top = 0;
         let mut addr = 0u32;
@@ -93,8 +98,21 @@ impl<const M: usize> CpuBvh<'_, M> {
                 });
                 let mut push = |lane: usize| {
                     if active(lane) {
-                        let child = (word(lane), if ANY { 0. } else { near[lane] });
-                        crate::arm_stack::push(&mut local, stack, top, child);
+                        if ANY {
+                            crate::arm_stack::push(
+                                &mut shadows,
+                                &mut stack.shadows,
+                                top,
+                                word(lane),
+                            );
+                        } else {
+                            crate::arm_stack::push(
+                                &mut local,
+                                &mut stack.entries,
+                                top,
+                                (word(lane), near[lane]),
+                            );
+                        }
                         top += 1;
                     }
                 };
@@ -130,8 +148,12 @@ impl<const M: usize> CpuBvh<'_, M> {
             }
             while top > 0 {
                 top -= 1;
-                let (child, d) = crate::arm_stack::pop(&local, stack, top);
-                if ANY || d <= ray.hit.t {
+                if ANY {
+                    addr = crate::arm_stack::pop(&shadows, &mut stack.shadows, top);
+                    continue 'walk;
+                }
+                let (child, d) = crate::arm_stack::pop(&local, &mut stack.entries, top);
+                if d <= ray.hit.t {
                     addr = child;
                     continue 'walk;
                 }

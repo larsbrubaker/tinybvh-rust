@@ -52,6 +52,14 @@ impl PackThreads {
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct CacheLine(pub [u8; 64]);
 
+// One worker reuses its spill storage across a batch. Only the ARM
+// shadow kernel can omit the distance from each deferred child.
+#[derive(Default)]
+pub(super) struct TraversalStack {
+    entries: Vec<(u32, Float)>,
+    shadows: Vec<u32>,
+}
+
 #[path = "cpu_traversal.rs"]
 mod traversal;
 

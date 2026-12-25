@@ -5,14 +5,14 @@ use super::{
 use crate::octant_sort::index;
 
 impl<const M: usize> CpuBvh<'_, M> {
-    // NEON stores the first eight children locally in each traversal.
+    // ARM traversal only allocates when the inline stack overflows.
     #[inline]
-    pub(super) fn traversal_stack(&self) -> Vec<(u32, Float)> {
-        if self.kernel == CpuKernel::Neon {
-            Vec::new()
-        } else {
-            Vec::with_capacity(32)
+    pub(super) fn traversal_stack(&self) -> super::TraversalStack {
+        let mut stack = super::TraversalStack::default();
+        if self.kernel != CpuKernel::Neon {
+            stack.entries.reserve(32);
         }
+        stack
     }
 
     pub fn intersect(&self, ray: &mut Ray) -> i32 {
@@ -58,7 +58,7 @@ impl<const M: usize> CpuBvh<'_, M> {
     pub(in super::super) fn trace<const ANY: bool>(
         &self,
         ray: &mut Ray,
-        stack: &mut Vec<(u32, Float)>,
+        stack: &mut super::TraversalStack,
     ) -> i32 {
         let inv = ray.reciprocal();
         self.trace_octant::<ANY>(
@@ -72,12 +72,14 @@ impl<const M: usize> CpuBvh<'_, M> {
     fn trace_octant<const ANY: bool>(
         &self,
         ray: &mut Ray,
-        stack: &mut Vec<(u32, Float)>,
+        stack: &mut super::TraversalStack,
         inv: Vec3,
         octant: usize,
     ) -> i32 {
         match self.kernel {
-            CpuKernel::Scalar => self.kernel::<ANY, false, false>(ray, stack, inv, octant),
+            CpuKernel::Scalar => {
+                self.kernel::<ANY, false, false>(ray, &mut stack.entries, inv, octant)
+            }
             CpuKernel::Neon => {
                 // As in upstream IntersectOctant, specialize the ARM loop so
                 // each axis can use fixed offsets for its near and far faces.
@@ -93,8 +95,10 @@ impl<const M: usize> CpuBvh<'_, M> {
                     _ => unreachable!(),
                 }
             }
-            CpuKernel::Sse42 => self.kernel::<ANY, true, false>(ray, stack, inv, octant),
-            CpuKernel::Avx2 => self.kernel::<ANY, true, true>(ray, stack, inv, octant),
+            CpuKernel::Sse42 => {
+                self.kernel::<ANY, true, false>(ray, &mut stack.entries, inv, octant)
+            }
+            CpuKernel::Avx2 => self.kernel::<ANY, true, true>(ray, &mut stack.entries, inv, octant),
         }
     }
     fn kernel<const ANY: bool, const X86: bool, const FUSED: bool>(

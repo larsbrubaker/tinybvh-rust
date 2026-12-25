@@ -286,7 +286,7 @@ impl BundleTree<'_, '_> {
             return cpu::packets::protocol::<ANY>(tree, rays, flags);
         }
         // Scalar dispatch commits each lane before validating the next.
-        let mut stack = Vec::new();
+        let mut stack = cpu::TraversalStack::default();
         let mut cost = 0;
         for (ray, flag) in rays.iter_mut().zip(flags) {
             let (steps, blocked) = match self {
