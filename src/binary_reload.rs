@@ -10,6 +10,33 @@ use crate::{
     BuildSettings, SahCosts,
 };
 
+impl<'b> BinaryImage<'b> {
+    fn tree_len(&self) -> Result<usize> {
+        use super::{number, INDICES, USED, W};
+        crate::reload_policy::tree_bytes(
+            number(&self.image, USED)?,
+            number(&self.image, INDICES)?,
+            W,
+        )
+        .ok_or_else(invalid)
+    }
+
+    // Member Load releases the receiver before reading the tree. A short
+    // read leaves the embedded vertex count at zero. Keep just the header
+    // for the cleared state without allocating for absent nodes or IDs.
+    fn member(bytes: &'b [u8], supplied: Option<(usize, bool)>) -> Result<Self> {
+        let mut rest = bytes;
+        let file = Self::header(&mut rest)?;
+        if !needs_payload(supplied, file.n, file.indexed, file.is_tlas()) {
+            return Ok(file);
+        }
+        if supplied.is_none() && rest.len() < file.tree_len()? {
+            return Ok(file);
+        }
+        file.payload(rest, supplied.is_some())
+    }
+}
+
 #[derive(Debug)]
 enum Contents<'a> {
     Loaded(Bvh<'a>),
@@ -300,7 +327,7 @@ impl<'a> BvhSlot<'a> {
         mut reader: impl std::io::Read,
         supplied: (usize, bool),
     ) -> Result<Vec<u8>> {
-        use super::{number, INDICES, OBJECT, USED, W};
+        use super::{number, OBJECT, W};
         use std::io::Read;
         let mut data = vec![0; 4 + W + OBJECT];
         let (prefix, object) = data.split_at_mut(4 + W);
@@ -315,12 +342,7 @@ impl<'a> BvhSlot<'a> {
         if !needs_payload(Some(supplied), file.n, file.indexed, file.is_tlas()) {
             return Ok(data);
         }
-        let len = crate::reload_policy::tree_bytes(
-            number(&file.image, USED)?,
-            number(&file.image, INDICES)?,
-            W,
-        )
-        .ok_or_else(invalid)?;
+        let len = file.tree_len()?;
         let got = reader.take(len as u64).read_to_end(&mut data)?;
         require(got == len)?;
         Ok(data)
@@ -397,11 +419,7 @@ impl<'a> BvhSlot<'a> {
         supplied: Option<(usize, bool)>,
         resolve: impl FnOnce(Option<Geometry<'b>>) -> Result<Storage<'a>>,
     ) -> Result<()> {
-        let mut remaining = bytes;
-        let mut file = BinaryImage::header(&mut remaining)?;
-        if needs_payload(supplied, file.n, file.indexed, file.is_tlas()) {
-            file = file.payload(remaining, supplied.is_some())?;
-        }
+        let file = BinaryImage::member(bytes, supplied)?;
         let (opacity, watertight) = self.options();
         match action(
             supplied,
@@ -439,7 +457,7 @@ impl<'a> ProtocolBinary<'a> {
     // index kind. Only request buffers after confirming the payload fits.
     pub(crate) fn load_handle(
         &mut self,
-        mut bytes: &[u8],
+        bytes: &[u8],
         input: Option<ProtocolInput<'a>>,
         header: &Buffer<Header>,
     ) -> Result<bool> {
@@ -449,16 +467,14 @@ impl<'a> ProtocolBinary<'a> {
             None => None,
         };
         let supplied = geometry.map(|g| (g.count(), g.indexed()));
-        let mut file = BinaryImage::header(&mut bytes)?;
-        if needs_payload(supplied, file.n, file.indexed, file.is_tlas()) {
-            file = file.payload(bytes, geometry.is_some())?;
-        }
+        let file = BinaryImage::member(bytes, supplied)?;
         let (operation, allocate) = crate::reload_policy::load_plan(
             supplied,
             file.n,
             file.indexed,
             file.embedded.is_some(),
             file.is_tlas(),
+            !file.raw.is_empty(),
         );
         if matches!(operation, Action::Keep) {
             return Err(invalid());
@@ -619,6 +635,24 @@ fn external_reload_needs_exactly_the_tree_and_ids() {
             cut == bytes.len(),
             "embedded prefix {cut}"
         );
+    }
+    for cut in object_end..=end {
+        for owned in [false, true] {
+            let mut live = BvhSlot::default();
+            live.reload(&bytes).unwrap();
+            let result = if owned {
+                live.reload_owned(&bytes[..cut])
+            } else {
+                live.reload(&bytes[..cut])
+            };
+            assert!(result.is_err(), "short tree at {cut}");
+            assert!(live.tree().is_none() && live.cleared_bounds().is_some());
+            live.reload(&bytes).unwrap();
+            assert_eq!(
+                live.tree().unwrap().primitive_indices(),
+                tree.primitive_indices()
+            );
+        }
     }
     let mut damaged = bytes[..end].to_vec();
     damaged[end - super::W..].fill(0xff);

@@ -61,13 +61,17 @@ pub(crate) fn needs_payload(
 
 // The tree buffers precede the geometry trailer in BVH::Load. The only
 // failure after requesting them is an absent embedded vertex array.
+// A short tree cannot supply embedded records. Do not allocate for it.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        embedded ==> complete,
+        supplied.is_some() && !tlas && supplied.unwrap() == (count, indexed) ==> complete,
     ensures
         (r.0 is Keep) == (supplied.is_some() && supplied.unwrap().0 != count),
         (r.0 is Decode) == (!tlas &&
             (if supplied.is_some() { supplied.unwrap() == (count,indexed) } else { embedded })),
-        r.1 == (!tlas && (supplied.is_none() || supplied.unwrap() == (count,indexed))),
-        (r.1 && (r.0 is Clear)) == (!tlas && supplied.is_none() && !embedded),
+        r.1 == (complete && !tlas && (supplied.is_none() || supplied.unwrap() == (count,indexed))),
+        (r.1 && (r.0 is Clear)) == (complete && !tlas && supplied.is_none() && !embedded),
         (r.0 is Decode) ==> r.1,
         (r.0 is Keep) ==> !r.1,
 ))]
@@ -77,10 +81,11 @@ pub(crate) fn load_plan(
     indexed: bool,
     embedded: bool,
     tlas: bool,
+    complete: bool,
 ) -> (Action, bool) {
     (
         action(supplied, count, indexed, embedded, tlas),
-        needs_payload(supplied, count, indexed, tlas),
+        complete && needs_payload(supplied, count, indexed, tlas),
     )
 }
 

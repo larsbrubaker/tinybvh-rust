@@ -131,7 +131,19 @@ macro_rules! cases {
             let end = n - payload - 8;
             let mut empty = image.to_vec();
             empty[end..end + 4].fill(0);
-            let lengths = [n, n - 1, end + 8, end + 4, end, header, header + 1, end - 1];
+            let ids = end - 2 * size_of::<$index>();
+            let lengths = [
+                n,
+                n - 1,
+                end + 8,
+                end + 4,
+                end,
+                header,
+                header + 1,
+                end - 1,
+                ids,
+                ids - 1,
+            ];
             let normal = lengths.map(|len| (&image[..len], false));
             let missing = [1, 4, 7, 8].map(|size| (&empty[..end + size], true));
             for (image, zero_count) in normal.into_iter().chain(missing) {
@@ -143,10 +155,10 @@ macro_rules! cases {
                     if zero_count && mode != 3 {
                         continue;
                     }
-                    if len < end && !matches!(mode, 1 | 2 | 4) {
+                    if len < end && mode == 0 {
                         continue;
                     }
-                    if !zero_count && mode == 3 && len != n && len != end {
+                    if !zero_count && mode == 3 && len != n && len > end {
                         continue;
                     }
                     let mut h = if $custom {

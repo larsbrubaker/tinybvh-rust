@@ -51,23 +51,24 @@ static void run(int dbl, int indexed, const char *prefix) {
     const uint32_t header = dbl ? 4 + 8 + 464 : 4 + 4 + 400;
     const uint32_t end = n - payload - 8;
     const uint32_t lengths[] = {n, n - 1, end + 8, end + 4, end,
-                                header, header + 1, end - 1, end + 1, end + 4, end + 7, end + 8};
+                                header, header + 1, end - 1, end - 2 * (dbl ? 8 : 4),
+                                end - 2 * (dbl ? 8 : 4) - 1, end + 1, end + 4, end + 7, end + 8};
     for (unsigned cut = 0; cut < sizeof(lengths) / sizeof(*lengths); ++cut) {
         uint32_t len = lengths[cut];
         // A zero vertex count ends a geometry-free load before any
         // index payload is consumed, even if an index count remains.
-        const int empty = cut >= 8;
+        const int empty = cut >= 10;
         if (empty) memset(image + end, 0, 4);
         FILE *out = fopen(prefix, "wb");
         CHECK(out && fwrite(image, 1, len, out) == len && !fclose(out));
         for (unsigned mode = 0; mode < 5; ++mode) {
             if (empty && mode != 3) continue;
-            // Truncated trees are used only where the C++ loader returns
-            // before reading nodes, on an incompatible count or index kind.
-            if (len < end && mode != 1 && mode != 2 && mode != 4)
+            // A short node or ID read leaves vertCount zero. Without external
+            // geometry the loader clears the tree before any traversal.
+            if (len < end && mode == 0)
                 continue;
             // Only request embedded records if complete or both counts absent.
-            if (!empty && mode == 3 && cut != 0 && cut != 4)
+            if (!empty && mode == 3 && len != n && len > end)
                 continue;
             CHECK(!tbvh_create(dbl ? TBVH_LAYOUT_BVH_DOUBLE : TBVH_LAYOUT_BVH, NULL, &tree));
             s.c_int = 4;
