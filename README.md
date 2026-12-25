@@ -141,16 +141,28 @@ Median **milliseconds** across three benchmark passes, each using the median of 
 <!-- /timings -->
 
 <details>
-<summary>Linux x86-64 · BVH8 double-precision results at d2b2f96</summary>
+<summary>Linux x86-64 · BVH4 and BVH8 results at 21b085b</summary>
 
-The [native x86 job](https://github.com/larsbrubaker/tinybvh-rust/actions/runs/51828292563/job/160230938557) ran the same bunny workload with AVX2 and FMA available. These are median milliseconds from five timed runs after warmup. All hit, shadow and traversal cost comparisons matched. Hosted runner speeds vary, so compare the two languages within each row.
+The [native x86 job](https://github.com/larsbrubaker/tinybvh-rust/actions/runs/51848060917/job/160294153690) ran the same bunny workload with AVX2 and FMA available. These are median milliseconds from five timed runs after warmup. All hit, shadow and traversal cost comparisons matched. Hosted runner speeds vary, so compare the two languages within each row.
 
-| BVH8 f64 | C++ · 1 worker | Rust · 1 worker | C++ · 4 workers | Rust · 4 workers |
-| :--- | ---: | ---: | ---: | ---: |
-| Closest hit | 10.29 | 9.63 | 3.90 | 3.93 |
-| Occlusion | 9.19 | 8.46 | 3.65 | 3.13 |
-| Closest hit with opacity | 17.83 | 16.84 | 6.39 | 6.24 |
-| Occlusion with opacity | 16.44 | 15.32 | 6.15 | 5.33 |
+| Layout | Query | C++ · 1 worker | Rust · 1 worker | C++ · 4 workers | Rust · 4 workers |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| BVH4 f32 | Closest hit | 5.14 | 5.78 | 1.95 | 2.54 |
+| BVH4 f32 | Occlusion | 3.52 | 5.22 | 1.33 | 2.00 |
+| BVH4 f32 | Closest hit with opacity | 10.26 | 11.31 | 3.58 | 4.54 |
+| BVH4 f32 | Occlusion with opacity | 7.61 | 10.09 | 2.87 | 3.92 |
+| BVH4 f64 | Closest hit | 5.55 | 6.36 | 2.18 | 2.71 |
+| BVH4 f64 | Occlusion | 4.12 | 6.52 | 1.56 | 2.44 |
+| BVH4 f64 | Closest hit with opacity | 10.94 | 11.69 | 4.07 | 4.71 |
+| BVH4 f64 | Occlusion with opacity | 7.99 | 12.34 | 3.26 | 4.73 |
+| BVH8 f32 | Closest hit | 4.38 | 6.79 | 1.74 | 2.78 |
+| BVH8 f32 | Occlusion | 3.56 | 6.64 | 1.39 | 2.27 |
+| BVH8 f32 | Closest hit with opacity | 8.16 | 11.62 | 3.05 | 4.70 |
+| BVH8 f32 | Occlusion with opacity | 7.44 | 11.75 | 2.76 | 4.27 |
+| BVH8 f64 | Closest hit | 8.19 | 7.76 | 3.29 | 3.40 |
+| BVH8 f64 | Occlusion | 7.86 | 8.31 | 3.40 | 2.92 |
+| BVH8 f64 | Closest hit with opacity | 13.91 | 12.30 | 5.29 | 5.19 |
+| BVH8 f64 | Occlusion with opacity | 13.38 | 14.19 | 5.63 | 5.16 |
 
 </details>
 
