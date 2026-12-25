@@ -65,6 +65,7 @@ fn voxel_reference() {
     fs::remove_file(exe).unwrap();
     assert!(out.status.success());
     let (image, fields) = out.stdout.split_at(800 * 600 * 4);
+    let (states, fields) = fields.split_at(5 * 32);
     assert_eq!(fields.len(), rays.len() * 60);
     let data = Command::new("gzip")
         .args(["-cd", "cpp-reference/testdata/voxels/legocar.bin"])
@@ -92,6 +93,23 @@ fn voxel_reference() {
         }
     }
     grid.update_top_grid();
+    for (n, bytes) in [0, 1, 4, 0, 1].into_iter().zip(states.chunks_exact(32)) {
+        grid.set_opacity_micro_maps(&[0], n);
+        let actual = [
+            grid.cache_header(),
+            grid.is_refittable() as u32,
+            grid.is_rebuildable() as u32,
+            grid.may_have_holes() as u32,
+            grid.has_ordered_nodes() as u32,
+            grid.is_over_aabbs() as u32,
+            grid.is_over_indices() as u32,
+            grid.has_opacity_micro_maps() as u32,
+        ];
+        assert_eq!(
+            actual,
+            std::array::from_fn(|i| u32::from_ne_bytes(bytes.as_chunks::<4>().0[i]))
+        );
+    }
     use tinybvh_rust::{Bvh, Instance};
     let instances = [
         Instance::from_voxels(

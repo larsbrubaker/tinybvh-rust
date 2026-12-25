@@ -93,11 +93,13 @@ fn compare(format: CwFormat) {
             127 | 8193 => DynamicCwBvh::build_strided(slice, None, cfg, format),
             _ => DynamicCwBvh::build(&geometry, cfg, format),
         };
+        tree.set_opacity_micro_maps(&vec![0; 2 * n], 7);
         for pass in 0..3 {
             if pass == 1 {
                 tree.optimize(1, 8);
             }
             if pass == 2 {
+                tree.set_opacity_micro_maps(&[], 0);
                 tree.optimize(3, 2);
             }
             let mut check = |actual, label: &str| {
@@ -137,9 +139,14 @@ fn compare(format: CwFormat) {
             }
             let packed = tree.packed();
             assert_eq!(packed.costs(), cfg.costs);
-            check(packed.allocated_blocks() as u32, "node capacity");
+
             let mut bytes = Vec::new();
             packed.save(&mut bytes).unwrap();
+            check(
+                u32::from_ne_bytes(bytes[188..192].try_into().unwrap()),
+                "opacity resolution",
+            );
+            check(packed.allocated_blocks() as u32, "node capacity");
             check(
                 u32::from_ne_bytes(bytes[848..852].try_into().unwrap()),
                 "triangle capacity",

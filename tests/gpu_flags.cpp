@@ -39,6 +39,8 @@ int main(int argc, char **argv) {
         if (!source.Save(argv[1], true))
             return 4;
         dump(BVH_GPU::Load(argv[1]));
+        external.SetOpacityMicroMaps(nullptr, 0);
+        dump(external);
         external.Optimize(1, 8);
         dump(external);
 
@@ -46,7 +48,11 @@ int main(int argc, char **argv) {
         gpu.settings.enableThreading = gpu.settings.useSIMDifavailable = false;
         gpu.Build(v.data(), n);
         dump(gpu);
+        gpu.SetOpacityMicroMaps(maps.data(), 1);
+        dump(gpu);
         gpu.Optimize(1, 8);
+        dump(gpu);
+        gpu.SetOpacityMicroMaps(nullptr, 0);
         dump(gpu);
         gpu.BuildHQ(v.data(), faces.data(), n);
         dump(gpu);
@@ -65,6 +71,8 @@ int main(int argc, char **argv) {
         BVH_GPU fresh;
         fresh.settings.enableThreading = false;
         fresh.BuildAABB(boxes.data(), n);
+        dump(fresh);
+        fresh.SetOpacityMicroMaps(maps.data(), 1);
         dump(fresh);
         fresh.Optimize(1, 8);
         dump(fresh);

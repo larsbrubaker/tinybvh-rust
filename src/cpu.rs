@@ -312,7 +312,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             source.binary(),
             source.wide(),
             settings.threads,
-            source.binary().opacity,
+            source.opacity,
             settings.costs,
             Vec::new(),
         );

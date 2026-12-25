@@ -50,7 +50,60 @@ pub(super) struct Opacity<'a> {
     n: u32,
     stride: usize,
 }
+// A standalone MBVH has no lifetime tied to its input. Keep the map
+// words (including edge padding) alive independently of later BVH2 edits.
+#[derive(Clone, Debug)]
+pub(super) struct MapSnapshot {
+    data: std::sync::Arc<[u32]>,
+    resolution: u32,
+    stride: usize,
+}
+
+impl MapSnapshot {
+    pub(super) fn view(&self) -> Opacity<'_> {
+        Opacity {
+            data: &self.data,
+            n: self.resolution,
+            stride: self.stride,
+        }
+    }
+}
+
+// GPU layouts do not sample map words. Their source is read-only to
+// callers, so retain only the conflict result until the next conversion.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct MapConflict(bool);
+impl MapConflict {
+    pub(super) fn new(source: Option<Opacity<'_>>, data: &[u32], resolution: u32) -> Self {
+        Self(source.is_some_and(|src| {
+            crate::wide_state::map_conflict(resolution, src.n, src.data.as_ptr() == data.as_ptr())
+        }))
+    }
+    pub(super) fn check(self) {
+        assert!(
+            !self.0,
+            "CopyBasePropertiesFrom( .. ), source and target have different opacity micromaps."
+        );
+    }
+}
+
 impl<'a> Opacity<'a> {
+    // CopyBasePropertiesFrom compares the starting address and subdivision.
+    // Two different slices containing identical words still conflict.
+    pub(super) fn inherit(destination: Option<Self>, source: Option<Self>) -> Option<Self> {
+        if let Some(dst) = destination {
+            MapConflict::new(source, dst.data, dst.n).check();
+        }
+        destination.or(source)
+    }
+
+    pub(super) fn snapshot(self) -> MapSnapshot {
+        MapSnapshot {
+            data: self.data.into(),
+            resolution: self.n,
+            stride: self.stride,
+        }
+    }
     pub(super) fn new(data: &'a [u32], resolution: u32, triangles: usize) -> Option<Self> {
         if resolution == 0 {
             return None;

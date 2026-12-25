@@ -4,7 +4,7 @@
 use super::super::{
     cache::HEADER,
     geometry::{Faces, Geometry},
-    triangle::Opacity,
+    triangle::{MapSnapshot, Opacity},
 };
 use super::{
     BuildSettings, Bvh, DynamicMbvh, Index, Mbvh, Triangle, Vec3, VertexSlice, WideOptions,
@@ -64,7 +64,7 @@ impl LayoutState {
 enum Storage<'a, const M: usize> {
     Empty {
         wide: LayoutState,
-        opacity_resolution: u32,
+        opacity: Option<MapSnapshot>,
         build_state: (Index, bool),
         binary: LayoutState,
     },
@@ -98,7 +98,7 @@ impl<const M: usize> Default for MbvhSlot<'_, M> {
         assert!(M == 4 || M == 8);
         Self {
             storage: Storage::Empty {
-                opacity_resolution: 0,
+                opacity: None,
                 build_state: (0, true),
                 wide: LayoutState::empty(HEADER + (3 << 24)),
                 binary: LayoutState::empty(HEADER),
@@ -116,6 +116,7 @@ impl<'a, const M: usize> From<DynamicMbvh<'a, M>> for MbvhSlot<'a, M> {
             binary,
             wide,
             options,
+            ..
         } = tree;
         Self {
             options,
@@ -197,7 +198,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             Some((wide, binary)) => Storage::Alias { wide, binary },
             None => Storage::Empty {
                 wide: source.wide_state(),
-                opacity_resolution: source.opacity_resolution(),
+                opacity: source.opacity().cloned(),
                 build_state: source.build_state(),
                 binary: source.binary_state(),
             },
@@ -245,12 +246,10 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         }
     }
 
-    fn opacity_resolution(&self) -> u32 {
+    fn opacity(&self) -> Option<&MapSnapshot> {
         match &self.storage {
-            Storage::Empty {
-                opacity_resolution, ..
-            } => *opacity_resolution,
-            _ => self.wide().unwrap().opacity_resolution,
+            Storage::Empty { opacity, .. } => opacity.as_ref(),
+            _ => self.wide().unwrap().opacity.as_ref(),
         }
     }
 
@@ -280,7 +279,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
         self.layers()?;
         let empty = Storage::Empty {
             wide: self.wide_state().released(),
-            opacity_resolution: self.opacity_resolution(),
+            opacity: self.opacity().cloned(),
             build_state: self.build_state(),
             binary: self.binary_state().released(),
         };
@@ -327,7 +326,7 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
     fn replace(&mut self, geometry: Geometry<'a>, settings: BuildSettings) {
         let (wide_map, retain) = after_rebuild(
             self.owns_binary,
-            self.opacity_resolution(),
+            self.opacity().map_or(0, |map| map.view().resolution()),
             self.binary_map.map_or(0, Opacity::resolution),
         );
         let retain = retain != 0;
@@ -373,7 +372,15 @@ impl<'a, const M: usize> MbvhSlot<'a, M> {
             settings.minimize_mem_use,
             old.as_mut(),
         );
-        wide.opacity_resolution = wide_map;
+        if let Some(map) = self.opacity() {
+            wide.opacity = Some(map.clone());
+        }
+        debug_assert_eq!(
+            wide_map,
+            wide.opacity
+                .as_ref()
+                .map_or(0, |map| map.view().resolution())
+        );
         *self = Self {
             storage: Storage::Owned { binary, wide },
             options,

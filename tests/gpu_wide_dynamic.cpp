@@ -53,8 +53,12 @@ template<class Tree, int M> void test() {
             emit(t.usedBlocks);
             for(unsigned i=0;i<t.usedBlocks;i++) emit(blocks[i]);
         };
+        std::vector<uint32_t> maps(n*2);
+        t.SetOpacityMicroMaps(maps.data(), 7);
         for(int stage=0;stage<(n==1?1:3);stage++) {
+            if(stage==2) t.SetOpacityMicroMaps(nullptr, 0);
             if(stage) t.Optimize(3-stage,4-stage);
+            emit(t.opmapN);
             if constexpr(M==4) snapshot(t.bvh4,t.bvh4Data);
             else snapshot(t.bvh8,t.bvh8Data);
         }

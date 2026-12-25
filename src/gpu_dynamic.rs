@@ -1,5 +1,5 @@
 // BVH_GPU::Build, Optimize and SAHCost, tiny_bvh_base.h.
-use super::super::Instance;
+use super::super::{triangle::MapConflict, Instance};
 use super::{BuildSettings, Bvh, GpuBvh, SahCosts, Triangle, Vec3, VertexSlice};
 
 /// Two-way GPU buffers with the source BVH2 retained for optimization and SAH.
@@ -9,6 +9,7 @@ use super::{BuildSettings, Bvh, GpuBvh, SahCosts, Triangle, Vec3, VertexSlice};
 pub struct DynamicGpuBvh<'a> {
     binary: Bvh<'a>,
     gpu: GpuBvh,
+    conflict: MapConflict,
     threads: usize,
 }
 
@@ -67,8 +68,15 @@ impl<'a> DynamicGpuBvh<'a> {
         Self {
             binary,
             gpu,
+            conflict: MapConflict::default(),
             threads,
         }
+    }
+
+    /// Change the GPU flag independently of the retained binary hierarchy.
+    pub fn set_opacity_micro_maps(&mut self, data: &[u32], resolution: u32) {
+        self.conflict = MapConflict::new(self.binary.opacity, data, resolution);
+        self.gpu.set_opacity_micro_maps(data, resolution);
     }
 
     pub fn binary(&self) -> &Bvh<'a> {
@@ -106,7 +114,10 @@ impl<'a> DynamicGpuBvh<'a> {
     ) {
         self.binary
             .optimize_in(iterations, mu, 0.1, self.threads, ctx);
-        self.gpu.flags = super::GpuFlags::from_tree(&self.binary);
+        self.conflict.check();
+        let mut flags = super::GpuFlags::from_tree(&self.binary);
+        flags.opacity |= self.gpu.flags.opacity;
+        self.gpu.flags = flags;
         self.gpu.update(&self.binary, false);
     }
 }
@@ -116,6 +127,7 @@ impl<'a> DynamicGpuBvh<'a> {
 /// ordered triangle buffer and provides no built-in ray intersections.
 #[derive(Debug)]
 pub struct GpuBoundsBvh {
+    opacity: bool,
     binary: super::super::BoundsBvh,
     nodes: Vec<super::GpuNode>,
     threads: usize,
@@ -133,6 +145,7 @@ impl GpuBvh {
         let binary = Bvh::build_aabb_configured(boxes, settings);
         let nodes = binary.gpu_nodes();
         GpuBoundsBvh {
+            opacity: false,
             binary,
             nodes,
             threads: settings.threads,
@@ -167,7 +180,7 @@ macro_rules! bounds_methods {
         pub fn optimize(&mut self, iterations: u32, mu: u32) {
             self.binary
                 .optimize_with_threads(iterations, mu, 0.1, self.threads);
-            let slots = self.binary_slots();
+            let slots = self.prepare_conversion();
             super::convert_nodes_into(self.binary.nodes(), &mut self.nodes, slots);
         }
     };
@@ -175,7 +188,11 @@ macro_rules! bounds_methods {
 
 impl GpuBoundsBvh {
     bounds_methods!();
-    fn binary_slots(&self) -> usize {
+    /// Bounds traversal never reads triangle map words.
+    pub fn set_opacity_micro_maps(&mut self, _data: &[u32], resolution: u32) {
+        self.opacity = resolution != 0;
+    }
+    fn prepare_conversion(&mut self) -> usize {
         self.binary.primitive_indices().len() * 2
     }
     fn flags(&self) -> super::GpuFlags {
@@ -184,7 +201,7 @@ impl GpuBoundsBvh {
             ordered: true,
             bounds: true,
             indexed: false,
-            opacity: false,
+            opacity: self.opacity,
         }
     }
 
@@ -198,6 +215,8 @@ impl GpuBoundsBvh {
 /// Leaf references encode at most 127 instances and a 24-bit offset.
 #[derive(Debug)]
 pub struct GpuInstanceBvh<'a> {
+    conflict: MapConflict,
+    opacity: bool,
     binary: Bvh<'a>,
     nodes: Vec<super::GpuNode>,
     threads: usize,
@@ -227,6 +246,17 @@ impl GpuBvh {
 impl<'a> GpuInstanceBvh<'a> {
     bounds_methods!();
 
+    /// Set GPU map presence independently of the source TLAS.
+    pub fn set_opacity_micro_maps(&mut self, data: &[u32], resolution: u32) {
+        self.conflict = MapConflict::new(self.binary.opacity, data, resolution);
+        self.opacity = resolution != 0;
+    }
+    fn prepare_conversion(&mut self) -> usize {
+        self.conflict.check();
+        self.opacity |= self.binary.has_opacity_micro_maps();
+        self.binary.bounded_pool()
+    }
+
     /// Convert an existing top-level tree, retaining its binary costs for
     /// SAH and optimization. A fresh GPU destination uses default costs.
     ///
@@ -234,10 +264,6 @@ impl<'a> GpuInstanceBvh<'a> {
     /// Panics if the source is not an instance hierarchy.
     pub fn from_bvh(binary: Bvh<'a>, threads: usize) -> Self {
         Self::from_bvh_with_pool(binary, threads, true)
-    }
-
-    fn binary_slots(&self) -> usize {
-        self.binary.bounded_pool()
     }
 
     /// Reserve for the used binary nodes when compact, or the entire binary pool.
@@ -251,6 +277,8 @@ impl<'a> GpuInstanceBvh<'a> {
         };
         super::convert_nodes_into(binary.nodes(), &mut nodes, slots);
         Self {
+            conflict: MapConflict::default(),
+            opacity: binary.has_opacity_micro_maps(),
             binary,
             nodes,
             threads,
@@ -259,7 +287,10 @@ impl<'a> GpuInstanceBvh<'a> {
     }
 
     fn flags(&self) -> super::GpuFlags {
-        super::GpuFlags::from_tree(&self.binary)
+        super::GpuFlags {
+            opacity: self.opacity,
+            ..super::GpuFlags::from_tree(&self.binary)
+        }
     }
 
     /// The retained hierarchy for closest-hit and occlusion queries.

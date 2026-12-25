@@ -1,5 +1,6 @@
 // MBVH::Build, Optimize and Refit, tiny_bvh_base.h.
 use super::geometry::{Faces, Geometry};
+use super::triangle::Opacity;
 use super::{Bvh, Index, Mbvh, Triangle, Vec3, VertexSlice, WideOptions};
 use crate::BuildSettings;
 
@@ -10,6 +11,7 @@ use crate::BuildSettings;
 pub struct DynamicMbvh<'a, const M: usize> {
     pub(super) binary: Bvh<'a>,
     wide: Mbvh<M>,
+    pub(super) opacity: Option<Opacity<'a>>,
     options: WideOptions<'static>,
 }
 
@@ -71,6 +73,7 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
             None => Mbvh::from_bvh_with_pool(&binary, options, true, exact),
         };
         Ok(Self {
+            opacity: binary.opacity,
             binary,
             wide,
             options,
@@ -86,6 +89,7 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
             ..Default::default()
         };
         Ok(Self {
+            opacity: binary.opacity,
             binary,
             wide,
             options,
@@ -100,6 +104,13 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
 
     pub fn wide(&self) -> &Mbvh<M> {
         &self.wide
+    }
+
+    /// Set this layout's opacity maps without changing the underlying BVH2.
+    /// A subsequent conversion inherits the binary maps if these are cleared.
+    pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
+        self.wide.set_opacity_micro_maps(data, resolution);
+        self.opacity = Opacity::new(data, resolution, self.binary.geometry.view().count());
     }
 
     /// Leaf spans in the wide tree address this permutation.
@@ -130,7 +141,11 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Result<(), crate::convert_tasks::TooDeep> {
         let exact = self.binary.memory_settings().1;
-        self.wide.reconvert(&self.binary, self.options, exact, ctx)
+        let maps = Opacity::inherit(self.opacity, self.binary.opacity);
+        self.wide
+            .reconvert(&self.binary, self.options, exact, ctx)?;
+        self.opacity = maps;
+        Ok(())
     }
 
     pub(super) fn prepare_cpu(&mut self, costs: crate::SahCosts) {

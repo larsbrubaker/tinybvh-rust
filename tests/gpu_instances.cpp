@@ -90,6 +90,8 @@ int main() {
                 gpu.Build(items.data(), n, mode & 1 ? nullptr : list, mode & 1 ? 0 : 1);
             }
             snapshot(gpu);
+            std::vector<uint32_t> maps(n, 1);
+            gpu.SetOpacityMicroMaps(maps.data(), 1);
             gpu.Optimize(2, 4);
             snapshot(gpu);
         }

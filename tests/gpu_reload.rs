@@ -61,7 +61,11 @@ fn native_reload_preserves_upload_state() {
             ($name:literal,$make:expr,$($blocks:ident),+) => {{
                 let mut tree=$make;
                 let native=fs::read(dir.join($name)).unwrap();
-                for (bytes,count) in [(&native,17),(&binary,37),(&native,37),(&initial,17)]{
+                for (bytes,count,change) in [
+                    (&native,17,None),(&binary,37,None),(&native,37,None),(&initial,17,None),
+                    (&native,37,Some(0)),(&native,17,Some(4)),(&native,37,None)
+                ]{
+                    if let Some(n)=change { tree.set_opacity_micro_maps(&[0;74], n); }
                     let ok=tree.reload(bytes,count).is_ok();
                     assert_eq!(ok as u32,stream.next().unwrap(),$name);
                     assert_eq!(tree.has_opacity_micro_maps() as u32,stream.next().unwrap());

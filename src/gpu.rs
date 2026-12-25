@@ -51,7 +51,7 @@ macro_rules! base_queries {
         pub fn is_over_indices(&self) -> bool {
             self.flags().indexed
         }
-        /// Reports maps on the source. GPU traversal ignores opacity.
+        /// Reports maps on this layout. GPU traversal ignores opacity.
         pub fn has_opacity_micro_maps(&self) -> bool {
             self.flags().opacity
         }
@@ -92,6 +92,11 @@ pub struct GpuBvh {
 }
 impl GpuBvh {
     base_queries!();
+    /// BVH_GPU records map presence but does not sample the words.
+    pub fn set_opacity_micro_maps(&mut self, _data: &[u32], resolution: u32) {
+        self.flags.opacity = resolution != 0;
+    }
+
     fn flags(&self) -> GpuFlags {
         self.flags
     }

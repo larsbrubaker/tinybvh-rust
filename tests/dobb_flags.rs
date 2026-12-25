@@ -45,7 +45,7 @@ fn direct_and_external_dobb_flags_and_opacity() {
             .collect();
         let maps: Vec<u32> = (0..n).map(|i| u32::from(i % 3 == 1)).collect();
         for indexed in [false, true] {
-            let mut sample = |tree: &DobbBvh<'_>| {
+            let mut sample = |tree: &DobbBvh<'_>, expected: &[u32]| {
                 let flags = [
                     tree.cache_header(),
                     tree.is_refittable() as u32,
@@ -69,7 +69,7 @@ fn direct_and_external_dobb_flags_and_opacity() {
                     let prim = if indexed { n - 1 - i } else { i };
                     assert_eq!(
                         blocked,
-                        !tree.has_opacity_micro_maps() || maps[prim as usize] != 0
+                        !tree.has_opacity_micro_maps() || expected[prim as usize] != 0
                     );
                     assert_eq!(blocked, hit.t < FAR);
                     assert_eq!(
@@ -91,11 +91,11 @@ fn direct_and_external_dobb_flags_and_opacity() {
             } else {
                 DobbBvh::build(&mesh, 1)
             };
-            sample(&direct);
+            sample(&direct, &maps);
             direct.set_opacity_micro_maps(&maps, 1);
-            sample(&direct);
+            sample(&direct, &maps);
             direct.set_opacity_micro_maps(&[], 0);
-            sample(&direct);
+            sample(&direct, &maps);
             for hq in [false, true] {
                 let mut tree = match (indexed, hq) {
                     (false, false) => Bvh::build(&mesh),
@@ -105,11 +105,22 @@ fn direct_and_external_dobb_flags_and_opacity() {
                 };
                 tree.set_opacity_micro_maps(&maps, 1);
                 tree.split_leaves(3);
-                let wide = Mbvh::<8>::from_bvh(&tree, 3);
+                let mut wide = Mbvh::<8>::from_bvh(&tree, 3);
+                sample(&DobbBvh::from_wide(&tree, &wide, false), &maps);
+                tree.set_opacity_micro_maps(&[], 0);
                 let mut external = DobbBvh::from_wide(&tree, &wide, false);
-                sample(&external);
+                sample(&external, &maps);
+                wide.set_opacity_micro_maps(&[], 0);
+                sample(&external, &maps);
+                tree.set_opacity_micro_maps(&maps, 1);
+                sample(&DobbBvh::from_wide(&tree, &wide, false), &maps);
+                let inverse: Vec<_> = maps.iter().map(|&x| 1 - x).collect();
+                wide.set_opacity_micro_maps(&inverse, 1);
+                let replaced = DobbBvh::from_wide(&tree, &wide, false);
+                drop(wide);
+                sample(&replaced, &inverse);
                 external.set_opacity_micro_maps(&[], 0);
-                sample(&external);
+                sample(&external, &maps);
             }
             let pattern: Vec<u32> = (0..2 * n)
                 .map(|i| 0x051e_af51u32.wrapping_add(i.wrapping_mul(0x9e37_79b9)))

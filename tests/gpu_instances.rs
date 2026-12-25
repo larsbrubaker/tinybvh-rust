@@ -150,6 +150,7 @@ fn gpu_instance_build_and_optimize() {
                 assert_eq!(gpu.nodes().len(), 1);
                 assert_eq!((gpu.nodes()[0].left >> 24) & 127, n.min(127) as u32);
             }
+            gpu.set_opacity_micro_maps(&vec![1; n], 1);
             gpu.optimize(2, 4);
             snapshot(&mut input, &gpu, n, mode, 1);
         }

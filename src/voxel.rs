@@ -14,6 +14,7 @@ pub struct VoxelSet {
     grid: Vec<u32>,
     bricks: Vec<[u32; 512]>,
     top: [u32; 16],
+    opacity: bool,
 }
 struct Walker<'a> {
     ray: &'a Ray,
@@ -83,7 +84,39 @@ impl VoxelSet {
             grid: vec![0; 32768],
             bricks: vec![[0; 512]],
             top: [0; 16],
+            opacity: false,
         }
+    }
+    /// BVHBase header for layout 9. VoxelSet has no native Save method.
+    pub fn cache_header(&self) -> u32 {
+        super::cache::HEADER + (8 << 24)
+    }
+    /// The inherited BVHBase flag. Update occupancy with [Self::update_top_grid].
+    pub fn is_refittable(&self) -> bool {
+        true
+    }
+    pub fn is_rebuildable(&self) -> bool {
+        true
+    }
+    pub fn may_have_holes(&self) -> bool {
+        false
+    }
+    pub fn has_ordered_nodes(&self) -> bool {
+        true
+    }
+    pub fn is_over_aabbs(&self) -> bool {
+        false
+    }
+    pub fn is_over_indices(&self) -> bool {
+        false
+    }
+    pub fn has_opacity_micro_maps(&self) -> bool {
+        self.opacity
+    }
+    /// Voxel traversal tests nonzero values and never reads triangle maps.
+    /// Only the inherited presence flag is observable.
+    pub fn set_opacity_micro_maps(&mut self, _data: &[u32], resolution: u32) {
+        self.opacity = resolution != 0;
     }
     /// Set a voxel. Zero clears its value but keeps its brick allocated.
     pub fn set(&mut self, x: usize, y: usize, z: usize, value: u32) {

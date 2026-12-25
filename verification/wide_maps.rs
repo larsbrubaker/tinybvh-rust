@@ -3,6 +3,20 @@ use vstd::prelude::*;
 
 verus! {
 
+// Applying the same map source again cannot change a successful result.
+// For a missing destination the second pass sees the inherited address.
+// Otherwise the original address comparison still applies.
+fn repeat_conversion(dst: u32, src: u32, same_start: bool) {
+    if !crate::wide_state::map_conflict(dst, src, same_start) {
+        let chosen = crate::wide_state::map_resolution(dst, src);
+        let conflict = crate::wide_state::map_conflict(chosen, src, dst == 0 || same_start);
+        let repeated = crate::wide_state::map_resolution(chosen, src);
+        assert(!conflict);
+        assert(repeated == chosen);
+    }
+}
+
+
 // More fragments cannot lower the initial request. Both encoders can
 // place their root and the largest possible first emission in that pool.
 // GFX12 additionally limits the entire address space to 2^28 blocks.

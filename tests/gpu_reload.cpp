@@ -32,6 +32,11 @@ template<class T> void check(const char* path) {
     record(receiver.Load("binary", 37));
     record(receiver.Load(path, 37));
     record(receiver.Load("initial", 17));
+    receiver.SetOpacityMicroMaps(nullptr, 0);
+    record(receiver.Load(path, 37));
+    receiver.SetOpacityMicroMaps(maps, 4);
+    record(receiver.Load(path, 17));
+    record(receiver.Load(path, 37));
 }
 
 int main() {

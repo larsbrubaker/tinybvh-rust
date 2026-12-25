@@ -87,14 +87,27 @@ macro_rules! compare {
             snapshot!(VerboseBvh::from_bvh(&spatial), $stream);
             macro_rules! packed {
                 ($m:literal) => {{
-                    let mut binary = Bvh::build_indexed(vertices, &faces);
-                    binary.set_opacity_micro_maps(&maps, 1);
-                    let external = CpuBvh::<$m>::from_bvh(&mut binary, 1);
+                    let settings = BuildSettings {
+                        simd: None,
+                        threads: 1,
+                        ..Default::default()
+                    };
+                    let mut wide =
+                        api::DynamicMbvh::<$m>::build_indexed(vertices, &faces, settings);
+                    wide.set_opacity_micro_maps(&maps, 1);
+                    let mut receiver = DynamicCpuBvh::from_mbvh(wide, settings);
+                    let external = receiver.packed();
                     snapshot!(external, $stream);
                     file.clear();
                     external.save(&mut file).unwrap();
                     assert_eq!(file[4 + size_of::<$idx>() + 1], 0);
                     snapshot!(CpuBvh::<$m>::load(&file).unwrap(), $stream);
+                    receiver.set_opacity_micro_maps(&[], 0);
+                    snapshot!(receiver.packed(), $stream);
+                    receiver.refit_indexed(vertices, &faces);
+                    snapshot!(receiver.packed(), $stream);
+                    snapshot!(receiver.intermediates().unwrap().wide(), $stream);
+                    snapshot!(receiver.binary(), $stream);
                     let mut dynamic = DynamicCpuBvh::<$m>::build(
                         &mesh,
                         BuildSettings {
@@ -104,10 +117,21 @@ macro_rules! compare {
                         },
                     );
                     snapshot!(dynamic.packed(), $stream);
+                    macro_rules! layers {
+                        () => {{
+                            snapshot!(dynamic.packed(), $stream);
+                            snapshot!(dynamic.intermediates().unwrap().wide(), $stream);
+                            snapshot!(dynamic.binary(), $stream);
+                        }};
+                    }
+                    dynamic.set_opacity_micro_maps(&maps, 1);
+                    layers!();
                     dynamic.refit(&mesh);
-                    snapshot!(dynamic.packed(), $stream);
+                    layers!();
                     dynamic.optimize(1, 8);
-                    snapshot!(dynamic.packed(), $stream);
+                    layers!();
+                    dynamic.set_opacity_micro_maps(&[], 0);
+                    layers!();
                     let hq = CpuBvh::<$m>::build_hq_indexed(vertices, &faces, 1);
                     snapshot!(hq, $stream);
                     file.clear();

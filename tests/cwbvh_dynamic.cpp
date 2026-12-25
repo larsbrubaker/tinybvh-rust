@@ -27,6 +27,7 @@ void snapshot(BVH8_CWBVH &cw) {
     emit(cw.bvh8.usedNodes);
     for (unsigned i = 0; i < cw.bvh8.usedNodes; i++)
         emit(cw.SAHCost(i));
+    emit(cw.opmapN);
     emit(cw.allocatedBlocks);
     emit(cw.allocatedTris);
     emit(cw.usedBlocks);
@@ -99,9 +100,12 @@ int main() {
             tree.BuildHQ(vertices.data(), n);
         else
             tree.Build(vertices.data(), n);
+        std::vector<uint32_t> maps(2*n);
+        tree.SetOpacityMicroMaps(maps.data(), 7);
         snapshot(tree);
         tree.Optimize(1, 8);
         snapshot(tree);
+        tree.SetOpacityMicroMaps(nullptr, 0);
         tree.Optimize(3, 2);
         snapshot(tree);
     }

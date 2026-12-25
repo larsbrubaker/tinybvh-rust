@@ -3,6 +3,7 @@ use super::{
     geometry::Geometry,
     ray::{cross, dot, sub},
     tree::{max, min},
+    triangle::{MapSnapshot, Opacity},
     Bvh, Mbvh, Ray, Triangle, Vec3, VertexSlice, WideNode, FAR,
 };
 use crate::packed_load::Data;
@@ -247,11 +248,26 @@ fn power(e: i32) -> f32 {
     }
 }
 
+#[derive(Debug)]
+enum Maps<'a> {
+    Direct(Opacity<'a>),
+    Wide(MapSnapshot),
+}
+
+impl Maps<'_> {
+    fn view(&self) -> Opacity<'_> {
+        match self {
+            Self::Direct(map) => *map,
+            Self::Wide(snapshot) => snapshot.view(),
+        }
+    }
+}
+
 /// Single-precision discrete oriented BVH borrowing the original mesh.
 #[derive(Debug)]
 pub struct DobbBvh<'a> {
     geometry: super::geometry::Storage<'a>,
-    opacity: Option<super::triangle::Opacity<'a>>,
+    opacity: Option<Maps<'a>>,
     refittable: bool,
     nodes: Data<DobbNode>,
     indices: Data<u32>,
@@ -292,7 +308,7 @@ impl<'a> DobbBvh<'a> {
     /// Attach maps in original primitive order, or pass resolution zero to clear them.
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
         self.opacity =
-            super::triangle::Opacity::new(data, resolution, self.geometry.view().count());
+            Opacity::new(data, resolution, self.geometry.view().count()).map(Maps::Direct);
     }
     pub fn nodes(&self) -> &[DobbNode] {
         &self.nodes
@@ -361,7 +377,15 @@ impl<'a> DobbBvh<'a> {
     /// triangles per leaf. The root must be an interior node. Like a fresh
     /// C++ ConvertFrom destination, the result uses unit traversal cost.
     pub fn from_wide(tree: &Bvh<'a>, wide: &Mbvh<8>, force_internal_aabb: bool) -> Self {
-        Self::pack(tree, wide.nodes(), 0, force_internal_aabb, 1.)
+        let mut result = Self::pack(tree, wide.nodes(), 0, force_internal_aabb, 1.);
+        result.opacity = wide.opacity.clone().map(Maps::Wide);
+        if let Some(map) = &result.opacity {
+            assert!(
+                map.view().covers(tree.geometry.view().count()),
+                "insufficient wide opacity maps"
+            );
+        }
+        result
     }
     fn pack(
         tree: &Bvh<'a>,
@@ -453,7 +477,7 @@ impl<'a> DobbBvh<'a> {
         Self {
             traversal: traversal as i32,
             geometry: tree.geometry.clone(),
-            opacity: tree.opacity,
+            opacity: tree.opacity.map(Maps::Direct),
             refittable: tree.is_refittable(),
             nodes,
             indices,
@@ -484,6 +508,7 @@ impl DobbBvh<'_> {
         ray: &mut Ray,
         mut visit: impl FnMut(usize, Option<usize>),
     ) -> (i32, bool) {
+        let opacity = self.opacity.as_ref().map(Maps::view);
         let mut steps = 0i32;
         // Child addresses fit in 24 bits. Spill only on exceptionally deep
         // traversals rather than clearing 512 entries for every ray.
@@ -550,7 +575,7 @@ impl DobbBvh<'_> {
                 let num = (n.meta[s] >> 5).count_ones() as usize;
                 for &id in &self.indices[first..first + num] {
                     if let Some(hit) = ray.triangle(self.geometry.view().triangle(id), id) {
-                        if self.opacity.is_some_and(|map| !map.opaque(hit)) {
+                        if opacity.is_some_and(|map| !map.opaque(hit)) {
                             continue;
                         }
                         if ANY {

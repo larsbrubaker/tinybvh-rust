@@ -41,6 +41,10 @@ pub(super) struct Metadata {
     pub(super) owns_wide: bool,
 }
 impl Metadata {
+    pub(super) fn inherit_maps(&mut self, previous: &Self) {
+        self.opacity_resolution =
+            crate::wide_state::map_resolution(previous.opacity_resolution, self.opacity_resolution);
+    }
     fn id_bitmap(&self, capacity: usize) -> Vec<bool> {
         let slots = crate::reload_policy::packed_id_slots(self.info.declared, capacity);
         vec![false; slots]
@@ -66,7 +70,10 @@ impl Metadata {
         Self {
             info,
             root: tree.nodes()[0],
-            opacity_resolution: wide.opacity_resolution,
+            opacity_resolution: wide
+                .opacity
+                .as_ref()
+                .map_or(0, |map| map.view().resolution()),
             owns_wide: true,
         }
     }
@@ -493,6 +500,11 @@ macro_rules! packed_build {
             /// do not include caller-owned maps, so a fresh load clears it.
             pub fn has_opacity_micro_maps(&self) -> bool {
                 self.cache.opacity_resolution != 0
+            }
+            /// GPU blocks do not embed map words. As in TinyBVH, only the
+            /// resolution is saved in the native header and kept on reload.
+            pub fn set_opacity_micro_maps(&mut self, _data: &[u32], resolution: u32) {
+                self.cache.opacity_resolution = resolution;
             }
             pub(super) fn prepare_wide(tree: &mut Bvh<'_>, threads: usize) -> u32 {
                 if !tree.has_ordered_nodes() {

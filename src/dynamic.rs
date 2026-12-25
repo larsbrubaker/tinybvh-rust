@@ -100,7 +100,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
             source.binary(),
             source.wide(),
             PackThreads::new(threads),
-            source.binary().opacity,
+            source.opacity,
             source.binary().costs(),
             Vec::new(),
             ctx,
@@ -151,10 +151,9 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     pub fn set_kernel(&mut self, kernel: CpuKernel) {
         self.packed.set_kernel(kernel);
     }
+    /// Set maps on the packed destination alone. Refit and optimization
+    /// inherit the retained wide maps when the destination has none.
     pub fn set_opacity_micro_maps(&mut self, data: &'a [u32], resolution: u32) {
-        if let Some(source) = &mut self.source {
-            source.binary.set_opacity_micro_maps(data, resolution);
-        }
         self.packed.set_opacity_micro_maps(data, resolution);
     }
     fn repack(&mut self, ctx: Option<&BvhContext<'_>>) -> Result<(), TooDeep> {
@@ -165,7 +164,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
             source.binary(),
             source.wide(),
             self.threads,
-            old.opacity,
+            super::Opacity::inherit(old.opacity, source.opacity),
             old.costs(),
             old.data.take_for_repack(),
             ctx,

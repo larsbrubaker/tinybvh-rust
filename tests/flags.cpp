@@ -32,12 +32,27 @@ void packed(V* v, I* faces, I n, uint32_t* maps, const char* path) {
     if (!loaded.Load(path, n)) std::abort();
     dump(loaded);
     cpu.SetOpacityMicroMaps(nullptr, 0);
-    cpu.Build(v, n); // drops the external reference
     dump(cpu);
     cpu.Refit();
     dump(cpu);
-    cpu.Optimize(1,8);
+    dump(wide);
+    dump(wide.bvh);
+    cpu.SetOpacityMicroMaps(nullptr, 0);
+    cpu.Build(v, n); // drops the external reference
     dump(cpu);
+    auto layers = [&] {
+        dump(cpu);
+        if constexpr (M == 4) { dump(cpu.bvh4); dump(cpu.bvh4.bvh); }
+        else { dump(cpu.bvh8); dump(cpu.bvh8.bvh); }
+    };
+    cpu.SetOpacityMicroMaps(maps, 1);
+    layers();
+    cpu.Refit();
+    layers();
+    cpu.Optimize(1,8);
+    layers();
+    cpu.SetOpacityMicroMaps(nullptr, 0);
+    layers();
     cpu.BuildHQ(v, faces, n);
     dump(cpu);
     if (!cpu.Save(path) || !loaded.Load(path, n)) std::abort();

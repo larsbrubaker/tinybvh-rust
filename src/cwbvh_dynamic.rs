@@ -1,4 +1,5 @@
 // BVH8_CWBVH::Build, Optimize and SAHCost, tiny_bvh_base.h.
+use super::super::triangle::MapConflict;
 use super::super::{
     geometry::{Faces, Geometry},
     CwFormat, DynamicMbvh, Triangle, VertexSlice,
@@ -11,6 +12,7 @@ use crate::BuildSettings;
 /// release both intermediate trees with [Self::into_packed].
 #[derive(Debug)]
 pub struct DynamicCwBvh<'a> {
+    conflict: MapConflict,
     source: DynamicMbvh<'a, 8>,
     packed: CwBvh,
     format: CwFormat,
@@ -69,6 +71,7 @@ impl<'a> DynamicCwBvh<'a> {
         let source = DynamicMbvh::from_bvh_in(binary, leaf_limit, false, threads, ctx)?;
         let packed = Self::pack(&source, format, threads);
         Ok(Self {
+            conflict: MapConflict::default(),
             source,
             packed,
             format,
@@ -98,6 +101,12 @@ impl<'a> DynamicCwBvh<'a> {
 
     pub fn packed(&self) -> &CwBvh {
         &self.packed
+    }
+
+    /// Set map metadata on the upload layout independently of its source.
+    pub fn set_opacity_micro_maps(&mut self, data: &[u32], resolution: u32) {
+        self.conflict = MapConflict::new(self.source.opacity, data, resolution);
+        self.packed.set_opacity_micro_maps(data, resolution);
     }
 
     pub fn into_packed(self) -> CwBvh {
@@ -134,8 +143,10 @@ impl<'a> DynamicCwBvh<'a> {
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Result<(), crate::convert_tasks::TooDeep> {
         self.source.optimize_in(iterations, mu, ctx)?;
+        self.conflict.check();
         let mut next = Self::pack(&self.source, self.format, self.threads);
         next.kernel = self.packed.kernel;
+        next.cache.inherit_maps(&self.packed.cache);
         next.cache.info.costs = self.packed.costs();
         next.cache.info.saved_settings = self.packed.cache.info.saved_settings.take();
         self.packed = next;

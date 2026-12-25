@@ -67,7 +67,8 @@ pub struct Mbvh<const M: usize> {
     refittable: bool,
     over_aabbs: bool,
     indexed: bool,
-    pub(super) opacity_resolution: u32,
+    pub(super) opacity: Option<super::triangle::MapSnapshot>,
+    primitive_count: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -232,10 +233,15 @@ impl<const M: usize> Mbvh<M> {
     pub fn is_over_indices(&self) -> bool {
         self.indexed
     }
-    /// Records whether maps were attached at conversion. The source tree
-    /// retains the maps, as it does the primitive permutation.
+    /// Reports the maps on this wide layout.
     pub fn has_opacity_micro_maps(&self) -> bool {
-        self.opacity_resolution != 0
+        self.opacity.is_some()
+    }
+    /// Replace this layout's maps independently of the source BVH2.
+    /// The wide tree owns a snapshot. A resolution of zero clears it.
+    pub fn set_opacity_micro_maps(&mut self, data: &[u32], resolution: u32) {
+        self.opacity = super::triangle::Opacity::new(data, resolution, self.primitive_count)
+            .map(super::triangle::Opacity::snapshot);
     }
     pub fn nodes(&self) -> &[WideNode<M>] {
         &self.nodes
@@ -574,6 +580,9 @@ impl<const M: usize> Mbvh<M> {
             );
             Some(bound)
         };
+        // Reuse the destination snapshot on recollapse, including maps
+        // supplied directly on the wide layout. No map words need recopying.
+        let previous = old.as_ref().and_then(|wide| wide.opacity.clone());
         let nodes = decode::levels(
             source,
             &plans,
@@ -583,17 +592,23 @@ impl<const M: usize> Mbvh<M> {
             old.map(|w| &mut w.nodes),
             scheduled,
         );
-        Ok(Self::from_nodes(tree, nodes, costs))
+        Ok(Self::from_nodes(tree, nodes, costs, previous))
     }
 
-    fn from_nodes(tree: &Bvh<'_>, nodes: Vec<WideNode<M>>, costs: crate::SahCosts) -> Self {
+    fn from_nodes(
+        tree: &Bvh<'_>,
+        nodes: Vec<WideNode<M>>,
+        costs: crate::SahCosts,
+        previous: Option<super::triangle::MapSnapshot>,
+    ) -> Self {
         Self {
             nodes,
             costs,
             refittable: tree.is_refittable(),
             over_aabbs: tree.is_over_aabbs(),
             indexed: tree.is_over_indices(),
-            opacity_resolution: tree.opacity.map_or(0, super::triangle::Opacity::resolution),
+            opacity: previous.or_else(|| tree.opacity.map(super::triangle::Opacity::snapshot)),
+            primitive_count: tree.geometry.view().count(),
         }
     }
 

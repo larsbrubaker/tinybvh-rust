@@ -48,7 +48,11 @@ macro_rules! cases {
                         settings,
                     ),
                 };
+                tree.set_opacity_micro_maps(&vec![0; 2 * n], 7);
                 for stage in 0..if n == 1 { 1 } else { 3 } {
+                    if stage == 2 {
+                        tree.set_opacity_micro_maps(&[], 0);
+                    }
                     if stage != 0 {
                         tree.optimize(3 - stage, 4 - stage);
                     }
@@ -57,6 +61,7 @@ macro_rules! cases {
                         stringify!($layout),
                         $threads
                     );
+                    let resolution = word(input);
                     let count = word(input);
                     assert_eq!(tree.wide().nodes().len(), count as usize, "{case}");
                     for i in 0..count {
@@ -79,6 +84,11 @@ macro_rules! cases {
                     assert_eq!(packed.costs(), settings.costs);
                     let mut bytes = vec![];
                     packed.save(&mut bytes).unwrap();
+                    assert_eq!(
+                        u32::from_ne_bytes(bytes[188..192].try_into().unwrap()),
+                        resolution
+                    );
+                    assert_eq!(packed.has_opacity_micro_maps(), resolution != 0);
                     let restored = tinybvh_rust::$packed::load(&bytes).unwrap();
                     assert_eq!(restored.costs(), settings.costs);
                     assert_eq!(restored.blocks(), packed.blocks(), "{case} reload");

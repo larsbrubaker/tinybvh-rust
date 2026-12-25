@@ -102,7 +102,13 @@ fn updates_keep_settings_opacity_and_reusable_blocks() {
     tree.optimize(3, 8);
     let r = Ray::new([0.125, 0.125, 3.], [0., 0., -1.], 5.);
     assert!(!tree.packed().is_occluded(&r));
-    assert!(!tree.binary().is_occluded(&r));
+    // SetOpacityMicroMaps on BVH4_CPU leaves both source layers unchanged.
+    assert!(tree.binary().is_occluded(&r));
+    assert!(!tree
+        .intermediates()
+        .unwrap()
+        .wide()
+        .has_opacity_micro_maps());
     tree.set_opacity_micro_maps(&[], 0);
     let packed = tree.into_packed();
     let mut bytes = Vec::new();

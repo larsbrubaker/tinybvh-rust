@@ -56,7 +56,7 @@ where
             if crate::wide_state::reuse_supplied(old.owner.slots(), capacity) {
                 let mut nodes = std::mem::take(&mut old.tree.nodes);
                 nodes.clear();
-                old.tree = Mbvh::from_nodes(tree, nodes, costs);
+                old.tree = Mbvh::from_nodes(tree, nodes, costs, None);
                 return Ok(old);
             }
             // The reference releases a short pool before acquiring another.
@@ -67,7 +67,7 @@ where
             .ok_or(OutOfMemory)?;
         let nodes = std::mem::take(owner.vector());
         Ok(Self {
-            tree: Mbvh::from_nodes(tree, nodes, costs),
+            tree: Mbvh::from_nodes(tree, nodes, costs, None),
             owner,
         })
     }

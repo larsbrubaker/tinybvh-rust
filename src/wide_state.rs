@@ -1,6 +1,34 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+// The caller supplies the equality of the first word addresses. The source
+// and destination are active when their respective resolutions are nonzero.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (source != 0 && destination != 0 && (!same_start || source != destination)),
+        !r && source != 0 && destination != 0 ==> same_start && source == destination,
+))]
+pub(crate) fn map_conflict(destination: u32, source: u32, same_start: bool) -> bool {
+    destination != 0 && source != 0 && !(same_start && destination == source)
+}
+
+// BVHBase::CopyBasePropertiesFrom for compatible source and destination
+// maps. A destination with maps retains them across internal conversions.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == if destination == 0 { source } else { destination },
+        (r == 0) == (source == 0 && destination == 0),
+))]
+pub(crate) fn map_resolution(destination: u32, source: u32) -> u32 {
+    if destination == 0 {
+        source
+    } else {
+        destination
+    }
+}
+
 // MBVH::Build replaces a borrowed BVH before PassSettingsTo, which
 // never forwards maps. ConvertFrom then inherits any surviving binary
 // map if the wide layout has none. Assumes simultaneously attached
@@ -13,7 +41,7 @@ use vstd::prelude::*;
 ))]
 pub(crate) fn after_rebuild(owns_binary: bool, wide_map: u32, binary_map: u32) -> (u32, u32) {
     let retained = if owns_binary { binary_map } else { 0 };
-    (if wide_map != 0 { wide_map } else { retained }, retained)
+    (map_resolution(wide_map, retained), retained)
 }
 
 // ConvertFrom reserves two spare slots unless the compact count is exact.

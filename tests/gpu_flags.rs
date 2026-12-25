@@ -87,12 +87,19 @@ fn binary_gpu_base_properties() {
         let mut external = DynamicGpuBvh::from_bvh(source, 1);
         check!(external.packed());
         check!(GpuBvh::load(&cache).unwrap());
+        external.set_opacity_micro_maps(&[], 0);
+        check!(external);
         external.optimize(1, 8);
         check!(external);
         let mut direct = DynamicGpuBvh::build(mesh, cfg);
         check!(direct);
+        direct.set_opacity_micro_maps(&maps, 1);
+        check!(direct);
         direct.optimize(1, 8);
         check!(direct.packed());
+        let mut packed = direct.into_packed();
+        packed.set_opacity_micro_maps(&[], 0);
+        check!(packed);
         let mut hq = DynamicGpuBvh::build_indexed(
             mesh.as_flattened(),
             &faces,
@@ -109,6 +116,8 @@ fn binary_gpu_base_properties() {
         check!(hq.into_packed());
         let boxes: Vec<_> = mesh.iter().map(|t| [t[0], t[0].map(|x| x + 1.)]).collect();
         let mut bounds = GpuBvh::build_aabb_configured(&boxes, cfg);
+        check!(bounds);
+        bounds.set_opacity_micro_maps(&maps, 1);
         check!(bounds);
         bounds.optimize(1, 8);
         check!(bounds);

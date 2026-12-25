@@ -23,6 +23,14 @@ int main() {
             for (unsigned x = 0; x < 256; x += 13)
                 voxels.Set(x, y, z, 0x1000000 | (z << 16) | (y << 8) | x);
     voxels.UpdateTopGrid();
+    uint32_t map = 0;
+    for (unsigned n : {0u, 1u, 4u, 0u, 1u}) {
+        voxels.SetOpacityMicroMaps(n ? &map : nullptr, n);
+        uint32_t flags[] = {voxels.CacheHeader(), voxels.isRefittable(), voxels.isRebuildable(),
+            voxels.mayHaveHoles(), voxels.hasOrderedNodes(), voxels.isOverAABBs(),
+            voxels.isOverIndices(), voxels.hasOpacityMicroMaps()};
+        if (fwrite(flags, sizeof(flags), 1, stdout) != 1) return 2;
+    }
     BLASInstance instances[2];
     instances[0].transform[3] = 2.0f;
     instances[1].transform[0] = 0.75f;

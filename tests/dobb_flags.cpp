@@ -67,8 +67,24 @@ int main() {
                 tree.SplitLeafs(3);
                 wide.leafPrimLimit = 3;
                 wide.ConvertFrom(tree);
+                BVH_DOBB unchanged;
+                unchanged.ConvertFrom(wide);
+                sample(unchanged, n);
+                tree.SetOpacityMicroMaps(nullptr, 0);
                 external.ConvertFrom(wide);
                 sample(external, n);
+                wide.SetOpacityMicroMaps(nullptr, 0);
+                sample(external, n);
+                tree.SetOpacityMicroMaps(maps.data(), 1);
+                BVH_DOBB cleared;
+                cleared.ConvertFrom(wide);
+                sample(cleared, n);
+                std::vector<uint32_t> inverse(n);
+                for (unsigned i = 0; i < n; ++i) inverse[i] = 1 - maps[i];
+                wide.SetOpacityMicroMaps(inverse.data(), 1);
+                BVH_DOBB replaced;
+                replaced.ConvertFrom(wide);
+                sample(replaced, n);
                 external.SetOpacityMicroMaps(nullptr, 0);
                 sample(external, n);
             }
