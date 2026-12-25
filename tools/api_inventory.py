@@ -1,4 +1,4 @@
-"""List public methods from the pinned scalar headers, counting overloads once per template."""
+"""Inventory methods, namespace functions and C entry points of the pinned scalar headers."""
 from collections import Counter
 import json
 from pathlib import Path
@@ -62,6 +62,72 @@ C_GROUPS = [
 ]
 
 
+# Only declarations visible to a scalar consumer of tiny_bvh.h. Walk
+# namespaces, never bodies, records, or instantiated template children.
+def namespace_functions(node, prefix=""):
+    if node["kind"] != "NamespaceDecl" or (not prefix and node.get("name") != "tinybvh"):
+        return
+    for child in node.get("inner", []):
+        if child["kind"] == "NamespaceDecl":
+            yield from namespace_functions(child, prefix + child.get("name", "") + "::")
+        elif child["kind"] in {"FunctionDecl", "FunctionTemplateDecl"} and not child.get("isImplicit"):
+            yield prefix + child["name"]
+
+
+FREE_GROUPS = [
+    ("Storage", "malloc64 free64 tinybvh_swap tinybvh_move",
+     "Rust uses owned values, slices and moves. [Caller allocation](src/c_api/allocation.rs) covers typed requests. Raw allocation and pointer ownership differ."),
+    ("Diagnostics", "tinybvh_set_fatal_error_handler tinybvh_fatal_error",
+     "[C protocol errors](src/c_api.rs) report recoverable failures. Direct upstream fatal-handler installation and termination need separate review."),
+    ("Bit casts and lanes", "tinybvh_bitcast tinybvh_as_float tinybvh_as_uint tinybvh_as_int tinybvh_getlane_f tinybvh_setlane_f tinybvh_getlane_d tinybvh_getlane_u tinybvh_setlane_u",
+     "Rust uses typed arrays and bit conversions. [Record comparisons](tests/node_records.rs) exercise the resulting layouts. Direct lane and cast coverage remains open."),
+    ("Numeric helpers", "tinybvh_min tinybvh_max tinybvh_clamp tinybvh_sqrf tinybvh_round tinybvh_halfarea tinybvh_maxdim",
+     "[Tree bounds](src/tree.rs) and [split costs](src/sah.rs) exercise these operations in context. Audit operand order, empty extents and ties per overload."),
+    ("Classification", "tinybvh_isfinite tinybvh_isnan",
+     "[Ray checks](src/c_api/ray_bits.rs) verify NaN classification. Direct finite checks still need review."),
+    ("Reciprocals and slabs", "tinybvh_safercp tinybvh_rcp tinybvh_fma tinybvh_intersect_aabb",
+     "[Ray operations](src/ray.rs) and [slab endpoints](tests/free_math.rs) cover both vector reciprocals and intersection limits. [Scalar comparisons](tests/support/c_ray_records.rs) sweep both widths. Fused multiply-add depends on the upstream compiler configuration."),
+    ("Vectors", "tinybvh_dot tinybvh_cross tinybvh_length tinybvh_normalize",
+     "[Ray math](src/ray.rs) and [normalization comparisons](tests/normalize.rs) exercise vector operations. [Direct checks](tests/free_math.rs) compare three-component normalization. Two- and four-component dot products remain open."),
+    ("Vector operators", "operator+ operator- operator* operator/ operator+= operator*=",
+     "Rust uses component arithmetic on arrays. Review individual overloads, including scalar-on-left division and four-component values."),
+    ("Transforms", "tinybvh_transform_point tinybvh_transform_vector",
+     "[Instance code](src/instance.rs) and [transform comparisons](tests/transforms.rs) cover matrix application. Check the double pointer and matrix overloads separately."),
+    ("Scheduling", "tinybvh_builtin_spawn tinybvh_builtin_barrier tinybvh_builtin_parallel_for tinybvh_shutdown_builtin_pool tinybvh_spawn tinybvh_barrier tinybvh_parallel_for",
+     "[Pool tests](tests/build_pool.rs) and [context comparisons](tests/context.rs) exercise worker and caller hooks."),
+    ("Internal subtree callbacks", "impl::BVHBuildAVXSubtree impl::BVHBuildNEONSubtree",
+     "[SIMD construction](tests/simd_context.rs) compares the scheduled builds. These are forward declarations in the scalar pass."),
+    ("Internal opacity helpers", "impl::tinybvh_opmap_index impl::tinybvh_opmap_opaque",
+     "[Triangle queries](src/triangle.rs) use barycentric lookup. Check boundary classification and bit order at each resolution."),
+]
+
+
+def free_table(counts):
+    yield "### Namespace functions and operators"
+    yield ""
+    yield (f"The scalar header declares **{sum(counts.values())} functions and operators "
+           f"under {len(counts)} names**, including declarations in `tinybvh::impl`. "
+           "The links identify relevant behavior. They do not establish standalone parity for every overload.")
+    yield ""
+    yield "| Area | Declarations | Names and overload counts | Review notes |"
+    yield "| --- | ---: | --- | --- |"
+    remaining = dict(counts)
+    for label, group, notes in FREE_GROUPS:
+        names = group.split()
+        terms = []
+        total = 0
+        for name in names:
+            n = remaining.pop(name, 0)
+            if not n:
+                raise SystemExit(f"Missing or duplicate namespace function in review groups: {name}")
+            total += n
+            terms.append(f"`{name}`" + (f" ×{n}" if n > 1 else ""))
+        yield f"| {label} | {total} | {', '.join(terms)} | {notes} |"
+    if remaining:
+        raise SystemExit(f"Review new namespace functions: {sorted(remaining)}")
+    yield ""
+
+
 def records(node):
     if node["kind"] in {"NamespaceDecl", "ClassTemplateDecl"}:
         for child in node.get("inner", []):
@@ -110,9 +176,11 @@ def inventory():
     ], text=True, cwd=REF).strip()
     decoder = json.JSONDecoder()
     classes = {}
+    free = Counter()
     while raw:
         node, end = decoder.raw_decode(raw)
         classes.update(records(node))
+        free.update(namespace_functions(node))
         raw = raw[end:].lstrip()
     if classes.keys() != AREAS.keys():
         raise SystemExit(f"Review changed records: {classes.keys() ^ AREAS.keys()}")
@@ -139,6 +207,7 @@ def inventory():
         yield (f"| `{name}` | {sum(group.values())} | [{source}](src/{source}.rs) "
                f"| [{test}](tests/{test}.rs) | {names} |")
     yield ""
+    yield from free_table(free)
     yield "### C entry points"
     yield ""
     remaining = Counter(functions)

@@ -119,7 +119,7 @@ BVH4_GPU, BVH4_AMD_HW (BOX32), CWBVH8_AMD_HW (GFX12) and BVH8_CWBVH share 15 pub
 
 ## Counting rules
 
-Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. The scalar C++17 pass counts public methods declared directly on the listed types and their public nested records, including explicit assignment operators and overloads. It counts template declarations once across precisions and widths. It excludes implicit methods, constructors, destructors, inherited members and vector operators. The C header scan includes exported functions and inline helpers. These counts measure review scope. They cannot establish a completion percentage.
+Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. The scalar C++17 pass counts public methods declared directly on the listed types and their public nested records, including explicit assignment operators and overloads. It counts template declarations once across precisions and widths. The method count excludes implicit methods, constructors, destructors, inherited members and vector operators. A separate namespace scan counts functions and free operators in the same Clang syntax tree. It excludes definitions visible only with `TINYBVH_IMPLEMENTATION`, such as the random sampling helpers, and target-specific SIMD headers. The C header scan includes exported functions and inline helpers. These counts measure review scope. They cannot establish a completion percentage.
 
 <!-- generated -->
 
@@ -152,6 +152,25 @@ The declaration count includes 2 explicitly deleted operations. The table marks 
 | `MBVH::MBVHNode` | 1 | [wide](src/wide.rs) | [node_records](tests/node_records.rs) | `isLeaf` |
 | `BVH_DOBB::BVHNode` | 5 | [dobb/mod](src/dobb/mod.rs) | [node_records](tests/node_records.rs) | `ChildBaseIndex`, `Rotation`, `SetChildBaseIndexRotation`, `OccupiedMask`, `LeafMask` |
 | `VoxelSet` | 8 | [voxel](src/voxel.rs) | [custom](tests/custom.rs) | `operator=` (deleted), `Set`, `UpdateTopGrid`, `GetNormal`, `Intersect` ×2, `IsOccluded` ×2 |
+
+### Namespace functions and operators
+
+The scalar header declares **120 functions and operators under 51 names**, including declarations in `tinybvh::impl`. The links identify relevant behavior. They do not establish standalone parity for every overload.
+
+| Area | Declarations | Names and overload counts | Review notes |
+| --- | ---: | --- | --- |
+| Storage | 4 | `malloc64`, `free64`, `tinybvh_swap`, `tinybvh_move` | Rust uses owned values, slices and moves. [Caller allocation](src/c_api/allocation.rs) covers typed requests. Raw allocation and pointer ownership differ. |
+| Diagnostics | 2 | `tinybvh_set_fatal_error_handler`, `tinybvh_fatal_error` | [C protocol errors](src/c_api.rs) report recoverable failures. Direct upstream fatal-handler installation and termination need separate review. |
+| Bit casts and lanes | 10 | `tinybvh_bitcast`, `tinybvh_as_float` ×2, `tinybvh_as_uint`, `tinybvh_as_int`, `tinybvh_getlane_f`, `tinybvh_setlane_f`, `tinybvh_getlane_d`, `tinybvh_getlane_u`, `tinybvh_setlane_u` | Rust uses typed arrays and bit conversions. [Record comparisons](tests/node_records.rs) exercise the resulting layouts. Direct lane and cast coverage remains open. |
+| Numeric helpers | 27 | `tinybvh_min` ×8, `tinybvh_max` ×8, `tinybvh_clamp` ×3, `tinybvh_sqrf` ×2, `tinybvh_round` ×2, `tinybvh_halfarea` ×2, `tinybvh_maxdim` ×2 | [Tree bounds](src/tree.rs) and [split costs](src/sah.rs) exercise these operations in context. Audit operand order, empty extents and ties per overload. |
+| Classification | 4 | `tinybvh_isfinite` ×2, `tinybvh_isnan` ×2 | [Ray checks](src/c_api/ray_bits.rs) verify NaN classification. Direct finite checks still need review. |
+| Reciprocals and slabs | 9 | `tinybvh_safercp` ×4, `tinybvh_rcp` ×2, `tinybvh_fma` ×2, `tinybvh_intersect_aabb` | [Ray operations](src/ray.rs) and [slab endpoints](tests/free_math.rs) cover both vector reciprocals and intersection limits. [Scalar comparisons](tests/support/c_ray_records.rs) sweep both widths. Fused multiply-add depends on the upstream compiler configuration. |
+| Vectors | 10 | `tinybvh_dot` ×4, `tinybvh_cross` ×2, `tinybvh_length` ×2, `tinybvh_normalize` ×2 | [Ray math](src/ray.rs) and [normalization comparisons](tests/normalize.rs) exercise vector operations. [Direct checks](tests/free_math.rs) compare three-component normalization. Two- and four-component dot products remain open. |
+| Vector operators | 37 | `operator+` ×5, `operator-` ×8, `operator*` ×12, `operator/` ×6, `operator+=` ×4, `operator*=` ×2 | Rust uses component arithmetic on arrays. Review individual overloads, including scalar-on-left division and four-component values. |
+| Transforms | 6 | `tinybvh_transform_point` ×3, `tinybvh_transform_vector` ×3 | [Instance code](src/instance.rs) and [transform comparisons](tests/transforms.rs) cover matrix application. Check the double pointer and matrix overloads separately. |
+| Scheduling | 7 | `tinybvh_builtin_spawn`, `tinybvh_builtin_barrier`, `tinybvh_builtin_parallel_for`, `tinybvh_shutdown_builtin_pool`, `tinybvh_spawn`, `tinybvh_barrier`, `tinybvh_parallel_for` | [Pool tests](tests/build_pool.rs) and [context comparisons](tests/context.rs) exercise worker and caller hooks. |
+| Internal subtree callbacks | 2 | `impl::BVHBuildAVXSubtree`, `impl::BVHBuildNEONSubtree` | [SIMD construction](tests/simd_context.rs) compares the scheduled builds. These are forward declarations in the scalar pass. |
+| Internal opacity helpers | 2 | `impl::tinybvh_opmap_index`, `impl::tinybvh_opmap_opaque` | [Triangle queries](src/triangle.rs) use barycentric lookup. Check boundary classification and bit order at each resolution. |
 
 ### C entry points
 
