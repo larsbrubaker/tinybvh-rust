@@ -35,8 +35,8 @@ The 25 declarations below exclude the nested node’s `isLeaf`. Each comparison 
 
 | C++ operations | Count | Rust coverage and limits |
 | --- | ---: | --- |
-| `Build`, `BuildHQ` | 8 | [DynamicMbvh](src/dynamic_wide.rs) accepts triangle soup, indexed, strided and indexed strided geometry. [Construction tests](tests/mbvh_build.cpp) invoke all eight overloads with both widths and precisions. |
-| `Optimize`, `Refit` | 2 | [Edit sequences](tests/support/mbvh_build.rs) check optimization before and after refitting wide bounds. [Trailing vertices](tests/mbvh_trailing.rs) checks unindexed slices. The pin ignores the refit node argument. |
+| `Build`, `BuildHQ` | 8 | [DynamicMbvh](src/dynamic_wide.rs) accepts triangle soup, indexed, strided and indexed strided geometry. [Construction tests](tests/mbvh_build.cpp) invoke all eight overloads with both widths and precisions under scalar, native, binned and cheapest-top-tree settings. |
+| `Optimize`, `Refit` | 2 | [Edit sequences](tests/support/mbvh_build.rs) compare the retained binary and wide trees before and after refit and optimization, including live slot coverage and allocation counts. [Trailing vertices](tests/mbvh_trailing.rs) checks unindexed slices. The pin ignores the refit node argument. |
 | `LeafCount`, `SAHCost` | 2 | [Wide layout tests](tests/support/wide.rs) compare root and subtree queries, including changed costs. |
 | `Load` | 1 | [Cache conversion](tests/support/cache_convert.rs) checks loading embedded binary geometry. [Flags](tests/mbvh_flags.rs) compares state after loading. |
 | `ConvertFrom` | 1 | [Weighted and quad conversion](tests/wide.cpp) and [parallel decoding](tests/wide_decode.rs) compare named fields. [Memory settings](tests/memory_settings.rs) check compact and noncompact capacities on fresh inputs. [Repeated conversion](tests/mbvh_pool.rs) compares binary and wide capacities after edits, replacement and ownership changes. |

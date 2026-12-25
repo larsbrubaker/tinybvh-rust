@@ -1,5 +1,4 @@
 #define TINYBVH_IMPLEMENTATION
-#define TINYBVH_NO_SIMD
 #include "tiny_bvh.h"
 #include <cstdio>
 #include <vector>
@@ -8,7 +7,7 @@ template<class T> void emit(T x) {
     if (fwrite(&x, sizeof(x), 1, stdout) != 1) std::abort();
 }
 
-template<int M, class F, class I> void run() {
+template<int M, class F, class I> void run(int profile) {
     using Tree = tinybvh::impl::MBVH<M,F,I>;
     using Vertex = typename Tree::Vertex;
     for (unsigned mode = 0; mode < 8; ++mode) {
@@ -36,7 +35,13 @@ template<int M, class F, class I> void run() {
             tree.c_int = 0.875f;
             tree.c_trav = 1.25f;
             tree.settings.enableThreading = false;
-            tree.settings.useSIMDifavailable = false;
+            tree.settings.useSIMDifavailable = profile != 0;
+            tree.settings.bonsaiGridPrims = 32;
+            if (profile == 3) tree.settings.bonsaiTopTree = tinybvh::BONSAI_TOP_CHEAPEST;
+            tree.settings.binnedBVH = profile == 2;
+            tree.settings.minimizeMemUse = profile != 2;
+            tree.settings.postOptimize = profile >= 2 && n > 17;
+            tree.settings.optimizeIterations = profile == 2 ? 0 : 3;
             tree.leafPrimLimit = n == 257 ? 4 : 0;
             tree.lQuads = n == 257;
             typename Tree::Slice slice(v.data(), 3*n, step*sizeof(Vertex));
@@ -52,7 +57,19 @@ template<int M, class F, class I> void run() {
                 else tree.Build(v.data(), n);
             }
             auto snapshot = [&]() {
-                emit(tree.usedNodes); emit(tree.LeafCount()); emit(tree.SAHCost());
+                auto &b = tree.bvh;
+                std::vector<I> live(b.usedNodes);
+                I count = b.CollectNodes(0, live.data(), b.usedNodes);
+                emit(I(b.allocatedNodes)); emit(I(b.usedNodes)); emit(count);
+                emit(I(b.LeafCount())); emit(uint32_t(b.Depth())); emit(b.SAHCost());
+                for (I j=0; j<count; ++j) {
+                    emit(live[j]);
+                    auto &a = b.bvhNode[live[j]];
+                    for (int k=0; k<3; ++k) emit(a.aabbMin[k]);
+                    for (int k=0; k<3; ++k) emit(a.aabbMax[k]);
+                    emit(a.leftFirst); emit(a.triCount);
+                }
+                emit(I(tree.allocatedNodes)); emit(tree.usedNodes); emit(tree.LeafCount()); emit(tree.SAHCost());
                 for (I i = 0; i < tree.usedNodes; ++i) {
                     auto &a = tree.mbvhNode[i];
                     for (int k=0; k<3; ++k) emit(a.aabbMin[k]);
@@ -64,17 +81,19 @@ template<int M, class F, class I> void run() {
                 for (I i=0; i<tree.bvh.idxCount; ++i) emit(tree.bvh.primIdx[i]);
             };
             snapshot();
-            if (n > 17) { tree.Optimize(2, 3); snapshot(); }
+            if (n > 17) { if (profile >= 2) tree.Optimize(0, 1); else tree.Optimize(2, 3); snapshot(); }
             for (I j=0; j<3*n; ++j) {
                 auto &a = v[j * step];
                 a.z = a.x - a.y * F(2);
             }
             tree.Refit(); snapshot();
-            if (n > 17) { tree.Optimize(1, 2); snapshot(); }
+            if (n > 17) { if (profile >= 2) tree.Optimize(3, 5); else tree.Optimize(1, 2); snapshot(); }
         }
     }
 }
-int main() {
-    run<4,double,uint64_t>(); run<8,double,uint64_t>();
-    run<4,float,uint32_t>(); run<8,float,uint32_t>();
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    int profile = std::atoi(argv[1]);
+    run<4,double,uint64_t>(profile); run<8,double,uint64_t>(profile);
+    run<4,float,uint32_t>(profile); run<8,float,uint32_t>(profile);
 }
