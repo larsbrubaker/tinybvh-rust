@@ -32,6 +32,8 @@ mod decode_ranges;
 mod scheduled_publish;
 mod block_sweeps;
 #[path="../src/hit_ids.rs"] mod hit_ids;
+#[path="../src/hploc_order.rs"]
+mod hploc_order;
 #[path="../src/hq_tasks.rs"] mod hq_tasks;
 #[path="../src/avx_scatter.rs"] mod avx_scatter;
 #[path="../src/presplit_leaf.rs"] mod presplit_leaf;

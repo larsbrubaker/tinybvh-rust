@@ -31,6 +31,7 @@ mod dominant_axis;
 mod error_buffer;
 mod fit_count;
 mod hit_ids;
+mod hploc_order;
 mod hq_tasks;
 mod move_order;
 mod octant_sort;
