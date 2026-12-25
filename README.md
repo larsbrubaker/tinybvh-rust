@@ -1015,7 +1015,7 @@ if let Some(builder) = SimdBuilder::native() {
 
 Threading starts at 50,000 input triangles. A single build can reach several barriers. For example, Bonsai HQ waits for all partition jobs before packing the cells. The next stage can submit more jobs.
 
-For an external scheduler, supply static callbacks because owned jobs can submit further jobs. The root barrier must wait for every descendant. The mesh itself stays borrowed on the host. Concurrent jobs can assign sibling pairs in different orders. Call `compact_with_threads(1)` on each tree before comparing physical layouts across different execution schedules.
+For an external scheduler, supply static callbacks because owned jobs can submit further jobs. The root barrier must wait for every descendant. The [scheduler test](tests/support/c_wide_convert.rs) runs nested jobs on separate threads and checks packed output against C++ in all seven CPU and GPU handle layouts. The mesh itself stays borrowed on the host. Concurrent jobs can assign sibling pairs in different orders. Call `compact_with_threads(1)` on each tree before comparing physical layouts across different execution schedules.
 
 #### Rebuilding a hierarchy
 
@@ -1115,7 +1115,7 @@ Verus proves that the scalar midpoint, binned SAH and forced partition loops ter
 <details>
 <summary>Additional properties checked by Verus</summary>
 
-The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. For spatial splits it checks the bin count at both depth parities and proves that axis pruning preserves at least one eligible axis when any are available.
+The proof script checks a pinned Verus download against SHA-256. It verifies production split arithmetic and size decrease, the worker budget split and sibling index remapping under their stated preconditions. The [publication proof](verification/scheduled_publish.rs) checks that two jobs writing disjoint, in-bounds ID ranges under the output lock can finish in either order without changing the result. For spatial splits it checks the bin count at both depth parities and proves that axis pruning preserves at least one eligible axis when any are available.
 
 For spatial clipping, [Verus](src/hq_tasks.rs) checks the closing edge of each polygon and bounds the number of output vertices under the stated plane assumptions. [Direct comparisons](src/hq_clip_test.rs) check C++ bin counts and floating-point bounds bit for bit across both precisions, including signed zeros and vertices exactly on a plane. The [centroid proofs](verification/verify.rs) check the integer sort key for every f32 and f64 bit pattern after the coordinate sum.
 

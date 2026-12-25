@@ -21,8 +21,8 @@ static void leaf_padding(unsigned char *data, size_t bytes, size_t base, int lan
 // Keep the same handle across edits, including rebuild with reusable storage.
 static void wide_build(int layout, int mode) {
     int dbl=layout==TBVH_LAYOUT_BVH4_CPU_DOUBLE;
-    _Alignas(16) static float v[3*50000][4];
-    static double d[3*50000][3];
+    _Alignas(16) static float v[3*50003][4];
+    static double d[3*50003][3];
     int n=64;
     switch(mode) {
         case 0: n=2; break;
@@ -31,11 +31,13 @@ static void wide_build(int layout, int mode) {
         case 15: n=8192; break;
         case 16: case 17: case 18: n=997; break;
         case 19: n=50000; break;
+        case 20: case 21: case 22: case 23: n=50003; break;
     }
-    int steps=(mode==3 || mode==19)?1:mode==4?3:4;
+    int steps=(mode==3 || mode>=19)?1:mode==4?3:4;
     for (int i=0;i<3*n;i++) {
-        v[i][0]=d[i][0]=2*(i/3)+(i%3==1?(mode==13?1.5f:1.0f):0);
-        v[i][1]=d[i][1]=(i%3==2);
+        int j=mode>=20 ? ((i/3)*7919)%n : i/3;
+        v[i][0]=d[i][0]=2*j+(i%3==1?(mode==13?1.5f:1.0f):0);
+        v[i][1]=d[i][1]=(i%3==2)+(mode>=20 ? (j%7)*0.125f : 0);
     }
     tbvh_geometry g={v[0],3*n,0,NULL,n};
     tbvh_geometryd gd={d[0],3*n,0,NULL,n};
@@ -60,13 +62,21 @@ static void wide_build(int layout, int mode) {
     if(mode>=15) s.flags|=TBVH_BUILD_THREADED|TBVH_BUILD_USE_SIMD;
     if(mode==17 || mode==18){ s.flags&=~TBVH_BUILD_BINNED; s.bonsai_grid_prims=32; }
     if(mode==18) s.flags|=TBVH_BUILD_SPATIAL_SPLITS;
+    if(mode>=20 && mode!=22) s.flags&=~TBVH_BUILD_USE_SIMD;
+    if(mode==21) s.flags|=TBVH_BUILD_FULL_SWEEP;
+    if(mode==23) s.flags|=TBVH_BUILD_SPATIAL_SPLITS;
     int count=0;
-    for(int fail=0;fail<=count;fail++){
+    for(int fail=0;fail<=count;){
         cache_pool p={0};
         tbvh_context_default(&p.base);
         p.deny=fail?fail+1:0;
         tbvh_context ctx={wide_zeroed,cache_free,NULL,NULL,mode==11?wide_reverse:mode>=15?wide_parallel:NULL,&p};
         if(mode==19){ ctx.spawn=wide_submit; ctx.barrier=wide_barrier; }
+        if(mode>=20){
+            wide_started=wide_joined=wide_nested=0;
+            ctx.spawn=wide_async;
+            ctx.barrier=wide_wait;
+        }
         tbvh_bvh *h;
         CHECK(!tbvh_create(layout,&ctx,&h));
         CHECK(!tbvh_set_build_settings(h,&s));
@@ -133,6 +143,10 @@ static void wide_build(int layout, int mode) {
             }
         }
         if(!fail && (mode==15 || mode==19)) CHECK(p.parallel_calls>0);
+        if(mode>=20){
+            CHECK(wide_started==wide_joined);
+            if(!fail || fail==count) CHECK(wide_nested>0);
+        }
         if(!fail){ count=p.next-2; putchar(count); }
         else CHECK(p.next==fail+2);
         tbvh_destroy(h);
@@ -141,5 +155,11 @@ static void wide_build(int layout, int mode) {
             if(!fail) CHECK(!p.live[i]);
             p.base.release(p.ptr[i],p.base.userdata);
         }
+        // Release refuses every allocation. For asynchronous debug builds
+        // also check the final allocation, after all descendants have joined.
+#ifdef WIDE_DEBUG
+        if(mode>=20 && !fail){ CHECK(count>0); fail=count; continue; }
+#endif
+        fail++;
     }
 }

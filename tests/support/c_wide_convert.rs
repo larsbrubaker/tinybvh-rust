@@ -20,6 +20,38 @@ fn submit(job: Box<dyn FnOnce() + Send>) {
 fn barrier() {
     ACTIVE.lock().unwrap().upgrade().unwrap().job(" B");
 }
+// Wait outside the queue lock so a running worker can enqueue descendants.
+// This fixture runs one handle at a time. Every worker owns its job.
+static JOBS: Mutex<Vec<std::thread::JoinHandle<bool>>> = Mutex::new(Vec::new());
+thread_local! {
+    static WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn submit_async(job: Box<dyn FnOnce() + Send>) {
+    let nested = WORKER.get();
+    let mut jobs = JOBS.lock().unwrap();
+    ACTIVE.lock().unwrap().upgrade().unwrap().job(" S");
+    jobs.push(std::thread::spawn(move || {
+        WORKER.set(true);
+        job();
+        nested
+    }));
+}
+fn wait() {
+    assert!(!WORKER.get());
+    let (mut joined, mut nested) = (0, 0);
+    loop {
+        let next = JOBS.lock().unwrap().pop();
+        let Some(thread) = next else { break };
+        nested += usize::from(thread.join().unwrap());
+        joined += 1;
+    }
+    ACTIVE
+        .lock()
+        .unwrap()
+        .upgrade()
+        .unwrap()
+        .job(&format!(" B{joined}/{nested}"));
+}
 fn parallel(n: u32, body: &(dyn Fn(u32) + Sync)) {
     assert!(n > 1);
     let pool = ACTIVE.lock().unwrap().upgrade().unwrap();
@@ -141,9 +173,9 @@ macro_rules! check_stream {
 }
 
 pub fn direct(input: &mut &[u8], path: &str) {
-    for mode in 0..20 {
+    for mode in 0..24 {
         let steps = match mode {
-            3 | 19 => 1,
+            3 | 19..=23 => 1,
             4 => 3,
             _ => 4,
         };
@@ -156,15 +188,22 @@ pub fn direct(input: &mut &[u8], path: &str) {
                     15 => 8192,
                     16..=18 => 997,
                     19 => 50000,
+                    20..=23 => 50003,
                     _ => 64,
                 };
                 let mesh: Vec<_> = (0..n)
                     .map(|i| {
-                        let x = (2 * i) as $float;
+                        let j = if mode >= 20 { (i * 7919) % n } else { i };
+                        let x = (2 * j) as $float;
+                        let y = if mode >= 20 {
+                            (j % 7) as $float * 0.125
+                        } else {
+                            0.
+                        };
                         [
-                            [x, 0., 0.],
-                            [x + if mode == 13 { 1.5 } else { 1. }, 0., 0.],
-                            [x, 1., 0.],
+                            [x, y, 0.],
+                            [x + if mode == 13 { 1.5 } else { 1. }, y, 0.],
+                            [x, y + 1., 0.],
                         ]
                     })
                     .collect();
@@ -217,6 +256,15 @@ pub fn direct(input: &mut &[u8], path: &str) {
                 if mode == 18 {
                     settings.flags |= BUILD_SPATIAL_SPLITS;
                 }
+                if mode >= 20 && mode != 22 {
+                    settings.flags &= !BUILD_USE_SIMD;
+                }
+                if mode == 21 {
+                    settings.flags |= BUILD_FULL_SWEEP;
+                }
+                if mode == 23 {
+                    settings.flags |= BUILD_SPATIAL_SPLITS;
+                }
                 let (mut fail, mut count) = (0, 0);
                 while fail <= count {
                     let pool = Arc::new(Pool::new(fail));
@@ -224,6 +272,10 @@ pub fn direct(input: &mut &[u8], path: &str) {
                     if mode == 19 {
                         ctx.spawn = Some(&submit);
                         ctx.barrier = Some(&barrier);
+                    }
+                    if mode >= 20 {
+                        ctx.spawn = Some(&submit_async);
+                        ctx.barrier = Some(&wait);
                     }
                     if mode == 11 || mode >= 15 {
                         ctx.parallel_for = if mode == 11 {
@@ -271,6 +323,7 @@ pub fn direct(input: &mut &[u8], path: &str) {
                             2 => h.refit(&moved),
                             _ => h.optimize(1),
                         };
+                        assert!(JOBS.lock().unwrap().is_empty());
                         pool.trace(input);
                         status(input, r);
                         status(input, h.info().map(|_| ()));
@@ -323,7 +376,12 @@ pub fn direct(input: &mut &[u8], path: &str) {
                     drop(h);
                     pool.trace(input);
                     pool.check();
-                    fail += 1;
+                    fail = if cfg!(debug_assertions) && mode >= 20 && fail == 0 {
+                        assert!(count > 0);
+                        count
+                    } else {
+                        fail + 1
+                    };
                 }
             }};
         }

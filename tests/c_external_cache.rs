@@ -21,8 +21,10 @@ fn oracle(kernel: CpuKernel, dir: &std::path::Path, prefix: &str) -> Vec<u8> {
     let obj = format!("{exe}.o");
     assert!(
         Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args(cfg!(debug_assertions).then_some("-DWIDE_DEBUG"))
             .args([
                 "-std=c11",
+                "-pthread",
                 "-O2",
                 "-ffp-contract=off",
                 "-Icpp-reference",
