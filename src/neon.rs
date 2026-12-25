@@ -230,7 +230,21 @@ impl<'a> Bvh<'a> {
         )
     }
     pub(super) fn simd(geometry: Geometry<'a>, options: SimdBuildOptions) -> Self {
-        Self::simd_weighted(geometry, options, Default::default(), Default::default())
+        let mut tree =
+            Self::simd_weighted(geometry, options, Default::default(), Default::default());
+        let settings = crate::BuildSettings {
+            simd: Some(options.builder),
+            binned_bvh: options.bonsai.is_none(),
+            bonsai: options.bonsai.unwrap_or_default(),
+            use_spatial_splits: options.spatial_splits,
+            presplit_factor: options.presplit_factor,
+            presplit_post_pass: options.presplit_post_pass,
+            keep_splitting: options.keep_splitting,
+            threads: options.threads,
+            ..Default::default()
+        };
+        tree.saved_settings = Some(Box::new(settings.into()));
+        tree
     }
     pub(super) fn simd_weighted(
         geometry: Geometry<'a>,
@@ -448,7 +462,8 @@ impl<'a> Bvh<'a> {
             saved_settings: None,
             pool: Some(capacity),
             reusable_pool: true,
-            leaf_limit: u32::from(force),
+            // Only the enclosing Build dispatcher sets leafsSplit.
+            leaf_limit: 0,
             ordered: bonsai.is_none(),
             refittable: !hq && presplit_factor.is_none(),
             tri_count: if hq { count as u32 } else { root.tri_count },

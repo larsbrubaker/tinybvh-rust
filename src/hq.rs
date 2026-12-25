@@ -750,11 +750,10 @@ impl<'a> Bvh<'a> {
             threaded_build,
             next_frag,
             saved_settings: None,
-            leaf_limit: if options.keep_splitting {
-                options.leaf_prims.max(1) as Index
-            } else {
-                0
-            },
+            leaf_limit: crate::reload_policy::build_leaf_hint(
+                options.keep_splitting,
+                options.leaf_prims,
+            ) as Index,
             ordered: true,
             refittable: false,
             tri_count: geometry.count() as Index,

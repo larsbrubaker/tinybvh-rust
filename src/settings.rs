@@ -168,9 +168,8 @@ impl<'a> Bvh<'a> {
             ));
         }
         tree.saved_settings = Some(Box::new(super::cache::SavedSettings::from(s)));
-        if s.keep_splitting {
-            tree.leaf_limit = s.hq_leaf_prims.max(1) as Index;
-        }
+        tree.leaf_limit =
+            crate::reload_policy::build_leaf_hint(s.keep_splitting, s.hq_leaf_prims) as Index;
         if let Some(iterations) = s.post_optimize {
             tree.optimize_in(iterations, 8, 0.1, s.threads, ctx.as_ref());
         }

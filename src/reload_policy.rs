@@ -444,6 +444,23 @@ pub(crate) fn valid_face_prefix(seen: &[bool], padded: bool) -> bool {
     true
 }
 
+// BVH::Build records a conservative upper bound after dispatch, even
+// when the selected builder ignores hqLeafPrims. A direct BuildSIMD
+// skips this step. Load also discards any hint from the file.
+#[cfg_attr(verus_keep_ghost, verus_spec(limit =>
+    ensures
+        (limit == 0) == !force,
+        force ==> limit >= 1 && limit >= hq,
+        force ==> limit == 1 || limit == hq,
+))]
+pub(crate) fn build_leaf_hint(force: bool, hq: u32) -> u32 {
+    if force {
+        hq.max(1)
+    } else {
+        0
+    }
+}
+
 // A native header carries a base count independent of the reader's
 // compiled maximum. Check both levels before reserving a C build pool.
 #[cfg_attr(verus_keep_ghost, verus_spec(ok =>
