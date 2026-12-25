@@ -50,7 +50,23 @@ pub(crate) fn slab_byte(hit: bool) -> u8 {
     }
 }
 
-// ARM traversal packs one slab result per little-endian byte.
+// AVX2 shadows need just the low bit of each byte. Keeping all other
+// bits clear lets the traversal test the full word for an empty node.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(mask =>
+    ensures mask == ((if hit[0] {1u32} else {0u32}) |
+        (if hit[1] {0x100u32} else {0u32}) |
+        (if hit[2] {0x10000u32} else {0u32}) |
+        (if hit[3] {0x1000000u32} else {0u32})),
+))]
+pub(crate) fn shadow_mask(hit: [bool; 4]) -> u32 {
+    (if hit[0] { 1u32 } else { 0 })
+        | (if hit[1] { 0x100u32 } else { 0 })
+        | (if hit[2] { 0x10000u32 } else { 0 })
+        | (if hit[3] { 0x1000000u32 } else { 0 })
+}
+
+// Fused traversal packs one slab result per little-endian byte.
 // EMPTY children can have arbitrary bounds when loading an existing cache.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(hit =>
@@ -132,6 +148,27 @@ pub(crate) fn sort(keys: [Row; 4]) -> [Row; 4] {
     let (c, d) = compare(c, d);
     let (b, c) = compare(b, c);
     [a, b, c, d]
+}
+
+#[cfg(test)]
+#[test]
+fn shadow_mask_filters_empty_children_in_lane_order() {
+    for hits in 0..16 {
+        let lanes = std::array::from_fn(|i| hits & (1 << i) != 0);
+        let mask = shadow_mask(lanes);
+        assert_eq!(mask == 0, hits == 0);
+        for empty in 0..16 {
+            for (i, overlap) in lanes.into_iter().enumerate() {
+                let absent = empty & (1 << i) != 0;
+                let child = if absent {
+                    u32::MAX
+                } else {
+                    0x4000_0000 | i as u32
+                };
+                assert_eq!(active(mask, i, child), overlap && !absent);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

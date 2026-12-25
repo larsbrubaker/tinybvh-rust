@@ -50,6 +50,26 @@ fn encode(a: bool, b: bool, c: bool, d: bool) -> (mask: u32)
     mask
 }
 
+// AVX2 shadow traversal can break to the deferred stack before checking
+// the child addresses. A nonempty mask still needs the EMPTY test.
+fn shadow_lane(a: bool, b: bool, c: bool, d: bool, lane: usize, child: u32)
+    requires lane < 4,
+{
+    let mask = crate::octant_sort::shadow_mask([a,b,c,d]);
+    assert(mask == packed(a,b,c,d));
+    let shift = lane * 8;
+    assert((mask == 0) == !(a || b || c || d) &&
+           ((mask & (1u32 << shift) != 0) ==
+            (if shift == 0 { a } else if shift == 8 { b } else if shift == 16 { c } else { d })))
+        by(bit_vector)
+        requires shift == 0 || shift == 8 || shift == 16 || shift == 24,
+            mask == ((if a {1u32} else {0u32}) | (if b {0x100u32} else {0u32}) |
+                    (if c {0x10000u32} else {0u32}) | (if d {0x1000000u32} else {0u32}));
+    let hit = active(mask, lane, child);
+    assert(hit == ([a,b,c,d][lane as int] && (child & 0x80000000u32 == 0)));
+    assert(mask == 0 ==> !hit);
+}
+
 // With no slab hits, all four ranks fail regardless of the stored
 // permutation, even if a cache repeats a lane or marks a child empty.
 fn empty_closest_rank(word: u32, oct: usize, children: [u32;4])

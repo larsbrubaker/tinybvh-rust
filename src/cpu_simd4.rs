@@ -113,7 +113,9 @@ impl<const M: usize> CpuBvh<'_, M> {
                 let ordered = |i: usize| (x[i] <= a[i]) & (y[i] <= b[i]) & (z[i] <= c[i]);
                 let pack =
                     |lanes: [bool; 4]| u32::from_le_bytes(lanes.map(crate::octant_sort::slab_byte));
-                let mask = if X86 {
+                let mask = if X86 && ANY {
+                    crate::octant_sort::shadow_mask(std::array::from_fn(|i| near[i] <= far[i]))
+                } else if X86 {
                     pack(std::array::from_fn(|i| near[i] <= far[i]))
                 } else if ANY && S == 4 {
                     // Separate masks keep both four-wide comparisons vectorized
@@ -123,9 +125,10 @@ impl<const M: usize> CpuBvh<'_, M> {
                 } else {
                     pack(std::array::from_fn(|i| (near[i] <= far[i]) & ordered(i)))
                 };
-                // No permutation can select a child when all slabs miss.
-                // Resume from the deferred stack, which may still hold hits.
-                if !ANY && mask == 0 {
+                // Test the whole AVX2 shadow mask before consuming individual
+                // lanes so LLVM can keep the four slab checks together.
+                // A deferred child may still hit after all four slabs miss.
+                if (!ANY || X86) && mask == 0 {
                     break;
                 }
                 let active = |lane: usize| crate::octant_sort::active(mask, lane, word(lane));
