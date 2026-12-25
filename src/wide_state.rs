@@ -336,3 +336,36 @@ pub(crate) fn dobb_mask(meta: &[u8; 8], exclude: u8) -> u8 {
     }
     mask & !exclude
 }
+
+// DOBB_LUT::BuildRotationLUT can reuse an existing component even when
+// the table is full. Only a fresh insertion needs a spare entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires used <= 44, found.is_some() ==> found.unwrap() < used,
+    ensures
+        r.is_none() == (used == 44 && found.is_none()),
+        r.is_some() ==> r.unwrap().0 < r.unwrap().1 <= 44,
+        found.is_some() ==> r.is_some() && r.unwrap().0 == found.unwrap() && r.unwrap().1 == used,
+        found.is_none() && used < 44 ==> r.is_some() && r.unwrap().0 == used && r.unwrap().1 == used + 1,
+))]
+pub(crate) fn dobb_component(used: usize, found: Option<usize>) -> Option<(u8, usize)> {
+    if let Some(index) = found {
+        Some((index as u8, used))
+    } else if used < 44 {
+        Some((used as u8, used + 1))
+    } else {
+        None
+    }
+}
+
+#[test]
+fn rotation_table_capacity() {
+    for used in 0..=44 {
+        for index in 0..used {
+            assert_eq!(dobb_component(used, Some(index)), Some((index as u8, used)));
+        }
+        assert_eq!(
+            dobb_component(used, None),
+            (used < 44).then_some((used as u8, used + 1))
+        );
+    }
+}

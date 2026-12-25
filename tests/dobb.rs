@@ -1,5 +1,5 @@
 use std::{fs, process::Command};
-use tinybvh_rust::{Bvh, DobbBvh, DobbLut, Mbvh, Ray, Triangle, VertexSlice, FAR};
+use tinybvh_rust::{Bvh, DobbBvh, DobbLut, DobbOptions, Mbvh, Ray, Triangle, VertexSlice, FAR};
 
 fn read<const N: usize>(input: &mut &[u8]) -> [u8; N] {
     let (a, b) = input.split_at(N);
@@ -34,8 +34,26 @@ fn check_tables(input: &mut &[u8]) {
     for (i, &v) in lut.azimuth_angles.iter().enumerate() {
         assert_eq!(v, read::<1>(input)[0], "angle bin {i}");
     }
+    let mut values = Vec::<f32>::new();
+    for (matrix, codes) in lut.rotations.iter().zip(&lut.rotation_indices) {
+        for (&v, &code) in matrix.iter().flatten().zip(codes.iter().flatten()) {
+            assert_eq!(code, read::<1>(input)[0]);
+            let index = code as usize;
+            assert!(index <= values.len());
+            if index == values.len() {
+                values.push(v);
+            }
+            assert_eq!(v.to_bits(), values[index].to_bits());
+        }
+    }
+    assert_eq!(word(input) as usize, values.len());
+    assert_eq!(values.len(), lut.rotation_values.len());
+    for (v, actual) in values.iter().zip(&lut.rotation_values) {
+        assert_eq!(v.to_bits(), actual.to_bits());
+        assert_eq!(word(input), actual.to_bits());
+    }
 }
-fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray]) {
+fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], alpha: Option<f32>) {
     let faces: Vec<_> = (0..mesh.len())
         .map(|i| std::array::from_fn(|j| (3 * (mesh.len() - i) - 1 - j) as u32))
         .collect();
@@ -47,6 +65,11 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray]) {
         raw.extend([0x9a; 20]);
     }
     let force = flags & 2 != 0;
+    let options = alpha.map(|alpha| DobbOptions {
+        alpha,
+        force_internal_aabb: force,
+        threads: 4,
+    });
     let tree = if flags & 32 != 0 {
         let settings = tinybvh_rust::BuildSettings {
             costs: tinybvh_rust::SahCosts {
@@ -57,14 +80,31 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray]) {
             simd: None,
             ..Default::default()
         };
-        DobbBvh::from_bvh(Bvh::build_configured(mesh, settings), force)
+        let tree = Bvh::build_configured(mesh, settings);
+        match options {
+            Some(opts) => DobbBvh::from_bvh_configured(tree, opts),
+            None => DobbBvh::from_bvh(tree, force),
+        }
     } else if flags & 16 != 0 {
         DobbBvh::from_bvh(Bvh::build_bonsai(mesh, 4, false), false)
     } else if flags & 4 != 0 {
         let mut tree = Bvh::build(mesh);
         tree.split_leaves(3);
         let wide = Mbvh::<8>::from_bvh(&tree, 3);
-        DobbBvh::from_wide(&tree, &wide, force)
+        match options {
+            Some(opts) => DobbBvh::from_wide_configured(&tree, &wide, opts),
+            None => DobbBvh::from_wide(&tree, &wide, force),
+        }
+    } else if let Some(opts) = options {
+        let tree = if flags & 8 != 0 {
+            let v = VertexSlice::new(&raw, mesh.len() * 3, 32).unwrap();
+            Bvh::build_strided(v, (flags & 1 != 0).then_some(&faces), Default::default())
+        } else if flags & 1 != 0 {
+            Bvh::build_indexed(mesh.as_flattened(), &faces)
+        } else {
+            Bvh::build(mesh)
+        };
+        DobbBvh::from_bvh_configured(tree, opts)
     } else if flags & 8 != 0 {
         let v = VertexSlice::new(&raw, mesh.len() * 3, 32).unwrap();
         DobbBvh::build_strided(v, (flags & 1 != 0).then_some(&faces), 4, force)
@@ -86,17 +126,20 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray]) {
         let actual = node.to_ne_bytes();
         if let Some(j) = actual.iter().zip(expected).position(|(&a, b)| a != b) {
             panic!(
-                "mode {flags} node {i} byte {j} rotation {} vs {} Rust {actual:?} C++ {expected:?}",
+                "alpha {alpha:?} mode {flags} node {i} byte {j} rotation {} vs {} Rust {actual:?} C++ {expected:?}",
                 node.rotation(),
                 expected[19]
             );
         }
         if node.rotation() != 255 {
+            assert!(!force || node.leaf_mask() != 0);
             rotated += 1
         }
         assert_eq!(node.leaf_mask() & node.interior_mask, 0);
     }
-    if mesh.len() > 1000 {
+    if alpha == Some(0.) {
+        assert_eq!(rotated, 0);
+    } else if mesh.len() > 1000 {
         assert!(rotated > 0)
     }
     for &id in tree.primitive_indices() {
@@ -125,11 +168,17 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray]) {
 }
 #[test]
 fn oriented_boxes() {
+    for alpha in [None, Some(0.0), Some(1.0), Some(1.25)] {
+        compare_alpha(alpha);
+    }
+}
+fn compare_alpha(alpha: Option<f32>) {
     assert_eq!(size_of::<tinybvh_rust::DobbNode>(), 80);
     let path = format!("target/dobb-{}", std::process::id());
     fs::create_dir_all("target").unwrap();
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args(alpha.map(|v| format!("-DDOBB_ALPHA={v:.8}f")))
             .args([
                 "-std=c++17",
                 "-O2",
@@ -220,8 +269,25 @@ fn oriented_boxes() {
         #[cfg(target_arch = "aarch64")]
         (16, &bunny),
     ];
+    let custom = [
+        (0, &random),
+        (1, &random),
+        (8, &random),
+        (9, &random),
+        (2, &random),
+        (4, &random),
+        (6, &random),
+        (32, &random),
+        (0, &flat),
+        (0, &coincident),
+    ];
+    let cases = if alpha.is_some() {
+        &custom[..]
+    } else {
+        &cases[..]
+    };
     let mut bytes = Vec::new();
-    for (mode, mesh) in cases {
+    for &(mode, mesh) in cases {
         for x in [mode, mesh.len() as u32, rays.len() as u32] {
             bytes.extend(x.to_ne_bytes())
         }
@@ -249,8 +315,8 @@ fn oriented_boxes() {
     );
     let mut input = out.stdout.as_slice();
     check_tables(&mut input);
-    for (mode, mesh) in cases {
-        check_case(&mut input, mode, mesh, &rays)
+    for &(mode, mesh) in cases {
+        check_case(&mut input, mode, mesh, &rays, alpha)
     }
     assert!(input.is_empty());
 }

@@ -239,7 +239,7 @@ pub use voxel::VoxelSet;
 
 #[path = "dobb/mod.rs"]
 pub(crate) mod dobb;
-pub use dobb::{DobbBvh, DobbLut, DobbNode};
+pub use dobb::{DobbBvh, DobbLut, DobbNode, DobbOptions};
 
 impl Bvh<'_> {
     /// AVX2 bundle semantics for a top-level tree. All rays share ray zero's

@@ -113,8 +113,8 @@ BVH4_GPU, BVH4_AMD_HW (BOX32), CWBVH8_AMD_HW (GFX12) and BVH8_CWBVH share 15 pub
 
 | C++ operations | Rust coverage and limits |
 | --- | --- |
-| `BVH_DOBB::Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded` | [Direct builds and conversion](tests/dobb.cpp) cover indexed and strided geometry and an external wide tree. [Rust comparisons](tests/dobb.rs) check packed node bytes, primitive order and rays. |
-| `GetLUT`, `GetLUTEntry`, `GetRawEntry`, `GetRotationForBasis` | [DobbLut::get](src/dobb/lut.rs) exposes the 104 expanded matrices in `rotations`. [Table checks](tests/dobb.rs) compare the matrices, reprojections and 8,192 grid entries. [Standalone selection](tests/dobb_basis.rs) compares 20,840 input bases, including every cell center and every stored rotation. |
+| `BVH_DOBB::Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded` | [Direct builds and conversion](tests/dobb.cpp) cover indexed and strided geometry and an external wide tree. [Rust comparisons](tests/dobb.rs) check packed node bytes, primitive order and rays for the default threshold and three additional `DOBB_ALPHA` values. `DobbOptions` selects the threshold per conversion. |
+| `GetLUT`, `GetLUTEntry`, `GetRawEntry`, `GetRotationForBasis` | [DobbLut::get](src/dobb/lut.rs) exposes 44 distinct `rotation_values`, the 936 component indices in `rotation_indices` and 104 expanded matrices in `rotations`. [Table checks](tests/dobb.rs) compare the matrices, reprojections and 8,192 grid entries. [Standalone selection](tests/dobb_basis.rs) compares 20,840 input bases, including every cell center and every stored rotation. |
 | `VoxelSet::Set`, `UpdateTopGrid`, `GetNormal`, `Intersect` ×2, `IsOccluded` ×2 | [VoxelSet](src/voxel.rs) supports single-precision rays. [Direct and instanced rays](tests/support/voxel.rs) check hit data, steps, occlusion and normals. The pinned template overloads report fatal errors for double rays. Rust rejects those calls at compile time. |
 
 ## Counting rules

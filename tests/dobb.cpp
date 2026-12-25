@@ -30,6 +30,18 @@ int main() {
             }
     }
     emit(lut.azimuthAngles);
+    // Report only the occupied value prefix. Each inserted value
+    // appears in at least one matrix at its first occurrence.
+    unsigned used = 0;
+    for (const auto &matrix : lut.rotations)
+        for (const auto &row : matrix.m)
+            for (uint8_t index : row) {
+                emit(index);
+                if (index >= used) used = index + 1;
+            }
+    if (used > DOBB_MAX_ROTATION_VALUES) std::abort();
+    emit(used);
+    for (unsigned i = 0; i < used; ++i) emit(lut.rotationValues[i]);
     unsigned flags, n, rays;
     while (fread(&flags, 4, 1, stdin)) {
         if (!fread(&n, 4, 1, stdin) || !fread(&rays, 4, 1, stdin))

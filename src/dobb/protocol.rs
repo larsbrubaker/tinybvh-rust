@@ -54,8 +54,10 @@ impl<'a> ProtocolDobb<'a> {
         if !supplied {
             self.output = Some(DobbBvh::build_from_source(
                 tree,
-                settings.threads,
-                false,
+                super::DobbOptions {
+                    threads: settings.threads,
+                    ..Default::default()
+                },
                 header.context.as_ref(),
             ));
             return Ok(());
@@ -113,7 +115,7 @@ impl<'a> ProtocolDobb<'a> {
             tree,
             wide,
             side.as_slice(),
-            false,
+            super::DobbOptions::default(),
             nodes.vector(),
             ids.vector(),
         );

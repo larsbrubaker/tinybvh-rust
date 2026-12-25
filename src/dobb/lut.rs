@@ -6,6 +6,11 @@ type Projection = [(u8, i8); 3];
 
 /// Discrete rotations, signed proxy axes and the nearest-frame lookup grid.
 pub struct DobbLut {
+    /// Distinct matrix components in first-occurrence order.
+    pub rotation_values: [f32; 44],
+    /// Row-major indices into [Self::rotation_values] as in DOBB_LUT::rotations.
+    pub rotation_indices: [[[u8; 3]; 3]; 104],
+    /// Expanded matrices, equivalent to DOBB_LUT::GetRawEntry.
     pub rotations: [Matrix; 104],
     pub reprojections: [[Projection; 6]; 104],
     pub azimuth_angles: [u8; 8192],
@@ -160,19 +165,25 @@ impl DobbLut {
         .map(unit);
         // Reuse the first component within the upstream tolerance. The
         // resulting matrix values are compared bit for bit by the oracle.
-        let mut values = Vec::<f32>::with_capacity(44);
-        let rotations = std::array::from_fn(|i| {
+        let mut values = [0f32; 44];
+        let mut used = 0;
+        let rotation_indices = std::array::from_fn(|i| {
             let angle = (i % 8 / 2 + 1) as f32 * (PI / 8.);
-            let mut m = rodrigues(axes[i / 8], if i % 2 == 0 { angle } else { -angle });
-            for v in m.iter_mut().flatten() {
-                if let Some(&first) = values.iter().find(|&&x| (x - *v).abs() < 1e-6) {
-                    *v = first
-                } else {
-                    values.push(*v)
-                }
-            }
-            m
+            let m = rodrigues(axes[i / 8], if i % 2 == 0 { angle } else { -angle });
+            m.map(|row| {
+                row.map(|v| {
+                    let found = values[..used].iter().position(|&x| (x - v).abs() < 1e-6);
+                    let (index, next) = crate::wide_state::dobb_component(used, found)
+                        .expect("DOBB rotation table exceeds 44 values");
+                    if found.is_none() {
+                        values[index as usize] = v;
+                    }
+                    used = next;
+                    index
+                })
+            })
         });
+        let rotations = rotation_indices.map(|m| m.map(|row| row.map(|i| values[i as usize])));
         let frames = rotations.map(columns);
         let reprojections = frames.map(|m| {
             std::array::from_fn(|i| {
@@ -182,6 +193,8 @@ impl DobbLut {
         });
         let azimuth_angles = std::array::from_fn(|i| nearest(i, &frames));
         Self {
+            rotation_values: values,
+            rotation_indices,
             rotations,
             reprojections,
             azimuth_angles,

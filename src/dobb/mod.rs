@@ -260,6 +260,28 @@ impl Maps<'_> {
     }
 }
 
+/// Rotation selection and worker limit for DOBB construction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DobbOptions {
+    /// Upstream `DOBB_ALPHA`. Rotate only if the sum of oriented child
+    /// areas is strictly below this factor times the axis-aligned sum.
+    pub alpha: f32,
+    /// Keep nodes without leaf children axis-aligned.
+    pub force_internal_aabb: bool,
+    /// Zero selects the available native workers.
+    pub threads: usize,
+}
+
+impl Default for DobbOptions {
+    fn default() -> Self {
+        Self {
+            alpha: 0.9,
+            force_internal_aabb: false,
+            threads: 0,
+        }
+    }
+}
+
 /// Single-precision discrete oriented BVH borrowing the original mesh.
 #[derive(Debug)]
 pub struct DobbBvh<'a> {
@@ -353,28 +375,50 @@ impl<'a> DobbBvh<'a> {
     pub fn from_bvh(tree: Bvh<'a>, force_internal_aabb: bool) -> Self {
         Self::build_tree(tree, 0, force_internal_aabb)
     }
-    fn build_tree(mut tree: Bvh<'a>, threads: usize, force: bool) -> Self {
-        Self::build_from_source(&mut tree, threads, force, None)
+    fn build_tree(tree: Bvh<'a>, threads: usize, force_internal_aabb: bool) -> Self {
+        Self::from_bvh_configured(
+            tree,
+            DobbOptions {
+                threads,
+                force_internal_aabb,
+                ..Default::default()
+            },
+        )
+    }
+    /// Like [Self::from_bvh], with a per-conversion `DOBB_ALPHA` and worker limit.
+    pub fn from_bvh_configured(mut tree: Bvh<'a>, options: DobbOptions) -> Self {
+        Self::build_from_source(&mut tree, options, None)
     }
     pub(crate) fn build_from_source(
         tree: &mut Bvh<'a>,
-        threads: usize,
-        force: bool,
+        options: DobbOptions,
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Self {
+        let threads = options.threads;
         assert!(!tree.spatial, "DOBB cannot refit spatial splits");
         match ctx {
             Some(ctx) => tree.compact_with_context(threads != 1, ctx),
             None => tree.compact_with_threads(threads),
         }
         let wide = build::widen(tree, threads);
-        Self::pack(tree, &wide, threads, force, tree.costs().traversal)
+        Self::pack(tree, &wide, options, tree.costs().traversal)
     }
     /// Convert an ordered MBVH8 of the same geometry with at most three
     /// triangles per leaf. The root must be an interior node. Like a fresh
     /// C++ ConvertFrom destination, the result uses unit traversal cost.
     pub fn from_wide(tree: &Bvh<'a>, wide: &Mbvh<8>, force_internal_aabb: bool) -> Self {
-        let mut result = Self::pack(tree, wide.nodes(), 0, force_internal_aabb, 1.);
+        Self::from_wide_configured(
+            tree,
+            wide,
+            DobbOptions {
+                force_internal_aabb,
+                ..Default::default()
+            },
+        )
+    }
+    /// Like [Self::from_wide], with a per-conversion `DOBB_ALPHA` and worker limit.
+    pub fn from_wide_configured(tree: &Bvh<'a>, wide: &Mbvh<8>, options: DobbOptions) -> Self {
+        let mut result = Self::pack(tree, wide.nodes(), options, 1.);
         result.opacity = wide.opacity.clone().map(Maps::Wide);
         if let Some(map) = &result.opacity {
             assert!(
@@ -384,20 +428,14 @@ impl<'a> DobbBvh<'a> {
         }
         result
     }
-    fn pack(
-        tree: &Bvh<'a>,
-        wide: &[WideNode<8>],
-        threads: usize,
-        force: bool,
-        traversal: f32,
-    ) -> Self {
+    fn pack(tree: &Bvh<'a>, wide: &[WideNode<8>], options: DobbOptions, traversal: f32) -> Self {
         assert!(!wide[0].is_leaf());
         let lut = DobbLut::get();
         let mut side = vec![Side::default(); wide.len()];
-        project(tree, wide, lut, threads, &mut side);
+        project(tree, wide, lut, options.threads, &mut side);
         let mut nodes = Vec::new();
         let mut indices = Vec::with_capacity(tree.indices.len());
-        Self::emit(tree, wide, &side, force, &mut nodes, &mut indices);
+        Self::emit(tree, wide, &side, options, &mut nodes, &mut indices);
         Self::from_buffers(tree, nodes.into(), indices.into(), traversal)
     }
 
@@ -405,7 +443,7 @@ impl<'a> DobbBvh<'a> {
         tree: &Bvh<'a>,
         wide: &[WideNode<8>],
         side: &[Side],
-        force: bool,
+        options: DobbOptions,
         nodes: &mut Vec<DobbNode>,
         indices: &mut Vec<u32>,
     ) {
@@ -429,7 +467,9 @@ impl<'a> DobbBvh<'a> {
                 area += 2. * (x * y + x * z + y * z);
                 has_leaf |= wide[j].is_leaf();
             }
-            if (force && !has_leaf) || area >= 0.9 * side[i].area || area.is_nan() {
+            let rotate =
+                (!options.force_internal_aabb || has_leaf) && area < options.alpha * side[i].area;
+            if !rotate {
                 rotation = 255;
                 for (k, &j) in children.iter().enumerate() {
                     boxes[k] = side[j as usize].axis_bounds()
