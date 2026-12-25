@@ -117,6 +117,7 @@ macro_rules! cases {
                         first_tri: 31,
                         tri_count: 7,
                         child_count: 2,
+                        reserved: [0; 3],
                         child: [99; M],
                     };
                     let mut nodes = vec![untouched; capacity];

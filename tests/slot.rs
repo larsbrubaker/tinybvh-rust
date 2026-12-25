@@ -18,6 +18,7 @@ fn cases() -> Vec<Case> {
         max: [1.; 3],
         child: [0; 8],
         child_count: 0,
+        reserved: [0; 3],
         tri_count: 0,
         first_tri: 0,
     };

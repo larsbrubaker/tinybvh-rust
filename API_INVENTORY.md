@@ -12,9 +12,11 @@ Use this list alongside the [parity plan](PORTING_PLAN.md) when reviewing the up
 - **Inherited opacity methods.** [CPU layers](tests/flags.rs), [wide and DOBB maps](tests/dobb_flags.rs), [GPU reload](tests/gpu_reload.rs) and [voxel flags](tests/support/voxel.rs) exercise destination-local changes. [Reconversion](tests/map_conflict.rs) checks matching and conflicting inputs on MBVH, CPU and GPU layouts. Rust snapshots the words for a standalone wide tree.
 - **Other configurations.** Check nonmember functions, compile-time switches, SIMD headers and hardware-specific kernels separately.
 
-## BVHBase nested record
+## Fragments and node records
 
 [Fragment::extend](src/fragment.rs) updates the same record used by the spatial builders. [Direct comparisons](tests/fragment.rs) check the layout, all six bound coordinates, primitive index and clip flag after each extension in both precisions.
+
+The [node comparison](tests/node_records.rs) checks size, alignment and named field offsets against [C++](tests/node_records.cpp). It covers binary and verbose nodes in both precisions, four- and eight-child wide nodes in both precisions, and the single-precision GPU and DOBB nodes. Binary and verbose area, strict box intersections and leaf predicates are checked directly. The DOBB test covers all combinations of occupied and interior slots. [Address tests](tests/dobb.rs) cover the three child index and rotation operations.
 
 ## BVH review
 
@@ -98,6 +100,14 @@ BVH4_GPU, BVH4_AMD_HW (BOX32), CWBVH8_AMD_HW (GFX12) and BVH8_CWBVH share 15 pub
 | `Intersect`, `IsOccluded` | 4 | [Host rays](tests/gpu.rs) cover GPU4 and CWBVH. GPU4 uses edge triangles. The pin's optional BVH4_GPU_COMPRESSED_TRIS conversion refers to undefined `t` at tiny_bvh_base.h:6420. The AMD layouts expose no host query methods. |
 | `SlotPermutation` | 1 | [Slot comparisons](tests/slot.rs) cover CWBVH ordering and quantization. |
 
+## Oriented boxes and voxels
+
+| C++ operations | Rust coverage and limits |
+| --- | --- |
+| `BVH_DOBB::Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded` | [Direct builds and conversion](tests/dobb.cpp) cover indexed and strided geometry and an external wide tree. [Rust comparisons](tests/dobb.rs) check packed node bytes, primitive order and rays. |
+| `GetLUT`, `GetLUTEntry`, `GetRawEntry`, `GetRotationForBasis` | [DobbLut::get](src/dobb/lut.rs) exposes the 104 expanded matrices in `rotations`. [Table checks](tests/dobb.rs) compare the matrices, reprojections and 8,192 grid entries. [Standalone selection](tests/dobb_basis.rs) compares 20,840 input bases, including every cell center and every stored rotation. |
+| `VoxelSet::Set`, `UpdateTopGrid`, `GetNormal`, `Intersect` ×2, `IsOccluded` ×2 | [VoxelSet](src/voxel.rs) supports single-precision rays. [Direct and instanced rays](tests/support/voxel.rs) check hit data, steps, occlusion and normals. The pinned template overloads report fatal errors for double rays. Rust rejects those calls at compile time. |
+
 ## Counting rules
 
 Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. The scalar C++17 pass counts public methods declared directly on the listed types and their public nested records, including explicit assignment operators and overloads. It counts template declarations once across precisions and widths. It excludes implicit methods, constructors, destructors, inherited members and vector operators. The C header scan includes exported functions and inline helpers. These counts measure review scope. They cannot establish a completion percentage.
@@ -105,6 +115,8 @@ Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. T
 <!-- generated -->
 
 **261 public C++ method declarations across 23 types and 43 C functions.**
+
+The declaration count includes 2 explicitly deleted operations. The table marks them as deleted because C++ callers cannot use them.
 
 | Upstream type | Declarations | Rust source | Test entry point | Methods and overload counts |
 | --- | ---: | --- | --- | --- |
@@ -122,15 +134,15 @@ Run `python3 tools/api_inventory.py` with Clang and the C++ submodule present. T
 | `BVHTri4Leaf` | 2 | [cpu_leaf](src/cpu_leaf.rs) | [tri4](tests/tri4.rs) | `SetData`, `Intersect` |
 | `BVH8_CWBVH` | 18 | [cwbvh](src/cwbvh.rs) | [gpu](tests/gpu.rs) | `operator=`, `Save`, `Load` ×2, `Build` ×4, `BuildHQ` ×4, `Optimize`, `ConvertFrom`, `SlotPermutation`, `SAHCost`, `Intersect`, `IsOccluded` |
 | `DOBB_LUT` | 2 | [dobb/lut](src/dobb/lut.rs) | [dobb](tests/dobb.rs) | `GetRawEntry`, `GetRotationForBasis` |
-| `BVH_DOBB` | 10 | [dobb/mod](src/dobb/mod.rs) | [dobb](tests/dobb.rs) | `operator=`, `Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded`, `GetLUT`, `GetLUTEntry` |
+| `BVH_DOBB` | 10 | [dobb/mod](src/dobb/mod.rs) | [dobb](tests/dobb.rs) | `operator=` (deleted), `Build` ×4, `ConvertFrom`, `Intersect`, `IsOccluded`, `GetLUT`, `GetLUTEntry` |
 | `BLASInstance` | 2 | [instance](src/instance.rs) | [transforms](tests/transforms.rs) | `Update`, `InvertTransform` |
 | `BVHBase::Fragment` | 1 | [fragment](src/fragment.rs) | [fragment](tests/fragment.rs) | `Extend` |
-| `BVH::BVHNode` | 3 | [sphere](src/sphere.rs) | [parity](tests/parity.rs) | `isLeaf`, `Intersect`, `SurfaceArea` |
-| `BVH_GPU::BVHNode` | 1 | [gpu](src/gpu.rs) | [gpu_dynamic](tests/gpu_dynamic.rs) | `isLeaf` |
-| `BVH_Verbose::BVHNode` | 2 | [verbose](src/verbose.rs) | [verbose](tests/verbose.rs) | `isLeaf`, `SA` |
-| `MBVH::MBVHNode` | 1 | [wide](src/wide.rs) | [wide](tests/wide.rs) | `isLeaf` |
-| `BVH_DOBB::BVHNode` | 5 | [dobb/mod](src/dobb/mod.rs) | [dobb](tests/dobb.rs) | `ChildBaseIndex`, `Rotation`, `SetChildBaseIndexRotation`, `OccupiedMask`, `LeafMask` |
-| `VoxelSet` | 8 | [voxel](src/voxel.rs) | [custom](tests/custom.rs) | `operator=`, `Set`, `UpdateTopGrid`, `GetNormal`, `Intersect` ×2, `IsOccluded` ×2 |
+| `BVH::BVHNode` | 3 | [sphere](src/sphere.rs) | [node_records](tests/node_records.rs) | `isLeaf`, `Intersect`, `SurfaceArea` |
+| `BVH_GPU::BVHNode` | 1 | [gpu](src/gpu.rs) | [node_records](tests/node_records.rs) | `isLeaf` |
+| `BVH_Verbose::BVHNode` | 2 | [verbose](src/verbose.rs) | [node_records](tests/node_records.rs) | `isLeaf`, `SA` |
+| `MBVH::MBVHNode` | 1 | [wide](src/wide.rs) | [node_records](tests/node_records.rs) | `isLeaf` |
+| `BVH_DOBB::BVHNode` | 5 | [dobb/mod](src/dobb/mod.rs) | [node_records](tests/node_records.rs) | `ChildBaseIndex`, `Rotation`, `SetChildBaseIndexRotation`, `OccupiedMask`, `LeafMask` |
+| `VoxelSet` | 8 | [voxel](src/voxel.rs) | [custom](tests/custom.rs) | `operator=` (deleted), `Set`, `UpdateTopGrid`, `GetNormal`, `Intersect` ×2, `IsOccluded` ×2 |
 
 ### C entry points
 

@@ -191,13 +191,10 @@ impl DobbNode {
         self.child_rotation & 0xffffff
     }
     pub fn occupied_mask(&self) -> u8 {
-        self.meta
-            .iter()
-            .enumerate()
-            .fold(0, |acc, (i, &m)| acc | (u8::from(m != 0) << i))
+        crate::wide_state::dobb_mask(&self.meta, 0)
     }
     pub fn leaf_mask(&self) -> u8 {
-        self.occupied_mask() & !self.interior_mask
+        crate::wide_state::dobb_mask(&self.meta, self.interior_mask)
     }
     pub fn to_ne_bytes(&self) -> [u8; 80] {
         let mut bytes = [0; 80];

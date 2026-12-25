@@ -11,6 +11,9 @@ mod supplied;
 pub use decode::WideDecode;
 pub(crate) use supplied::SuppliedWide;
 
+/// TinyBVH MBVH node. The supported widths are four and eight.
+/// Only the first `child_count` child indices are active.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WideNode<const M: usize> {
     pub min: Vec3,
@@ -19,6 +22,8 @@ pub struct WideNode<const M: usize> {
     pub tri_count: Index,
     pub child: [Index; M],
     pub child_count: u32,
+    /// Upstream reserves three words at both widths. Initialize them to zero.
+    pub reserved: [u32; 3],
 }
 impl<const M: usize> WideNode<M> {
     pub(super) fn branch(n: Node) -> Self {
@@ -29,6 +34,7 @@ impl<const M: usize> WideNode<M> {
             tri_count: 0,
             child: [0; M],
             child_count: 0,
+            reserved: [0; 3],
         }
     }
     pub fn is_leaf(&self) -> bool {

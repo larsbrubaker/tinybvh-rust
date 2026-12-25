@@ -27,11 +27,11 @@ AREAS = {
     "BVH_DOBB": ("dobb/mod", "dobb"),
     "BLASInstance": ("instance", "transforms"),
     "BVHBase::Fragment": ("fragment", "fragment"),
-    "BVH::BVHNode": ("sphere", "parity"),
-    "BVH_GPU::BVHNode": ("gpu", "gpu_dynamic"),
-    "BVH_Verbose::BVHNode": ("verbose", "verbose"),
-    "MBVH::MBVHNode": ("wide", "wide"),
-    "BVH_DOBB::BVHNode": ("dobb/mod", "dobb"),
+    "BVH::BVHNode": ("sphere", "node_records"),
+    "BVH_GPU::BVHNode": ("gpu", "node_records"),
+    "BVH_Verbose::BVHNode": ("verbose", "node_records"),
+    "MBVH::MBVHNode": ("wide", "node_records"),
+    "BVH_DOBB::BVHNode": ("dobb/mod", "node_records"),
     "VoxelSet": ("voxel", "custom"),
 }
 
@@ -78,8 +78,8 @@ def records(node):
                 yield node["name"] + "::" + name, nested
         if (public and child["kind"] in {"CXXMethodDecl", "FunctionTemplateDecl"}
                 and not child.get("isImplicit")):
-            methods[child["name"]] += 1
-    if methods and set(methods) - {"operator[]", "operator+="}:
+            methods[child["name"], bool(child.get("explicitlyDeleted"))] += 1
+    if {name for name, _ in methods} - {"operator[]", "operator+="}:
         yield node["name"], methods
 
 
@@ -123,11 +123,19 @@ def inventory():
     count = sum(sum(group.values()) for group in classes.values())
     yield f"**{count} public C++ method declarations across {len(classes)} types and {len(functions)} C functions.**"
     yield ""
+    deleted = sum(n for group in classes.values() for (_, removed), n in group.items() if removed)
+    if deleted:
+        yield (f"The declaration count includes {deleted} explicitly deleted operations. "
+               "The table marks them as deleted because C++ callers cannot use them.")
+        yield ""
     yield "| Upstream type | Declarations | Rust source | Test entry point | Methods and overload counts |"
     yield "| --- | ---: | --- | --- | --- |"
     for name, (source, test) in AREAS.items():
         group = classes[name]
-        names = ", ".join(f"`{key}`" + (f" ×{n}" if n > 1 else "") for key, n in group.items())
+        names = ", ".join(
+            f"`{key}`" + (f" ×{n}" if n > 1 else "") + (" (deleted)" if removed else "")
+            for (key, removed), n in group.items()
+        )
         yield (f"| `{name}` | {sum(group.values())} | [{source}](src/{source}.rs) "
                f"| [{test}](tests/{test}.rs) | {names} |")
     yield ""

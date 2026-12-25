@@ -40,6 +40,7 @@ macro_rules! cases {
                 first_tri: 0,
                 tri_count: 0,
                 child_count: 0,
+                reserved: [0; 3],
             };
             let mut nodes = vec![empty];
             let mut ids = vec![0];

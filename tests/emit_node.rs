@@ -18,6 +18,7 @@ macro_rules! cases {
                 tri_count: 0,
                 child: [0; M],
                 child_count: 0,
+                reserved: [0; 3],
             }; 2];
             nodes[0].child[0] = 1;
             nodes[0].child_count = 1;

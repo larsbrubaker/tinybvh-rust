@@ -278,3 +278,61 @@ fn dobb_slot_fallback() {
     assert_eq!(dobb_slots(&choices, 4), Some((1, 2)));
     assert_eq!(dobb_slots(&choices, 2), None);
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+pub(crate) open spec fn slot_set(mask: u8, j: u8) -> bool {
+    (mask & (1u8 << j)) != 0
+}
+}
+
+// OccupiedMask excludes no slots. LeafMask excludes the interior slots.
+// A metadata byte contributes one bit regardless of its encoded offset.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(mask =>
+    ensures forall|j:u8| j < 8 ==> #[trigger] slot_set(mask, j) ==
+        (meta@[j as int] != 0 && (exclude & (1u8 << j)) == 0),
+))]
+pub(crate) fn dobb_mask(meta: &[u8; 8], exclude: u8) -> u8 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall|j:u8| !slot_set(0, j) by {
+            assert(0u8 & (1u8 << j) == 0) by(bit_vector);
+        }
+    }
+    let mut mask = 0u8;
+    let mut i = 0u8;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= 8,
+            forall|j:u8| j < 8 ==> #[trigger] slot_set(mask, j) ==
+                (j < i && meta@[j as int] != 0),
+        decreases 8 - i,
+    ))]
+    while i < 8 {
+        let bit = (meta[i as usize] != 0) as u8;
+        let next = mask | (bit << i);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert forall|j:u8| j < 8 implies #[trigger] slot_set(next, j) ==
+                (j <= i && meta@[j as int] != 0) by {
+                assert(slot_set(mask, j) == (j < i && meta@[j as int] != 0));
+                assert((bit != 0) == (meta@[i as int] != 0));
+                assert(((next & (1u8 << j)) != 0) ==
+                    ((mask & (1u8 << j)) != 0 || (j == i && bit != 0))) by(bit_vector)
+                    requires next == mask | (bit << i), bit <= 1, i < 8, j < 8;
+            }
+        }
+        mask = next;
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall|j:u8| j < 8 implies #[trigger] slot_set(mask & !exclude, j) ==
+            (meta@[j as int] != 0 && (exclude & (1u8 << j)) == 0) by {
+            assert(slot_set(mask, j) == (meta@[j as int] != 0));
+            assert((((mask & !exclude) & (1u8 << j)) != 0) ==
+                ((mask & (1u8 << j)) != 0 && (exclude & (1u8 << j)) == 0)) by(bit_vector);
+        }
+    }
+    mask & !exclude
+}
