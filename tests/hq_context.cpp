@@ -1,3 +1,4 @@
+#define MAXHQBINS 257
 #define TINYBVH_IMPLEMENTATION
 #define TINYBVH_NO_SIMD
 #include "tiny_bvh.h"
@@ -42,7 +43,7 @@ struct Scheduler {
     }
 };
 
-enum Mode { Below, Inline, Fifo, Disabled, NoSpawn, NoBarrier, NoLoop };
+enum Mode { Below, Inline, Fifo, Disabled, NoSpawn, NoBarrier, NoLoop, Wide };
 
 template<class F, class I> static void run() {
     using B = impl::BVH<F,I>;
@@ -57,7 +58,7 @@ template<class F, class I> static void run() {
             p.z = F(j % 7) / 8;
         }
     }
-    for (auto mode : {Below, Inline, Fifo, Disabled, NoSpawn, NoBarrier, NoLoop}) {
+    for (auto mode : {Below, Inline, Fifo, Disabled, NoSpawn, NoBarrier, NoLoop, Wide}) {
         const I n = mode == Below ? 49999 : mode == Inline ? 50000 : 50011;
         Scheduler scheduler;
         scheduler.deferred = mode == Fifo || mode == NoLoop;
@@ -71,7 +72,7 @@ template<class F, class I> static void run() {
         b.settings.useSpatialSplits = true;
         b.settings.keepSplitting = mode == Fifo;
         if (mode == Fifo) b.settings.minSpatialOverlap = -1.0f;
-        b.hqbvhbins = 13;
+        b.hqbvhbins = mode == Wide ? 256 : 13;
         b.hqbvhoddeven = true;
         b.hqLeafPrims = 4;
         b.c_trav = 1.25f;

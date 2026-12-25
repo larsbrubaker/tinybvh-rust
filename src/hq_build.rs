@@ -26,7 +26,11 @@ impl<const NEON: bool> Builder<'_, NEON> {
         let plan = if count > self.leaf_prims.max(1) {
             // Use exact-size arrays for compile-time builds and the active
             // prefix of the larger buffer for runtime-selected counts.
-            let active_bins = if EVEN == 128 { bins[0] } else { EVEN };
+            let active_bins = if EVEN == 0 || EVEN == 128 {
+                bins[0]
+            } else {
+                EVEN
+            };
             self.partition::<EVEN>(
                 n,
                 active,

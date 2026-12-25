@@ -219,9 +219,10 @@ pub struct BuildSettings {
     pub discard_intermediates: bool,
     /// Count the exact compact MBVH node pool instead of reserving a binary-size bound.
     pub minimize_mem_use: bool,
-    /// Bins per axis for SBVH, from 2 through 128.
+    /// Bins per axis for SBVH, from 2 through (u32::MAX / 96) - 1.
+    /// Counts above the upstream default capacity of 128 use heap storage.
     pub hq_bins: u32,
-    /// Add a bin at odd depths. The base count must then be at most 127.
+    /// Add a bin at odd depths.
     pub hq_odd_even: bool,
     /// Stop SBVH subdivision at this many primitives. Zero leaves it to SAH.
     pub hq_leaf_prims: u32,

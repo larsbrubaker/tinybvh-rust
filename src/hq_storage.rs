@@ -122,8 +122,8 @@ impl Bins {
         active: usize,
         axes: usize,
         ctx: &crate::BvhContext<'_>,
-        fill: impl Fn(usize, &mut [[super::Bin<NEON>; B]; 3]) + Sync,
-    ) -> [[super::Bin<NEON>; B]; 3] {
+        fill: impl Fn(usize, &mut [super::Bins<B, NEON>; 3]) + Sync,
+    ) -> [super::Bins<B, NEON>; 3] {
         let len = count * 3 * active;
         let stride = axes * active;
         let (bounds, enter, exit) = (
@@ -142,7 +142,7 @@ impl Bins {
             .collect();
         crate::context::dispatch(&mut jobs, 1, Some(ctx), |batch| {
             for (i, ((b, e), x)) in batch {
-                let mut bins = [[super::Bin::empty(); B]; 3];
+                let mut bins = super::empty_bins(active);
                 fill(*i, &mut bins);
                 for k in 0..stride {
                     let v = bins[(*i * axes + k / active) % 3][k % active];
@@ -152,7 +152,7 @@ impl Bins {
                 }
             }
         });
-        let mut bins = [[super::Bin::empty(); B]; 3];
+        let mut bins = super::empty_bins(active);
         for i in 0..len {
             let dst = &mut bins[i / active % 3][i % active];
             dst.bounds = super::Bin::<NEON>::merge(dst.bounds, bounds[i]);

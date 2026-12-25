@@ -413,16 +413,15 @@ pub(crate) fn spatial_axes(mask: u8, smallest: u8, skip: bool) -> u8 {
     }
 }
 
-// MAXHQBINS limits the active count at every depth, including odd depths.
+// BuildHQTask reserves 32 * 3 * (base + 1) slots in a uint32_t.
+// Keep the C protocol's default MAXHQBINS separate from typed builders.
 #[cfg_attr(verus_keep_ghost,verus_spec(r =>
-    requires 2<=base<=128, alternate ==> base<128,
-    ensures r[0]==base, r[1]==base+if alternate {1int} else {0int},2<=r[0]<=r[1]<=128,
+    requires 2<=base<=u32::MAX/96-1,
+    ensures r[0]==base, r[1]==base+if alternate {1int} else {0int},2<=r[0]<=r[1]<=u32::MAX/96, 96*(base+1)<=u32::MAX,
 ))]
 pub(crate) fn hq_bins(base: u32, alternate: bool) -> [usize; 2] {
-    assert!(
-        base >= 2 && base <= if alternate { 127 } else { 128 },
-        "SBVH requires 2..=128 bins at every depth"
-    );
+    assert!(base >= 2, "SBVH requires at least two bins");
+    assert!(base < u32::MAX / 96, "SBVH slice capacity exceeds u32");
     [base as usize, base as usize + if alternate { 1 } else { 0 }]
 }
 

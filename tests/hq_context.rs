@@ -42,6 +42,7 @@ enum Mode {
     NoSpawn,
     NoBarrier,
     NoLoop,
+    Wide,
 }
 
 macro_rules! cases {
@@ -62,7 +63,7 @@ macro_rules! cases {
                 [[x, y, z], [end, y, z], [x, y + 1., z]]
             })
             .collect();
-        for mode in [Below, Inline, Fifo, Disabled, NoSpawn, NoBarrier, NoLoop] {
+        for mode in [Below, Inline, Fifo, Disabled, NoSpawn, NoBarrier, NoLoop, Wide] {
             let n = match mode {
                 Below => 49999,
                 Inline => 50000,
@@ -89,7 +90,7 @@ macro_rules! cases {
                 use_spatial_splits: true,
                 keep_splitting: mode == Fifo,
                 min_spatial_overlap: if mode == Fifo { -1. } else { 1e-3 },
-                hq_bins: 13,
+                hq_bins: if mode == Wide { 256 } else { 13 },
                 hq_odd_even: true,
                 hq_leaf_prims: 4,
                 threads: usize::from(mode == Disabled),
@@ -149,7 +150,7 @@ macro_rules! cases {
                 seen[id as usize] = true;
             }
             assert!(seen.into_iter().all(|v| v), "{label} lost a triangle");
-            if mode == Fifo {
+            if matches!(mode, Fifo | Wide) {
                 // The built-in pool can finish siblings in a different order.
                 // After compaction its physical output must still match.
                 let pooled = b::Bvh::build_scalar_with_context(

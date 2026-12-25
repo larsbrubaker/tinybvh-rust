@@ -1,7 +1,10 @@
 // BuildHQTask submits the larger child, continues down the other and
 // waits only at the root. A submitted job owns its fragment span (including
 // spare capacity for clips) and shares immutable triangle coordinates.
-use super::{union, Bin, Builder, Fragment, Geometry, Grid, Index, Node, Triangle, Work};
+use super::{
+    empty_bins, union, Bin, Bins, Builder, Fragment, Geometry, Grid, Index, Node, Row, Triangle,
+    Work,
+};
 use crate::{context::dispatch, hq_tasks, task_slices::slice_start, BvhContext};
 use std::sync::{Arc, OnceLock};
 
@@ -183,19 +186,19 @@ pub(super) fn objects<const B: usize, const NEON: bool>(
     ctx: &BvhContext<'_>,
     active: usize,
     scratch: Option<&mut super::storage::Bins>,
-    fill: impl Fn(&[Fragment], &mut [[Bin<NEON>; B]; 3]) + Sync,
-) -> [[Bin<NEON>; B]; 3] {
+    fill: impl Fn(&[Fragment], &mut [Bins<B, NEON>; 3]) + Sync,
+) -> [Bins<B, NEON>; 3] {
     let count = hq_tasks::bins(f.len());
     if let Some(s) = scratch {
         return s.reduce(count, active, 3, ctx, |i, out| fill(span(f, i, count), out));
     }
-    let mut jobs: Vec<_> = (0..count).map(|i| (i, [[Bin::empty(); B]; 3])).collect();
+    let mut jobs: Vec<_> = (0..count).map(|i| (i, empty_bins(active))).collect();
     dispatch(&mut jobs, 1, Some(ctx), |batch| {
         for (i, out) in batch {
             fill(span(f, *i, count), out);
         }
     });
-    let mut bins = [[Bin::empty(); B]; 3];
+    let mut bins: [Bins<B, NEON>; 3] = empty_bins(active);
     for (_, out) in &jobs {
         for (dst, src) in bins.iter_mut().zip(out) {
             combine(dst, src);
@@ -212,11 +215,11 @@ pub(super) fn spatial<const B: usize, const NEON: bool>(
     active: usize,
     axes: u8,
     scratch: Option<&mut super::storage::Bins>,
-) -> Vec<[Bin<NEON>; B]> {
+) -> Vec<Bins<B, NEON>> {
     let count = hq_tasks::bins(f.len());
     if let Some(s) = scratch {
         return s
-            .reduce(count, active, 1, ctx, |i, out| {
+            .reduce::<B, NEON>(count, active, 1, ctx, |i, out| {
                 let (slice, axis) = hq_tasks::axis_job(i);
                 if axes & (1 << axis) != 0 {
                     let grid = Grid::new(n, axis, active);
@@ -225,9 +228,11 @@ pub(super) fn spatial<const B: usize, const NEON: bool>(
                     }
                 }
             })
-            .to_vec();
+            .into();
     }
-    let mut jobs: Vec<_> = (0..3 * count).map(|i| (i, [Bin::empty(); B])).collect();
+    let mut jobs: Vec<_> = (0..3 * count)
+        .map(|i| (i, Row::<_, B>::new(Bin::empty(), active)))
+        .collect();
     dispatch(&mut jobs, 1, Some(ctx), |batch| {
         for (i, out) in batch {
             let (slice, axis) = hq_tasks::axis_job(*i);
@@ -239,7 +244,7 @@ pub(super) fn spatial<const B: usize, const NEON: bool>(
             }
         }
     });
-    let mut bins = vec![[Bin::empty(); B]; 3];
+    let mut bins = Vec::from(empty_bins::<B, NEON, 3>(active));
     for (i, out) in &jobs {
         combine(&mut bins[*i % 3], out);
     }

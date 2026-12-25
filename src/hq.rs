@@ -6,6 +6,51 @@ use super::{
     Bvh, Float, Fragment, Index, Node, Triangle, Vec3, FAR,
 };
 
+// Keep the common counts inline. A zero inline capacity selects a heap
+// row so changing MAXHQBINS doesn't inflate recursive worker stacks.
+#[derive(Clone)]
+struct Row<T, const B: usize> {
+    inline: [T; B],
+    extra: Vec<T>,
+}
+impl<T: Copy, const B: usize> Row<T, B> {
+    fn new(value: T, active: usize) -> Self {
+        Self {
+            inline: [value; B],
+            extra: if B == 0 {
+                vec![value; active]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+impl<T, const B: usize> std::ops::Deref for Row<T, B> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        if B == 0 {
+            &self.extra
+        } else {
+            &self.inline
+        }
+    }
+}
+impl<T, const B: usize> std::ops::DerefMut for Row<T, B> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        if B == 0 {
+            &mut self.extra
+        } else {
+            &mut self.inline
+        }
+    }
+}
+type Bins<const B: usize, const NEON: bool> = Row<Bin<NEON>, B>;
+fn empty_bins<const B: usize, const NEON: bool, const N: usize>(
+    active: usize,
+) -> [Bins<B, NEON>; N] {
+    std::array::from_fn(|_| Row::new(Bin::empty(), active))
+}
+
 #[derive(Clone, Copy)]
 struct Bin<const NEON: bool> {
     bounds: Node,
@@ -209,13 +254,13 @@ struct Plan {
     spatial: bool,
 }
 fn sweep<const BINS: usize, const NEON: bool>(
-    bins: &[Bin<NEON>; BINS],
+    bins: &Bins<BINS, NEON>,
     count: usize,
     axis: usize,
     split_cost: SplitCost,
     mut accept: impl FnMut(Plan),
 ) {
-    let mut right = [(Node::empty(), 0); BINS];
+    let mut right = Row::<_, BINS>::new((Node::empty(), 0), count);
     let mut r = Node::empty();
     let mut nr = 0;
     for i in (1..count).rev() {
@@ -246,9 +291,10 @@ fn sweep<const BINS: usize, const NEON: bool>(
 fn bin_slices<const N: usize, const BINS: usize, const NEON: bool>(
     f: &[Fragment],
     workers: usize,
-    fill: impl Fn(&[Fragment], &mut [[Bin<NEON>; BINS]; N]) + Sync,
-) -> [[Bin<NEON>; BINS]; N] {
-    let mut bins = [[Bin::empty(); BINS]; N];
+    count: usize,
+    fill: impl Fn(&[Fragment], &mut [Bins<BINS, NEON>; N]) + Sync,
+) -> [Bins<BINS, NEON>; N] {
+    let mut bins = empty_bins(count);
     if workers <= 1 || f.len() < 50000 {
         fill(f, &mut bins);
         return bins;
@@ -261,7 +307,7 @@ fn bin_slices<const N: usize, const BINS: usize, const NEON: bool>(
         let parts: Vec<_> = chunks
             .map(|chunk| {
                 scope.spawn(move || {
-                    let mut local = [[Bin::empty(); BINS]; N];
+                    let mut local = empty_bins(count);
                     fill(chunk, &mut local);
                     local
                 })
@@ -270,7 +316,11 @@ fn bin_slices<const N: usize, const BINS: usize, const NEON: bool>(
         fill(first, &mut bins);
         for part in parts {
             let local = part.join().unwrap();
-            for (dst, src) in bins.iter_mut().flatten().zip(local.iter().flatten()) {
+            for (dst, src) in bins
+                .iter_mut()
+                .flat_map(|row| row.iter_mut())
+                .zip(local.iter().flat_map(|row| row.iter()))
+            {
                 dst.enter += src.enter;
                 dst.exit += src.exit;
                 dst.bounds = Bin::<NEON>::merge(dst.bounds, src.bounds);
@@ -315,7 +365,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
         let mut best = None;
         let mut score = f.len() as Float * self.costs.intersection as Float;
         let scale = extent.map(|x| count as Float / x);
-        let fill = |f: &[Fragment], bins: &mut [[Bin<NEON>; BINS]; 3]| {
+        let fill = |f: &[Fragment], bins: &mut [Bins<BINS, NEON>; 3]| {
             for item in f {
                 let b = item.bounds();
                 for k in 0..3 {
@@ -333,7 +383,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
             .filter(|_| crate::hq_tasks::bins(f.len()) > 1);
         let bins = match sliced {
             Some(ctx) => schedule::objects(f, ctx, count, scratch.as_deref_mut(), fill),
-            None => bin_slices(f, workers, fill),
+            None => bin_slices(f, workers, count, fill),
         };
         for k in 0..3 {
             if extent[k] <= self.small[k] {
@@ -381,7 +431,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
                 &parts[k]
             } else {
                 let grid = Grid::new(n, k, count);
-                local = bin_slices::<1, BINS, NEON>(f, workers, |f, bins| {
+                local = bin_slices::<1, BINS, NEON>(f, workers, count, |f, bins| {
                     for &item in f {
                         grid.insert(item, self.g, &mut bins[0]);
                     }
@@ -565,7 +615,16 @@ impl<'a> Bvh<'a> {
         geometry: Geometry<'a>,
         options: crate::HqOptions,
     ) -> Self {
-        Self::spatial_build_tuned::<EVEN, ODD, false>(
+        const {
+            assert!(EVEN >= 2 && ODD >= 2);
+            assert!(EVEN < u32::MAX as usize / 96 && ODD < u32::MAX as usize / 96);
+        }
+        let build = if EVEN > 128 || ODD > 128 {
+            Self::spatial_build_tuned::<0, 0, false>
+        } else {
+            Self::spatial_build_tuned::<EVEN, ODD, false>
+        };
+        build(
             geometry,
             options,
             1e-3,
@@ -584,9 +643,6 @@ impl<'a> Bvh<'a> {
         costs: crate::SahCosts,
         mut pool: super::tree::BuildPool,
     ) -> Self {
-        const {
-            assert!(EVEN >= 2 && EVEN <= 128 && ODD >= 2 && ODD <= 128);
-        }
         let threads = options.threads;
         let count = geometry.count();
         assert!(count > 0 && count <= Index::MAX as usize / 3);

@@ -106,6 +106,8 @@ impl<'a> Bvh<'a> {
             let build = match (bins, neon) {
                 ([8, 8], false) => Self::spatial_build_tuned::<8, 8, false>,
                 ([8, 8], true) => Self::spatial_build_tuned::<8, 8, true>,
+                ([_, odd], false) if odd > 128 => Self::spatial_build_tuned::<0, 0, false>,
+                ([_, odd], true) if odd > 128 => Self::spatial_build_tuned::<0, 0, true>,
                 (_, false) => Self::spatial_build_tuned::<128, 128, false>,
                 (_, true) => Self::spatial_build_tuned::<128, 128, true>,
             };

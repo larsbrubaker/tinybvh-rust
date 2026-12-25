@@ -310,8 +310,8 @@ pub(crate) fn centroid_order(bits: u64, wide: bool) -> u64 {
 
 // BuildHQTask reserves the odd-depth bin even for fixed bin counts.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires 2 <= base <= 128,
-    ensures r == 32 * 3 * (base + 1), r <= 12384,
+    requires 2 <= base < u32::MAX / 96,
+    ensures r == 32 * 3 * (base + 1), r <= u32::MAX,
 ))]
 pub(crate) fn bin_slots(base: usize) -> usize {
     32 * 3 * (base + 1)
@@ -319,14 +319,27 @@ pub(crate) fn bin_slots(base: usize) -> usize {
 
 #[cfg(verus_keep_ghost)]
 verus! {
+fn configured_scratch(n:usize, base:u32, alternate:bool)
+    requires 2 <= base < u32::MAX / 96,
+{
+    let counts = crate::partition::hq_bins(base, alternate);
+    spatial_scratch(n, base as usize, counts[0]);
+    spatial_scratch(n, base as usize, counts[1]);
+    if counts[1] <= 128 {
+        assert(counts[0] <= 128);
+    } else {
+        assert(base >= 128);
+    }
+}
+
 fn spatial_scratch(n:usize, base:usize, active:usize)
-    requires 2 <= base <= 128, 2 <= active <= base+1,
+    requires 2 <= base < u32::MAX / 96, 2 <= active <= base+1,
 {
     let capacity=bin_slots(base);
     let slices=bins(n);
     assert(slices*3*active <= 32*3*active) by(nonlinear_arith)
         requires slices <= 32;
-    assert(slices*3*active <= 12384) by(nonlinear_arith) requires slices <= 32, active <= 129;
+    assert(slices*3*active <= u32::MAX);
     let len=slices*3*active;
     assert(len <= capacity) by(nonlinear_arith) requires len == slices*3*active, slices <= 32, active <= base+1, capacity == 32*3*(base+1);
 }

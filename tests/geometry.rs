@@ -395,12 +395,14 @@ fn double_precision_runtime_spatial_bins() {
         (13, true, Bvh::build_hq_binned::<13, 14>(&mesh, options)),
         (127, true, Bvh::build_hq_binned::<127, 128>(&mesh, options)),
         (128, false, Bvh::build_hq_binned::<128, 128>(&mesh, options)),
+        (128, true, Bvh::build_hq_binned::<128, 129>(&mesh, options)),
+        (257, false, Bvh::build_hq_binned::<257, 257>(&mesh, options)),
     ] {
         let tree = build(bins, alternate);
         assert_eq!(tree.nodes(), expected.nodes());
         assert_eq!(tree.primitive_indices(), expected.primitive_indices());
     }
-    for (bins, alternate) in [(1, false), (129, false), (128, true)] {
+    for (bins, alternate) in [(1, false), (u32::MAX / 96, false), (u32::MAX, true)] {
         assert!(std::panic::catch_unwind(|| build(bins, alternate)).is_err());
     }
 }
