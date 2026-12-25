@@ -15,10 +15,10 @@ mod dynamic;
 mod emit;
 #[path = "cpu_leaf.rs"]
 mod leaf;
-#[path = "cpu_neon.rs"]
-mod neon;
 #[path = "cpu_sah.rs"]
 mod sah;
+#[path = "cpu_simd4.rs"]
+mod simd4;
 #[path = "cpu_supplied.rs"]
 mod supplied;
 pub use dynamic::DynamicCpuBvh;
@@ -52,8 +52,8 @@ impl PackThreads {
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct CacheLine(pub [u8; 64]);
 
-// One worker reuses its spill storage across a batch. Only the ARM
-// shadow kernel can omit the distance from each deferred child.
+// One worker reuses its spill storage across a batch. Fused BVH4
+// shadow kernels omit the distance from each deferred child.
 #[derive(Default)]
 pub(super) struct TraversalStack {
     entries: Vec<(u32, Float)>,

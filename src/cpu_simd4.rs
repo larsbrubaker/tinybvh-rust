@@ -1,4 +1,4 @@
-// BVH4_CPU::IntersectOctant and IsOccludedOctant on ARM. Keep the
+// BVH4_CPU::IntersectOctant and IsOccludedOctant on ARM and AVX2. Keep the
 // selected child in a register and stack only its deferred siblings.
 // The compiler can vectorize the four independent slab comparisons.
 use super::{leaf, read, CpuBvh, Float, Ray, Vec3, LEAF, LEAF_LINES, MASK, S};
@@ -17,7 +17,7 @@ impl<const M: usize> CpuBvh<'_, M> {
         macro_rules! run {
             ($o:literal) => {{
                 for (&ray, flag) in rays.iter().zip(flags) {
-                    *flag = self.neon::<true, $o>(&mut { ray }, stack, inv) != 0;
+                    *flag = self.fused_octant::<true, false, $o>(&mut { ray }, stack, inv) != 0;
                 }
             }};
         }
@@ -34,7 +34,29 @@ impl<const M: usize> CpuBvh<'_, M> {
         }
     }
 
-    pub(super) fn neon<const ANY: bool, const OCT: usize>(
+    // Fix all six plane offsets before entering the traversal loop.
+    #[inline]
+    pub(super) fn fused4<const ANY: bool, const X86: bool>(
+        &self,
+        ray: &mut Ray,
+        stack: &mut super::TraversalStack,
+        inv: Vec3,
+        octant: usize,
+    ) -> i32 {
+        match octant {
+            0 => self.fused_octant::<ANY, X86, 0>(ray, stack, inv),
+            1 => self.fused_octant::<ANY, X86, 1>(ray, stack, inv),
+            2 => self.fused_octant::<ANY, X86, 2>(ray, stack, inv),
+            3 => self.fused_octant::<ANY, X86, 3>(ray, stack, inv),
+            4 => self.fused_octant::<ANY, X86, 4>(ray, stack, inv),
+            5 => self.fused_octant::<ANY, X86, 5>(ray, stack, inv),
+            6 => self.fused_octant::<ANY, X86, 6>(ray, stack, inv),
+            7 => self.fused_octant::<ANY, X86, 7>(ray, stack, inv),
+            _ => unreachable!(),
+        }
+    }
+
+    fn fused_octant<const ANY: bool, const X86: bool, const OCT: usize>(
         &self,
         ray: &mut Ray,
         stack: &mut super::TraversalStack,
@@ -69,16 +91,31 @@ impl<const M: usize> CpuBvh<'_, M> {
                 };
                 let (x, y, z) = (plane(0, false), plane(1, false), plane(2, false));
                 let (a, b, c) = (plane(0, true), plane(1, true), plane(2, true));
-                let near: [Float; 4] = std::array::from_fn(|i| x[i].max(y[i]).max(z[i].max(0.)));
-                let far: [Float; 4] =
-                    std::array::from_fn(|i| a[i].min(b[i]).min(c[i].min(ray.hit.t)));
+                // x86 MAX/MIN choose the second operand on ties and NaNs.
+                // Keep the reference grouping, including the limit and zero.
+                let near: [Float; 4] = std::array::from_fn(|i| {
+                    if X86 {
+                        super::max(super::max(0., x[i]), super::max(y[i], z[i]))
+                    } else {
+                        x[i].max(y[i]).max(z[i].max(0.))
+                    }
+                });
+                let far: [Float; 4] = std::array::from_fn(|i| {
+                    if X86 {
+                        super::min(super::min(a[i], ray.hit.t), super::min(b[i], c[i]))
+                    } else {
+                        a[i].min(b[i]).min(c[i].min(ray.hit.t))
+                    }
+                });
                 let word = |i: usize| u32::from_ne_bytes(read(data, Self::CHILD + 4 * i));
                 // ARM FMAX/FMIN propagate unordered operands. Rust max/min
                 // can discard a NaN, so require each slab to be ordered too.
                 let ordered = |i: usize| (x[i] <= a[i]) & (y[i] <= b[i]) & (z[i] <= c[i]);
                 let pack =
                     |lanes: [bool; 4]| u32::from_le_bytes(lanes.map(crate::octant_sort::slab_byte));
-                let mask = if ANY && S == 4 {
+                let mask = if X86 {
+                    pack(std::array::from_fn(|i| near[i] <= far[i]))
+                } else if ANY && S == 4 {
                     // Separate masks keep both four-wide comparisons vectorized
                     // when shadow traversal consumes fixed lanes on ARM.
                     pack(std::array::from_fn(ordered))
@@ -143,9 +180,9 @@ impl<const M: usize> CpuBvh<'_, M> {
                 let at = (addr & MASK) as usize;
                 let data = &self.data[at..at + LEAF_LINES];
                 let hit = if let Some(map) = self.opacity {
-                    opacity_test::<ANY>(data, ray, map)
+                    opacity_test::<ANY, X86>(data, ray, map)
                 } else {
-                    leaf::test::<4, ANY, true, false, true>(data, ray, None)
+                    leaf::test::<4, ANY, true, X86, true>(data, ray, None)
                 };
                 if hit && ANY {
                     return 1;
@@ -170,10 +207,10 @@ impl<const M: usize> CpuBvh<'_, M> {
 
 // Keep the opacity path shared across the eight specialized octants.
 #[inline(never)]
-fn opacity_test<const ANY: bool>(
+fn opacity_test<const ANY: bool, const X86: bool>(
     data: &[super::CacheLine],
     ray: &mut Ray,
     opacity: super::Opacity<'_>,
 ) -> bool {
-    leaf::test::<4, ANY, true, false, true>(data, ray, Some(opacity))
+    leaf::test::<4, ANY, true, X86, true>(data, ray, Some(opacity))
 }

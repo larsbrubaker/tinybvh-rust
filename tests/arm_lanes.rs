@@ -1,4 +1,6 @@
 // Verify the packed child mask for every permutation and ray octant.
+#[path = "support/kernels.rs"]
+mod kernels;
 use std::{fs, process::Command};
 use tinybvh_rust::{self as single, double, CpuKernel};
 
@@ -22,6 +24,11 @@ macro_rules! check {
         let n = read!(u32) as usize;
         let payload = read!(u32) as usize;
         let mut cache = take(&mut $data, n).to_vec();
+        let maps: [[u32; 32]; 16] = std::array::from_fn(|prim| {
+            let mut map = [0; 32];
+            map[prim * 2..prim * 2 + 2].fill(u32::MAX);
+            map
+        });
         let mut orders = [const { std::collections::BTreeSet::new() }; 8];
         // First permutation with leaf masks, ordinary bounds, six NaN cases and six
         // open intervals, followed by the other 23 ordinary permutations.
@@ -81,6 +88,30 @@ macro_rules! check {
                                 "width={} plane={plane} mask={mask} oct={oct} order={lanes:?}",
                                 stringify!($f)
                             );
+                            if limit == 8. {
+                                // Isolate every triangle, including deferred siblings.
+                                let expected = (read!(u16), read!(u16));
+                                let mut probe = |kernel| {
+                                    tree.set_kernel(kernel);
+                                    let (mut shadows, mut hits) = (0u16, 0u16);
+                                    for (prim, map) in maps.iter().enumerate() {
+                                        tree.set_opacity_micro_maps(map, 8);
+                                        let mut candidate = ray;
+                                        shadows |= u16::from(tree.is_occluded(&candidate)) << prim;
+                                        tree.intersect(&mut candidate);
+                                        if candidate.hit.t < limit {
+                                            assert_eq!(candidate.hit.prim, prim as $idx);
+                                            hits |= 1 << prim;
+                                        }
+                                    }
+                                    tree.set_opacity_micro_maps(&[], 0);
+                                    (shadows, hits)
+                                };
+                                assert_eq!(probe($kernel), expected);
+                                if plane < 0 {
+                                    assert_eq!(probe(CpuKernel::Avx2), expected);
+                                }
+                            }
                             // Exercise the safe ARM implementation on other hosts too.
                             // Strict limits retain the first equal-distance child.
                             // Within that leaf the highest tied primitive wins.
@@ -101,6 +132,16 @@ macro_rules! check {
                                     winner = 4 * lane + triangles.ilog2();
                                 }
                             }
+                            // Finite planes agree on both fused kernels.
+                            // With NaNs, x86 min/max select their second operand.
+                            if plane < 0 {
+                                tree.set_kernel(CpuKernel::Avx2);
+                                let mut avx = ray;
+                                assert_eq!(tree.is_occluded(&avx), winner != 81);
+                                tree.intersect(&mut avx);
+                                assert_eq!(avx.hit.prim, winner as $idx);
+                                assert_eq!(avx.hit.t.to_bits(), distance.to_bits());
+                            }
                             tree.set_kernel(CpuKernel::Neon);
                             assert_eq!(tree.is_occluded(&ray), winner != 81);
                             tree.intersect(&mut ray);
@@ -115,17 +156,11 @@ macro_rules! check {
     }};
 }
 
-#[test]
-fn masks_and_permutations() {
+fn compare(kernel: CpuKernel) {
     let exe = format!("target/arm-lanes-{}", std::process::id());
     let cache = format!("{exe}.bin");
     let mut cmd = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
-    let kernel = if cfg!(target_arch = "aarch64") {
-        CpuKernel::Neon
-    } else {
-        cmd.arg("-DTINYBVH_NO_SIMD");
-        CpuKernel::Scalar
-    };
+    cmd.args(kernels::flags(kernel));
     assert!(cmd
         .args([
             "-std=c++17",
@@ -148,4 +183,19 @@ fn masks_and_permutations() {
     check!(data, single, f32, u32, kernel);
     check!(data, double, f64, u64, kernel);
     assert!(data.is_empty());
+}
+
+#[test]
+fn masks_and_permutations() {
+    compare(if cfg!(target_arch = "aarch64") {
+        CpuKernel::Neon
+    } else {
+        CpuKernel::Scalar
+    });
+    #[cfg(target_arch = "x86_64")]
+    kernels::x86(|kernel| {
+        if kernel == CpuKernel::Avx2 {
+            compare(kernel);
+        }
+    });
 }

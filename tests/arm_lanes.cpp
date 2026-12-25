@@ -46,6 +46,9 @@ template<class F, class I, class V> void run(const char* path) {
     emit(uint32_t(sizeof(Data)));
     if (std::fwrite(bytes.data(),1,bytes.size(),stdout) != bytes.size()) std::abort();
 
+    uint32_t maps[16][32] = {};
+    for (int prim=0; prim<16; ++prim)
+        maps[prim][prim*2] = maps[prim][prim*2+1] = ~0u;
     std::array<unsigned,4> order{0,1,2,3};
     bool first = true;
     do {
@@ -96,6 +99,22 @@ template<class F, class I, class V> void run(const char* path) {
                     }
                     emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v);
                     emit(ray.hit.prim); emit(ray.hit.inst);
+                    if (limit == 8) {
+                        uint16_t shadows = 0, hits = 0;
+                        for (int prim=0; prim<16; ++prim) {
+                            tree.SetOpacityMicroMaps(maps[prim], 8);
+                            impl::Ray<F,I> probe(V(-4*d.x,-4*d.y,-4*d.z),d,limit);
+                            if (tree.IsOccluded(probe)) shadows |= 1u << prim;
+                            tree.Intersect(probe);
+                            if (probe.hit.t < limit) {
+                                if (probe.hit.prim != I(prim)) std::abort();
+                                hits |= 1u << prim;
+                            }
+                        }
+                        tree.SetOpacityMicroMaps(nullptr, 0);
+                        emit(shadows);
+                        emit(hits);
+                    }
                 }
             }
         }

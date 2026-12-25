@@ -62,3 +62,39 @@ proof fn arm_slab(x: Value, y: Value, z: Value, a: Value, b: Value, c: Value, li
 }
 
 }
+
+// MINPD/MAXPD and MINPS/MAXPS return the second argument when unordered
+// or equal. The x86 BVH4 tree of comparisons differs from the ARM one.
+verus! {
+spec fn x86_max(a: Value, b: Value) -> Value {
+    if !a.unordered && !b.unordered && a.rank > b.rank { a } else { b }
+}
+spec fn x86_min(a: Value, b: Value) -> Value {
+    if !a.unordered && !b.unordered && a.rank < b.rank { a } else { b }
+}
+
+// The generic kernel rejected unordered lanes explicitly. The specialized
+// kernel packs an ordered <= comparison before consulting the permutation.
+// Only ordered entries reach the stack, and a successful leaf update is
+// strictly positive and below the previous ordered limit.
+proof fn avx_slab(x: Value, y: Value, z: Value, a: Value, b: Value, c: Value,
+                  limit: Value, updated: Value)
+    requires le(zero(), limit), le(zero(), updated), le(updated, limit),
+{
+    let entry = x86_max(x86_max(zero(), x), x86_max(y, z));
+    let exit = x86_min(x86_min(a, limit), x86_min(b, c));
+    let reject = entry.unordered || exit.unordered || entry.rank > exit.rank;
+    assert(le(entry, exit) == !reject);
+    if le(entry, exit) {
+        assert(!entry.unordered);
+        assert(le(entry, updated) == !(entry.rank > updated.rank));
+    }
+    // When all faces are ordered, the ARM and x86 groupings agree on
+    // the interval even with signed zeros and infinite endpoint ranks.
+    if !x.unordered && !y.unordered && !z.unordered &&
+       !a.unordered && !b.unordered && !c.unordered {
+        assert(entry.rank == near(x, y, z, true).rank);
+        assert(exit.rank == far(a, b, c, limit, true).rank);
+    }
+}
+}

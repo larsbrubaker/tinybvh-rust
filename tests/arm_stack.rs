@@ -1,3 +1,5 @@
+#[path = "support/kernels.rs"]
+mod kernels;
 use std::{fs, process::Command};
 use tinybvh_rust::{self as single, double, CpuKernel};
 
@@ -83,42 +85,39 @@ macro_rules! check {
                 }
             }
         }
-        // Exercise NEON on every host. Batch workers must reset the stack
-        // after early shadow exits, including exits with 255 pending children.
-        tree.set_kernel(CpuKernel::Neon);
-        let shadows = tree.occluded_batch(&rays, 1);
-        // One direction per 769-ray group. Each worker alternates between
-        // a deep early exit, a full drain, and hits around the inline limit.
-        for group in rays.as_chunks::<769>().0 {
-            let order = [0, 256, 238, 239, 240, 241, 255, 256, 515, 516, 767, 768];
-            let input: Vec<_> = order.iter().cycle().take(1024).map(|&i| group[i]).collect();
-            for workers in [1, 4] {
-                let actual = tree.occluded_batch(&input, workers);
-                assert_eq!(actual.len(), input.len());
-                for (i, hit) in actual.into_iter().enumerate() {
-                    assert_eq!(hit, shadows[order[i % order.len()]]);
+        for kernel in [CpuKernel::Neon, CpuKernel::Avx2] {
+            // Exercise both kernels on every host. Batch workers must reset the stack
+            // after early shadow exits, including exits with 255 pending children.
+            tree.set_kernel(kernel);
+            let shadows = tree.occluded_batch(&rays, 1);
+            // One direction per 769-ray group. Each worker alternates between
+            // a deep early exit, a full drain, and hits around the inline limit.
+            for group in rays.as_chunks::<769>().0 {
+                let order = [0, 256, 238, 239, 240, 241, 255, 256, 515, 516, 767, 768];
+                let input: Vec<_> = order.iter().cycle().take(1024).map(|&i| group[i]).collect();
+                for workers in [1, 4] {
+                    let actual = tree.occluded_batch(&input, workers);
+                    assert_eq!(actual.len(), input.len());
+                    for (i, hit) in actual.into_iter().enumerate() {
+                        assert_eq!(hit, shadows[order[i % order.len()]]);
+                    }
                 }
             }
-        }
-        let costs = tree.intersect_batch(&mut rays, 1);
-        for (i, result) in expected.into_iter().enumerate() {
-            assert_eq!((shadows[i], record(rays[i])), result, "query={i}");
-            assert_eq!(costs[i], 0);
+            let mut traced = rays.clone();
+            let costs = tree.intersect_batch(&mut traced, 1);
+            for (i, result) in expected.iter().copied().enumerate() {
+                assert_eq!((shadows[i], record(traced[i])), result, "query={i}");
+                assert_eq!(costs[i], 0);
+            }
         }
     }};
 }
 
-#[test]
-fn deferred_siblings() {
+fn compare(kernel: CpuKernel) {
     let exe = format!("target/arm-stack-{}", std::process::id());
     let cache = format!("{exe}.bin");
     let mut cmd = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
-    let kernel = if cfg!(target_arch = "aarch64") {
-        CpuKernel::Neon
-    } else {
-        cmd.arg("-DTINYBVH_NO_SIMD");
-        CpuKernel::Scalar
-    };
+    cmd.args(kernels::flags(kernel));
     assert!(cmd
         .args([
             "-std=c++17",
@@ -141,4 +140,19 @@ fn deferred_siblings() {
     check!(data, single, f32, u32, kernel);
     check!(data, double, f64, u64, kernel);
     assert!(data.is_empty());
+}
+
+#[test]
+fn deferred_siblings() {
+    compare(if cfg!(target_arch = "aarch64") {
+        CpuKernel::Neon
+    } else {
+        CpuKernel::Scalar
+    });
+    #[cfg(target_arch = "x86_64")]
+    kernels::x86(|kernel| {
+        if kernel == CpuKernel::Avx2 {
+            compare(kernel);
+        }
+    });
 }

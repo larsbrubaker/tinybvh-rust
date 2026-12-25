@@ -5,11 +5,11 @@ use super::{
 use crate::octant_sort::index;
 
 impl<const M: usize> CpuBvh<'_, M> {
-    // ARM traversal only allocates when the inline stack overflows.
+    // Fused four-way kernels only allocate when the inline stack overflows.
     #[inline]
     pub(super) fn traversal_stack(&self) -> super::TraversalStack {
         let mut stack = super::TraversalStack::default();
-        if self.kernel != CpuKernel::Neon {
+        if M != 4 || !matches!(self.kernel, CpuKernel::Neon | CpuKernel::Avx2) {
             stack.entries.reserve(32);
         }
         stack
@@ -85,21 +85,8 @@ impl<const M: usize> CpuBvh<'_, M> {
             CpuKernel::Scalar => {
                 self.kernel::<ANY, false, false>(ray, &mut stack.entries, inv, octant)
             }
-            CpuKernel::Neon => {
-                // As in upstream IntersectOctant, specialize the ARM loop so
-                // each axis can use fixed offsets for its near and far faces.
-                match octant {
-                    0 => self.neon::<ANY, 0>(ray, stack, inv),
-                    1 => self.neon::<ANY, 1>(ray, stack, inv),
-                    2 => self.neon::<ANY, 2>(ray, stack, inv),
-                    3 => self.neon::<ANY, 3>(ray, stack, inv),
-                    4 => self.neon::<ANY, 4>(ray, stack, inv),
-                    5 => self.neon::<ANY, 5>(ray, stack, inv),
-                    6 => self.neon::<ANY, 6>(ray, stack, inv),
-                    7 => self.neon::<ANY, 7>(ray, stack, inv),
-                    _ => unreachable!(),
-                }
-            }
+            CpuKernel::Neon => self.fused4::<ANY, false>(ray, stack, inv, octant),
+            CpuKernel::Avx2 if M == 4 => self.fused4::<ANY, true>(ray, stack, inv, octant),
             CpuKernel::Sse42 => {
                 self.kernel::<ANY, true, false>(ray, &mut stack.entries, inv, octant)
             }
