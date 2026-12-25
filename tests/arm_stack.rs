@@ -36,8 +36,9 @@ macro_rules! check {
                     magnitude
                 }
             });
-            for row in 0..2 {
-                for x in row..=256 - row {
+            for row in [0, 1, 3] {
+                let overlap = usize::from(row == 1);
+                for x in overlap..=256 - overlap {
                     let mut ray = Ray::new(
                         [
                             x as $f + 0.25 - 4. * d[0],
@@ -69,14 +70,16 @@ macro_rules! check {
 
                     // Independently derive the first hit in pop order. Row zero
                     // hits leaf x alone, row one hits x-1 and x at the same t.
-                    if x < 256 {
+                    // Row three skips the last node and its four leaves.
+                    let found = x < 256 && (row != 3 || x >= 4);
+                    if found {
                         ray.hit.t = 4.;
-                        ray.hit.u = if row == 0 { 0.25 } else { 0.625 };
+                        ray.hit.u = if row == 1 { 0.625 } else { 0.25 };
                         ray.hit.v = 0.125;
-                        ray.hit.prim = (4 * (x - row) + row) as $idx;
+                        ray.hit.prim = (4 * (x - overlap) + row) as $idx;
                         ray.hit.inst = 73;
                     }
-                    expected.push((x < 256, record(ray)));
+                    expected.push((found, record(ray)));
                 }
             }
         }
@@ -84,10 +87,10 @@ macro_rules! check {
         // after early shadow exits, including exits with 255 pending children.
         tree.set_kernel(CpuKernel::Neon);
         let shadows = tree.occluded_batch(&rays, 1);
-        // One direction per 512-ray group. Each worker alternates between
+        // One direction per 769-ray group. Each worker alternates between
         // a deep early exit, a full drain, and hits around the inline limit.
-        for group in rays.chunks_exact(512) {
-            let order = [0, 256, 238, 239, 240, 241, 255, 256];
+        for group in rays.as_chunks::<769>().0 {
+            let order = [0, 256, 238, 239, 240, 241, 255, 256, 515, 516, 767, 768];
             let input: Vec<_> = order.iter().cycle().take(1024).map(|&i| group[i]).collect();
             for workers in [1, 4] {
                 let actual = tree.occluded_batch(&input, workers);

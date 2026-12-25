@@ -50,6 +50,18 @@ fn encode(a: bool, b: bool, c: bool, d: bool) -> (mask: u32)
     mask
 }
 
+// With no slab hits, all four ranks fail regardless of the stored
+// permutation, even if a cache repeats a lane or marks a child empty.
+fn empty_closest_rank(word: u32, oct: usize, children: [u32;4])
+    requires oct < 8,
+{
+    assert(0u32 & 0x01010101u32 == packed(false,false,false,false)) by(compute);
+    let hit = rank_hit(0, word, oct, children, false, false, false, false);
+    let field = 2 * oct;
+    assert(((word >> field) & 3u32) < 4) by(bit_vector);
+    assert(!hit);
+}
+
 // Fixed-order f32 shadows combine two independently packed masks.
 proof fn combine(ordered: u32, overlap: u32, lane: u32)
     requires lane < 4,

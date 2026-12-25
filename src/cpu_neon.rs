@@ -86,6 +86,11 @@ impl<const M: usize> CpuBvh<'_, M> {
                 } else {
                     pack(std::array::from_fn(|i| (near[i] <= far[i]) & ordered(i)))
                 };
+                // No permutation can select a child when all slabs miss.
+                // Resume from the deferred stack, which may still hold hits.
+                if !ANY && mask == 0 {
+                    break;
+                }
                 let active = |lane: usize| crate::octant_sort::active(mask, lane, word(lane));
                 // Closest-hit ranks run far to near. Shadows visit lanes
                 // zero through three regardless of octant.
