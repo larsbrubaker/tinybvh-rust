@@ -38,7 +38,7 @@ fn check_invalid_ids(image: &[u8], declared: u32) {
     let start = 8 + 848 + nodes as usize * 16;
     for replacement in [0, declared] {
         let mut bad = image.to_vec();
-        for tri in bad[start..].chunks_exact_mut(48) {
+        for tri in bad[start..].as_chunks_mut::<48>().0 {
             if tri[44..] == 1u32.to_ne_bytes() {
                 tri[44..].copy_from_slice(&replacement.to_ne_bytes());
             }

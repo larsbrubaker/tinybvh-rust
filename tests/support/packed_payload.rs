@@ -9,8 +9,8 @@ pub fn compare_payload(layout: i32, cpp: &[u8], rust: &[u8], label: &str) {
         let mut stack = vec![0];
         while let Some(node) = stack.pop() {
             let start = node + 24 * lanes;
-            for word in cpp[start..start + 4 * lanes].chunks_exact(4) {
-                let child = u32::from_ne_bytes(word.try_into().unwrap());
+            for &word in cpp[start..start + 4 * lanes].as_chunks::<4>().0 {
+                let child = u32::from_ne_bytes(word);
                 if child >> 31 != 0 {
                     continue;
                 }

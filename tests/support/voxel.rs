@@ -93,7 +93,7 @@ fn voxel_reference() {
         }
     }
     grid.update_top_grid();
-    for (n, bytes) in [0, 1, 4, 0, 1].into_iter().zip(states.chunks_exact(32)) {
+    for (n, bytes) in [0, 1, 4, 0, 1].into_iter().zip(states.as_chunks::<32>().0) {
         grid.set_opacity_micro_maps(&[0], n);
         let actual = [
             grid.cache_header(),
