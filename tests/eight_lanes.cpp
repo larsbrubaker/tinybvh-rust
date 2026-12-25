@@ -39,6 +39,12 @@ template<class F, class I, class V> void run(const char* path) {
     emit(uint32_t(sizeof(Data)));
     if (std::fwrite(bytes.data(),1,bytes.size(),stdout) != bytes.size()) std::abort();
 
+    // Make exactly one leaf opaque at a time. All four primitives
+    // in each leaf have identical coverage at resolution eight.
+    uint32_t maps[8][64] = {};
+    for (unsigned lane=0; lane<8; ++lane)
+        for (unsigned i=0; i<8; ++i) maps[lane][lane*8+i] = ~0u;
+
     // Only the bounds change. Deliberately miss some intersectable leaves
     // so incorrect admission or ordering can change the winning primitive.
     for (int mode=0; mode<14; ++mode) for (int mask=0; mask<256; ++mask) {
@@ -70,6 +76,16 @@ template<class F, class I, class V> void run(const char* path) {
                 emit(int32_t(tree.Intersect(ray)));
                 emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v);
                 emit(ray.hit.prim); emit(ray.hit.inst);
+                if (limit == 8) {
+                    uint8_t admitted = 0;
+                    const impl::Ray<F,I> shadow(V(-4*d.x,-4*d.y,-4*d.z),d,limit);
+                    for (unsigned lane=0; lane<8; ++lane) {
+                        tree.SetOpacityMicroMaps(maps[lane], 8);
+                        if (tree.IsOccluded(shadow)) admitted |= 1u << lane;
+                    }
+                    tree.SetOpacityMicroMaps(nullptr, 0);
+                    emit(admitted);
+                }
             }
         }
     }

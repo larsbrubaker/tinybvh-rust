@@ -1,4 +1,4 @@
-// Scalar BVH8 traversal. The mask is supplied after the slab tests,
+// Scalar and AVX2 BVH8 shadow traversal. The mask is supplied after the slab tests,
 // including the upstream treatment of unordered comparisons.
 use vstd::prelude::*;
 
@@ -6,8 +6,16 @@ verus! {
 
 // Lowest set bit identifies the first active byte. Removing it preserves
 // all higher lanes and cannot expose any lower one.
-fn next_lane(bits: u64, i: u32)
+spec fn selected(bits: u64, i: u32) -> bool {
+    ((bits >> (i * 8)) & 1u64) != 0
+}
+
+fn next_lane(bits: u64, i: u32) -> (r: (usize, u64))
     requires bits != 0, bits & 0x0101010101010101u64 == bits, i < 8,
+    ensures
+        r.0 < 8, r.1 < bits, r.1 & 0x0101010101010101u64 == r.1,
+        (selected(bits, i) == (r.0 == i || selected(r.1, i))),
+        selected(r.1, i) ==> i > r.0,
 {
     let p = bits.trailing_zeros();
     let (lane, rest) = crate::octant_sort::next_shadow_lane(bits);
@@ -37,6 +45,32 @@ fn next_lane(bits: u64, i: u32)
     if (rest >> k) & 1u64 != 0 {
         assert(i > lane);
     }
+    (lane, rest)
+}
+
+// The opacity oracle makes one arbitrary leaf visible at a time.
+// Show that draining the entire mask emits this lane exactly once
+// if selected, even when every other lane is also set.
+fn isolate(bits: u64, i: u32) -> (hits: u32)
+    requires bits & 0x0101010101010101u64 == bits, i < 8,
+    ensures hits == if selected(bits, i) { 1u32 } else { 0u32 },
+{
+    let mut pending = bits;
+    let mut hits = 0u32;
+    while pending != 0
+        invariant
+            i < 8,
+            pending & 0x0101010101010101u64 == pending,
+            hits + (if selected(pending, i) { 1int } else { 0int })
+                == if selected(bits, i) { 1int } else { 0int },
+        decreases pending,
+    {
+        let (lane, rest) = next_lane(pending, i);
+        if lane == i as usize { hits += 1; }
+        pending = rest;
+    }
+    assert((0u64 >> (i * 8)) & 1u64 == 0) by(bit_vector) requires i < 8;
+    hits
 }
 
 // IsOccluded pushes the old candidate before advancing. Appending

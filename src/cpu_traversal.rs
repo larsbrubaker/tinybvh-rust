@@ -76,6 +76,11 @@ impl<const M: usize> CpuBvh<'_, M> {
         inv: Vec3,
         octant: usize,
     ) -> i32 {
+        // BVH8 has only a scalar double kernel. Keep unreachable SIMD
+        // variants out of the hot loop even with runtime kernel selection.
+        if M == 8 && S == 8 {
+            return self.kernel::<ANY, false, false>(ray, &mut stack.entries, inv, octant);
+        }
         match self.kernel {
             CpuKernel::Scalar => {
                 self.kernel::<ANY, false, false>(ray, &mut stack.entries, inv, octant)
@@ -148,13 +153,13 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             });
             let word = |i: usize| u32::from_ne_bytes(read(data, Self::CHILD + i * 4));
-            if M == 8 && S == 4 && ANY && !X86 {
-                // The scalar shadow walk skips only strictly disjoint intervals.
-                // Keep unordered lanes and visit candidates in increasing lane
-                // order on push, giving the highest lane the first pop.
+            if M == 8 && ANY && (S == 4 || cfg!(target_arch = "x86_64")) {
+                // AVX2 uses ordered <=. Scalar skips only strictly disjoint
+                // intervals, retaining unordered lanes. Push low to high so
+                // the highest lane is visited first in both kernels.
                 let mut mask = u64::from_le_bytes(std::array::from_fn(|lane| {
                     let miss = near[lane] > far[lane];
-                    u8::from(!miss)
+                    u8::from(if X86 { near[lane] <= far[lane] } else { !miss })
                 }));
                 while mask != 0 {
                     let (lane, rest) = crate::octant_sort::next_shadow_lane(mask);

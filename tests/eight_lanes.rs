@@ -25,6 +25,11 @@ macro_rules! check {
         let payload = read!(u32) as usize;
         let mut cache = take(&mut $data, n).to_vec();
 
+        let maps: [[u32; 64]; 8] = std::array::from_fn(|lane| {
+            let mut bits = [0; 64];
+            bits[8 * lane..8 * lane + 8].fill(u32::MAX);
+            bits
+        });
         let root = n - payload;
         let end = root + 48 * std::mem::size_of::<$f>();
         for mode in 0..14 {
@@ -78,6 +83,29 @@ macro_rules! check {
                             stringify!($f),
                             $kernel
                         );
+                        if limit == 8. {
+                            // One shadow bit cannot distinguish lost candidates
+                            // when other overlapping leaves are opaque.
+                            let mut probe = |kernel| {
+                                tree.set_kernel(kernel);
+                                let mut admitted = 0u8;
+                                for (lane, map) in maps.iter().enumerate() {
+                                    tree.set_opacity_micro_maps(map, 8);
+                                    admitted |= u8::from(tree.is_occluded(&ray)) << lane;
+                                }
+                                tree.set_opacity_micro_maps(&[], 0);
+                                tree.set_kernel($kernel);
+                                admitted
+                            };
+                            let admitted = probe($kernel);
+                            assert_eq!(admitted, read!(u8), "mode={mode} mask={mask} oct={oct}");
+                            if mode < 2 {
+                                assert_eq!(admitted, mask as u8);
+                                if !avx {
+                                    assert_eq!(probe(CpuKernel::Avx2), admitted);
+                                }
+                            }
+                        }
                         if mode < 2 {
                             // Scalar order uses the exact entry distance. With
                             // three or more children AVX2 folds the lowest three
