@@ -130,7 +130,7 @@ where
         } else {
             tree.optimize_handle(iterations, source.build.threads, header)?;
         }
-        self.convert(header.settings.to_build_settings()?, header, true)
+        self.convert(header.settings.stored_settings(), header, true)
     }
 
     fn convert(

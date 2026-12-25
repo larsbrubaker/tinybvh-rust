@@ -46,7 +46,7 @@ impl<'a> SingleHandle<'a> {
             ));
         }
         check_count(slot.callbacks, count)?;
-        slot.build_bounds(count, settings.to_build_settings()?, header, |i| {
+        slot.build_bounds(count, settings.stored_settings(), header, |i| {
             source.bounds(i as u32)
         })
     }
@@ -63,7 +63,7 @@ impl<'a> SingleHandle<'a> {
             ));
         }
         check_count(slot.callbacks, boxes.len())?;
-        let settings = settings.to_build_settings()?;
+        let settings = settings.stored_settings();
         slot.build_bounds(boxes.len(), settings, header, |i| {
             (boxes[i][0], boxes[i][1])
         })

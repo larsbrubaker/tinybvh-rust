@@ -444,6 +444,33 @@ pub(crate) fn valid_face_prefix(seen: &[bool], padded: bool) -> bool {
     true
 }
 
+// A native header carries a base count independent of the reader's
+// compiled maximum. Check both levels before reserving a C build pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures ok == (2 <= base && base + (if alternate {1int} else {0int}) <= 128),
+))]
+pub(crate) fn fits_c_hq(base: u32, alternate: bool) -> bool {
+    base >= 2 && base <= if alternate { 127 } else { 128 }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures ok == (2 <= base && 96 * (base + 1) <= u32::MAX),
+))]
+pub(crate) fn cache_hq_count(base: u32) -> bool {
+    (2..u32::MAX / 96).contains(&base)
+}
+
+// The native header can express fixed counts and an extra bin at odd
+// depths. Verify that decoding either upstream form restores both counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 2 <= even < u32::MAX / 96, 2 <= odd < u32::MAX / 96,
+    ensures r.0 == even, r.1 == (odd == even + 1),
+        (odd == even || odd == even + 1) ==> odd == r.0 + if r.1 {1int} else {0int},
+))]
+pub(crate) fn hq_encoding(even: usize, odd: usize) -> (u32, bool) {
+    (even as u32, odd == even + 1)
+}
+
 // The native BVHBase image puts opmapN after the two root bounds.
 // The next pointer is caller-owned and must stay clear in our output.
 #[cfg_attr(verus_keep_ghost, verus_spec(offset =>

@@ -11,6 +11,54 @@
 
 #include "support/c_cache_alloc.h"
 
+// Reproduce the native settings words of a file from a MAXHQBINS=257
+// build. The default reader may use the tree even though the setter
+// rejects the same parameters. Never ask a fixed-size C++ SBVH to use them.
+static void extended_settings(int dbl, const char *path, unsigned char *bytes,
+    uint32_t n, tbvh_geometry *g, tbvh_geometryd *gd) {
+    const int w = dbl ? 8 : 4;
+    unsigned char *hq = bytes + 4 + w + 120 + 5*w + 4;
+    unsigned char backup[12];
+    memcpy(backup,hq,12);
+    for(uint32_t base=129;base<=256;base+=127) {
+        memcpy(hq,&base,4);
+        hq[4]=(base==256);
+        FILE *out=fopen(path,"wb");
+        CHECK(out && fwrite(bytes,1,n,out)==n && !fclose(out));
+        tbvh_bvh *h;
+        CHECK(!tbvh_create(dbl?TBVH_LAYOUT_BVH_DOUBLE:TBVH_LAYOUT_BVH,NULL,&h));
+        CHECK(!(dbl?tbvh_loadd(h,path,NULL):tbvh_load(h,path,NULL)));
+        for (int stage=0;stage<2;stage++) {
+            tbvh_build_settings s;
+            tbvh_info info;
+            CHECK(!tbvh_get_info(h,&info));
+            EMIT(info);
+            CHECK(!tbvh_get_build_settings(h,&s));
+            EMIT(s);
+            CHECK(s.hq_bins==base);
+            if(dbl) {
+                tbvh_rayd r;
+                tbvh_rayd_init(&r,.25,.5,-1,0,0,1,10);
+                int32_t cost=tbvh_intersectd(h,&r);
+                EMIT(cost); EMIT(r.hit.t); EMIT(r.hit.u); EMIT(r.hit.v); EMIT(r.hit.prim);
+            } else {
+                tbvh_ray r;
+                tbvh_ray_init(&r,.25,.5,-1,0,0,1,10);
+                int32_t cost=tbvh_intersect(h,&r);
+                EMIT(cost); EMIT(r.hit.t); EMIT(r.hit.u); EMIT(r.hit.v); EMIT(r.hit.prim);
+            }
+            if(!stage) {
+                int32_t code=tbvh_set_build_settings(h,&s);
+                CHECK(code==TBVH_ERROR_INVALID_ARGUMENT);
+                EMIT(code);
+                CHECK(!(dbl?tbvh_buildd(h,gd,TBVH_QUALITY_DEFAULT):tbvh_build(h,g,TBVH_QUALITY_DEFAULT)));
+            }
+        }
+        tbvh_destroy(h);
+    }
+    memcpy(hq,backup,12);
+}
+
 static void run(int dbl, int indexed, const char *prefix) {
     _Alignas(16) float v[6][4] = {{0}, {1}, {0, 1}, {2}, {3}, {2, 1}};
     double d[6][3] = {{0}, {1}, {0, 1}, {2}, {3}, {2, 1}};
@@ -48,6 +96,7 @@ static void run(int dbl, int indexed, const char *prefix) {
         d[1][i] = d[2][i];
         d[2][i] = tmp;
     }
+    extended_settings(dbl,prefix,image,n,&g,&gd);
     const uint32_t header = dbl ? 4 + 8 + 464 : 4 + 4 + 400;
     const uint32_t end = n - payload - 8;
     const uint32_t lengths[] = {n, n - 1, end + 8, end + 4, end,

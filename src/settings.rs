@@ -24,6 +24,28 @@ pub(super) type SimdBuild =
     for<'a> fn(Geometry<'a>, SimdBuildOptions, crate::SahCosts, BuildPool) -> Bvh<'a>;
 
 impl<'a> Bvh<'a> {
+    // Direct scalar entry points bypass the configured dispatcher. Retain
+    // the caller's policy even when the mesh is too small to spawn jobs.
+    pub(super) fn scalar_options(
+        g: Geometry<'a>,
+        options: BuildOptions,
+        costs: crate::SahCosts,
+        bins: u32,
+        pool: BuildPool,
+    ) -> Self {
+        let mut tree = Self::build_in(g, options, costs, bins, pool);
+        let settings = BuildSettings {
+            simd: None,
+            threads: options.threads,
+            keep_splitting: options.keep_splitting,
+            use_full_sweep: options.method == BuildMethod::FullSweep,
+            use_hploc: options.method == BuildMethod::Hploc,
+            ..Default::default()
+        };
+        tree.saved_settings = Some(Box::new(settings.into()));
+        tree
+    }
+
     /// Select a triangle builder as in TinyBVH's Build, including optional optimization.
     pub fn build_configured(mesh: &'a [Triangle], settings: BuildSettings) -> Self {
         Self::configured(Geometry::Soup(mesh), settings)

@@ -37,7 +37,7 @@ impl<'a> Handle<'a> {
                 if tree.is_tlas() {
                     return Err(fail(Code::Unsupported, "tbvh_optimize: not for a TLAS"));
                 }
-                let threads = self.header.settings.to_build_settings()?.threads;
+                let threads = self.header.settings.stored_settings().threads;
                 tree.optimize_handle(iterations, threads, &mut self.header)?;
             },
             cpu => {

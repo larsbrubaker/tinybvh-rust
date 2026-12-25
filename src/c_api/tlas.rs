@@ -113,7 +113,7 @@ impl<'a> Handle<'a> {
                 ),
             ));
         }
-        let settings = self.header.settings.to_build_settings()?;
+        let settings = self.header.settings.stored_settings();
         let oom = || {
             crate::c_api::fail_parts(Code::OutOfMemory, &[TLAS_OP.as_bytes(), b": out of memory"])
         };

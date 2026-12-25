@@ -207,7 +207,7 @@ impl<'a> Bvh<'a> {
         enabled: bool,
         ctx: &BvhContext<'static>,
     ) -> Self {
-        Self::build_in(
+        Self::scalar_options(
             Geometry::Soup(mesh),
             BuildOptions {
                 method: BuildMethod::FullSweep,
@@ -230,7 +230,7 @@ impl<'a> Bvh<'a> {
         enabled: bool,
         ctx: &BvhContext<'static>,
     ) -> Self {
-        Self::build_in(
+        Self::scalar_options(
             Geometry::Soup(mesh),
             BuildOptions {
                 method: BuildMethod::Binned,

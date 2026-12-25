@@ -1,5 +1,6 @@
 // Exercise the real Save/Load methods in both directions. Never dereference
 // addresses from the dumped object. Load restores its own context.
+#define MAXHQBINS 257
 #define TINYBVH_IMPLEMENTATION
 #ifndef CACHE_AVX2
 #define TINYBVH_NO_SIMD
@@ -16,7 +17,7 @@ int run(const std::string &mode, const char *path, bool read) {
     ctx.malloc = [](size_t bytes, void *) { return memset(malloc64(bytes), 0, bytes); };
     Tree tree(ctx);
     tree.settings.useSIMDifavailable = false;
-    tree.settings.enableThreading = false;
+    tree.settings.enableThreading = mode.find("parallel") != std::string::npos;
     const bool presplit = mode.find("presplit") == 0;
     const bool sweep = mode == "presplit_sweep";
     std::vector<V> v;
@@ -29,7 +30,7 @@ int run(const std::string &mode, const char *path, bool read) {
     }
     constexpr bool packed = !std::is_same_v<Tree, BVH> && !std::is_same_v<Tree, BVH_Double>;
     if constexpr (!packed)
-        if (mode == "bunny") {
+        if (mode == "bunny" || mode == "bunny_parallel") {
             FILE *in = std::fopen("cpp-reference/testdata/bunny.bin", "rb");
             uint32_t n = 0;
             if (!in || std::fread(&n, 4, 1, in) != 1 || n != 69630)
@@ -57,6 +58,18 @@ int run(const std::string &mode, const char *path, bool read) {
     const bool embedded = mode.find("external") == std::string::npos;
     auto faces = indexed ? idx.data() : nullptr;
     if (!read) {
+        if constexpr (!packed) {
+            if (mode.find("options") != std::string::npos) {
+                tree.settings.keepSplitting = true;
+                tree.settings.useFullSweep = mode.find("sweep") != std::string::npos;
+                tree.settings.useHPLOC = mode == "options_hploc";
+                if (mode.find("hq") != std::string::npos) {
+                    tree.hqLeafPrims = 4;
+                    tree.hqbvhbins = mode == "hq_options_fixed" ? 32 : 256;
+                    tree.hqbvhoddeven = tree.hqbvhbins == 256;
+                }
+            }
+        }
         if (presplit) {
             tree.settings.usePresplitting = true;
             tree.settings.presplitFactor = 1.5f;
@@ -88,7 +101,9 @@ int run(const std::string &mode, const char *path, bool read) {
             tree.hqbvhbins=13;
             tree.hqbvhoddeven=true;
         }
-        if (mode.find("hq") != std::string::npos) {
+        if (mode == "quick_parallel") {
+            if constexpr (!packed) tree.BuildQuick(v.data(), 19);
+        } else if (mode.find("hq") != std::string::npos) {
             if (indexed)
                 tree.BuildHQ(v.data(), faces, 19);
             else

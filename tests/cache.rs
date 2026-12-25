@@ -20,6 +20,10 @@ fn compare(a: &[u8], b: &[u8], w: usize, mode: &str) {
     }
 }
 
+#[macro_use]
+#[path = "support/cache_options.rs"]
+mod cache_options;
+
 macro_rules! cases {
     ($api:path,$f:ty,$i:ty,$exe:expr) => {{
         use api::{Bvh, Ray, Triangle};
@@ -34,6 +38,16 @@ macro_rules! cases {
             .collect();
         let faces: Vec<[$i; 3]> = (0..19).map(|i| [3 * i + 1, 3 * i + 2, 3 * i]).collect();
         for mode in [
+            "hq_options_fixed",
+            "hq_options_parallel",
+            "options_hploc",
+            "options_sweep",
+            "options_binned",
+            "quick_parallel",
+            "scheduled_options_sweep",
+            "scheduled_options_binned_parallel",
+            "parallel",
+            "indexed_parallel",
             "soup",
             "presplit",
             "presplit_sweep",
@@ -75,7 +89,9 @@ macro_rules! cases {
             let indexed = mode.contains("indexed");
             let embedded = !mode.contains("external");
             let bytes = fs::read(&path).unwrap();
-            let mut tree = if mode.starts_with("presplit") {
+            let mut tree = if mode.contains("options") || mode == "quick_parallel" {
+                option_tree!(mode, mesh)
+            } else if mode.starts_with("presplit") {
                 Bvh::build_presplit(
                     &mesh,
                     tinybvh_rust::PresplitOptions {
@@ -117,10 +133,13 @@ macro_rules! cases {
                     Bvh::build_configured(&mesh, settings)
                 }
             } else {
+                let workers = usize::from(!mode.contains("parallel"));
                 match (mode.starts_with("hq"), indexed) {
-                    (false, false) => Bvh::build(&mesh),
-                    (false, true) => Bvh::build_indexed(mesh.as_flattened(), &faces),
-                    (true, false) => Bvh::build_hq(&mesh),
+                    (false, false) => Bvh::build_with_threads(&mesh, workers),
+                    (false, true) => {
+                        Bvh::build_indexed_with_threads(mesh.as_flattened(), &faces, workers)
+                    }
+                    (true, false) => Bvh::build_hq_with_threads(&mesh, 1, false),
                     (true, true) => Bvh::build_hq_indexed(mesh.as_flattened(), &faces, 1, false),
                 }
             };
@@ -153,7 +172,7 @@ macro_rules! cases {
                 assert_eq!(loaded.nodes(), tree.nodes());
                 assert_eq!(loaded.primitive_indices(), tree.primitive_indices());
                 assert_eq!(loaded.is_indexed(), indexed);
-                if mode.starts_with("configured") {
+                if mode.starts_with("configured") || mode.contains("options") {
                     assert_eq!(loaded.sah_cost().to_bits(), tree.sah_cost().to_bits());
                     let mut saved = Vec::new();
                     loaded.save(&mut saved, true).unwrap();
@@ -261,35 +280,7 @@ macro_rules! cases {
                 })
             })
             .collect();
-        let bunny = |op: &str| {
-            assert!(Command::new(&$exe)
-                .args([&w.to_string(), "bunny", &path, op])
-                .status()
-                .unwrap()
-                .success())
-        };
-        bunny("save");
-        let bytes = fs::read(&path).unwrap();
-        let loaded = Bvh::load(&bytes).unwrap();
-        assert_eq!(loaded.primitive_indices().len(), 69766);
-        // The Save oracle explicitly disables threading. This mesh exceeds
-        // MT_BUILD_THRESHOLD, so the setting changes BVHBase::threadedBuild.
-        let tree = Bvh::build_hq_with_threads(&mesh, 1, false);
-        let mut rust = Vec::new();
-        tree.save(&mut rust, true).unwrap();
-        compare(&bytes, &rust, w, "bunny");
-        fs::write(&path, &rust).unwrap();
-        bunny("load");
-        // Also exercise automatic workers. The compacted bunny image must
-        // match byte for byte except for the positive UseThreads decision.
-        let mut parallel = Vec::new();
-        Bvh::build_hq(&mesh).save(&mut parallel, true).unwrap();
-        let flag = 4 + w + 8 + w;
-        assert_eq!((rust[flag], parallel[flag]), (0, 1));
-        assert!(rust[..flag] == parallel[..flag]);
-        assert!(rust[flag + 1..] == parallel[flag + 1..]);
-        fs::write(&path, &parallel).unwrap();
-        bunny("load");
+        bunny_images!($exe, w, path, mesh);
         fs::remove_file(path).unwrap();
     }};
 }

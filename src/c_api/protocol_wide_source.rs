@@ -87,7 +87,7 @@ impl<'a> Wide<'a> {
         header: &mut Storage<Header>,
     ) -> Result<(), Code> {
         let layout = self.layout();
-        let costs = header.settings.to_build_settings()?.costs;
+        let costs = header.settings.stored_settings().costs;
         let old = std::mem::replace(self, Self::Empty(layout));
         macro_rules! pack {
             ($variant:ident, $ty:ident, $limit:expr $(, $field:ident)?) => {{

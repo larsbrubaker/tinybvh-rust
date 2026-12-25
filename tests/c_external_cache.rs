@@ -129,6 +129,65 @@ macro_rules! cases {
             let payload = 6 * ($stride + usize::from(indexed) * size_of::<$index>());
             let header = if $stride == 24 { 476 } else { 408 };
             let end = n - payload - 8;
+            for base in [129u32, 256] {
+                let mut extended = image.to_vec();
+                let at = 4 + 6 * size_of::<$index>() + 124;
+                extended[at..at + 4].copy_from_slice(&base.to_ne_bytes());
+                extended[at + 4] = u8::from(base == 256);
+                let mut h = if $custom {
+                    $handle::new_with_allocator(
+                        Layout::$layout as i32,
+                        &tinybvh_rust::BvhContext::serial(),
+                        std::sync::Arc::new(cache_alloc::Pool::new(0)),
+                    )
+                } else {
+                    $handle::new(Layout::$layout as i32)
+                }
+                .unwrap();
+                if $disk {
+                    std::fs::write($prefix, &extended).unwrap();
+                    h.load($prefix, None).unwrap();
+                } else {
+                    h.load_bytes($prefix, &extended, None).unwrap();
+                }
+                for stage in 0..2 {
+                    info(input, h.info().unwrap());
+                    let s = h.get_settings().unwrap();
+                    settings::snapshot(input, s);
+                    let saved = h.save_bytes().unwrap();
+                    assert_eq!(&saved[at..at + 5], &extended[at..at + 5]);
+                    let mut r = <$ray>::new([0.25, 0.5, -1.], [0., 0., 1.], 10.);
+                    assert_eq!(
+                        h.intersect(&mut r).unwrap(),
+                        i32::from_ne_bytes(take(input))
+                    );
+                    for v in [r.hit.t, r.hit.u, r.hit.v] {
+                        assert_eq!(v.to_ne_bytes(), take(input));
+                    }
+                    assert_eq!(r.hit.prim.to_ne_bytes(), take(input));
+                    if stage == 0 {
+                        assert_eq!(
+                            h.set_settings(s).unwrap_err() as i32,
+                            i32::from_ne_bytes(take(input))
+                        );
+                        let replacement = $geometry {
+                            vertices: Some(&data.0),
+                            vertex_count: 6,
+                            prim_count: 2,
+                            indices: indexed.then_some(&faces),
+                            ..Default::default()
+                        };
+                        // Don't execute the out-of-bounds C++ spatial build.
+                        // A rejected Rust build must leave the image unchanged.
+                        assert_eq!(
+                            h.build_strided(replacement, Quality::High),
+                            Err(Code::InvalidArgument)
+                        );
+                        assert_eq!(h.save_bytes().unwrap(), saved);
+                        h.build_strided(replacement, Quality::Default).unwrap();
+                    }
+                }
+            }
             let mut empty = image.to_vec();
             empty[end..end + 4].fill(0);
             let ids = end - 2 * size_of::<$index>();

@@ -245,7 +245,7 @@ impl<'a> Bvh<'a> {
         )
     }
     pub(super) fn build_geometry(geometry: Geometry<'a>, options: BuildOptions) -> Self {
-        Self::build_weighted(geometry, options, Default::default(), 8)
+        Self::scalar_options(geometry, options, Default::default(), 8, Default::default())
     }
 
     /// Weights used by the builder, statistics and closest-hit traversal.

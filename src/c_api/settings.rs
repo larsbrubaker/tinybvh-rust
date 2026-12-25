@@ -93,12 +93,12 @@ impl Settings {
         })
     }
 
-    pub(super) fn for_build(
+    pub(super) fn for_build<const DOUBLE: bool>(
         &self,
         kernel: CpuKernel,
         quality: Quality,
     ) -> Result<BuildSettings, Code> {
-        let mut s = self.to_build_settings()?;
+        let mut s = self.stored_settings();
         s.use_spatial_splits |= quality == Quality::High;
         s.simd = match kernel {
             CpuKernel::Neon if self.flags & BUILD_USE_SIMD != 0 => Some(SimdBuilder::Neon),
@@ -112,6 +112,24 @@ impl Settings {
             }
             _ => None,
         };
+        // A native file may carry a larger MAXHQBINS. Keep the metadata
+        // available to queries and nonspatial rebuilds, but never allocate
+        // SBVH scratch from an untrusted count beyond the C build limit.
+        if quality != Quality::Quick
+            && s.use_spatial_splits
+            && !s.use_full_sweep
+            && !s.use_hploc
+            && (DOUBLE || s.simd.is_none() || s.binned_bvh)
+            && !crate::reload_policy::fits_c_hq(s.hq_bins, s.hq_odd_even)
+        {
+            let op = if DOUBLE { "tbvh_buildd" } else { "tbvh_build" };
+            let reason = if s.hq_odd_even {
+                "alternating spatial splits require at most 127 base bins"
+            } else {
+                "spatial splits require at most 128 bins"
+            };
+            return Err(fail(Code::InvalidArgument, &format!("{op}: {reason}")));
+        }
         Ok(s)
     }
 
@@ -120,8 +138,13 @@ impl Settings {
     /// Double precision uses scalar construction with target-specific SBVH bin reductions.
     pub fn to_build_settings(&self) -> Result<BuildSettings, Code> {
         self.validate()?;
+        Ok(self.stored_settings())
+    }
+
+    // Only for settings already checked by the setter or native cache reader.
+    pub(super) fn stored_settings(&self) -> BuildSettings {
         let enabled = |mask| self.flags & mask != 0;
-        Ok(BuildSettings {
+        BuildSettings {
             costs: SahCosts {
                 traversal: self.c_trav,
                 intersection: self.c_int,
@@ -159,7 +182,7 @@ impl Settings {
             keep_splitting: enabled(BUILD_KEEP_SPLITTING),
             post_optimize: enabled(BUILD_POST_OPTIMIZE).then_some(self.optimize_iterations),
             threads: usize::from(!enabled(BUILD_THREADED)),
-        })
+        }
     }
 }
 
@@ -305,7 +328,8 @@ mod tests {
             }
             for (pos, value) in [
                 (hq, 1u32),
-                (hq, 129),
+                (hq, u32::MAX / 96),
+                (hq, u32::MAX),
                 (build + 28, 4),
                 (build + 12, f32::NAN.to_bits()),
                 (build + 12, (-1f32).to_bits()),

@@ -218,22 +218,7 @@ impl<'a> SingleHandle<'a> {
         let s = self
             .header
             .settings
-            .for_build(self.header.kernel, quality)?;
-        // The protocol accepts 128 on write. An alternating SBVH would
-        // need a 129th bin at odd depths, outside the upstream scratch array.
-        if quality != Quality::Quick
-            && s.use_spatial_splits
-            && (s.simd.is_none() || s.binned_bvh)
-            && !s.use_full_sweep
-            && !s.use_hploc
-            && s.hq_odd_even
-            && s.hq_bins == 128
-        {
-            return Err(fail(
-                Code::InvalidArgument,
-                "tbvh_build: alternating spatial splits require at most 127 base bins",
-            ));
-        }
+            .for_build::<false>(self.header.kernel, quality)?;
         if quality == Quality::Quick && !matches!(*self.tree, Tree::Binary(_)) {
             return Err(fail(
                 Code::Unsupported,

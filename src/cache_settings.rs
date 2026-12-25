@@ -143,7 +143,10 @@ impl SavedSettings {
         }
         // Avoid publishing a settings error or invoking a callback while
         // probing a cache. The caller reports the load error.
-        if !(2..=128).contains(&s.hq_bins)
+        // Native caches can come from a build with larger MAXHQBINS.
+        // Loading does not use the bin arrays. Bound the saved count by
+        // the upstream uint32_t slice budget, not the default setter.
+        if !crate::reload_policy::cache_hq_count(s.hq_bins)
             || s.bonsai_top_tree > BONSAI_TOP_CHEAPEST
             || (s.flags & BUILD_PRESPLIT != 0
                 && (!s.presplit_factor.is_finite() || s.presplit_factor < 0.))

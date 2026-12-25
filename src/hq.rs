@@ -624,7 +624,7 @@ impl<'a> Bvh<'a> {
         } else {
             Self::spatial_build_tuned::<EVEN, ODD, false>
         };
-        build(
+        let mut tree = build(
             geometry,
             options,
             1e-3,
@@ -632,7 +632,20 @@ impl<'a> Bvh<'a> {
             [EVEN, ODD],
             Default::default(),
             Default::default(),
-        )
+        );
+        // BuildHQ's ScopedFlag restores useSpatialSplits before Save.
+        let (hq_bins, hq_odd_even) = crate::reload_policy::hq_encoding(EVEN, ODD);
+        let settings = crate::BuildSettings {
+            simd: None,
+            threads: options.threads,
+            keep_splitting: options.keep_splitting,
+            hq_leaf_prims: options.leaf_prims,
+            hq_bins,
+            hq_odd_even,
+            ..Default::default()
+        };
+        tree.saved_settings = Some(Box::new(settings.into()));
+        tree
     }
     pub(super) fn spatial_build_tuned<const EVEN: usize, const ODD: usize, const NEON: bool>(
         geometry: Geometry<'a>,
