@@ -5,6 +5,9 @@ use std::{
 };
 use tinybvh_rust::{c_api::*, BvhContext, CustomGeometry, Hit, Ray, Vec3};
 
+#[path = "support/c_bounds_refusal.rs"]
+mod refusal;
+
 const N: usize = 50_000;
 thread_local! {
     static EVENTS: RefCell<Vec<u8>> = const {RefCell::new(Vec::new())};
@@ -208,7 +211,9 @@ fn handle_bounds_and_instances_obey_copied_hooks() {
         .collect();
     snapshot!(input, top, top.build_aabbs(&boxes), SingleBuffer, u32);
     tlas!(input, top, blas, SingleInstance, SingleBuffer, u32);
+    refusal::single(&mut input, &blas, settings);
     tlas!(input, top_d, blas_d, DoubleInstance, DoubleBuffer, u64);
+    refusal::double(&mut input, &blas_d, settings);
     assert!(input.is_empty());
 }
 

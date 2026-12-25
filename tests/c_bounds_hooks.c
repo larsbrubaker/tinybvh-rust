@@ -75,6 +75,8 @@ static void snapshot(tbvh_bvh* h, tbvh_result status, size_t word) {
     }
 }
 
+#include "support/c_bounds_refusal.h"
+
 int main(void) {
     INSTANCE_LAYOUT(tbvh_instance, tbvh_instance_init, UINT32_MAX);
     INSTANCE_LAYOUT(tbvh_instanced, tbvh_instanced_init, UINT64_MAX);
@@ -127,6 +129,7 @@ int main(void) {
         }
         recording = 0;
         tbvh_destroy(h);
+        refuse_bounds(dbl,blas,&s);
         tbvh_destroy(blas);
     }
 }
