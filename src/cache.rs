@@ -2,7 +2,7 @@
 // object image is NOT a wire struct. Read fields individually, ignore
 // process addresses and never cast the (possibly unaligned) file buffer.
 use super::geometry::{Faces, Geometry, Storage};
-use super::{Bvh, Float, Index, Node, Triangle, Vec3, VertexSlice};
+use super::{Bvh, Index, Node, Triangle, Vec3, VertexSlice};
 use crate::partition::cache_span;
 use std::io::{Error, ErrorKind, Result, Write};
 
@@ -42,7 +42,7 @@ fn number(data: &[u8], pos: usize) -> Result<usize> {
     usize::try_from(word(data, pos)).map_err(|_| invalid())
 }
 fn point(data: &[u8], pos: usize) -> Vec3 {
-    std::array::from_fn(|i| Float::from_bits(word(data, pos + i * W)))
+    std::array::from_fn(|i| super::math::get_lane(&data[pos..], i).unwrap())
 }
 pub(super) fn take<'a>(input: &mut &'a [u8], n: usize, size: usize) -> Result<&'a [u8]> {
     let (head, tail) = crate::reload_policy::split_records(input, n, size).ok_or_else(invalid)?;

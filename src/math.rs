@@ -72,7 +72,7 @@ pub fn length(v: Vec3) -> Float {
 pub fn normalize(v: Vec3) -> Vec3 {
     let l = length(v);
     let inv = if l == 0. { 0. } else { 1. / l };
-    v.map(|x| x * inv)
+    scale(v, inv)
 }
 
 /// Half the surface area of a box given its extents, including the empty sentinel.
@@ -113,4 +113,79 @@ pub fn transform_point(v: Vec3, m: &[Float; 16]) -> Vec3 {
     } else {
         p.map(|x| x * (1. / w))
     }
+}
+
+/// TinyBVH's multiply-add with the contraction mode of the reference build.
+/// Use false for the double-precision header compiled with contraction off.
+#[inline]
+pub fn fma<const FUSED: bool>(a: Float, b: Float, c: Float) -> Float {
+    if FUSED {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
+}
+
+#[inline]
+pub fn neg<const N: usize>(a: [Float; N]) -> [Float; N] {
+    a.map(|x| -x)
+}
+
+#[inline]
+pub fn add<const N: usize>(a: [Float; N], b: [Float; N]) -> [Float; N] {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+#[inline]
+pub fn add_assign<const N: usize>(a: &mut [Float; N], b: [Float; N]) {
+    *a = add(*a, b);
+}
+
+#[inline]
+pub fn sub<const N: usize>(a: [Float; N], b: [Float; N]) -> [Float; N] {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
+/// Component-wise product.
+#[inline]
+pub fn mul<const N: usize>(a: [Float; N], b: [Float; N]) -> [Float; N] {
+    std::array::from_fn(|i| a[i] * b[i])
+}
+
+#[inline]
+pub fn scale<const N: usize>(a: [Float; N], s: Float) -> [Float; N] {
+    a.map(|x| x * s)
+}
+
+/// Compute scalar times vector in that operand order.
+#[inline]
+pub fn scale_left<const N: usize>(s: Float, a: [Float; N]) -> [Float; N] {
+    a.map(|x| s * x)
+}
+
+#[inline]
+pub fn scale_assign(a: &mut Vec3, s: Float) {
+    *a = scale(*a, s);
+}
+
+/// Divide the scalar by each component directly, without reciprocal saturation.
+#[inline]
+pub fn div_from<const N: usize>(s: Float, a: [Float; N]) -> [Float; N] {
+    a.map(|x| s / x)
+}
+
+#[inline]
+pub fn div(a: Vec3, b: Vec3) -> Vec3 {
+    std::array::from_fn(|i| a[i] / b[i])
+}
+
+/// Read a native-endian component from a possibly unaligned byte slice.
+/// The lane index counts components, including when the base is unaligned.
+#[inline]
+pub fn get_lane(data: &[u8], lane: usize) -> Option<Float> {
+    let width = size_of::<Float>();
+    let start = crate::vector_lanes::offset(data.len(), lane, width)?;
+    Some(Float::from_ne_bytes(
+        data[start..start + width].try_into().unwrap(),
+    ))
 }

@@ -100,15 +100,11 @@ fn avx_slots(n: &WideNode<8>, nodes: &[WideNode<8>]) -> [u8; 8] {
     out
 }
 type Block = [u32; 4];
-fn pack([x, y, z]: Vec3, w: u32) -> Block {
-    [x.to_bits(), y.to_bits(), z.to_bits(), w]
+fn pack(v: Vec3, w: u32) -> Block {
+    crate::vector_lanes::pack(v.map(f32::to_bits), w)
 }
 fn xyz(a: Block) -> Vec3 {
-    [
-        f32::from_bits(a[0]),
-        f32::from_bits(a[1]),
-        f32::from_bits(a[2]),
-    ]
+    crate::vector_lanes::xyz(a).map(f32::from_bits)
 }
 
 // Baldwin and Weber's coordinate transform. The strict comparisons choose

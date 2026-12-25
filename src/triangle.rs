@@ -120,18 +120,23 @@ impl<'a> Opacity<'a> {
         self.data.len() / self.stride >= triangles
     }
     pub(super) fn opaque(&self, h: Hit) -> bool {
-        let n = self.n as Float;
-        let row = ((h.u + h.v) * n) as i64;
-        let diag = ((1. - h.u) * n) as i64;
-        let index = row * row + (h.v * n) as i64 + diag - (self.n as i64 - 1 - row);
-        // At a shared edge the formula can index beyond the last word.
-        // Respect supplied padding, treating missing storage as transparent.
-        let (offset, bit) = crate::partition::map_bit(index as u32);
-        let base = h.prim as usize * self.stride;
-        self.data[base..]
-            .get(offset as usize)
-            .is_some_and(|v| v & (1 << bit) != 0)
+        let index = opmap_index(h.u, h.v, self.n);
+        let Some((word, bit)) = crate::opacity_bits::location(h.prim as usize, self.stride, index)
+        else {
+            return false;
+        };
+        self.data
+            .get(word)
+            .is_some_and(|&v| crate::opacity_bits::opaque(v, bit))
     }
+}
+
+#[inline]
+fn opmap_index(u: Float, v: Float, resolution: u32) -> u32 {
+    let n = resolution as Float;
+    let row = ((u + v) * n) as i64;
+    let diag = ((1. - u) * n) as i64;
+    (row * row + (v * n) as i64 + diag - (resolution as i64 - 1 - row)) as u32
 }
 impl<'a> Bvh<'a> {
     /// Select the upstream WATERTIGHT_TRITEST triangle routine on this tree.
@@ -144,3 +149,7 @@ impl<'a> Bvh<'a> {
         self.opacity = Opacity::new(data, resolution, self.geometry.view().count());
     }
 }
+
+#[cfg(test)]
+#[path = "opacity_test.rs"]
+mod opacity_test;

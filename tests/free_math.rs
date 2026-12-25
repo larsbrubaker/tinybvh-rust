@@ -1,4 +1,8 @@
 use std::process::Command;
+#[path = "support/free_lanes.rs"]
+mod lanes;
+#[path = "support/free_operators.rs"]
+mod operators;
 #[path = "support/free_vectors.rs"]
 mod vectors;
 
@@ -83,5 +87,7 @@ fn vector_helpers_and_slab_endpoints_match_header() {
     compare!(f32, tinybvh_rust::Ray, tinybvh_rust::FAR);
     compare!(f64, tinybvh_rust::double::Ray, tinybvh_rust::double::FAR);
     vectors::check(data);
+    operators::compare(data);
+    lanes::compare(data);
     assert!(data.is_empty());
 }

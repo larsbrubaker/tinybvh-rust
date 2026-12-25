@@ -31,7 +31,7 @@ pub struct Ray {
 }
 
 pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    std::array::from_fn(|i| a[i] - b[i])
+    super::math::sub(a, b)
 }
 pub(super) use super::math::cross;
 #[inline]
@@ -158,14 +158,7 @@ fn distance<const FUSED: bool>(node: &Node, inv: Vec3, offset: Vec3, limit: Floa
         } else {
             (node.max[k], node.min[k])
         };
-        // The reference uses fmaf on targets advertising FP_FAST_FMAF.
-        let slab = |x: Float| {
-            if FUSED {
-                x.mul_add(inv[k], -offset[k])
-            } else {
-                x * inv[k] - offset[k]
-            }
-        };
+        let slab = |x| super::math::fma::<FUSED>(x, inv[k], -offset[k]);
         near[k] = slab(a);
         far[k] = slab(b);
     }

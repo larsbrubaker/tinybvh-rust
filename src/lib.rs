@@ -34,6 +34,7 @@ mod hit_ids;
 mod hq_tasks;
 mod move_order;
 mod octant_sort;
+mod opacity_bits;
 mod optimize_schedule;
 mod parallel;
 mod partition;
@@ -44,6 +45,7 @@ mod reload_policy;
 mod single;
 mod sweep_partition;
 mod task_slices;
+mod vector_lanes;
 mod wide_state;
 pub use single::*;
 /// Double-precision coordinates and 64-bit primitive and node indices.

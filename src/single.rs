@@ -8,7 +8,40 @@ pub type Vec3 = [Float; 3];
 pub type Triangle = [Vec3; 3];
 pub const FAR: Float = 1e30;
 #[path = "math.rs"]
-pub mod math;
+mod shared_math;
+/// TinyBVH scalar and vector helpers. Matrices are row-major.
+pub mod math {
+    pub use super::shared_math::*;
+    use crate::vector_lanes::{pack, xyz};
+
+    /// Read a 32-bit lane as an unsigned word without numeric conversion.
+    #[inline]
+    pub fn get_lane_u(data: &[u8], lane: usize) -> Option<u32> {
+        get_lane(data, lane).map(f32::to_bits)
+    }
+
+    /// Write a native-endian float. A missing lane leaves the slice unchanged.
+    #[inline]
+    pub fn set_lane(data: &mut [u8], lane: usize, value: f32) -> bool {
+        set_lane_u(data, lane, value.to_bits())
+    }
+
+    /// Write an unsigned word. A missing lane leaves the slice unchanged.
+    #[inline]
+    pub fn set_lane_u(data: &mut [u8], lane: usize, value: u32) -> bool {
+        let Some(start) = crate::vector_lanes::offset(data.len(), lane, 4) else {
+            return false;
+        };
+        data[start..start + 4].copy_from_slice(&value.to_ne_bytes());
+        true
+    }
+
+    /// Add three coordinates while preserving the fourth component bit for bit.
+    #[inline]
+    pub fn add_xyz(a: [f32; 4], b: super::Vec3) -> [f32; 4] {
+        pack(add(xyz(a), b), a[3])
+    }
+}
 #[path = "ray.rs"]
 mod ray;
 #[path = "sah.rs"]

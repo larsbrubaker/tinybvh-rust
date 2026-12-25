@@ -46,8 +46,12 @@ mod eight_lanes;
 mod direct_octants;
 #[path="../src/partition.rs"]
 mod partition;
+#[path="../src/opacity_bits.rs"]
+mod opacity_bits;
 #[path="../src/dominant_axis.rs"]
 mod dominant_axis;
+#[path="../src/vector_lanes.rs"]
+mod vector_lanes;
 #[path="../src/plane_sides.rs"]
 mod plane_sides;
 #[path="../src/zero_block.rs"]

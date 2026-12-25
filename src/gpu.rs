@@ -210,7 +210,7 @@ impl GpuBvh {
         for &id in tree.primitive_indices() {
             let [a, b, c] = tree.geometry.view().triangle(id);
             let [wa, wb, wc] = tree.geometry.view().attributes(id);
-            let pack = |[x, y, z]: Vec3, w| [x, y, z, w];
+            use crate::vector_lanes::pack;
             self.vertices.extend([
                 pack(a, f32::from_bits(id)),
                 pack(sub(b, a), wb),

@@ -43,6 +43,8 @@ template<class F, class I> void check() {
 }
 
 #include "support/free_vectors.h"
+#include "support/free_operators.h"
+#include "support/free_lanes.h"
 
 int main() {
     using namespace tinybvh;
@@ -53,4 +55,7 @@ int main() {
     integer_helpers<int32_t>();
     integer_helpers<uint32_t>();
     integer_helpers<uint64_t>();
+    arithmetic<double,bvhdbl3>();
+    arithmetic<float,bvhvec3>();
+    raw_lanes();
 }
