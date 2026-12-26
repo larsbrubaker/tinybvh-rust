@@ -1,0 +1,57 @@
+name: Publish to crates.io
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full commit SHA from main with a successful Validate run
+        type: string
+        required: true
+      version:
+        description: Exact crate version to publish
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: publish-crate
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release revision and successful validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$REVISION" "$GITHUB_SHA"
+          run=$(gh run list --workflow test.yml --branch main --event push \
+            --commit "$REVISION" --status success --limit 1 --json url --jq '.[0].url // empty')
+          test -n "$run"
+          echo "Validated by $run"
+          git checkout --detach "$REVISION"
+
+      - name: Verify package name, version and build
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          package=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | .name + "@" + .version')
+          test "$package" = "tinybvh-rust@$VERSION"
+          cargo publish --dry-run --registry crates-io
+
+      - name: Publish tinybvh-rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --registry crates-io
