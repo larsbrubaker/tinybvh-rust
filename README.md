@@ -276,6 +276,18 @@ One set of rays estimates how often each node is visited. A separate set scores 
 
 Omit `-camera` to sample around the scene. Use `-seed` for reproducible inputs and `-visitmin` to adjust when a child falls back to its surface area ratio. The defaults are 100,000 primary rays per set and eight visits. This command currently analyzes the initial tree. Use the native optimizer above to search for and save a lower-cost tree.
 
+#### Check mesh quality and baseline costs
+
+Use `--baseline` to compare the starting surface area heuristic (SAH) and endpoint overlap (EPO) scores for the eight targets. Targets with the same leaf size share a build. A limit of zero lets SAH choose the leaf size.
+
+```sh
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --baseline --target all -audit
+```
+
+`-audit` reports non-finite, zero-area and duplicate triangles. Replace it with `-fix` to exclude those triangles from the baseline tree while leaving the file and surviving triangle IDs unchanged. Duplicate detection keeps the first copy even if colors differ. Reversing the winding makes a distinct triangle. Add `-nosplits` to measure the baseline without spatial splits.
+
+#### Calibrate traversal costs
+
 To estimate the cost of a triangle test relative to a node test, run calibration on an idle machine.
 
 ```sh

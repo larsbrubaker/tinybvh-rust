@@ -2,6 +2,8 @@
 //! cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -camera
 #[path = "bvhopt/calibration.rs"]
 pub mod calibration;
+#[path = "bvhopt/geometry.rs"]
+pub mod geometry;
 #[path = "bvhopt/work.rs"]
 pub mod work;
 use std::{array::from_fn, io};
@@ -130,11 +132,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut seed, mut count, mut threshold) = (0x12345678u32, 100000u32, 8u32);
     let (mut camera, mut reverse, mut hot) = (false, false, false);
     let (mut calibrate, mut detail, mut runs) = (false, false, 3u32);
+    let (mut audit, mut fix, mut baseline, mut no_splits) = (false, false, false, false);
     let mut targets = [false; calibration::TARGETS.len()];
     while let Some(opt) = args.next() {
         let mut value = || args.next().ok_or("missing argument");
         match opt.as_str() {
             "-camera" => camera = true,
+            "-audit" => audit = true,
+            "-fix" => fix = true,
+            "-nosplits" => no_splits = true,
+            "--baseline" => baseline = true,
             "-calibrate" => calibrate = true,
             "-fitdetail" => detail = true,
             "-timingruns" => runs = value()?.parse()?,
@@ -160,13 +167,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown option {opt}").into()),
         }
     }
-    if calibrate != targets.contains(&true) {
-        return Err("use -calibrate with --target bvh,bvhgpu".into());
+    if calibrate && baseline {
+        return Err("choose either -calibrate or --baseline".into());
+    }
+    if (calibrate || baseline) != targets.contains(&true) {
+        return Err("use --target with -calibrate or --baseline".into());
+    }
+    if (fix || no_splits) && !baseline {
+        return Err("-fix and -nosplits apply to --baseline".into());
     }
     if count == 0 {
         return Err("expected positive ray count".into());
     }
     let mesh = load(&std::fs::read(path)?)?;
+    let filter = if audit || fix {
+        let f = geometry::audit(&mesh, fix);
+        f.report(mesh.len());
+        if fix && f.dropped() as usize == mesh.len() {
+            return Err("no triangles remain after filtering".into());
+        }
+        if !fix && f.non_finite > 0 {
+            return Err("non-finite geometry, use --baseline with -fix to exclude it".into());
+        }
+        f
+    } else {
+        geometry::Audit::default()
+    };
+    if baseline {
+        let mut scores = [None; 5];
+        println!("target,leaf_limit,sah,epo");
+        for (enabled, (name, target)) in targets.into_iter().zip(calibration::TARGETS) {
+            if !enabled {
+                continue;
+            }
+            let limit = geometry::budget(target);
+            let [sah, epo] = *scores[limit as usize]
+                .get_or_insert_with(|| geometry::baseline(&mesh, &filter, target, no_splits));
+            println!("{name},{limit},{sah:.6},{epo:.6}");
+        }
+        return Ok(());
+    }
     let tree = build(&mesh);
     println!(
         "{} triangles, {} nodes, depth {}",
