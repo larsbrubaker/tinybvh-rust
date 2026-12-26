@@ -82,9 +82,34 @@ template<class F, class I, class V> void run(const char* path) {
                     for (unsigned lane=0; lane<8; ++lane) {
                         tree.SetOpacityMicroMaps(maps[lane], 8);
                         if (tree.IsOccluded(shadow)) admitted |= 1u << lane;
+                        auto closest = shadow;
+                        closest.hit.prim = 81;
+                        tree.Intersect(closest);
+                        // The four primitives overlap exactly. Preserve the
+                        // precise winner within the isolated leaf, or the miss.
+                        if (closest.hit.prim != 81 && closest.hit.prim / 4 != lane) std::abort();
+                        emit(uint8_t(closest.hit.prim));
                     }
-                    tree.SetOpacityMicroMaps(nullptr, 0);
                     emit(admitted);
+                    // Recover the full visit order. Hiding a winning leaf
+                    // changes opacity only, never the original slab mask.
+                    uint32_t remaining[64];
+                    for (auto& word:remaining) word = ~0u;
+                    tree.SetOpacityMicroMaps(remaining, 8);
+                    uint8_t seen = 0;
+                    for (;;) {
+                        auto next = shadow;
+                        next.hit.prim = 81;
+                        tree.Intersect(next);
+                        emit(uint8_t(next.hit.prim));
+                        if (next.hit.prim == 81) break;
+                        const unsigned lane = unsigned(next.hit.prim / 4);
+                        if (lane >= 8 || (seen & (1u << lane))) std::abort();
+                        seen |= 1u << lane;
+                        for (unsigned i=0; i<8; ++i) remaining[8*lane+i] = 0;
+                    }
+                    if (seen != admitted) std::abort();
+                    tree.SetOpacityMicroMaps(nullptr, 0);
                 }
             }
         }

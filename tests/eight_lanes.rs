@@ -30,6 +30,17 @@ macro_rules! check {
             bits[8 * lane..8 * lane + 8].fill(u32::MAX);
             bits
         });
+        let subsets: Vec<[u32; 64]> = (0..256)
+            .map(|set| {
+                std::array::from_fn(|word| {
+                    if set & (1 << (word / 8)) == 0 {
+                        0
+                    } else {
+                        u32::MAX
+                    }
+                })
+            })
+            .collect();
         let root = n - payload;
         let end = root + 48 * std::mem::size_of::<$f>();
         for mode in 0..14 {
@@ -86,24 +97,92 @@ macro_rules! check {
                         if limit == 8. {
                             // One shadow bit cannot distinguish lost candidates
                             // when other overlapping leaves are opaque.
+                            let expected_ids: [u8; 8] = std::array::from_fn(|_| read!(u8));
                             let mut probe = |kernel| {
                                 tree.set_kernel(kernel);
                                 let mut admitted = 0u8;
+                                let mut ids = [81u8; 8];
                                 for (lane, map) in maps.iter().enumerate() {
                                     tree.set_opacity_micro_maps(map, 8);
                                     admitted |= u8::from(tree.is_occluded(&ray)) << lane;
+                                    let mut candidate = ray;
+                                    tree.intersect(&mut candidate);
+                                    ids[lane] = u8::try_from(candidate.hit.prim).unwrap();
+                                    assert_eq!(
+                                        candidate.hit.t,
+                                        if ids[lane] == 81 { limit } else { 4. }
+                                    );
                                 }
                                 tree.set_opacity_micro_maps(&[], 0);
                                 tree.set_kernel($kernel);
-                                admitted
+                                (admitted, ids)
                             };
-                            let admitted = probe($kernel);
+                            let (admitted, ids) = probe($kernel);
+                            assert_eq!(ids, expected_ids, "mode={mode} mask={mask} oct={oct}");
                             assert_eq!(admitted, read!(u8), "mode={mode} mask={mask} oct={oct}");
                             if mode < 2 {
                                 assert_eq!(admitted, mask as u8);
                                 if !avx {
-                                    assert_eq!(probe(CpuKernel::Avx2), admitted);
+                                    let (shadows, closest) = probe(CpuKernel::Avx2);
+                                    assert_eq!(shadows, admitted);
+                                    for (lane, id) in closest.into_iter().enumerate() {
+                                        let tie =
+                                            if std::mem::size_of::<$f>() == 4 { 3 } else { 0 };
+                                        let expected = if mask & (1 << lane) == 0 {
+                                            81
+                                        } else {
+                                            4 * lane as u8 + tie
+                                        };
+                                        assert_eq!(
+                                            id, expected,
+                                            "mask={mask} oct={oct} lane={lane}"
+                                        );
+                                    }
                                 }
+                            }
+                            // Rust borrows its maps. Select one immutable
+                            // map per remaining set, keeping the tree intact.
+                            let mut order = |kernel| {
+                                tree.set_kernel(kernel);
+                                let mut remaining = u8::MAX;
+                                let mut ids = Vec::new();
+                                loop {
+                                    tree.set_opacity_micro_maps(&subsets[remaining as usize], 8);
+                                    let mut candidate = ray;
+                                    tree.intersect(&mut candidate);
+                                    let id = u8::try_from(candidate.hit.prim).unwrap();
+                                    if id == 81 {
+                                        break;
+                                    }
+                                    assert!(id < 32);
+                                    let bit = 1 << (id / 4);
+                                    assert_ne!(remaining & bit, 0);
+                                    remaining &= !bit;
+                                    ids.push(id);
+                                }
+                                tree.set_opacity_micro_maps(&[], 0);
+                                tree.set_kernel($kernel);
+                                ids
+                            };
+                            let expected = std::iter::from_fn(|| {
+                                let id = read!(u8);
+                                (id != 81).then_some(id)
+                            })
+                            .collect::<Vec<_>>();
+                            assert_eq!(
+                                order($kernel),
+                                expected,
+                                "mode={mode} mask={mask} oct={oct}"
+                            );
+                            if mode < 2 && std::mem::size_of::<$f>() == 4 {
+                                let mut simd: Vec<u8> = (0..8)
+                                    .filter(|&i| mask & (1 << i) != 0)
+                                    .map(|i| 4 * i + 3)
+                                    .collect();
+                                if mode == 1 && mask.count_ones() == 2 {
+                                    simd.reverse();
+                                }
+                                assert_eq!(order(CpuKernel::Avx2), simd);
                             }
                         }
                         if mode < 2 {

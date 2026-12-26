@@ -1,4 +1,4 @@
-// Scalar and AVX2 BVH8 shadow traversal. The mask is supplied after the slab tests,
+// Scalar and AVX2 BVH8 traversal. The mask is supplied after the slab tests,
 // including the upstream treatment of unordered comparisons.
 use vstd::prelude::*;
 
@@ -173,5 +173,65 @@ proof fn insert(s: Seq<Entry>, e: Entry) -> (out: Seq<Entry>)
         assert(before(t[i], t[t.len()-1]));
     }
     t
+}
+// AVX2 uses signed integer comparisons on the keys of three or more
+// admitted children. Each nonnegative f32 entry through +infinity, and
+// also -0, sorts before the inactive sentinel. Equal buckets are ordered
+// by lane. This does not assume that -0 and +0 share a bucket.
+fn key_order(a: u32, b: u32, i: u32, j: u32)
+    requires i < 8, j < 8, i != j,
+        a <= 0x7f800000 || a == 0x80000000,
+        b <= 0x7f800000 || b == 0x80000000,
+{
+    let x = crate::partition::octant_key(a,i);
+    let y = crate::partition::octant_key(b,j);
+    assert((x as i32) < 0x7fffffff && (y as i32) < 0x7fffffff &&
+           x != y && (((x as i32) < (y as i32)) ==
+              (((a as i32) >> 3) < ((b as i32) >> 3) ||
+               ((a >> 3) == (b >> 3) && i < j)))) by(bit_vector)
+        requires i < 8, j < 8, i != j,
+            a <= 0x7f800000 || a == 0x80000000,
+            b <= 0x7f800000 || b == 0x80000000,
+            x == ((a & 0xfffffff8u32) | i), y == ((b & 0xfffffff8u32) | j);
+}
+
+// Threshold the C++ TINYBVH_SORT8 network at an arbitrary signed key.
+// Bit i is one when lane i is above the threshold. Min becomes AND
+// and max becomes OR. Each stage exchanges partners i XOR 1, 2 or 4
+// and uses the header's blend immediate to select the larger result.
+proof fn threshold_network(a: u8) {
+    let p = ((a & 0x55u8) << 1) | ((a & 0xaau8) >> 1);
+    let b = (a & p) | ((a | p) & 0x66u8);
+    let q = ((b & 0x33u8) << 2) | ((b & 0xccu8) >> 2);
+    let c = (b & q) | ((b | q) & 0x3cu8);
+    let r = ((c & 0x55u8) << 1) | ((c & 0xaau8) >> 1);
+    let d = (c & r) | ((c | r) & 0x5au8);
+    let s = (d << 4) | (d >> 4);
+    let e = (d & s) | ((d | s) & 0xf0u8);
+    let t = ((e & 0x33u8) << 2) | ((e & 0xccu8) >> 2);
+    let f = (e & t) | ((e | t) & 0xccu8);
+    let u = ((f & 0x55u8) << 1) | ((f & 0xaau8) >> 1);
+    let g = (f & u) | ((f | u) & 0xaau8);
+    // The set bits form a suffix and preserve the input count.
+    // The early descent uses min(d[0],d[7]).
+    assert((g & (g << 1)) == (g << 1) &&
+           (g & 1u8) == (d & (d >> 7) & 1u8) &&
+           (g & 1u8 != 0) == (a == 255u8) &&
+           (((a >> 0) & 1u8) + ((a >> 1) & 1u8) + ((a >> 2) & 1u8) + ((a >> 3) & 1u8) +
+            ((a >> 4) & 1u8) + ((a >> 5) & 1u8) + ((a >> 6) & 1u8) + ((a >> 7) & 1u8)) ==
+           (((g >> 0) & 1u8) + ((g >> 1) & 1u8) + ((g >> 2) & 1u8) + ((g >> 3) & 1u8) +
+            ((g >> 4) & 1u8) + ((g >> 5) & 1u8) + ((g >> 6) & 1u8) + ((g >> 7) & 1u8))) by(bit_vector)
+        requires p == ((a & 0x55u8) << 1) | ((a & 0xaau8) >> 1),
+            b == (a & p) | ((a | p) & 0x66u8),
+            q == ((b & 0x33u8) << 2) | ((b & 0xccu8) >> 2),
+            c == (b & q) | ((b | q) & 0x3cu8),
+            r == ((c & 0x55u8) << 1) | ((c & 0xaau8) >> 1),
+            d == (c & r) | ((c | r) & 0x5au8),
+            s == (d << 4) | (d >> 4),
+            e == (d & s) | ((d | s) & 0xf0u8),
+            t == ((e & 0x33u8) << 2) | ((e & 0xccu8) >> 2),
+            f == (e & t) | ((e | t) & 0xccu8),
+            u == ((f & 0x55u8) << 1) | ((f & 0xaau8) >> 1),
+            g == (f & u) | ((f | u) & 0xaau8);
 }
 }
