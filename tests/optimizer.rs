@@ -1,7 +1,6 @@
-#[path = "../examples/optimizer/report.rs"]
-mod report;
-#[path = "../examples/optimizer/scene.rs"]
-mod scene;
+#[path = "../examples/optimizer.rs"]
+mod cli;
+use cli::{report, scene};
 use std::{fs, process::Command};
 use tinybvh_rust::{BuildSettings, BvhContext, CpuKernel};
 
@@ -45,11 +44,13 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
         .unwrap()
         .success());
     let input = "cpp-reference/testdata/suzanne.bin";
+    let reference = [format!("{path}.stage1"), format!("{path}.stage2")];
     assert!(Command::new(&path)
-        .args([input, &output])
+        .args([input, &output, &reference[0], &reference[1]])
         .status()
         .unwrap()
         .success());
+    check_saved_trees(&path, input, reference);
     let bytes = fs::read(&output).unwrap();
     for file in [path, header, output] {
         fs::remove_file(file).unwrap();
@@ -197,4 +198,69 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
         }
     }
     assert_eq!(words.len(), 0);
+}
+
+// At 256 forward-order rays, Suzanne improves at 8 bins and again on
+// the first reinsertion. Exercise both CLI saves and the intervening reload.
+fn check_saved_trees(prefix: &str, mesh: &str, reference: [String; 2]) {
+    use tinybvh_rust::Bvh;
+    let args = [
+        "--mesh", mesh, "--scalar", "--rays", "256", "--prefix", prefix,
+    ];
+    for (stage, flags) in [["--max-bins", "8"], ["--iterations", "1"]]
+        .into_iter()
+        .enumerate()
+    {
+        cli::run(args.into_iter().chain(flags).map(String::from)).unwrap();
+        let suffix = ["best", "optimized"][stage];
+        let expected = fs::read(&reference[stage]).unwrap();
+        let actual = fs::read(format!("{prefix}-{suffix}.bin")).unwrap();
+        let cpp = Bvh::load(&expected).expect("C++ optimizer embedded geometry");
+        let rust = Bvh::load(&actual).expect("Rust optimizer embedded geometry");
+        // Native f32 cache header and BVHBuildSettings on the 64-bit ABI.
+        // Exclude padding between booleans and words and all native pointers.
+        assert_eq!(&expected[..8], &actual[..8]);
+        for range in [16..18, 20..26, 28..34, 36..51, 52..68, 120..140, 200..208] {
+            let bytes = 8 + range.start..8 + range.end;
+            assert_eq!(
+                &expected[bytes.clone()],
+                &actual[bytes],
+                "{suffix} object {range:?}"
+            );
+        }
+        assert_eq!(cpp.nodes().len(), rust.nodes().len());
+        for (i, (a, b)) in cpp.nodes().iter().zip(rust.nodes()).enumerate() {
+            if i == 1 {
+                continue;
+            }
+            assert_eq!(
+                a.min.map(f32::to_bits),
+                b.min.map(f32::to_bits),
+                "{suffix} node {i}"
+            );
+            assert_eq!(
+                a.max.map(f32::to_bits),
+                b.max.map(f32::to_bits),
+                "{suffix} node {i}"
+            );
+            assert_eq!(
+                (a.left_first, a.tri_count),
+                (b.left_first, b.tri_count),
+                "{suffix} node {i}"
+            );
+        }
+        assert_eq!(cpp.primitive_indices(), rust.primitive_indices());
+        let geometry = 8 + 15_488 * 3 * 16;
+        assert_eq!(expected.len(), actual.len());
+        assert!(
+            expected[expected.len() - geometry..] == actual[actual.len() - geometry..],
+            "{suffix} vertex records"
+        );
+    }
+    for path in reference {
+        fs::remove_file(path).unwrap();
+    }
+    for name in ["best", "optimized"] {
+        fs::remove_file(format!("{prefix}-{name}.bin")).unwrap();
+    }
 }

@@ -244,11 +244,15 @@ In [Example 19](https://larsbrubaker.github.io/tinybvh-rust/?model=optimizer), s
 The [optimizer](examples/optimizer.rs) measures tree quality on a representative ray set. Try a small sweep on Suzanne. It saves a tree when the mean traversal cost improves on the baseline. Once you see `Saved`, run the second command to resume from disk and test five reinsertion passes.
 
 ```sh
-cargo run --release --example optimizer -- --mesh cpp-reference/testdata/suzanne.bin --scalar --rays 256 --max-bins 33 --prefix target/suzanne
+cargo run --release --example optimizer -- --mesh cpp-reference/testdata/suzanne.bin --scalar --rays 256 --max-bins 8 --prefix target/suzanne
 cargo run --release --example optimizer -- --mesh cpp-reference/testdata/suzanne.bin --scalar --rays 256 --iterations 5 --prefix target/suzanne
 ```
 
-Use a separate `--prefix` per mesh. Add `--epo` to report endpoint overlap during the sweep and use it to select reinsertion moves. With no arguments, the example runs all 240 bin settings on Sponza with two million rays.
+Both stages embed the original mesh and packed vertex colors in new cache files, so `Bvh::load` can open them directly. The optimizer still accepts older caches without embedded geometry when you supply the original mesh. Use a separate `--prefix` per mesh.
+
+Add `--epo` to report endpoint overlap during the sweep and use it to select reinsertion moves. With no arguments, the example runs all 240 bin settings on Sponza with two million rays. If the baseline wins, the optimizer leaves any existing cache untouched.
+
+Run `cargo test --release --test optimizer_sponza` to compare that full sweep with C++. It checks all generated ray origins and directions, then compares SAH, the eight worker cost sums and the mean cost for the baseline and every bin setting.
 
 To compare full sweep, binned SAH and spatial splits on the same rays, run the CPU part of stage three. The CSV includes seven fresh trees and any saved candidates under the selected prefix. Three rows show the effect of 50 optimization iterations. Each CPU time averages ten serial BVH8 passes after one warmup.
 

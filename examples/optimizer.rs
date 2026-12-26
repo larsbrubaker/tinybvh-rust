@@ -3,21 +3,25 @@
 //!
 //! See the README for a short Suzanne sweep. Stage one saves a tree only
 //! when its ray cost beats the baseline. Pass --iterations N to continue it.
-//! Use the same input mesh for both commands. Cache files omit geometry.
+//! Use the same input mesh for both commands. New cache files embed geometry, as in the upstream optimizer.
 //! With --epo, report endpoint overlap in stage one and select by endpoint
 //! overlap in stage two, matching CALCULATE_EPO with default weight 0.71.
 //! Use --reverse-rng for C++ compilers evaluating arguments right to left.
 //! Pass --report for the CPU comparison in stage three, including any
 //! available stage one and two caches under the selected prefix.
 #[path = "optimizer/report.rs"]
-mod report;
+pub(crate) mod report;
 #[path = "optimizer/scene.rs"]
-mod scene;
+pub mod scene;
 use std::{fs, time::Instant};
-use tinybvh_rust::{BuildSettings, Bvh, CpuKernel};
+use tinybvh_rust::{BuildSettings, Bvh, CpuKernel, VertexSlice};
 
+#[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut options = std::env::args().skip(1);
+    run(std::env::args().skip(1))
+}
+
+pub fn run(mut options: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error::Error>> {
     let mut mesh = "cpp-reference/testdata/cryteksponza.bin".to_owned();
     let mut prefix = "target/optimizer".to_owned();
     let mut count = 2_000_000;
@@ -54,7 +58,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if compare && iterations > 0 {
         return Err("--report and --iterations select different optimizer stages".into());
     }
-    let mesh = scene::read(&mesh)?;
+    let mut file = fs::read(&mesh)?;
+    let mesh = scene::parse(&file)?;
+    // AddMesh transforms xyz and retains the fourth word (packed color).
+    // Traversal uses triangle soup. Bind the original float4 records only
+    // when exporting a winning tree so the cache also preserves color.
+    let records = &mut file[4..];
+    for (dst, xyz) in records.chunks_exact_mut(16).zip(mesh.iter().flatten()) {
+        for (field, value) in dst.chunks_exact_mut(4).zip(xyz) {
+            field.copy_from_slice(&value.to_ne_bytes());
+        }
+    }
+    let vertices = VertexSlice::new(records, mesh.len() * 3, 16).unwrap();
+    let save = |tree: &Bvh<'_>, path: &str| -> std::io::Result<()> {
+        let mut topology = Vec::new();
+        tree.save(&mut topology, false)?;
+        let export = Bvh::load_strided(&topology, vertices, None)?;
+        export.save(std::io::BufWriter::new(fs::File::create(path)?), true)
+    };
     let rays = if iterations > 0 && epo {
         Vec::new()
     } else {
@@ -109,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let b = bins as f32 * 0.5;
             println!("bins,{b:.1},time,{seconds:.6},SAH,{sah:.6},RRS,{rrs:.6},EPO,{overlap:.6}");
             if rrs < best {
-                tree.save(fs::File::create(&best_file)?, false)?;
+                save(&tree, &best_file)?;
                 best = rrs;
                 eprintln!("Saved {best_file} at {b:.1} bins");
             }
@@ -147,7 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 score < best
             );
             if score < best {
-                candidate.save(fs::File::create(&optimized_file)?, false)?;
+                save(&candidate, &optimized_file)?;
                 best = score;
                 tree = candidate;
             }

@@ -16,7 +16,7 @@ int triCount = 0;
 #define CALCULATE_EPO
 #include OPTIMIZER
 int main(int argc, char **argv) {
-    if (argc != 3)
+    if (argc != 3 && argc != 5)
         return 1;
     FILE *out = fopen(argv[2], "wb");
     if (!out)
@@ -40,6 +40,9 @@ int main(int argc, char **argv) {
                 emit(rayset[i].D[j]);
         }
         BVH bvh;
+        // Match --scalar in the serialized policy as well as the compiled
+        // kernel. TINYBVH_NO_SIMD alone leaves this preference enabled.
+        bvh.settings.useSIMDifavailable = false;
         bvh.settings.useSpatialSplits = true;
         for (int bins : {0, 16, 17, 67, 255}) {
             if (bins) {
@@ -50,6 +53,16 @@ int main(int argc, char **argv) {
                 bvh.hqbvhoddeven = bins % 2;
             }
             bvh.Build(tris, triCount);
+            if (argc == 5 && bins == 16 && mode == RRS_INTERIOR) {
+                if (!bvh.Save(argv[3])) return 3;
+                BVH resumed;
+                if (!resumed.Load(argv[3], tris, triCount)) return 4;
+                BVH_Verbose verbose;
+                verbose.ConvertFrom(resumed);
+                verbose.Optimize(1, false, true);
+                resumed.ConvertFrom(verbose, false);
+                if (!resumed.Save(argv[4])) return 5;
+            }
             for (int stage = 1; stage <= (bins == 67 ? 2 : 1); stage++) {
                 if (stage == 2) {
                     BVH_Verbose verbose;
