@@ -286,6 +286,16 @@ cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --bas
 
 `-audit` reports non-finite, zero-area and duplicate triangles. Replace it with `-fix` to exclude those triangles from the baseline tree while leaving the file and surviving triangle IDs unchanged. Duplicate detection keeps the first copy even if colors differ. Reversing the winding makes a distinct triangle. Add `-nosplits` to measure the baseline without spatial splits.
 
+#### Compare optimizer starting trees
+
+Try the six-candidate sweep with four workers. The CSV gives SAH and EPO immediately after construction, then the fractional cost removed by subtree rebuilding, the resulting SAH, node slots and reference count.
+
+```sh
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --candidates --target bvh -sweep -threads 4
+```
+
+The default compares SBVH and Bonsai HQ. Add `-prepass` to try 50 rebuilds per eligible subtree. Alternatively, use `-profile fast` for one tree, `-profile hq` for two with rebuilding or `-profile extreme` for all 53 with rebuilding. Larger sweeps distribute candidates across available CPUs. Use `-noexplode` to keep the builder’s leaf sizes. The analyzer stops before optimizer rounds and winner selection.
+
 #### Calibrate traversal costs
 
 To estimate the cost of a triangle test relative to a node test, run calibration on an idle machine.

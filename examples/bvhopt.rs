@@ -2,6 +2,8 @@
 //! cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -camera
 #[path = "bvhopt/calibration.rs"]
 pub mod calibration;
+#[path = "bvhopt/candidates.rs"]
+pub mod candidates;
 #[path = "bvhopt/geometry.rs"]
 pub mod geometry;
 #[path = "bvhopt/work.rs"]
@@ -133,6 +135,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut camera, mut reverse, mut hot) = (false, false, false);
     let (mut calibrate, mut detail, mut runs) = (false, false, 3u32);
     let (mut audit, mut fix, mut baseline, mut no_splits) = (false, false, false, false);
+    let mut search = candidates::Search::default();
+    let mut candidates = false;
+    let mut search_options = false;
     let mut targets = [false; calibration::TARGETS.len()];
     while let Some(opt) = args.next() {
         let mut value = || args.next().ok_or("missing argument");
@@ -142,6 +147,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "-fix" => fix = true,
             "-nosplits" => no_splits = true,
             "--baseline" => baseline = true,
+            "--candidates" => candidates = true,
+            "-sweep" | "-prepass" | "-profile" | "-noexplode" | "-threads" => {
+                search_options = true;
+                match opt.as_str() {
+                    "-sweep" => search.count = 6,
+                    "-prepass" => search.prepass = true,
+                    "-noexplode" => search.explode = false,
+                    "-threads" => search.threads = value()?.parse()?,
+                    _ => {
+                        (search.count, search.prepass) = match value()?.as_str() {
+                            "fast" => (1, false),
+                            "hq" => (2, true),
+                            "extreme" => (53, true),
+                            _ => return Err("expected fast, hq or extreme".into()),
+                        }
+                    }
+                }
+            }
             "-calibrate" => calibrate = true,
             "-fitdetail" => detail = true,
             "-timingruns" => runs = value()?.parse()?,
@@ -167,14 +190,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown option {opt}").into()),
         }
     }
-    if calibrate && baseline {
-        return Err("choose either -calibrate or --baseline".into());
+    let modes = [calibrate, baseline, candidates]
+        .into_iter()
+        .filter(|&x| x)
+        .count();
+    if modes > 1 {
+        return Err("choose one of -calibrate, --baseline or --candidates".into());
     }
-    if (calibrate || baseline) != targets.contains(&true) {
-        return Err("use --target with -calibrate or --baseline".into());
+    if (modes == 1) != targets.contains(&true) {
+        return Err("use --target with -calibrate, --baseline or --candidates".into());
     }
-    if (fix || no_splits) && !baseline {
-        return Err("-fix and -nosplits apply to --baseline".into());
+    if search_options && !candidates {
+        return Err("candidate options require --candidates".into());
+    }
+    if (fix || no_splits) && !baseline && !candidates {
+        return Err("-fix and -nosplits apply to --baseline and --candidates".into());
     }
     if count == 0 {
         return Err("expected positive ray count".into());
@@ -193,6 +223,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         geometry::Audit::default()
     };
+    if candidates {
+        search.no_splits = no_splits;
+        let mut scores = [const { None }; 5];
+        println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,node_slots,refs");
+        for (enabled, (name, target)) in targets.into_iter().zip(calibration::TARGETS) {
+            if !enabled {
+                continue;
+            }
+            let limit = geometry::budget(target);
+            let rows = scores[limit as usize].get_or_insert_with(|| {
+                candidates::run(&mesh, &filter, limit, search, |t| {
+                    format!(
+                        "{},{:.6},{:.6},{:.9},{:.6},{},{}",
+                        t.name,
+                        t.sah,
+                        t.epo,
+                        t.gain,
+                        t.final_sah,
+                        t.nodes.len(),
+                        t.refs.len()
+                    )
+                })
+            });
+            for row in rows {
+                println!("{name},{limit},{row}");
+            }
+        }
+        return Ok(());
+    }
     if baseline {
         let mut scores = [None; 5];
         println!("target,leaf_limit,sah,epo");

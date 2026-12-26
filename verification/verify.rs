@@ -7,6 +7,7 @@
 #[path="../examples/speedtest/grid.rs"] mod speed_grid;
 #[path="../examples/speedtest/worker_ranges.rs"] mod speed_workers;
 #[path="../examples/bvhopt/face.rs"] mod bvhopt_face;
+#[path="../examples/bvhopt/capacity.rs"] mod bvhopt_capacity;
 #[path="../examples/bvhopt/schedule.rs"] mod bvhopt_schedule;
 #[path="../examples/bvhopt/stack.rs"] mod bvhopt_stack;
 #[path="../examples/optimizer/hploc_ranges.rs"] mod hploc_ranges;
