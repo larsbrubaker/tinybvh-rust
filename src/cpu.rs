@@ -475,8 +475,19 @@ impl CpuBvh<'_, 4> {
     /// Like [Self::intersect_bundle] for any multiple of eight rays from 8 to 256.
     /// Panics if the bundle size is outside that set.
     pub fn intersect_bundle_sized<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
+        self.bundle::<N, false>(rays)
+    }
+
+    /// Upstream `_DEBUG` closest-hit bundle cost. Coherent AVX2 packets
+    /// retain their packet cost. Per-ray fallbacks count traversal passes.
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_bundle_debug<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
+        self.bundle::<N, true>(rays)
+    }
+
+    fn bundle<const N: usize, const DEBUG: bool>(&self, rays: &mut [Ray; N]) -> i32 {
         if S == 4 && self.kernel == CpuKernel::Avx2 {
-            return packets::run::<false, N>(
+            return packets::run::<false, N, DEBUG>(
                 super::instance::Blas::Four(self),
                 rays,
                 &mut [false; N],
@@ -485,7 +496,7 @@ impl CpuBvh<'_, 4> {
         crate::partition::bundle_mask(N);
         let mut stack = self.traversal_stack();
         rays.iter_mut()
-            .map(|ray| self.trace::<false>(ray, &mut stack))
+            .map(|ray| self.counted_trace::<false, DEBUG>(ray, &mut stack))
             .sum()
     }
     pub fn is_occluded_bundle(&self, rays: &[Ray; 64], occluded: &mut [bool; 64]) -> i32 {
@@ -500,7 +511,7 @@ impl CpuBvh<'_, 4> {
         occluded: &mut [bool; N],
     ) -> i32 {
         if S == 4 && self.kernel == CpuKernel::Avx2 {
-            return packets::run::<true, N>(
+            return packets::run::<true, N, false>(
                 super::instance::Blas::Four(self),
                 &mut { *rays },
                 occluded,

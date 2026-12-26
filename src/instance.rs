@@ -29,7 +29,16 @@ impl Blas<'_> {
             Self::Single(_) => unreachable!("unsupported protocol instance"),
         }
     }
-    pub(super) fn intersect(self, ray: &mut Ray) -> i32 {
+    pub(super) fn intersect<const DEBUG: bool>(self, ray: &mut Ray) -> i32 {
+        #[cfg(feature = "diagnostics")]
+        if DEBUG {
+            return match self {
+                Self::Binary(b) => b.intersect_debug(ray),
+                Self::Single(b) => b.intersect(ray),
+                Self::Four(b) => b.intersect_debug(ray),
+                Self::Eight(b) => b.intersect_debug(ray),
+            };
+        }
         match self {
             Self::Binary(b) => b.intersect(ray),
             Self::Single(b) => b.intersect(ray),
@@ -312,6 +321,15 @@ impl Bvh<'_> {
         assert!(matches!(self.geometry.view(), Geometry::Instances(_)));
         rays.iter_mut().map(|ray| self.intersect(ray)).sum()
     }
+    /// Scalar TLAS bundle fallback with upstream `_DEBUG` costs for
+    /// packed instance trees. Accepts the same sizes as [Self::intersect_bundle_sized].
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_bundle_debug<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
+        crate::partition::bundle_mask(N);
+        assert!(self.is_tlas());
+        rays.iter_mut().map(|ray| self.intersect_debug(ray)).sum()
+    }
+
     /// Shadow bundle cost is one per ray, regardless of the traversal path.
     pub fn is_occluded_bundle(&self, rays: &[Ray; 64], occluded: &mut [bool; 64]) -> i32 {
         self.is_occluded_bundle_sized(rays, occluded)

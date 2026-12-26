@@ -30,8 +30,15 @@ template<class F,class I> void run() {
     }
     B top;
     top.Build(objects,3,list,1);
-    auto check=[](auto& tree, bool translated) {
+    uint32_t opacity[12]{};
+    for (unsigned i=0;i<12;++i) opacity[i]=(i%3==0)?0u:0xffffu;
+    auto check=[&](auto& tree, bool translated) {
         for (int batch=0; batch<16; batch++) {
+#ifdef _DEBUG
+            // Opacity forces AVX2 BVH4 packets down the per-ray path,
+            // including coherent packets inside a TLAS.
+            cpu.SetOpacityMicroMaps(batch>=12?opacity:nullptr,batch>=12?4:0);
+#endif
             R rays[N];
             bool blocked[N]{};
             for (int i=0; i<N; i++) {
@@ -61,7 +68,5 @@ template<class F,class I> void run() {
 
 int main() {
     run<float,uint32_t>();
-#ifndef BVH_USEAVX2
     run<double,uint64_t>();
-#endif
 }

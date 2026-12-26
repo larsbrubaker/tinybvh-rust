@@ -253,7 +253,15 @@ impl Bvh<'_> {
     /// Panics if the bundle size is outside that set.
     pub fn intersect_bundle_avx2_sized<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
         assert!(self.is_tlas());
-        cpu::packets::run::<false, N>(instance::Blas::Binary(self), rays, &mut [false; N])
+        cpu::packets::run::<false, N, false>(instance::Blas::Binary(self), rays, &mut [false; N])
+    }
+
+    /// AVX2 TLAS bundle with `_DEBUG` costs for per-ray fallbacks,
+    /// including mixed directions and opacity-mapped instances.
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_bundle_avx2_debug<const N: usize>(&self, rays: &mut [Ray; N]) -> i32 {
+        assert!(self.is_tlas());
+        cpu::packets::run::<false, N, true>(instance::Blas::Binary(self), rays, &mut [false; N])
     }
 
     /// Shadow counterpart of [Self::intersect_bundle_avx2]. Returns work units.
@@ -269,7 +277,7 @@ impl Bvh<'_> {
         occluded: &mut [bool; N],
     ) -> i32 {
         assert!(self.is_tlas());
-        cpu::packets::run::<true, N>(instance::Blas::Binary(self), &mut { *rays }, occluded)
+        cpu::packets::run::<true, N, false>(instance::Blas::Binary(self), &mut { *rays }, occluded)
     }
 }
 

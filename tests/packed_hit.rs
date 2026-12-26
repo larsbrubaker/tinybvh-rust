@@ -122,13 +122,15 @@ macro_rules! check {
                 ([0.; 3], [1., 1., 0.])
             }
             fn intersect(&self, ray: &b::Ray, id: $index) -> Option<b::Hit> {
-                (ray.hit.t > 2. && (id != 0 || ray.origin[0] <= 0.5)).then_some(b::Hit {
-                    t: 2.,
-                    u: ray.origin[0],
-                    v: -0.,
-                    prim: if id == 0 { <$index>::MAX } else { 0xabcdef12 },
-                    inst: 999, // SetHitPrim always takes the incoming instance.
-                })
+                ((ray.hit.t > 2. || (ray.hit.t == 2. && ray.origin[0] == 0.5))
+                    && (id != 0 || ray.origin[0] <= 0.5))
+                    .then_some(b::Hit {
+                        t: 2.,
+                        u: ray.origin[0],
+                        v: -0.,
+                        prim: if id == 0 { <$index>::MAX } else { 0xabcdef12 },
+                        inst: 999, // SetHitPrim always takes the incoming instance.
+                    })
             }
         }
         let custom = b::Bvh::build_custom(&Overlap);
@@ -171,6 +173,27 @@ macro_rules! check {
                     ray.hit.prim,
                     if x == 0.25 { <$index>::MAX } else { 0xabcdef12 }
                 );
+            }
+            $record($out, ray.hit, $bits);
+        }
+
+        for mask in 0..16 {
+            let mut ray = b::Ray::new([0.5, 0.25, 2.], [0., 0., -1.], 2.);
+            ray.mask = mask;
+            ray.hit.u = -0.25;
+            ray.hit.v = 0.;
+            ray.set_hit_prim(37);
+            $out.extend(tied.intersect(&mut ray).to_ne_bytes());
+            assert_eq!(ray.hit.t, 2.);
+            if mask == 0 {
+                assert_eq!(ray.hit.u, -0.25);
+                assert_eq!(ray.hit.prim, 37);
+                assert!(!ray.hit.v.is_sign_negative());
+            } else {
+                assert_eq!(ray.hit.u, 0.5);
+                assert_eq!(ray.hit.v, 0.);
+                assert!(ray.hit.v.is_sign_negative());
+                assert_ne!(mask & (1 << ray.hit.inst), 0);
             }
             $record($out, ray.hit, $bits);
         }

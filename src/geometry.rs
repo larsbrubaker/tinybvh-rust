@@ -6,7 +6,8 @@ use super::{Bvh, Float, Hit, Index, Node, Ray, Triangle, Vec3};
 pub trait CustomGeometry: Sync + std::fmt::Debug {
     fn primitive_count(&self) -> usize;
     fn bounds(&self, id: Index) -> (Vec3, Vec3);
-    /// Return an accepted hit inside the current ray interval, or None.
+    /// Return an accepted hit or None. A callback can resolve a tie at
+    /// the current limit by returning a replacement hit at that distance.
     fn intersect(&self, ray: &Ray, id: Index) -> Option<Hit>;
     fn is_occluded(&self, ray: &Ray, id: Index) -> bool {
         self.intersect(ray, id).is_some()

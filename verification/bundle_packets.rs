@@ -72,4 +72,38 @@ fn packet_progress(bits:u32, lane:u32)
         requires bits!=0, lane<32, rest==(bits & ((bits-1u32) as u32));
 }
 
+// Once fallback and grouped packet masks are disjoint, no fallback
+// ray can also be charged to a group, even after an instance transform
+// that preserves packet and lane coordinates.
+fn separate_ray_slots(loose:u32, grouped:u32, p:u32, q:u32, k:usize, j:usize)
+    requires loose & grouped == 0, p < 32, q < 32, k < 8, j < 8,
+             loose & (1u32 << p) != 0, grouped & (1u32 << q) != 0,
+{
+    if p == q {
+        assert(false) by(bit_vector)
+            requires loose & grouped == 0, p < 32,
+                loose & (1u32 << p) != 0, grouped & (1u32 << p) != 0;
+    }
+    let i = bundle_lane(p as usize,k);
+    let other = bundle_lane(q as usize,j);
+    assert(i != other);
+}
+
+// A single classification step adds the current packet to exactly one
+// mask and keeps the accumulated masks disjoint.
+proof fn classify_packet(loose:u32, grouped:u32, p:u32, fallback:bool)
+    requires p < 32, loose & grouped == 0,
+        (loose | grouped) & (1u32 << p) == 0,
+{
+    let bit = 1u32 << p;
+    let a = if fallback { loose | bit } else { loose };
+    let b = if fallback { grouped } else { grouped | bit };
+    assert((a & b) == 0 && (a | b) == ((loose | grouped) | bit)
+        && ((a & bit) != 0) == fallback) by(bit_vector)
+        requires p < 32, bit == 1u32 << p, loose & grouped == 0,
+            (loose | grouped) & bit == 0,
+            a == (if fallback { loose | bit } else { loose }),
+            b == (if fallback { grouped } else { grouped | bit });
+}
+
 }

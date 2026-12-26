@@ -180,6 +180,18 @@ impl Bvh<'_> {
     pub fn intersect(&self, ray: &mut Ray) -> i32 {
         self.trace::<false>(ray, |_| {}).0
     }
+    /// Match C++ `_DEBUG` costs through nested instances. Only packed
+    /// SIMD descendants change their accounting.
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_debug(&self, ray: &mut Ray) -> i32 {
+        if !self.is_tlas() {
+            return self.intersect(ray);
+        }
+        self.walk_inner::<false, false, FUSED_SLAB, false, true>(ray, |_| {}, &[])
+            .expect("unchecked traversal cannot fail")
+            .0
+    }
+
     /// Stops at the first hit in [0, hit.t).
     pub fn is_occluded(&self, ray: &Ray) -> bool {
         self.trace::<true>(&mut { *ray }, |_| {}).1
@@ -213,7 +225,7 @@ impl Bvh<'_> {
         if !self.is_tlas() {
             return Ok(self.trace::<ANY>(ray, |_| {}));
         }
-        self.walk_inner::<ANY, false, FUSED_SLAB, true>(ray, |_| {}, &[])
+        self.walk_inner::<ANY, false, FUSED_SLAB, true, false>(ray, |_| {}, &[])
     }
 
     pub(super) fn walk<const ANY: bool, const PLAIN: bool, const FUSED: bool>(
@@ -222,11 +234,17 @@ impl Bvh<'_> {
         visit: impl FnMut(usize),
         mesh: &[Triangle],
     ) -> (i32, bool) {
-        self.walk_inner::<ANY, PLAIN, FUSED, false>(ray, visit, mesh)
+        self.walk_inner::<ANY, PLAIN, FUSED, false, false>(ray, visit, mesh)
             .expect("unchecked traversal cannot fail")
     }
 
-    fn walk_inner<const ANY: bool, const PLAIN: bool, const FUSED: bool, const CHECKED: bool>(
+    fn walk_inner<
+        const ANY: bool,
+        const PLAIN: bool,
+        const FUSED: bool,
+        const CHECKED: bool,
+        const DEBUG: bool,
+    >(
         &self,
         ray: &mut Ray,
         mut visit: impl FnMut(usize),
@@ -280,16 +298,17 @@ impl Bvh<'_> {
                             } else if ANY {
                                 (0, instance.blas.is_occluded(&local))
                             } else {
-                                (instance.blas.intersect(&mut local), false)
+                                (instance.blas.intersect::<DEBUG>(&mut local), false)
                             };
                             if blocked {
                                 return Ok((cost as i32, true));
                             }
                             if !ANY {
                                 cost += steps as Float;
-                                if local.hit.t < ray.hit.t {
-                                    ray.hit = local.hit;
-                                }
+                                // IntersectTLASOctant copies the entire accepted
+                                // record. A custom callback can resolve a tie
+                                // without shortening t. Misses retain the input.
+                                ray.hit = local.hit;
                             }
                             continue;
                         }

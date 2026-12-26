@@ -23,14 +23,14 @@ fn lanes(bits: u32) -> impl Iterator<Item = usize> {
     packets(bits).flat_map(|p| (0..8).map(move |k| bundle_lane(p, k)))
 }
 
-pub(in super::super) fn run<const ANY: bool, const N: usize>(
+pub(in super::super) fn run<const ANY: bool, const N: usize, const DEBUG: bool>(
     tree: Blas<'_>,
     rays: &mut [Ray; N],
     done: &mut [bool; N],
 ) -> i32 {
     let selected = crate::partition::bundle_mask(N);
     done.fill(false);
-    trace::<ANY, N, false>(tree, rays, done, selected, 0, rays[0].mask)
+    trace::<ANY, N, false, DEBUG>(tree, rays, done, selected, 0, rays[0].mask)
         .expect("unchecked bundle traversal is infallible")
 }
 
@@ -45,7 +45,8 @@ pub(in super::super) fn protocol<const ANY: bool>(
     let mut local = *rays;
     let mut flags = [false; 64];
     let selected = crate::partition::bundle_mask(64);
-    let cost = trace::<ANY, 64, true>(tree, &mut local, &mut flags, selected, 0, rays[0].mask)?;
+    let cost =
+        trace::<ANY, 64, true, false>(tree, &mut local, &mut flags, selected, 0, rays[0].mask)?;
     if ANY {
         *done = flags;
     } else {
@@ -54,7 +55,7 @@ pub(in super::super) fn protocol<const ANY: bool>(
     Ok(cost)
 }
 
-fn trace<const ANY: bool, const N: usize, const CHECK: bool>(
+fn trace<const ANY: bool, const N: usize, const CHECK: bool, const DEBUG: bool>(
     tree: Blas<'_>,
     rays: &mut [Ray; N],
     done: &mut [bool; N],
@@ -92,7 +93,7 @@ fn trace<const ANY: bool, const N: usize, const CHECK: bool>(
     for (oct, bits) in buckets.into_iter().enumerate() {
         if bits != 0 {
             let group = Group::new(rays, &inv, oct, bits);
-            cost += group.walk::<ANY, CHECK>(tree, rays, done, inst, mask)?;
+            cost += group.walk::<ANY, CHECK, DEBUG>(tree, rays, done, inst, mask)?;
         }
     }
     for i in lanes(loose) {
@@ -108,7 +109,7 @@ fn trace<const ANY: bool, const N: usize, const CHECK: bool>(
         } else if ANY {
             (1, tree.is_occluded(&tmp))
         } else {
-            (tree.intersect(&mut tmp), false)
+            (tree.intersect::<DEBUG>(&mut tmp), false)
         };
         if ANY {
             done[i] = shadow;
@@ -221,7 +222,7 @@ impl<'a, const N: usize> Group<'a, N> {
         }
         active
     }
-    fn walk<const ANY: bool, const CHECK: bool>(
+    fn walk<const ANY: bool, const CHECK: bool, const DEBUG: bool>(
         &self,
         tree: Blas<'_>,
         rays: &mut [Ray; N],
@@ -309,7 +310,7 @@ impl<'a, const N: usize> Group<'a, N> {
                             for i in lanes(active) {
                                 local[i] = obj.local_ray(&rays[i])
                             }
-                            steps += trace::<ANY, N, CHECK>(
+                            steps += trace::<ANY, N, CHECK, DEBUG>(
                                 obj.blas, &mut local, done, active, id, mask,
                             )?;
                             if !ANY {

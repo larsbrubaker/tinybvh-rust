@@ -88,7 +88,7 @@ template <class F, class I, class V, class Vertex> void check() {
     Tree custom, tied;
     custom.settings.enableThreading = tied.settings.enableThreading = false;
     custom.customIntersect = [](R &ray, I id, void *) {
-        if (ray.hit.t <= 2 || (id == 0 && ray.O.x > F(.5)))
+        if (ray.hit.t < 2 || (ray.hit.t == 2 && ray.O.x != F(.5)) || (id == 0 && ray.O.x > F(.5)))
             return false;
         ray.hit.t = 2;
         ray.hit.u = ray.O.x;
@@ -127,6 +127,17 @@ template <class F, class I, class V, class Vertex> void check() {
         R ray(V(i & 1 ? F(.75) : F(.25), F(.25), 2), V(0, 0, -1), i % 11 ? F(4) : F(2));
         ray.mask = i >> 1;
         emit(int32_t(tied.IsOccluded(ray)));
+        emit(int32_t(tied.Intersect(ray)));
+        record(ray);
+    }
+
+    // The callback accepts an exact tie at x = .5. TLAS traversal copies
+    // back its complete record, including IDs and the sign of zero.
+    for (unsigned mask = 0; mask < 16; ++mask) {
+        R ray(V(F(.5), F(.25), 2), V(0, 0, -1), F(2));
+        ray.mask = mask;
+        ray.hit.u = F(-.25); ray.hit.v = F(0);
+        ray.SetHitPrim(37);
         emit(int32_t(tied.Intersect(ray)));
         record(ray);
     }

@@ -1,8 +1,10 @@
+#[path = "support/kernels.rs"]
+mod kernels;
 use std::process::Command;
 use tinybvh_rust::CpuKernel;
 
 macro_rules! compare {
-    ($module:path, $f:ty, $input:ident, $kernel:ident, $top:ident, $rays:ident, $flags:ident, $trace:expr) => {{
+    ($module:path, $f:ty, $input:ident, $kernel:ident, $top:ident, $rays:ident, $flags:ident, $closest:ident, $debug:literal, $trace:expr) => {{
         use $module as api;
         let mesh: [api::Triangle; 12] = std::array::from_fn(|i| {
             std::array::from_fn(|j| {
@@ -13,16 +15,22 @@ macro_rules! compare {
                 ]
             })
         });
+        let maps: [u32; 12] = std::array::from_fn(|i| if i % 3 == 0 { 0 } else { 0xffff });
         let mut cpu = api::CpuBvh::<4>::build(&mesh, 1);
         cpu.set_kernel($kernel);
-        let items: [_; 3] = std::array::from_fn(|i| {
-            let mut transform = std::array::from_fn(|k| if k % 5 == 0 { 1. } else { 0. });
-            transform[3] = (i * 8) as $f;
-            api::Instance::from_cpu4(&cpu, transform)
-        });
-        let $top = api::Bvh::build_instances(&items);
         for translated in [false, true] {
             for batch in 0..16 {
+                if $debug && batch >= 12 {
+                    cpu.set_opacity_micro_maps(&maps, 4);
+                } else {
+                    cpu.set_opacity_micro_maps(&[], 0);
+                }
+                let items: [_; 3] = std::array::from_fn(|i| {
+                    let mut transform = std::array::from_fn(|k| if k % 5 == 0 { 1. } else { 0. });
+                    transform[3] = (i * 8) as $f;
+                    api::Instance::from_cpu4(&cpu, transform)
+                });
+                let $top = api::Bvh::build_instances(&items);
                 let mut $rays: [_; N] = std::array::from_fn(|i| {
                     let oct = match batch {
                         0..8 => batch,
@@ -54,7 +62,7 @@ macro_rules! compare {
                 } else {
                     (
                         cpu.is_occluded_bundle_sized(&$rays, &mut $flags),
-                        cpu.intersect_bundle_sized(&mut $rays),
+                        cpu.$closest(&mut $rays),
                     )
                 };
                 let mut check = |data: &[u8], lane: usize, field: &str| {
@@ -82,14 +90,14 @@ macro_rules! compare {
         }
     }};
 }
-fn run<const N: usize>(kernel: CpuKernel) {
-    let exe = format!("target/bundle-{}-{N}-{kernel:?}", std::process::id());
+fn oracle<const N: usize>(kernel: CpuKernel, debug: bool) -> Vec<u8> {
+    let exe = format!(
+        "target/bundle-{}-{N}-{kernel:?}-{debug}",
+        std::process::id()
+    );
     let mut cmd = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()));
-    if kernel == CpuKernel::Avx2 {
-        cmd.args(["-mavx2", "-mfma"]);
-    } else {
-        cmd.arg("-DTINYBVH_NO_SIMD");
-    }
+    cmd.args(kernels::flags(kernel))
+        .args(debug.then_some("-D_DEBUG"));
     assert!(cmd
         .arg(format!("-DTINYBVH_BUNDLE_RAYS={N}"))
         .args([
@@ -108,44 +116,80 @@ fn run<const N: usize>(kernel: CpuKernel) {
     let result = Command::new(&exe).output().unwrap();
     std::fs::remove_file(exe).unwrap();
     assert!(result.status.success());
-    let mut input = result.stdout.as_slice();
-    compare!(
-        tinybvh_rust,
-        f32,
-        input,
-        kernel,
-        top,
-        rays,
-        flags,
-        if kernel == CpuKernel::Avx2 {
-            (
-                top.is_occluded_bundle_avx2_sized(&rays, &mut flags),
-                top.intersect_bundle_avx2_sized(&mut rays),
-            )
-        } else {
-            (
-                top.is_occluded_bundle_sized(&rays, &mut flags),
-                top.intersect_bundle_sized(&mut rays),
-            )
-        }
-    );
-    if kernel == CpuKernel::Scalar {
+    result.stdout
+}
+macro_rules! check {
+    ($kernel:ident, $debug:literal, $closest:ident, $avx:ident) => {{
+        let bytes = oracle::<N>($kernel, $debug);
+        let mut input = bytes.as_slice();
+        compare!(
+            tinybvh_rust,
+            f32,
+            input,
+            $kernel,
+            top,
+            rays,
+            flags,
+            $closest,
+            $debug,
+            if $kernel == CpuKernel::Avx2 {
+                (
+                    top.is_occluded_bundle_avx2_sized(&rays, &mut flags),
+                    top.$avx(&mut rays),
+                )
+            } else {
+                (
+                    top.is_occluded_bundle_sized(&rays, &mut flags),
+                    top.$closest(&mut rays),
+                )
+            }
+        );
         compare!(
             tinybvh_rust::double,
             f64,
             input,
-            kernel,
+            $kernel,
             top,
             rays,
             flags,
+            $closest,
+            $debug,
             (
                 top.is_occluded_bundle_sized(&rays, &mut flags),
-                top.intersect_bundle_sized(&mut rays)
+                top.$closest(&mut rays)
             )
         );
-    }
-    assert!(input.is_empty());
+        assert!(input.is_empty());
+    }};
 }
+fn run<const N: usize>(kernel: CpuKernel) {
+    check!(
+        kernel,
+        false,
+        intersect_bundle_sized,
+        intersect_bundle_avx2_sized
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn debug_bundle_costs() {
+    const N: usize = 64;
+    let run = |kernel| {
+        check!(
+            kernel,
+            true,
+            intersect_bundle_debug,
+            intersect_bundle_avx2_debug
+        );
+    };
+    run(CpuKernel::Scalar);
+    #[cfg(target_arch = "aarch64")]
+    run(CpuKernel::Neon);
+    #[cfg(target_arch = "x86_64")]
+    kernels::x86(run);
+}
+
 #[test]
 fn alternate_widths() {
     let check = |kernel| {
@@ -213,4 +257,37 @@ fn unsupported_counts_do_not_write_shadow_flags() {
     reject::<7>(&tree);
     reject::<12>(&tree);
     reject::<264>(&tree);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn avx2_fallback_counts_each_ray_once() {
+    use tinybvh_rust::{Bvh, CpuBvh, Instance, Ray};
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+    let mut cpu = CpuBvh::<4>::build(&mesh, 1);
+    cpu.set_kernel(CpuKernel::Avx2);
+    for map in &[[0], [0xffff]] {
+        cpu.set_opacity_micro_maps(map, 4);
+        let identity = std::array::from_fn(|k| if k % 5 == 0 { 1. } else { 0. });
+        let items = [Instance::from_cpu4(&cpu, identity)];
+        let top = Bvh::build_instances(&items);
+        for mixed in [false, true] {
+            let input: [_; 8] = std::array::from_fn(|i| {
+                let dx = if mixed && i % 2 == 1 { -0.0625 } else { 0.0625 };
+                Ray::new([0.25, 0.25, 1.], [dx, 0.03125, -1.], 8.)
+            });
+            let mut direct = input;
+            let mut normal = input;
+            let mut counted = input;
+            assert_eq!(cpu.intersect_bundle_debug(&mut direct), 8);
+            let visits = if mixed { 8 } else { 1 };
+            assert_eq!(top.intersect_bundle_avx2_sized(&mut normal), visits);
+            assert_eq!(top.intersect_bundle_avx2_debug(&mut counted), visits + 8);
+            for i in 0..8 {
+                assert_eq!(counted[i].hit.t, if map[0] == 0 { 8. } else { 1. });
+                assert_eq!(counted[i].hit, normal[i].hit);
+                assert_eq!(counted[i].hit, direct[i].hit);
+            }
+        }
+    }
 }

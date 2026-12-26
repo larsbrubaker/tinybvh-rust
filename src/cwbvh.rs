@@ -575,10 +575,14 @@ impl super::instance::SingleTraversal for CwBvh {
     fn intersect(&self, ray: &mut Ray) -> i32 {
         // Rust's TLAS adapter supplies the placement. Standalone CWBVH
         // traversal writes only the primitive, distance and barycentrics.
-        let limit = ray.hit.t;
+        // A standalone finite-limit miss clears uv and prim. A placement
+        // must preserve the closest hit from earlier instances on a miss.
+        let previous = ray.hit;
         let cost = self.intersect(ray);
-        if ray.hit.t < limit {
+        if ray.hit.t < previous.t {
             ray.hit.inst = ray.inst_idx;
+        } else {
+            ray.hit = previous;
         }
         cost
     }
