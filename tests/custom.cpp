@@ -73,6 +73,16 @@ int main(int argc, char**argv){
     auto file=std::fopen(argv[1],"wb");
     if(!file)return 1;
     auto count=std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file);
+#if !defined(PATH_TRACER) && !defined(BUNDLE) && !defined(VIEWER) && !defined(COLLIDE)
+    // Exercise all camera axes and simultaneous turns. Keep the original
+    // movement priority when two opposite keys are pressed.
+    for (const char* keys : {"AWR\024\021", "DSF\023\022", "ADWSRF\024\023\021\022"}) {
+        std::memset(f.keys,0,sizeof(f.keys));
+        while (*keys) f.keys[int(*keys++)] = 1;
+        Tick(1.f/32, f, buffer);
+        if(std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file)!=SCRWIDTH*SCRHEIGHT)return 4;
+    }
+#endif
 #ifdef PATH_TRACER
     Tick(0,f,buffer);
     if(std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file)!=SCRWIDTH*SCRHEIGHT)return 2;

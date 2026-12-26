@@ -93,7 +93,7 @@ fn draw(mesh: &[Triangle], room: &Bvh<'_>, y: f32, wide_fabs: bool) -> (Vec<u8>,
         Instance::new(&sphere, translation(y)),
     ];
     let tree = Bvh::build_instances(&instances);
-    let (primary, light) = camera(true);
+    let (primary, light) = camera(true, &[]);
     let pixels = super::pixels(|x, row| {
         let (eye, d) = primary(x, row);
         let mut ray = Ray::new(eye, d, FAR);

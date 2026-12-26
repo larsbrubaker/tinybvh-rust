@@ -1,6 +1,6 @@
 // Port of examples/tiny_bvh_custom.cpp and tiny_bvh_custom_double.cpp.
 // Keep the upstream scalar expression order in camera, lighting and shadows.
-use tinybvh_rust::{self as single, double};
+
 #[path = "collide.rs"]
 mod collide;
 #[path = "viewer.rs"]
@@ -10,357 +10,69 @@ pub use collide::collision;
 #[cfg(test)]
 pub use viewer::{viewer, Bundle};
 
-// Preserve scanline order across worker counts without a shared framebuffer lock.
-fn pixels(shade: impl Fn(usize, usize) -> u32 + Sync) -> Vec<u8> {
-    frame(800, 600, shade)
-}
-fn frame(width: usize, height: usize, shade: impl Fn(usize, usize) -> u32 + Sync) -> Vec<u8> {
-    rows(width, height, 1, |start, chunk| {
-        for (i, px) in chunk.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            *px = shade(i % width, start + i / width).to_ne_bytes();
-        }
-    })
-}
-fn rows(
-    width: usize,
-    height: usize,
-    group: usize,
-    fill: impl Fn(usize, &mut [u8]) + Sync,
-) -> Vec<u8> {
-    let mut pixels = vec![0; width * height * 4];
-    let workers = if cfg!(target_family = "wasm") {
-        1
-    } else {
-        std::thread::available_parallelism().map_or(1, usize::from)
-    };
-    if workers == 1 {
-        fill(0, &mut pixels)
-    } else {
-        let rows = height.div_ceil(workers).next_multiple_of(group);
-        std::thread::scope(|scope| {
-            let fill = &fill;
-            for (j, chunk) in pixels.chunks_mut(width * 4 * rows).enumerate() {
-                scope.spawn(move || fill(j * rows, chunk));
-            }
-        });
-    }
-    pixels
-}
-macro_rules! sphere_renderer {
-    ($name:ident, $api:ident, $scalar:ty, $index:ty) => {
-        mod $name {
-            use super::$api::{Bvh, CustomGeometry, Hit, Instance, Ray, Triangle, Vec3 as V, FAR};
-            type F = $scalar;
-            type I = $index;
-            pub(super) fn add(a: V, b: V) -> V {
-                std::array::from_fn(|i| a[i] + b[i])
-            }
-            pub(super) fn sub(a: V, b: V) -> V {
-                std::array::from_fn(|i| a[i] - b[i])
-            }
-            pub(super) fn scale(a: V, b: F) -> V {
-                a.map(|x| x * b)
-            }
-            pub(super) fn dot(a: V, b: V) -> F {
-                a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-            }
-            pub(super) fn cross([x, y, z]: V, [a, b, c]: V) -> V {
-                [y * c - z * b, z * a - x * c, x * b - y * a]
-            }
-            fn length(a: V) -> F {
-                dot(a, a).sqrt()
-            }
-            pub(super) fn unit(a: V) -> V {
-                let l = length(a);
-                scale(a, if l == 0. { 0. } else { 1. / l })
-            }
-            #[derive(Debug)]
-            pub(super) struct Spheres(pub(super) Vec<(V, F)>, pub(super) Vec<Triangle>);
-            impl CustomGeometry for Spheres {
-                fn primitive_count(&self) -> usize {
-                    self.0.len()
-                }
-                fn bounds(&self, id: I) -> (V, V) {
-                    let (p, r) = self.0[id as usize];
-                    (p.map(|x| x - r), p.map(|x| x + r))
-                }
-                fn intersect(&self, ray: &Ray, id: I) -> Option<Hit> {
-                    let (p, r) = self.0[id as usize];
-                    let oc = sub(ray.origin, p);
-                    let mag = if self.1.is_empty() {
-                        1.
-                    } else {
-                        length(ray.direction)
-                    };
-                    let inv = 1. / mag;
-                    let b = dot(oc, ray.direction) * inv;
-                    let c = dot(oc, oc) - r * r;
-                    let d = b * b - c;
-                    if d <= 0. {
-                        return None;
-                    }
-                    let t = -b - d.sqrt();
-                    (t < ray.hit.t * mag && t > 0.).then_some(Hit {
-                        t: t * inv,
-                        prim: id,
-                        ..ray.hit
-                    })
-                }
-            }
-
-            pub(super) fn triangles(bytes: &[u8]) -> impl Iterator<Item = Triangle> + '_ {
-                bytes[4..].as_chunks::<48>().0.iter().map(|v| {
-                    std::array::from_fn(|vertex| {
-                        std::array::from_fn(|k| {
-                            let i = vertex * 16 + k * 4;
-                            f32::from_le_bytes(v[i..i + 4].try_into().unwrap()) as F
-                        })
-                    })
-                })
-            }
-            fn load(bytes: &[u8], bunny: &[u8]) -> Spheres {
-                let grid = !bunny.is_empty();
-                let mesh = if grid {
-                    triangles(bytes).collect()
-                } else {
-                    vec![]
-                };
-                let spheres = triangles(if grid { bunny } else { bytes })
-                    .map(|[a, b, c]| {
-                        let edge = length(sub(b, a)).min(length(sub(c, a)));
-                        let sum = add(add(a, b), c);
-                        if grid {
-                            (scale(sum, 0.33333), (1.2 as F).min(0.55 * edge))
-                        } else {
-                            (sum.map(|x| x / 3.), (0.35 as F).min(0.25 * edge))
-                        }
-                    })
-                    .collect();
-                Spheres(spheres, mesh)
-            }
-            struct Trees<'a> {
-                obj: Bvh<'a>,
-                mesh: Option<Bvh<'a>>,
-            }
-            impl<'a> Trees<'a> {
-                fn build(data: &'a Spheres) -> Self {
-                    Self {
-                        obj: Bvh::build_custom(data),
-                        mesh: (!data.1.is_empty()).then(|| Bvh::build(&data.1)),
-                    }
-                }
-                fn frame(&self, data: &Spheres) -> (Vec<u8>, usize) {
-                    let Some(mesh) = &self.mesh else {
-                        return draw(&self.obj, data);
-                    };
-                    let mut instances = Vec::with_capacity(9);
-                    let room = Instance::new(
-                        mesh,
-                        [
-                            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
-                        ],
-                    );
-                    const DOUBLE: bool = size_of::<F>() == 8;
-                    if DOUBLE {
-                        instances.push(room)
-                    }
-                    for x in 0..2 {
-                        for y in 0..2 {
-                            for z in 0..2 {
-                                instances.push(Instance::new(
-                                    &self.obj,
-                                    [
-                                        0.6,
-                                        0.,
-                                        0.,
-                                        x as F * 5. - 5.,
-                                        0.,
-                                        0.6,
-                                        0.,
-                                        y as F * 5. + 2.,
-                                        0.,
-                                        0.,
-                                        0.6,
-                                        z as F * 5. - 4.,
-                                        0.,
-                                        0.,
-                                        0.,
-                                        1.,
-                                    ],
-                                ));
-                            }
-                        }
-                    }
-                    if !DOUBLE {
-                        instances.push(room)
-                    }
-                    let tree = Bvh::build_instances(&instances);
-                    // Both instancing examples use float camera and light vectors.
-                    let (primary, light) = super::narrow::camera(false);
-
-                    let light = light.map(|v| v as F);
-                    let pixels = super::pixels(|x, y| {
-                        let (eye, d) = primary(x, y);
-                        let eye = eye.map(|v| v as F);
-                        let d = d.map(|v| v as F);
-                        let mut ray = Ray::new(eye, d, 1e30f32 as F);
-                        tree.intersect(&mut ray);
-                        if ray.hit.t >= 10000. {
-                            return 0xaaaaff;
-                        }
-                        let id = ray.hit.prim as usize;
-                        let instance = ray.hit.inst as usize;
-                        let point = add(eye, scale(d, ray.hit.t));
-                        let normal = if instance == if DOUBLE { 0 } else { 8 } {
-                            let [a, b, c] = data.1[id];
-                            let n = unit(cross(sub(b, a), sub(c, a)));
-                            if !DOUBLE && dot(n, d) > 0. {
-                                scale(n, -1.)
-                            } else {
-                                n
-                            }
-                        } else {
-                            let m = instances[instance].transform();
-                            let center = add(scale(data.0[id].0, 0.6), [m[3], m[7], m[11]]);
-                            unit(sub(point, center))
-                        };
-                        let c = if DOUBLE {
-                            255.9 * dot(normal, light).abs()
-                        } else {
-                            let l = sub([20., 27., 3.], point);
-                            let distance = length(l);
-                            let l = scale(l, 1. / distance);
-                            let shadow = Ray::new(add(point, scale(l, 0.0001)), l, distance);
-                            let brightness = if tree.is_occluded(&shadow) {
-                                50.
-                            } else {
-                                255.9
-                            };
-                            brightness * dot(normal, l).max(0.)
-                        };
-                        (c as u32) * 0x010101
-                    });
-                    (pixels, tree.node_count() as usize)
-                }
-            }
-            #[cfg(test)]
-            pub fn render(bytes: &[u8], bunny: &[u8]) -> (Vec<u8>, usize) {
-                let data = load(bytes, bunny);
-                Trees::build(&data).frame(&data)
-            }
-            #[cfg(not(test))]
-            self_cell::self_cell!(
-                pub struct Scene {
-                    owner: Spheres,
-                    #[covariant]
-                    dependent: Trees,
-                }
-            );
-            #[cfg(not(test))]
-            impl Scene {
-                pub fn load(bytes: &[u8], bunny: &[u8]) -> Self {
-                    Self::new(load(bytes, bunny), |data| Trees::build(data))
-                }
-                pub fn frame(&self) -> (Vec<u8>, usize) {
-                    self.borrow_dependent().frame(self.borrow_owner())
-                }
-            }
-            pub(super) fn camera(collision: bool) -> (impl Fn(usize, usize) -> (V, V) + Sync, V) {
-                let eye = [-15.24, 21.5, 2.54];
-                let view = unit(if collision {
-                    [0.83, -0.44, -0.36]
-                } else {
-                    [0.826, -0.438, -0.356]
-                });
-                let light = unit([1., 2., 3.]);
-                let basis = |view| {
-                    let right = unit(cross([0., 1., 0.], view));
-                    (right, scale(cross(view, right), 0.8))
-                };
-                #[cfg(test)]
-                let (eye, view, (right, up), ortho) = (eye, view, basis(view), false);
-                #[cfg(not(test))]
-                let (eye, view, (right, up), ortho) = {
-                    let input = |v: V| glam::Vec3::from(v.map(|a| a as f32));
-                    let output = |v: glam::Vec3| v.to_array().map(|a| a as F);
-                    if let Some(l) = crate::hud::lens(input(eye), input(view)) {
-                        (
-                            output(l.eye),
-                            output(l.dir),
-                            (output(l.right), output(l.up)),
-                            l.ortho,
-                        )
-                    } else {
-                        (eye, view, basis(view), false)
-                    }
-                };
-                let center = add(eye, scale(view, 1.2));
-                let p1 = add(sub(center, right), up);
-                let p2 = add(add(center, right), up);
-                let p3 = sub(sub(center, right), up);
-                (
-                    move |x: usize, y: usize| {
-                        let u = x as F / 800.;
-                        let v = y as F / 600.;
-                        if ortho {
-                            return (
-                                add(eye, add(scale(right, 2. * u - 1.), scale(up, 1. - 2. * v))),
-                                view,
-                            );
-                        }
-                        let d = unit(sub(
-                            add(add(p1, scale(sub(p2, p1), u)), scale(sub(p3, p1), v)),
-                            eye,
-                        ));
-                        (eye, d)
-                    },
-                    light,
-                )
-            }
-            fn draw(tree: &Bvh<'_>, spheres: &Spheres) -> (Vec<u8>, usize) {
-                let (primary, light) = camera(false);
-                let pixels = super::pixels(|x, y| {
-                    let (eye, d) = primary(x, y);
-                    let mut ray = Ray::new(eye, d, FAR);
-                    tree.intersect(&mut ray);
-                    let mut color = 0xaaaaffu32;
-                    if ray.hit.t < FAR {
-                        let point = add(eye, scale(d, ray.hit.t));
-                        let normal = unit(sub(point, spheres.0[ray.hit.prim as usize].0));
-                        let mut c = (255.9 * dot(normal, light).max(0.)) as u32;
-                        let shadow = Ray::new(add(point, scale(normal, 0.001)), light, FAR);
-                        if tree.is_occluded(&shadow) {
-                            c /= 4
-                        }
-                        color = c * 0x010101;
-                    }
-                    color
-                });
-                (pixels, tree.node_count() as usize)
-            }
-        }
-    };
-}
-sphere_renderer!(narrow, single, f32, u32);
-sphere_renderer!(wide, double, f64, u64);
+#[path = "../../examples/common/spheres.rs"]
+mod shared;
+use shared::{frame, narrow, pixels, rows, Lens};
+pub use shared::{sequence, STEPS};
 
 #[cfg(test)]
-pub fn render(bytes: &[u8], wide: bool, bunny: &[u8]) -> (Vec<u8>, usize) {
-    let count = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-    assert!(count > 0 && count == (bytes.len() - 4) / 48 && (bytes.len() - 4).is_multiple_of(48));
-    if wide {
-        wide::render(bytes, bunny)
-    } else {
-        narrow::render(bytes, bunny)
+#[test]
+fn scanline_order_matches_serial_pixels() {
+    for (width, height) in [(1, 1), (17, 101), (800, 37), (1600, 7)] {
+        let image = frame(width, height, |x, y| (y * width + x) as u32);
+        assert_eq!(image.len(), width * height * 4);
+        for (index, word) in image.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(u32::from_ne_bytes(*word) as usize, index);
+        }
     }
+}
+
+#[cfg(test)]
+fn lens(_: [f32; 3], _: [f32; 3]) -> Option<Lens> {
+    None
+}
+
+#[cfg(not(test))]
+fn lens(eye: [f32; 3], dir: [f32; 3]) -> Option<Lens> {
+    crate::hud::lens(eye.into(), dir.into()).map(|l| Lens {
+        eye: l.eye.to_array(),
+        dir: l.dir.to_array(),
+        right: l.right.to_array(),
+        up: l.up.to_array(),
+        ortho: l.ortho,
+    })
 }
 
 #[cfg(not(test))]
 pub mod view {
-    use super::{narrow, wide};
+    use super::shared::{narrow, wide};
+    macro_rules! scene {
+        ($binding:ident, $api:ident) => {
+            mod $binding {
+                use super::$api::{load, Spheres, Trees};
+                self_cell::self_cell!(
+                    pub struct Scene {
+                        owner: Spheres,
+                        #[covariant]
+                        dependent: Trees,
+                    }
+                );
+                impl Scene {
+                    pub fn load(bytes: &[u8], bunny: &[u8]) -> Self {
+                        Self::new(load(bytes, bunny), |data| Trees::build(data))
+                    }
+                    pub fn frame(&self) -> (Vec<u8>, usize) {
+                        self.borrow_dependent().frame(self.borrow_owner(), &[])
+                    }
+                }
+            }
+        };
+    }
+    scene!(single_scene, narrow);
+    scene!(double_scene, wide);
     enum Precision {
-        Single(narrow::Scene),
-        Double(wide::Scene),
+        Single(single_scene::Scene),
+        Double(double_scene::Scene),
         Collision(super::collide::Room, super::collide::Ball, bool),
         Viewer(super::collide::Room),
         Bundle(super::viewer::Bundle),
@@ -396,9 +108,9 @@ pub mod view {
                         wide_fabs,
                     )
                 } else if double {
-                    Precision::Double(wide::Scene::load(bytes, bunny))
+                    Precision::Double(double_scene::Scene::load(bytes, bunny))
                 } else {
-                    Precision::Single(narrow::Scene::load(bytes, bunny))
+                    Precision::Single(single_scene::Scene::load(bytes, bunny))
                 },
                 0,
             ))

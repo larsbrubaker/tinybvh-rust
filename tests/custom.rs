@@ -87,20 +87,32 @@ fn custom_example_frames() {
             assert_eq!(heights.len(), 1024);
             (spheres::collision(&bytes, wide_fabs, &heights), 0)
         } else {
-            spheres::render(&bytes, wide, if instancing { &bunny } else { &[] })
+            let mut frames = Vec::new();
+            spheres::sequence(
+                &bytes,
+                wide,
+                if instancing { &bunny } else { &[] },
+                &spheres::STEPS,
+                |_, pixels, _| {
+                    frames.extend_from_slice(&pixels);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            (frames, 0)
         };
-        let (width, height) = if case == "pt" {
-            (800, 1200)
-        } else if collide {
-            (800, 600 * 4)
+        let (width, frame_height, frames) = if case == "pt" {
+            (800, 600, 2)
+        } else if collide || instancing || case.starts_with("custom") {
+            (800, 600, 4)
         } else if bundle {
-            (800, 800)
+            (800, 800, 1)
         } else if viewer {
-            (1600, 900)
+            (1600, 900, 1)
         } else {
-            (800, 600)
+            unreachable!("unknown example {case}")
         };
-        assert_eq!(cpp.len(), width * height * 4);
+        assert_eq!(cpp.len(), width * frame_height * frames * 4);
         assert_eq!(rust.len(), cpp.len());
         for (i, (a, b)) in cpp
             .as_chunks::<4>()
@@ -112,9 +124,10 @@ fn custom_example_frames() {
             assert_eq!(
                 u32::from_ne_bytes(*a),
                 u32::from_ne_bytes(*b),
-                "case={case} bundle={bundle} viewer={viewer} collide={collide} instancing={instancing} wide={wide} pixel ({},{})",
+                "case={case} frame={} pixel ({},{})",
+                i / width / frame_height,
                 i % width,
-                i / width
+                i / width % frame_height
             );
         }
     }

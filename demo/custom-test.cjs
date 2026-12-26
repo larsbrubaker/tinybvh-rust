@@ -49,7 +49,9 @@ const cp=require('node:child_process');
    for(let i=0;i<expected.length;i+=4){[expected[i],expected[i+2]]=[expected[i+2],expected[i]];expected[i+3]=255}
    await p.selectOption('#model',id);await ready();
    const original=await read();
-   const size=id==='collide'?800*600*4:expected.length;
+   const sequence=/^(custom|instancing)(_double)?$/.test(id);
+   const size=id==='collide'||sequence?800*600*4:expected.length;
+   if(sequence)assert.equal(expected.length,4*size);
    assert.ok(expected.subarray(0,size).equals(Buffer.from(original,'base64')),id+' differs from C++');
    console.log(id,'all',size/4,'pixels match');
    if(id==='collide'){

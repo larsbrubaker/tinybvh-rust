@@ -1,5 +1,6 @@
 // Only the verification harness needs macro attributes on while loops.
 #![feature(proc_macro_hygiene)]
+#[path="../examples/common/scanline.rs"] mod sphere_scanline;
 #[path="../examples/dobb_test/tile.rs"] mod dobb_tile;
 #[path="../demo/src/dobb_preview.rs"] mod dobb_preview;
 #[path="../demo/scene/src/opacity.rs"]
