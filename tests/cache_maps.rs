@@ -12,6 +12,11 @@ fn compare(expected: &mut &[u8], bytes: &[u8], w: usize, binary: bool, layout: &
         "{layout} width {w} {stage} opmapN"
     );
     *expected = rest;
+    for (field, at) in [("threadedBuild", 8 + w), ("lQuads", 120 + 5 * w)] {
+        let (value, rest) = expected.split_first().unwrap();
+        assert_eq!(obj[at], *value, "{layout} width {w} {stage} {field}");
+        *expected = rest;
+    }
     if binary {
         let verts = if w == 4 { 192 } else { 240 };
         let (owned, rest) = expected.split_first().unwrap();
@@ -24,22 +29,45 @@ fn compare(expected: &mut &[u8], bytes: &[u8], w: usize, binary: bool, layout: &
     }
 }
 
+fn native_image<'a>(expected: &mut &'a [u8]) -> &'a [u8] {
+    let (count, rest) = expected.split_at(4);
+    let (image, rest) = rest.split_at(u32::from_ne_bytes(count.try_into().unwrap()) as usize);
+    *expected = rest;
+    image
+}
+
 macro_rules! packed {
-    ($expected:expr, $w:expr, $source:ident, $ty:ty, $build:expr) => {{
+    ($expected:expr, $w:expr, $source:ident, $binary:expr, $ty:ty, $build:expr) => {{
         let build = $build;
-        let mut save = |tree: &$ty, stage| {
+        let save = |tree: &$ty, stage, expected: &mut &[u8]| {
             let mut bytes = Vec::new();
             tree.save(&mut bytes).unwrap();
-            compare($expected, &bytes, $w, false, stringify!($ty), stage);
+            compare(expected, &bytes, $w, false, stringify!($ty), stage);
             bytes
         };
         let mut src = $source(8);
         let mut receiver = $source(3);
-        let bytes = save(&build(&mut src), "conversion");
-        save(&<$ty>::load(&bytes).unwrap(), "static load");
+        let bytes = save(&build(&mut src), "conversion", $expected);
+        save(&<$ty>::load(&bytes).unwrap(), "static load", $expected);
         let mut dst = build(&mut receiver);
         dst.reload(&bytes, 37).unwrap();
-        save(&dst, "replacement");
+        save(&dst, "replacement", $expected);
+        let image = native_image($expected);
+        let mut replacement = <$ty>::load(&bytes).unwrap();
+        save(
+            &<$ty>::load(image).unwrap(),
+            "native static load",
+            $expected,
+        );
+        replacement.reload(image, 37).unwrap();
+        save(&replacement, "native replacement", $expected);
+        for binary in $binary {
+            save(
+                &<$ty>::load(binary).unwrap(),
+                "binary conversion",
+                $expected,
+            );
+        }
     }};
 }
 
@@ -105,9 +133,15 @@ fn mapped_cache_header_fields() {
             compare(&mut expected, &save(slot.tree().unwrap()), w, true, "BVH2", "borrowed");
             slot.reload_with_mesh(&binary, &mesh).unwrap();
             compare(&mut expected, &save(slot.tree().unwrap()), w, true, "BVH2", "external");
-            packed!(&mut expected, w, source, b::CpuBvh<4>, |tree| b::CpuBvh::<4>::from_bvh(tree, 1));
-            packed!(&mut expected, w, source, b::CpuBvh<8>, |tree| b::CpuBvh::<8>::from_bvh(tree, 1));
-            $(packed!(&mut expected, w, source, b::$gpu, $make);)*
+            let alternate = native_image(&mut expected);
+            let loaded = b::Bvh::load(alternate).unwrap();
+            compare(&mut expected, &save(&loaded), w, true, "BVH2", "native static load");
+            let mut replacement = b::BvhSlot::default();
+            replacement.reload_owned(alternate).unwrap();
+            compare(&mut expected, &save(replacement.tree().unwrap()), w, true, "BVH2", "native replacement");
+            packed!(&mut expected, w, source, [&binary[..], alternate], b::CpuBvh<4>, |tree| b::CpuBvh::<4>::from_bvh(tree, 1));
+            packed!(&mut expected, w, source, [&binary[..], alternate], b::CpuBvh<8>, |tree| b::CpuBvh::<8>::from_bvh(tree, 1));
+            $(packed!(&mut expected, w, source, [&binary[..], alternate], b::$gpu, $make);)*
         }};
     }
     check!(tinybvh_rust, f32,

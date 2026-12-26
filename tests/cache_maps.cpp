@@ -26,7 +26,35 @@ template<class T> void record(T& tree, const char* path) {
         require_ok(in.good() && std::fwrite(bytes, sizeof(bytes), 1, stdout) == 1);
     };
     field(tree.opmapN);
+    field(tree.threadedBuild);
+    field(tree.lQuads);
     if constexpr (binary) field(tree.ownsGeometry);
+}
+
+// Pass the actual native image to the Rust reader. Only compare named
+// fields on output, never the pointers in the native file.
+template<class T> void alternate(T& tree) {
+    tree.lQuads = !tree.lQuads;
+    tree.threadedBuild = !tree.threadedBuild;
+    constexpr bool binary = std::is_same_v<T, BVH> || std::is_same_v<T, BVH_Double>;
+    const char* path = binary ? "alt-binary" : "alt-packed";
+    if constexpr (binary) require_ok(tree.Save(path, true));
+    else require_ok(tree.Save(path));
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    uint32_t size = uint32_t(in.tellg());
+    std::vector<char> data(size);
+    in.seekg(0);
+    in.read(data.data(), size);
+    require_ok(in.good() && std::fwrite(&size, sizeof(size), 1, stdout) == 1);
+    require_ok(std::fwrite(data.data(), size, 1, stdout) == 1);
+    auto fresh = T::Load(path);
+    record(fresh, "copy");
+    T replacement;
+    if constexpr (binary) require_ok(replacement.Load(path, typename T::Slice{}));
+    else require_ok(replacement.Load(path, 37));
+    record(replacement, "copy");
+    tree.lQuads = !tree.lQuads;
+    tree.threadedBuild = !tree.threadedBuild;
 }
 
 template<int M, class Packed, class F, class I>
@@ -42,6 +70,11 @@ void packed(impl::BVH<F,I>& tree, uint32_t* maps) {
     dst.SetOpacityMicroMaps(maps, 3);
     require_ok(dst.Load("packed", 37));
     record(dst, "copy");
+    alternate(src);
+    for (auto path : {"binary", "alt-binary"}) {
+        auto converted = Packed::Load(path);
+        record(converted, "copy");
+    }
 }
 
 template<class F, class I, class V> void check() {
@@ -65,6 +98,7 @@ template<class F, class I, class V> void check() {
     record(dst, "copy");
     require_ok(dst.Load("binary", vertices.data(), 37));
     record(dst, "copy");
+    alternate(src);
     packed<4,impl::BVH4_CPU<F,I>>(src, maps);
     packed<8,impl::BVH8_CPU<F,I>>(src, maps);
     if constexpr (sizeof(I) == 4) {

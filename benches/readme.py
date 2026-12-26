@@ -101,7 +101,12 @@ def main():
         entries.extend(packed[key])
     cpu = platform.processor() or platform.machine()
     if sys.platform == "darwin":
-        cpu = output("sysctl", "-n", "machdep.cpu.brand_string")
+        # Sandboxed macOS processes can run the benchmark even when the
+        # optional model query is denied. Keep the measured platform below.
+        try:
+            cpu = output("sysctl", "-n", "machdep.cpu.brand_string")
+        except (OSError, subprocess.CalledProcessError):
+            cpu = "CPU model unavailable"
     rust = output("rustc", "--version").split()[1]
     cpp = output(os.getenv("CXX", "c++"), "--version").splitlines()[0].split(" (")[0]
     date = datetime.date.today().isoformat()

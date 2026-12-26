@@ -6,6 +6,9 @@ use super::{put32, INDICES, W};
 pub struct SavedSettings {
     pub(crate) build: [u8; 44],
     pub(crate) hq: [u8; 12],
+    // Only native Load restores lQuads. Builds and cross-layout
+    // conversions retain the default of the destination layout.
+    pub(super) native_quads: Option<bool>,
 }
 
 impl From<crate::BuildSettings> for SavedSettings {
@@ -34,7 +37,11 @@ impl From<crate::BuildSettings> for SavedSettings {
         put32(&mut hq, 0, s.hq_bins);
         hq[4] = u8::from(s.hq_odd_even);
         put32(&mut hq, 8, s.hq_leaf_prims);
-        Self { build, hq }
+        Self {
+            build,
+            hq,
+            native_quads: None,
+        }
     }
 }
 impl SavedSettings {
@@ -66,9 +73,18 @@ impl SavedSettings {
         hq[..4].copy_from_slice(&t[..4]);
         hq[4] = u8::from(t[4] != 0);
         hq[8..].copy_from_slice(&t[8..12]);
-        Self { build, hq }
+        let (_, quads) = crate::reload_policy::base_flag_offsets(W);
+        Self {
+            build,
+            hq,
+            native_quads: Some(obj[quads] != 0),
+        }
     }
     pub(crate) fn write(&self, obj: &mut [u8]) {
+        if let Some(enabled) = self.native_quads {
+            let (_, quads) = crate::reload_policy::base_flag_offsets(W);
+            obj[quads] = u8::from(enabled);
+        }
         obj[Self::BUILD..Self::BUILD + 44].copy_from_slice(&self.build);
         obj[Self::HQ..Self::HQ + 12].copy_from_slice(&self.hq);
     }
@@ -164,6 +180,7 @@ impl SavedSettings {
         let mut saved = SavedSettings {
             build: [0; 44],
             hq: [0; 12],
+            native_quads: None,
         };
         for (bit, k) in SavedSettings::FLAGS.into_iter().enumerate() {
             saved.build[k] = u8::from(settings.flags & (1 << bit) != 0);

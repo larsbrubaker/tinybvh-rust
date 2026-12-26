@@ -101,6 +101,7 @@ impl<'a> Bvh<'a> {
 
     pub(super) fn take_conversion_settings(&mut self) -> Option<Box<SavedSettings>> {
         self.saved_settings.take().map(|mut saved| {
+            saved.native_quads = None;
             saved.hq = [0; 12];
             put32(&mut saved.hq, 0, 8);
             saved
@@ -314,7 +315,7 @@ impl<'b> BinaryImage<'b> {
         Ok(Bvh {
             pool: Some(number(obj, ALLOC)?),
             reusable_pool: false,
-            threaded_build: obj[8 + W] != 0,
+            threaded_build: obj[crate::reload_policy::base_flag_offsets(W).0] != 0,
             next_frag: word(obj, NEXT + W),
             geometry: storage,
             nodes: std::mem::take(nodes),
@@ -516,7 +517,7 @@ impl Bvh<'_> {
         obj[3] = u8::from(self.ordered);
         obj[4] = u8::from(self.is_over_aabbs());
         obj[5] = u8::from(self.is_over_indices());
-        obj[8 + W] = u8::from(self.threaded_build);
+        obj[crate::reload_policy::base_flag_offsets(W).0] = u8::from(self.threaded_build);
         obj[8..8 + W].copy_from_slice(&self.leaf_limit.to_ne_bytes());
         settings(
             &mut obj,
@@ -635,6 +636,7 @@ pub(super) struct PackedInfo {
     pub(super) spatial: bool,
     pub(super) ordered: bool,
     pub(super) rebuildable: bool,
+    threaded_build: bool,
 }
 impl PackedInfo {
     pub fn from_tree(tree: &Bvh<'_>, costs: crate::SahCosts) -> Self {
@@ -648,6 +650,7 @@ impl PackedInfo {
             spatial: !tree.is_refittable(),
             ordered: tree.ordered,
             rebuildable: true,
+            threaded_build: true,
         }
     }
     pub(super) fn layout(lanes: usize) -> Result<u32> {
@@ -719,11 +722,12 @@ impl PackedInfo {
         obj[1] = u8::from(self.rebuildable);
         obj[3] = u8::from(self.ordered);
         obj[5] = u8::from(self.indexed);
-        obj[8 + W] = 1;
+        let (threaded, quads) = crate::reload_policy::base_flag_offsets(W);
+        obj[threaded] = u8::from(self.threaded_build);
         put32(obj, 120, layout);
         put(obj, TRIS, self.declared)?;
         put(obj, INDICES, self.references)?;
-        obj[INDICES + W] = u8::from(layout == 5 || layout == 8);
+        obj[quads] = u8::from(layout == 5 || layout == 8);
         put32(obj, INDICES + W + 4, 8);
         if let Some(saved) = &self.saved_settings {
             saved.write(obj);
@@ -760,6 +764,7 @@ impl PackedInfo {
                 spatial: obj[0] == 0,
                 ordered: obj[3] != 0,
                 rebuildable: obj[1] != 0,
+                threaded_build: obj[crate::reload_policy::base_flag_offsets(W).0] != 0,
             },
             root,
             image,

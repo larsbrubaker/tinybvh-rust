@@ -1,6 +1,20 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+// Native BVHBase flags sit just after leafsSplit and idxCount, outside
+// BVHBuildSettings and the separate SBVH tuning fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires width == 4 || width == 8,
+    ensures r.0 == 8 + width, r.0 < 12 + width,
+        r.1 == 120 + 5 * width, r.1 + 4 + 12 <= 192,
+        (width == 4 ==> r.0 == 12 && r.1 == 140),
+        (width == 8 ==> r.0 == 16 && r.1 == 160),
+))]
+#[inline]
+pub(crate) fn base_flag_offsets(width: usize) -> (usize, usize) {
+    (8 + width, 120 + 5 * width)
+}
+
 // Member BVH::Load checks external counts before releasing the old
 // storage. The remaining incompatibilities are checked after release.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
