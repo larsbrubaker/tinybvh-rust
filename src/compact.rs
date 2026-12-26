@@ -11,11 +11,11 @@ pub(crate) struct Job {
 }
 
 pub(in super::super) fn frontier(nodes: &[Node], target: usize) -> (usize, Vec<usize>) {
-    if nodes[0].is_leaf() {
+    if nodes[0].is_leaf() || target > 1 << 24 {
         return (1, Vec::new());
     }
     let mut level = vec![0usize];
-    let mut next = Vec::with_capacity(target * 2);
+    let mut next = Vec::with_capacity((target * 2).min(nodes.len()));
     let mut previous = 0;
     for depth in 1..=24 {
         next.clear();

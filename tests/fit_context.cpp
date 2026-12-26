@@ -44,7 +44,7 @@ template<class F, class I, class V> static void cases(const char* cache) {
             else b.BuildQuick(vertices.data(), n);
             if (mode == 4) {
                 // All 4095 internal nodes precede the leaves. The first
-                // slice must resolve more than MT_FIT_PENDING entries.
+                // slice defers all of them when the task count is two.
                 using Node = typename impl::BVH<F,I>::BVHNode;
                 std::vector<Node> ordered(2);
                 ordered[0] = b.bvhNode[0];
@@ -64,8 +64,7 @@ template<class F, class I, class V> static void cases(const char* cache) {
             b.context.barrier = nullptr;
             b.context.parallel_for = mode == 1 ? nullptr : reverse;
             b.settings.enableThreading = mode != 2;
-            for (I limit : {3, 7}) {
-                b.FitLeafs(limit);
+            auto snapshot = [&]() {
                 emit(b.usedNodes);
                 for (I j = 0; j < b.usedNodes; ++j) if (j != 1) {
                     auto& node = b.bvhNode[j];
@@ -75,7 +74,15 @@ template<class F, class I, class V> static void cases(const char* cache) {
                     emit(node.triCount);
                 }
                 for (I i = 0; i < n; ++i) emit(b.primIdx[i]);
+            };
+            for (I limit : {3, 7}) {
+                b.FitLeafs(limit);
+                snapshot();
             }
+#ifdef CHECK_CUSTOM_SLICING
+            b.Compact();
+            snapshot();
+#endif
         }
     }
 }

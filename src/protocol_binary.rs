@@ -341,7 +341,8 @@ pub(super) fn compact_supplied(
     super::maintenance::reorder_into(
         &mut tree.nodes,
         &mut tree.indices,
-        1,
+        crate::MaintenanceSlicing::default(),
+        usize::from(ctx.is_none()),
         ctx.as_ref(),
         &mut output,
     );

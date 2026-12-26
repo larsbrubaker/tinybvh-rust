@@ -29,11 +29,12 @@ pub(crate) fn count(nodes: usize, enabled: bool) -> usize {
 // level below the target can produce at most two children per root.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(roots =>
-    requires 1 <= tasks <= 32,
+    requires 1 <= tasks <= u32::MAX / 128,
     ensures
         roots == tasks * 64,
-        64 <= roots <= 2048,
-        2 * roots <= 4096,
+        64 <= roots,
+        2 * roots <= u32::MAX,
+        tasks <= 32 ==> 2 * roots <= 4096,
 ))]
 pub(crate) fn target(tasks: usize) -> usize {
     tasks * 64
@@ -41,15 +42,16 @@ pub(crate) fn target(tasks: usize) -> usize {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-fn frontier_capacity(nodes: usize, enabled: bool, level: usize, children: usize)
-    requires children <= 2 * level,
+fn frontier_capacity(nodes: usize, minimum: u32, per: u32, cap: u32, level: usize, children: usize)
+    requires children <= 2 * level, per > 0, 0 < cap <= u32::MAX / 128,
 {
-    let tasks = count(nodes, enabled);
+    let tasks = crate::hq_tasks::tasks(nodes, minimum, per, cap);
     if tasks > 1 {
         let roots = target(tasks);
         let cap = 2 * roots;
         if level < roots {
-            assert(children < cap <= 4096);
+            assert(children < cap <= u32::MAX);
+            if tasks <= 32 { assert(cap <= 4096); }
         }
     }
 }

@@ -30,6 +30,8 @@ pub use build_pool::{builtin_barrier, builtin_parallel_for, builtin_spawn, shutd
 pub mod c_api;
 mod context;
 mod convert_tasks;
+mod maintenance_slicing;
+pub use maintenance_slicing::MaintenanceSlicing;
 mod packed_load;
 mod presplit_leaf;
 mod spawn_rules;

@@ -2,7 +2,7 @@ use std::{process::Command, sync::Mutex};
 use tinybvh_rust::BvhContext;
 
 macro_rules! cases {
-    ($path:path, $f:ty, $i:ty, $oracle:ident, $cache:expr) => {{
+    ($path:path, $f:ty, $i:ty, $oracle:ident, $cache:expr, $profile:ident) => {{
         use $path as b;
         for groups in [4095, 4096, 6145, 67585] {
             let n = groups + 13;
@@ -30,13 +30,26 @@ macro_rules! cases {
                 let mut check = |limit, nodes: &[b::Node], ids: &[$i]| {
                     let mut bytes = Vec::new();
                     let calls = std::mem::take(&mut *log.lock().unwrap());
-                    if groups == 67585 {
+                    if let Some((minimum,per,cap,_)) = $profile {
+                        if limit != 0 {
+                            let n = 2 * groups + if limit == 3 {0} else {8};
+                            let tasks = (n as u32 / per).clamp(1,cap);
+                            let expected = if mode == 1 || mode == 2 || (n as u32) < minimum || tasks == 1 {
+                                0
+                            } else { (tasks as usize + 1) * if limit == 3 {2} else {1} };
+                            assert_eq!(calls.len(),expected);
+                        }
+                    } else if groups == 67585 {
                         assert_eq!(calls.len(), if limit == 3 { 66 } else { 33 });
                     }
                     for x in calls {
                         bytes.extend(x.to_ne_bytes());
                     }
-                    assert_eq!(nodes.len(), groups * 2 + 8);
+                    if limit != 0 {
+                        assert_eq!(nodes.len(), groups * 2 + 8);
+                    } else {
+                        assert!(nodes.len() < groups * 2 + 8);
+                    }
                     bytes.extend((nodes.len() as $i).to_ne_bytes());
                     for (i, node) in nodes.iter().enumerate() {
                         if i == 1 {
@@ -62,6 +75,27 @@ macro_rules! cases {
                         );
                     }
                 };
+                let slicing = $profile.map(|(minimum,per,cap,pending)|
+                    tinybvh_rust::MaintenanceSlicing::new(minimum,per,cap).with_pending(pending));
+                let threads = usize::from(mode == 2);
+                macro_rules! fit {
+                    ($tree:ident, $limit:ident) => {{
+                        if let Some(policy) = slicing {
+                            $tree.fit_leaves_with_slicing($limit,policy,threads,Some(&ctx));
+                        } else {
+                            $tree.fit_leaves_with_context($limit,mode != 2,&ctx);
+                        }
+                        check($limit,$tree.nodes(),$tree.primitive_indices());
+                    }};
+                }
+                macro_rules! compact {
+                    ($tree:ident) => {
+                        if let Some(policy) = slicing {
+                            $tree.compact_with_slicing(policy,threads,Some(&ctx));
+                            check(0,$tree.nodes(),$tree.primitive_indices());
+                        }
+                    };
+                }
                 if mode == 4 {
                     let mut tree = b::Bvh::load($cache).unwrap();
                     assert_eq!(tree.nodes().len(), 8192);
@@ -70,30 +104,35 @@ macro_rules! cases {
                     let mut serial = b::Bvh::load($cache).unwrap();
                     let mut parallel = b::Bvh::load($cache).unwrap();
                     for limit in [3, 7] {
-                        tree.fit_leaves_with_context(limit, true, &ctx);
-                        check(limit, tree.nodes(), tree.primitive_indices());
+                        fit!(tree,limit);
                         serial.fit_leaves_with_threads(limit, 1);
-                        parallel.fit_leaves_with_threads(limit, 4);
+                        if let Some(policy) = slicing {
+                            parallel.fit_leaves_with_slicing(limit,policy,4,None);
+                        } else {
+                            parallel.fit_leaves_with_threads(limit, 4);
+                        }
                         for other in [&serial, &parallel] {
                             assert_eq!(other.nodes(),tree.nodes());
                             assert_eq!(other.primitive_indices(), tree.primitive_indices());
                         }
+                    }
+                    compact!(tree);
+                    if let Some(policy) = slicing {
+                        parallel.compact_with_slicing(policy,4,None);
+                        assert_eq!(parallel.nodes(),tree.nodes());
+                        assert_eq!(parallel.primitive_indices(), tree.primitive_indices());
                     }
                 } else if mode == 3 {
                     let boxes: Vec<_> = (0..n)
                         .map(|i| [[x(i), 0., 0.], [x(i) + 1., 1., 0.]])
                         .collect();
                     let mut tree = b::Bvh::build_aabb(&boxes);
-                    for limit in [3, 7] {
-                        tree.fit_leaves_with_context(limit, true, &ctx);
-                        check(limit, tree.nodes(), tree.primitive_indices());
-                    }
+                    for limit in [3, 7] { fit!(tree,limit); }
+                    compact!(tree);
                 } else {
                     let mut tree = b::Bvh::build_quick_with_threads(&mesh, 1);
-                    for limit in [3, 7] {
-                        tree.fit_leaves_with_context(limit, mode != 2, &ctx);
-                        check(limit, tree.nodes(), tree.primitive_indices());
-                    }
+                    for limit in [3, 7] { fit!(tree,limit); }
+                    compact!(tree);
                 }
             }
         }
@@ -102,9 +141,42 @@ macro_rules! cases {
 
 #[test]
 fn fit_dispatch_and_physical_nodes() {
-    let exe = format!("target/fit-context-{}", std::process::id());
+    compare(None);
+}
+
+#[test]
+fn configured_fit_and_compact() {
+    for profile in [
+        (8192, 1200, 7, 1),
+        (0, 256, 257, 7),
+        (16384, 4096, 4, 4096),
+        // The first slice in the breadth-first cache defers 4095 nodes.
+        (8192, 4096, 2, 4094),
+        (8192, 4096, 2, 4095),
+    ] {
+        compare(Some(profile));
+    }
+}
+
+fn compare(profile: Option<(u32, u32, u32, u32)>) {
+    let exe = format!(
+        "target/fit-context-{}-{}",
+        std::process::id(),
+        profile.is_some()
+    );
+    let mut flags = Vec::new();
+    if let Some((min, per, cap, pending)) = profile {
+        flags = vec![
+            "-DCHECK_CUSTOM_SLICING".to_owned(),
+            format!("-DMT_CONVERT_MIN_NODES={min}"),
+            format!("-DMT_CONVERT_TASK_NODES={per}"),
+            format!("-DMT_CONVERT_MAX_TASKS={cap}"),
+            format!("-DMT_FIT_PENDING={pending}"),
+        ];
+    }
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args(flags)
             .args([
                 "-std=c++17",
                 "-O2",
@@ -133,7 +205,7 @@ fn fit_dispatch_and_physical_nodes() {
         std::fs::remove_file(p).unwrap();
         cache
     });
-    cases!(tinybvh_rust, f32, u32, oracle, &single);
-    cases!(tinybvh_rust::double, f64, u64, oracle, &double);
+    cases!(tinybvh_rust, f32, u32, oracle, &single, profile);
+    cases!(tinybvh_rust::double, f64, u64, oracle, &double, profile);
     assert!(oracle.is_empty());
 }

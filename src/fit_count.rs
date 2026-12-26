@@ -18,22 +18,22 @@ pub(crate) fn merged_count(left: u64, right: u64, limit: u64) -> u64 {
     }
 }
 
-// MT_FIT_PENDING. The first 128 entries are a descending list. Once the
+// MT_FIT_PENDING. The default list stores 128 descending IDs. Once the
 // list overflows, only its endpoints are used to bound the reverse scan.
 pub(crate) const PENDING: usize = 128;
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>
     requires
-        old(ids).len() == 128,
+        old(ids).len() >= 2,
         count < usize::MAX,
         count > 0 ==> id < old(ids)@[0],
     ensures
         next == count + 1,
-        count < 128 ==> final(ids)@ == old(ids)@.update(count as int, id),
-        count >= 128 ==> final(ids)@ == old(ids)@.update(127, id),
+        count < old(ids).len() ==> final(ids)@ == old(ids)@.update(count as int, id),
+        count >= old(ids).len() ==> final(ids)@ == old(ids)@.update(old(ids)@.len() - 1, id),
         count > 0 ==> final(ids)@[0] == old(ids)@[0],
-        next > 128 ==> final(ids)@[127] == id && id < final(ids)@[0],
+        next > old(ids).len() ==> final(ids)@[old(ids)@.len()-1] == id && id < final(ids)@[0],
 ))]
 pub(crate) fn defer(ids: &mut [usize], count: usize, id: usize) -> usize {
     let slot = if count < ids.len() {
@@ -43,6 +43,33 @@ pub(crate) fn defer(ids: &mut [usize], count: usize, id: usize) -> usize {
     };
     ids[slot] = id;
     count + 1
+}
+
+// The same slot receives the newest ID and supplies the low endpoint.
+// In particular a zero budget can overflow on the very first insertion.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(slot =>
+    requires count > 0, capacity >= 2,
+    ensures slot < capacity, slot < count,
+        count <= capacity ==> slot == count - 1,
+        count > capacity ==> slot == capacity - 1,
+        (slot == 0) == (count == 1),
+))]
+pub(crate) fn low_slot(count: usize, capacity: usize) -> usize {
+    count.min(capacity) - 1
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+fn newest_pending(ids: &mut [usize], count: usize, id: usize)
+    requires old(ids).len() >= 2, count < usize::MAX,
+        count > 0 ==> id < old(ids)@[0],
+{
+    let next = defer(ids, count, id);
+    let slot = low_slot(next, ids.len());
+    assert(ids@[slot as int] == id);
+    assert(ids@[slot as int] <= ids@[0]);
+}
 }
 
 #[test]

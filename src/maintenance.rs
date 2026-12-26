@@ -1,4 +1,5 @@
 use super::{Bvh, Float, Index, Node};
+use crate::MaintenanceSlicing;
 #[path = "compact.rs"]
 pub(crate) mod compact;
 pub(super) use compact::frontier;
@@ -43,10 +44,7 @@ impl Bvh<'_> {
     /// Fit leaves with a native worker limit. The output retains the
     /// original node numbering and appends split pairs in source order.
     pub fn fit_leaves_with_threads(&mut self, limit: Index, threads: usize) {
-        assert_ne!(limit, 0);
-        self.prepare_collapse(threads);
-        fit::run(&mut self.nodes, limit, threads);
-        self.leaf_limit = limit;
+        self.fit_leaves_with_slicing(limit, MaintenanceSlicing::default(), threads, None);
     }
 
     /// Fit leaves with TinyBVH's slice counts and a caller-supplied scheduler.
@@ -57,11 +55,29 @@ impl Bvh<'_> {
         enabled: bool,
         ctx: &crate::BvhContext<'_>,
     ) {
+        self.fit_leaves_with_slicing(
+            limit,
+            MaintenanceSlicing::default(),
+            usize::from(!enabled),
+            Some(ctx),
+        );
+    }
+
+    /// Apply FitLeafs with custom conversion and pending-list limits.
+    /// One thread disables scheduling. Otherwise a supplied context owns
+    /// the loop, or the native pool uses the thread limit (zero for automatic).
+    pub fn fit_leaves_with_slicing(
+        &mut self,
+        limit: Index,
+        slicing: MaintenanceSlicing,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) {
         assert_ne!(limit, 0);
         if self.needs_compact() {
-            self.compact_with_context(enabled, ctx);
+            self.compact_with_slicing(slicing, threads, ctx);
         }
-        fit::run_with_context(&mut self.nodes, limit, enabled, ctx);
+        fit::run(&mut self.nodes, limit, slicing, threads, ctx);
         self.leaf_limit = limit;
     }
 
@@ -79,21 +95,29 @@ impl Bvh<'_> {
     /// Compact with a native worker limit. One uses a single walk, zero
     /// selects available CPUs. All worker counts produce the same order.
     pub fn compact_with_threads(&mut self, threads: usize) {
-        self.ordered = true;
-        if !self.nodes[0].is_leaf() {
-            reorder(&mut self.nodes, &mut self.indices, threads, None);
-        }
+        self.compact_with_slicing(MaintenanceSlicing::default(), threads, None);
     }
+
     /// Compact using the supplied parallel loop for both subtree passes.
     /// Disabled threading or a missing loop uses a serial walk.
     pub fn compact_with_context(&mut self, enabled: bool, ctx: &crate::BvhContext<'_>) {
+        self.compact_with_slicing(
+            MaintenanceSlicing::default(),
+            usize::from(!enabled),
+            Some(ctx),
+        );
+    }
+
+    /// Compact with the conversion limits and worker selection described
+    /// by [Self::fit_leaves_with_slicing].
+    pub fn compact_with_slicing(
+        &mut self,
+        slicing: MaintenanceSlicing,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) {
         if !self.nodes[0].is_leaf() {
-            reorder(
-                &mut self.nodes,
-                &mut self.indices,
-                1,
-                enabled.then_some(ctx),
-            );
+            reorder(&mut self.nodes, &mut self.indices, slicing, threads, ctx);
         }
         self.ordered = true;
     }
@@ -114,9 +138,7 @@ impl super::BoundsBvh {
 
     /// Fit leaves in source order. Zero selects the available native workers.
     pub fn fit_leaves_with_threads(&mut self, limit: Index, threads: usize) {
-        assert_ne!(limit, 0);
-        fit::run(&mut self.nodes, limit, threads);
-        self.leaf_limit = limit;
+        self.fit_leaves_with_slicing(limit, MaintenanceSlicing::default(), threads, None);
     }
 
     /// Fit leaves with TinyBVH's slice counts and a caller-supplied scheduler.
@@ -127,8 +149,26 @@ impl super::BoundsBvh {
         enabled: bool,
         ctx: &crate::BvhContext<'_>,
     ) {
+        self.fit_leaves_with_slicing(
+            limit,
+            MaintenanceSlicing::default(),
+            usize::from(!enabled),
+            Some(ctx),
+        );
+    }
+
+    /// Apply FitLeafs with custom conversion and pending-list limits.
+    /// One thread disables scheduling. Otherwise a supplied context owns
+    /// the loop, or the native pool uses the thread limit (zero for automatic).
+    pub fn fit_leaves_with_slicing(
+        &mut self,
+        limit: Index,
+        slicing: MaintenanceSlicing,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) {
         assert_ne!(limit, 0);
-        fit::run_with_context(&mut self.nodes, limit, enabled, ctx);
+        fit::run(&mut self.nodes, limit, slicing, threads, ctx);
         self.leaf_limit = limit;
     }
 
@@ -146,20 +186,29 @@ impl super::BoundsBvh {
 
     /// Compact using at most the requested workers. Zero selects available CPUs.
     pub fn compact_with_threads(&mut self, threads: usize) {
-        if !self.nodes[0].is_leaf() {
-            reorder(&mut self.nodes, &mut self.indices, threads, None);
-        }
+        self.compact_with_slicing(MaintenanceSlicing::default(), threads, None);
     }
+
     /// Compact using the supplied parallel loop for both subtree passes.
     /// Disabled threading or a missing loop uses a serial walk.
     pub fn compact_with_context(&mut self, enabled: bool, ctx: &crate::BvhContext<'_>) {
+        self.compact_with_slicing(
+            MaintenanceSlicing::default(),
+            usize::from(!enabled),
+            Some(ctx),
+        );
+    }
+
+    /// Compact with the conversion limits and worker selection described
+    /// by [Self::fit_leaves_with_slicing].
+    pub fn compact_with_slicing(
+        &mut self,
+        slicing: MaintenanceSlicing,
+        threads: usize,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) {
         if !self.nodes[0].is_leaf() {
-            reorder(
-                &mut self.nodes,
-                &mut self.indices,
-                1,
-                enabled.then_some(ctx),
-            );
+            reorder(&mut self.nodes, &mut self.indices, slicing, threads, ctx);
         }
     }
 }
@@ -277,18 +326,20 @@ fn merge_leaves(
             work.extend([child + 1, child]);
         }
     }
-    reorder(nodes, indices, 0, None);
+    reorder(nodes, indices, MaintenanceSlicing::default(), 0, None);
 }
 
 fn reorder(
     source: &mut Vec<Node>,
     indices: &mut Vec<Index>,
+    slicing: MaintenanceSlicing,
     threads: usize,
     ctx: Option<&crate::BvhContext<'_>>,
 ) {
     reorder_into(
         source,
         indices,
+        slicing,
         threads,
         ctx,
         &mut compact::Buffers::default(),
@@ -297,14 +348,19 @@ fn reorder(
 pub(super) fn reorder_into(
     source: &mut Vec<Node>,
     indices: &mut Vec<Index>,
+    slicing: MaintenanceSlicing,
     threads: usize,
     ctx: Option<&crate::BvhContext<'_>>,
     buffers: &mut compact::Buffers,
 ) {
-    let enabled = ctx.map_or(threads != 1, |c| c.parallel_for.is_some());
-    let tasks = crate::convert_tasks::count(source.len(), enabled);
+    let enabled = threads != 1 && ctx.is_none_or(|c| c.parallel_for.is_some());
+    let tasks = slicing.count(source.len(), enabled);
     if tasks > 1 && !source[0].is_leaf() {
-        let workers = crate::parallel::workers(threads).min(tasks);
+        let workers = if ctx.is_some() {
+            1
+        } else {
+            crate::parallel::workers(threads).min(tasks)
+        };
         if (ctx.is_some() || workers > 1)
             && compact::parallel(source, indices, buffers, tasks, workers, ctx)
         {

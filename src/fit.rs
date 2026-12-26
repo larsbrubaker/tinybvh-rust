@@ -2,7 +2,7 @@
 // no larger than the limit. Oversized original leaves get an appended chain
 // of pairs, one full left leaf at a time.
 use super::{Index, Node};
-use crate::fit_count::{defer, marker, PENDING};
+use crate::fit_count::{defer, marker};
 
 // Deferred subtrees are rare in depth-first layouts. One bit per node
 // keeps the fallback scan independent of the size of the pending list.
@@ -24,7 +24,7 @@ impl Plan {
         self.deferred[word] & (1 << bit) != 0
     }
 
-    fn scan(&mut self, nodes: &mut [Node], n: usize, limit: Index) {
+    fn scan(&mut self, nodes: &mut [Node], n: usize, limit: Index, pending: usize) {
         self.deferred.resize(nodes.len().div_ceil(64), 0);
         for i in (0..nodes.len()).rev() {
             let id = self.base + i;
@@ -47,7 +47,9 @@ impl Plan {
                     let (word, bit) = marker(i);
                     self.deferred[word] |= 1 << bit;
                     if self.count == 0 {
-                        self.pending.resize(PENDING, 0);
+                        // Even a zero- or one-entry list needs both endpoints
+                        // when scanning the overflow range.
+                        self.pending.resize(pending.min(nodes.len()).max(2), 0);
                     }
                     self.count = defer(&mut self.pending, self.count, id);
                 }
@@ -55,17 +57,18 @@ impl Plan {
         }
     }
 
-    fn finish(&self, nodes: &mut [Node], limit: Index) {
+    fn finish(&self, nodes: &mut [Node], limit: Index, pending: usize) {
         let mut resolve = |i: usize| {
             let first = nodes[i].left_first as usize;
             merge(nodes, i, first, limit);
         };
-        if self.count <= PENDING {
+        if self.count <= pending {
             for &i in &self.pending[..self.count] {
                 resolve(i);
             }
         } else {
-            for i in (self.pending[PENDING - 1]..=self.pending[0]).rev() {
+            let low = self.pending[crate::fit_count::low_slot(self.count, self.pending.len())];
+            for i in (low..=self.pending[0]).rev() {
                 if self.marked(i - self.base) {
                     resolve(i);
                 }
@@ -111,30 +114,27 @@ fn split(node: &mut Node, children: &mut [Node], base: usize, limit: Index) -> u
     written
 }
 
-pub(super) fn run(nodes: &mut Vec<Node>, limit: Index, threads: usize) {
-    let tasks = crate::convert_tasks::count(nodes.len(), threads != 1);
-    let workers = if tasks == 1 {
+pub(super) fn run(
+    nodes: &mut Vec<Node>,
+    limit: Index,
+    slicing: crate::MaintenanceSlicing,
+    threads: usize,
+    ctx: Option<&crate::BvhContext<'_>>,
+) {
+    let enabled = threads != 1 && ctx.is_none_or(|c| c.parallel_for.is_some());
+    let tasks = slicing.count(nodes.len(), enabled);
+    if tasks == 1 {
+        return serial(nodes, limit);
+    }
+    let workers = if ctx.is_some() {
         1
     } else {
         crate::parallel::workers(threads).min(tasks)
     };
-    execute(
-        nodes,
-        limit,
-        if workers == 1 { 1 } else { tasks },
-        workers,
-        None,
-    );
-}
-
-pub(super) fn run_with_context(
-    nodes: &mut Vec<Node>,
-    limit: Index,
-    enabled: bool,
-    ctx: &crate::BvhContext<'_>,
-) {
-    let tasks = crate::convert_tasks::count(nodes.len(), enabled && ctx.parallel_for.is_some());
-    execute(nodes, limit, tasks, 1, (tasks > 1).then_some(ctx));
+    if workers == 1 && ctx.is_none() {
+        return serial(nodes, limit);
+    }
+    execute(nodes, limit, tasks, workers, ctx, slicing.pending);
 }
 
 // Both passes use BVHBase::SliceStart, including uneven slice boundaries.
@@ -211,11 +211,9 @@ fn execute(
     tasks: usize,
     workers: usize,
     ctx: Option<&crate::BvhContext<'_>>,
+    pending: usize,
 ) {
     let n = nodes.len();
-    if tasks == 1 {
-        return serial(nodes, limit);
-    }
     let mut plans: Vec<_> = (0..tasks)
         .map(|j| Plan {
             base: crate::task_slices::slice_start(n, j, tasks),
@@ -225,13 +223,13 @@ fn execute(
     let mut jobs: Vec<_> = slices(nodes, tasks).zip(&mut plans).collect();
     crate::context::dispatch(&mut jobs, workers, ctx, |group| {
         for (part, plan) in group {
-            plan.scan(part, n, limit);
+            plan.scan(part, n, limit, pending);
         }
     });
     let mut pairs = 0usize;
     for plan in plans.iter().rev() {
         pairs += plan.pairs;
-        plan.finish(nodes, limit);
+        plan.finish(nodes, limit, pending);
     }
     if pairs == 0 {
         return;
@@ -267,43 +265,45 @@ mod tests {
 
     #[test]
     fn sparse_pending_slices_skip_resolved_leaves() {
-        for count in [127usize, 128, 129, 257] {
-            // Uneven slicing can put the first member of a pair in the
-            // previous slice. Local bit positions must not use global IDs.
-            let base = 3;
-            let end = base + 3 * count + 1;
-            let first = end.next_multiple_of(2);
-            let n = first + 2 * count;
-            let leaf = Node {
-                tri_count: 1,
-                ..Default::default()
-            };
-            let mut nodes = vec![leaf; n];
-            for j in 0..count {
-                let child = first + 2 * j;
-                nodes[base + 3 * j] = Node {
-                    left_first: child as Index,
+        for pending in [0, 1, 2, 7, crate::fit_count::PENDING, 4096] {
+            for count in [1usize, 2, 7, 8, 127, 128, 129, 257] {
+                // Uneven slicing can put the first member of a pair in the
+                // previous slice. Local bit positions must not use global IDs.
+                let base = 3;
+                let end = base + 3 * count + 1;
+                let first = end.next_multiple_of(2);
+                let n = first + 2 * count;
+                let leaf = Node {
+                    tri_count: 1,
                     ..Default::default()
                 };
-                nodes[child].left_first = (2 * j) as Index;
-                nodes[child + 1].left_first = (2 * j + 1) as Index;
-            }
-            let mut plan = Plan {
-                base,
-                ..Default::default()
-            };
-            plan.scan(&mut nodes[base..end], n, 2);
-            assert_eq!(plan.count, count);
-            assert_eq!(plan.pending.len(), PENDING);
-            plan.finish(&mut nodes, 2);
-            for (i, node) in nodes[base..end].iter().enumerate() {
-                if i < 3 * count && i % 3 == 0 {
-                    assert_eq!(
-                        (node.left_first, node.tri_count),
-                        ((2 * (i / 3)) as Index, 2)
-                    );
-                } else {
-                    assert_eq!(*node, leaf);
+                let mut nodes = vec![leaf; n];
+                for j in 0..count {
+                    let child = first + 2 * j;
+                    nodes[base + 3 * j] = Node {
+                        left_first: child as Index,
+                        ..Default::default()
+                    };
+                    nodes[child].left_first = (2 * j) as Index;
+                    nodes[child + 1].left_first = (2 * j + 1) as Index;
+                }
+                let mut plan = Plan {
+                    base,
+                    ..Default::default()
+                };
+                plan.scan(&mut nodes[base..end], n, 2, pending);
+                assert_eq!(plan.count, count);
+                assert_eq!(plan.pending.len(), pending.min(end - base).max(2));
+                plan.finish(&mut nodes, 2, pending);
+                for (i, node) in nodes[base..end].iter().enumerate() {
+                    if i < 3 * count && i % 3 == 0 {
+                        assert_eq!(
+                            (node.left_first, node.tri_count),
+                            ((2 * (i / 3)) as Index, 2)
+                        );
+                    } else {
+                        assert_eq!(*node, leaf);
+                    }
                 }
             }
         }
