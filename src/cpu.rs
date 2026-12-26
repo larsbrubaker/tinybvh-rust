@@ -421,11 +421,19 @@ impl<const M: usize> CpuBvh<'_, M> {
 impl<const M: usize> CpuBvh<'_, M> {
     /// Trace in input order, sharing a traversal stack across each worker's rays.
     pub fn intersect_batch(&self, rays: &mut [Ray], threads: usize) -> Vec<i32> {
+        self.batch::<false>(rays, threads)
+    }
+    /// Run [Self::intersect_debug] per ray, returning counts in input order.
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_batch_debug(&self, rays: &mut [Ray], threads: usize) -> Vec<i32> {
+        self.batch::<true>(rays, threads)
+    }
+    fn batch<const DEBUG: bool>(&self, rays: &mut [Ray], threads: usize) -> Vec<i32> {
         let mut costs = vec![0; rays.len()];
         crate::parallel::chunks(rays, &mut costs, threads, |chunk, results| {
             let mut stack = self.traversal_stack();
             for (r, out) in chunk.iter_mut().zip(results) {
-                *out = self.trace::<false>(r, &mut stack);
+                *out = self.counted_trace::<false, DEBUG>(r, &mut stack);
             }
         });
         costs

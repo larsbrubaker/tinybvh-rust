@@ -26,6 +26,19 @@ pub(crate) fn permutation_lane(word: u32, oct: usize) -> usize {
     ((word >> (2 * oct)) & 3) as usize
 }
 
+// Called only when a deferred entry survives pruning. The SIMD BVH4
+// counter in the pinned headers is unsigned even though Intersect returns i32.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    ensures
+        !after_leaf ==> next == steps,
+        after_leaf && steps < u32::MAX ==> next == steps + 1,
+        after_leaf && steps == u32::MAX ==> next == 0,
+))]
+pub(crate) fn resume_pass(steps: u32, after_leaf: bool) -> u32 {
+    steps.wrapping_add(after_leaf as u32)
+}
+
 // Scalar BVH8 shadows store one hit bit in the low bit of each byte.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>

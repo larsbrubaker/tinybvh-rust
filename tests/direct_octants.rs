@@ -10,7 +10,7 @@ fn take<const N: usize>(bytes: &mut &[u8]) -> [u8; N] {
 }
 
 macro_rules! check {
-    ($input:ident,$kernel:ident,$api:ident,$f:ty,$idx:ty) => {{
+    ($input:ident,$kernel:ident,$api:ident,$f:ty,$idx:ty,$trace:ident,$octant:ident,$batch:ident) => {{
         use $api::{CpuBvh, Ray, Triangle};
         let mesh: Vec<Triangle> = fs::read("cpp-reference/testdata/suzanne.bin").unwrap()[4..]
             .as_chunks::<48>()
@@ -50,7 +50,7 @@ macro_rules! check {
                 ($tree:ident, $a:literal, $b:literal, $c:literal) => {{
                     let mut r = ray;
                     let shadow = $tree.is_occluded_octant::<$a, $b, $c>(&r);
-                    let cost = $tree.intersect_octant::<$a, $b, $c>(&mut r);
+                    let cost = $tree.$octant::<$a, $b, $c>(&mut r);
                     (shadow, cost, r.hit)
                 }};
             }
@@ -73,7 +73,7 @@ macro_rules! check {
                 ($tree:ident) => {{
                     let mut r = ray;
                     let shadow = $tree.is_occluded(&r);
-                    let cost = $tree.intersect(&mut r);
+                    let cost = $tree.$trace(&mut r);
                     (shadow, cost, r.hit)
                 }};
             }
@@ -127,7 +127,7 @@ macro_rules! check {
             let shadows = [four.occluded_batch(&rays, threads), eight.occluded_batch(&rays, threads)];
             let mut a = rays.clone();
             let mut b = rays.clone();
-            let costs = [four.intersect_batch(&mut a, threads), eight.intersect_batch(&mut b, threads)];
+            let costs = [four.$batch(&mut a, threads), eight.$batch(&mut b, threads)];
             for (j, batch) in [a, b].iter().enumerate() {
                 for (i, r) in batch.iter().enumerate() {
                     let (shadow, cost, h) = expected[i][j];
@@ -156,11 +156,15 @@ macro_rules! check {
         assert!(distinct.into_iter().all(|count| count > 0));
     }};
 }
-fn compare(kernel: CpuKernel) {
-    let exe = format!("target/direct-octants-{}-{kernel:?}", std::process::id());
+fn oracle(kernel: CpuKernel, debug: bool) -> Vec<u8> {
+    let exe = format!(
+        "target/direct-octants-{}-{kernel:?}-{debug}",
+        std::process::id()
+    );
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
             .args(kernels::flags(kernel))
+            .args(debug.then_some("-D_DEBUG"))
             .args([
                 "-std=c++17",
                 "-ffp-contract=off",
@@ -178,16 +182,77 @@ fn compare(kernel: CpuKernel) {
     let out = Command::new(&exe).output().unwrap();
     fs::remove_file(exe).unwrap();
     assert!(out.status.success());
-    let mut input = out.stdout.as_slice();
-    check!(input, kernel, double, f64, u64);
-    check!(input, kernel, single, f32, u32);
-    assert!(input.is_empty());
+    out.stdout
 }
+
+macro_rules! compare {
+    ($debug:literal, $trace:ident, $octant:ident, $batch:ident) => {{
+        let run = |kernel| {
+            let bytes = oracle(kernel, $debug);
+            let mut input = bytes.as_slice();
+            check!(input, kernel, double, f64, u64, $trace, $octant, $batch);
+            check!(input, kernel, single, f32, u32, $trace, $octant, $batch);
+            assert!(input.is_empty());
+        };
+        run(CpuKernel::Scalar);
+        #[cfg(target_arch = "aarch64")]
+        run(CpuKernel::Neon);
+        #[cfg(target_arch = "x86_64")]
+        kernels::x86(run);
+    }};
+}
+
 #[test]
 fn direct_octants() {
-    compare(CpuKernel::Scalar);
-    #[cfg(target_arch = "aarch64")]
-    compare(CpuKernel::Neon);
-    #[cfg(target_arch = "x86_64")]
-    kernels::x86(compare);
+    compare!(false, intersect, intersect_octant, intersect_batch);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn upstream_debug_steps() {
+    compare!(
+        true,
+        intersect_debug,
+        intersect_octant_debug,
+        intersect_batch_debug
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn coincident_passes() {
+    use single::{CpuBvh, Ray};
+    // The first hit sets the limit to exactly the deferred distance.
+    // All 16 leaves survive pruning, even when opacity rejects every hit.
+    let mesh = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]; 64];
+    let clear = [0; 64];
+    let mut four = CpuBvh::<4>::build(&mesh, 1);
+    let mut eight = CpuBvh::<8>::build(&mesh, 1);
+    let ray = Ray::new([0.25, 0.25, 1.], [0., 0., -1.], 2.);
+    eight.set_kernel(CpuKernel::Scalar);
+    let interiors = eight.intersect(&mut { ray });
+    assert!(interiors > 1 && interiors < 16);
+    eight.set_kernel(CpuKernel::Avx2);
+    for transparent in [false, true] {
+        if transparent {
+            four.set_opacity_micro_maps(&clear, 4);
+            eight.set_opacity_micro_maps(&clear, 4);
+        }
+        for kernel in [CpuKernel::Sse42, CpuKernel::Neon, CpuKernel::Avx2] {
+            four.set_kernel(kernel);
+            let mut counted = ray;
+            let mut ordinary = ray;
+            assert_eq!(four.intersect_debug(&mut counted), 16);
+            assert_eq!(four.intersect(&mut ordinary), 0);
+            assert_eq!(counted, ordinary);
+            assert_eq!(counted.hit.t, if transparent { 2. } else { 1. });
+            let mut miss = Ray::new([2., 2., 1.], ray.direction, 2.);
+            assert_eq!(four.intersect_debug(&mut miss), 1);
+        }
+        let mut counted = ray;
+        let mut ordinary = ray;
+        assert_eq!(eight.intersect_debug(&mut counted), interiors);
+        assert_eq!(eight.intersect(&mut ordinary), 0);
+        assert_eq!(counted, ordinary);
+    }
 }

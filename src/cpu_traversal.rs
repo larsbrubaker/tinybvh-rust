@@ -18,6 +18,30 @@ impl<const M: usize> CpuBvh<'_, M> {
     pub fn intersect(&self, ray: &mut Ray) -> i32 {
         self.trace::<false>(ray, &mut self.traversal_stack())
     }
+    /// Match TinyBVH compiled with `_DEBUG`. SIMD BVH4 counts outer
+    /// traversal passes, including the first pass on a miss. SIMD BVH8
+    /// and scalar kernels count interior nodes. Hit records are unchanged
+    /// from [Self::intersect] for the same input ray.
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_debug(&self, ray: &mut Ray) -> i32 {
+        self.counted_trace::<false, true>(ray, &mut self.traversal_stack())
+    }
+
+    /// Explicit signs as in [Self::intersect_octant], with the traversal
+    /// counter of [Self::intersect_debug].
+    #[cfg(feature = "diagnostics")]
+    pub fn intersect_octant_debug<const POS_X: bool, const POS_Y: bool, const POS_Z: bool>(
+        &self,
+        ray: &mut Ray,
+    ) -> i32 {
+        self.trace_octant::<false, true>(
+            ray,
+            &mut self.traversal_stack(),
+            ray.reciprocal(),
+            index(POS_X, POS_Y, POS_Z),
+        )
+    }
+
     pub fn is_occluded(&self, ray: &Ray) -> bool {
         let mut copy = *ray;
         self.trace::<true>(&mut copy, &mut self.traversal_stack()) != 0
@@ -31,7 +55,7 @@ impl<const M: usize> CpuBvh<'_, M> {
         &self,
         ray: &mut Ray,
     ) -> i32 {
-        self.trace_octant::<false>(
+        self.trace_octant::<false, false>(
             ray,
             &mut self.traversal_stack(),
             ray.reciprocal(),
@@ -46,7 +70,7 @@ impl<const M: usize> CpuBvh<'_, M> {
         &self,
         ray: &Ray,
     ) -> bool {
-        self.trace_octant::<true>(
+        self.trace_octant::<true, false>(
             &mut { *ray },
             &mut self.traversal_stack(),
             ray.reciprocal(),
@@ -60,8 +84,16 @@ impl<const M: usize> CpuBvh<'_, M> {
         ray: &mut Ray,
         stack: &mut super::TraversalStack,
     ) -> i32 {
+        self.counted_trace::<ANY, false>(ray, stack)
+    }
+    #[inline]
+    pub(super) fn counted_trace<const ANY: bool, const DEBUG: bool>(
+        &self,
+        ray: &mut Ray,
+        stack: &mut super::TraversalStack,
+    ) -> i32 {
         let inv = ray.reciprocal();
-        self.trace_octant::<ANY>(
+        self.trace_octant::<ANY, DEBUG>(
             ray,
             stack,
             inv,
@@ -69,7 +101,7 @@ impl<const M: usize> CpuBvh<'_, M> {
         )
     }
     #[inline]
-    fn trace_octant<const ANY: bool>(
+    fn trace_octant<const ANY: bool, const DEBUG: bool>(
         &self,
         ray: &mut Ray,
         stack: &mut super::TraversalStack,
@@ -79,28 +111,34 @@ impl<const M: usize> CpuBvh<'_, M> {
         // BVH8 has only a scalar double kernel. Keep unreachable SIMD
         // variants out of the hot loop even with runtime kernel selection.
         if M == 8 && S == 8 {
-            return self.kernel::<ANY, false, false>(ray, &mut stack.entries, inv, octant);
+            return self.kernel::<ANY, DEBUG, false, false>(ray, &mut stack.entries, inv, octant);
         }
         match self.kernel {
             CpuKernel::Scalar => {
-                self.kernel::<ANY, false, false>(ray, &mut stack.entries, inv, octant)
+                self.kernel::<ANY, DEBUG, false, false>(ray, &mut stack.entries, inv, octant)
             }
-            CpuKernel::Neon => self.fused4::<ANY, false>(ray, stack, inv, octant),
-            CpuKernel::Avx2 if M == 4 => self.fused4::<ANY, true>(ray, stack, inv, octant),
+            CpuKernel::Neon => self.fused4::<ANY, DEBUG, false>(ray, stack, inv, octant),
+            CpuKernel::Avx2 if M == 4 => self.fused4::<ANY, DEBUG, true>(ray, stack, inv, octant),
             CpuKernel::Sse42 => {
-                self.kernel::<ANY, true, false>(ray, &mut stack.entries, inv, octant)
+                self.kernel::<ANY, DEBUG, true, false>(ray, &mut stack.entries, inv, octant)
             }
-            CpuKernel::Avx2 => self.kernel::<ANY, true, true>(ray, &mut stack.entries, inv, octant),
+            CpuKernel::Avx2 => {
+                self.kernel::<ANY, DEBUG, true, true>(ray, &mut stack.entries, inv, octant)
+            }
         }
     }
-    fn kernel<const ANY: bool, const X86: bool, const FUSED: bool>(
+    fn kernel<const ANY: bool, const DEBUG: bool, const X86: bool, const FUSED: bool>(
         &self,
         ray: &mut Ray,
         stack: &mut Vec<(u32, Float)>,
         inv: Vec3,
         octant: usize,
     ) -> i32 {
-        let mut steps = 0;
+        // SSE4.2 flattens the two BVH4 loops onto this stack. A leaf
+        // ends a pass only if a later pop survives distance pruning.
+        let passes = DEBUG && X86 && M == 4;
+        let mut steps = u32::from(passes);
+        let mut after_leaf = false;
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
         stack.clear();
         // Upstream visits the root before pruning deferred children,
@@ -110,6 +148,10 @@ impl<const M: usize> CpuBvh<'_, M> {
             if !ANY && d > ray.hit.t {
                 continue;
             }
+            if passes {
+                steps = crate::octant_sort::resume_pass(steps, after_leaf);
+                after_leaf = addr & LEAF != 0;
+            }
             let data = &self.data[(addr & MASK) as usize..];
             if addr & LEAF != 0 {
                 let data = &data[..LEAF_LINES];
@@ -118,7 +160,9 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
                 continue;
             }
-            steps += 1;
+            if !passes {
+                steps = steps.wrapping_add(1);
+            }
             // Gather a complete axis at once before applying the lane permutation.
             // Fixed-width contiguous reads let LLVM vectorize the slab products.
             let data = &data[..Self::NODE_LINES];
@@ -212,10 +256,10 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             }
         }
-        if ANY || X86 {
+        if ANY || (X86 && !DEBUG) {
             0
         } else {
-            steps
+            steps as i32
         }
     }
 }

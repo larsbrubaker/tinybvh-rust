@@ -17,7 +17,8 @@ impl<const M: usize> CpuBvh<'_, M> {
         macro_rules! run {
             ($o:literal) => {{
                 for (&ray, flag) in rays.iter().zip(flags) {
-                    *flag = self.fused_octant::<true, false, $o>(&mut { ray }, stack, inv) != 0;
+                    *flag =
+                        self.fused_octant::<true, false, false, $o>(&mut { ray }, stack, inv) != 0;
                 }
             }};
         }
@@ -36,7 +37,7 @@ impl<const M: usize> CpuBvh<'_, M> {
 
     // Fix all six plane offsets before entering the traversal loop.
     #[inline]
-    pub(super) fn fused4<const ANY: bool, const X86: bool>(
+    pub(super) fn fused4<const ANY: bool, const DEBUG: bool, const X86: bool>(
         &self,
         ray: &mut Ray,
         stack: &mut super::TraversalStack,
@@ -44,27 +45,30 @@ impl<const M: usize> CpuBvh<'_, M> {
         octant: usize,
     ) -> i32 {
         match octant {
-            0 => self.fused_octant::<ANY, X86, 0>(ray, stack, inv),
-            1 => self.fused_octant::<ANY, X86, 1>(ray, stack, inv),
-            2 => self.fused_octant::<ANY, X86, 2>(ray, stack, inv),
-            3 => self.fused_octant::<ANY, X86, 3>(ray, stack, inv),
-            4 => self.fused_octant::<ANY, X86, 4>(ray, stack, inv),
-            5 => self.fused_octant::<ANY, X86, 5>(ray, stack, inv),
-            6 => self.fused_octant::<ANY, X86, 6>(ray, stack, inv),
-            7 => self.fused_octant::<ANY, X86, 7>(ray, stack, inv),
+            0 => self.fused_octant::<ANY, DEBUG, X86, 0>(ray, stack, inv),
+            1 => self.fused_octant::<ANY, DEBUG, X86, 1>(ray, stack, inv),
+            2 => self.fused_octant::<ANY, DEBUG, X86, 2>(ray, stack, inv),
+            3 => self.fused_octant::<ANY, DEBUG, X86, 3>(ray, stack, inv),
+            4 => self.fused_octant::<ANY, DEBUG, X86, 4>(ray, stack, inv),
+            5 => self.fused_octant::<ANY, DEBUG, X86, 5>(ray, stack, inv),
+            6 => self.fused_octant::<ANY, DEBUG, X86, 6>(ray, stack, inv),
+            7 => self.fused_octant::<ANY, DEBUG, X86, 7>(ray, stack, inv),
             _ => unreachable!(),
         }
     }
 
-    fn fused_octant<const ANY: bool, const X86: bool, const OCT: usize>(
+    fn fused_octant<const ANY: bool, const DEBUG: bool, const X86: bool, const OCT: usize>(
         &self,
         ray: &mut Ray,
         stack: &mut super::TraversalStack,
         inv: Vec3,
     ) -> i32 {
         debug_assert_eq!(M, 4);
+        // Upstream enters the outer loop even for a root miss. Only a
+        // successful pop after a leaf starts another pass.
+        let mut steps = u32::from(DEBUG);
         if ray.hit.t.is_nan() || ray.hit.t < 0. {
-            return 0;
+            return steps as i32;
         }
         let offset: Vec3 = std::array::from_fn(|k| ray.origin[k] * inv[k]);
         // Only deeper paths need the worker's reusable spill vector.
@@ -199,11 +203,14 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
                 let (child, d) = crate::arm_stack::pop(&local, &mut stack.entries, top);
                 if d <= ray.hit.t {
+                    if DEBUG {
+                        steps = crate::octant_sort::resume_pass(steps, addr & LEAF != 0);
+                    }
                     addr = child;
                     continue 'walk;
                 }
             }
-            return 0;
+            return steps as i32;
         }
     }
 }
