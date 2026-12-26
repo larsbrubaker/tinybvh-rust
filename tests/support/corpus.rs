@@ -532,6 +532,25 @@ pub fn run(exe: &str, watertight: bool) {
                 }
             }
             if tree.is_tlas() { check_instance_gpu(&tree,&mut check); }
+            if matches!(mode, "quick" | "indexed" | "strided_indexed") {
+                let r: Float = 0.125;
+                let mut probe = 0;
+                for j in 0..16 {
+                    let point = vertices[j * vertices.len() / 16];
+                    check(tree.intersect_sphere(point, 0.) as Index, "point sphere", probe);
+                    probe += 1;
+                    for axis in 0..3 {
+                        for side in [-r, r] {
+                            let mut center = point;
+                            center[axis] += side;
+                            for radius in [r.next_down(), r, r.next_up()] {
+                                check(tree.intersect_sphere(center, radius) as Index, "sphere boundary", probe);
+                                probe += 1;
+                            }
+                        }
+                    }
+                }
+            }
             let walk = tree.collect_nodes(0);
             let mut buffer = vec![Index::MAX; walk.len() + 1];
             assert_eq!(tree.collect_nodes_into(0, &mut buffer), walk.len());

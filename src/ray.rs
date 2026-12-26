@@ -406,6 +406,12 @@ fn deferred_siblings_survive_the_inline_boundary_in_both_query_modes() {
         }
         let mut ray = Ray::new([0.75, 0.75, 1.], [0., 0., -1.], FAR);
         assert!(tree.is_occluded(&ray));
+        assert!(tree.intersect_sphere([0.75, 0.75, 0.], 0.125));
+        // Replace the only hit with a duplicate miss. Every box still
+        // overlaps so the sphere query must drain all deferred siblings.
+        tree.indices[1] = 0;
+        assert!(!tree.intersect_sphere([0.75, 0.75, 0.], 0.125));
+        tree.indices[1] = 1;
         let mut order = Vec::new();
         tree.trace::<false>(&mut ray, |i| order.push(i));
         assert_eq!(ray.hit.prim, 1);

@@ -7,6 +7,7 @@
 
 #include "tiny_bvh.h"
 #include <cstdio>
+#include <cmath>
 #include <string>
 #include <algorithm>
 #include <vector>
@@ -194,6 +195,20 @@ void run(const std::string& mode) {
             opacity.resize(2*n);
             for(unsigned i=0;i<2*n;i++)opacity[i]=i*2654435761u+0x3918ca1u;
             tree.SetOpacityMicroMaps(opacity.data(),6);
+        }
+        if (mode=="quick" || mode=="indexed" || mode=="strided_indexed") {
+            const F r=F(0.125);
+            for (unsigned j=0;j<16;++j) {
+                const auto& v=vertices[(size_t(j)*vertices.size())/16];
+                const V point(v.x,v.y,v.z);
+                emit(I(tree.IntersectSphere(point,F(0))));
+                for(int axis=0;axis<3;++axis) for(F side:{-r,r}) {
+                    V center=point;
+                    center[axis]+=side;
+                    for(F radius:{std::nextafter(r,F(0)),r,std::nextafter(r,F(1))})
+                        emit(I(tree.IntersectSphere(center,radius)));
+                }
+            }
         }
         std::vector<I> walk(tree.usedNodes);
         auto count=tree.CollectNodes(0,walk.data(),tree.usedNodes);

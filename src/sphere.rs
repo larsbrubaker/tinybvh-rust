@@ -51,7 +51,9 @@ fn overlaps([a, b, c]: Triangle, pos: Vec3, rr: Float) -> bool {
 
 impl Bvh<'_> {
     /// Test a sphere against the triangle mesh.
-    /// Panics on custom geometry, which has no triangle data.
+    /// Interior boxes require strict overlap. A tangent sphere can therefore
+    /// pass a root leaf test but miss a child with the same bounds.
+    /// Panics on custom geometry or instance trees.
     pub fn intersect_sphere(&self, pos: Vec3, radius: Float) -> bool {
         let geometry = self.geometry.view();
         assert!(!matches!(
@@ -61,8 +63,9 @@ impl Bvh<'_> {
         let min = pos.map(|p| p - radius);
         let max = pos.map(|p| p + radius);
         let rr = radius * radius;
-        let mut work = vec![0usize];
-        while let Some(i) = work.pop() {
+        let mut pending = crate::partition::DeferredNodes::new();
+        let mut i = 0;
+        loop {
             let n = &self.nodes[i];
             let j = n.left_first as usize;
             if n.is_leaf() {
@@ -73,14 +76,34 @@ impl Bvh<'_> {
                 {
                     return true;
                 }
-            } else {
-                for child in [j + 1, j] {
-                    if self.nodes[child].intersects_box(min, max) {
-                        work.push(child)
-                    }
-                }
+            } else if let Some(child) = pending.sphere_child(
+                j,
+                self.nodes[j].intersects_box(min, max),
+                self.nodes[j + 1].intersects_box(min, max),
+            ) {
+                i = child;
+                continue;
             }
+            let Some(next) = pending.pop() else {
+                return false;
+            };
+            i = next;
         }
-        false
+    }
+}
+
+#[test]
+fn tangent_leaf_and_strict_child_bounds() {
+    let base = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    let mesh = [base, base.map(|[x, y, z]| [x + 4., y, z])];
+    let leaf = Bvh::build_quick(&mesh[..1]);
+    let split = Bvh::build_quick(&mesh);
+    assert!(!split.nodes()[0].is_leaf());
+    let r: Float = 0.125;
+    for p in [[0.25, 0.25, r], [0.5, 0.5, r], [0., 0., r]] {
+        assert!(!leaf.intersect_sphere(p, r.next_down()));
+        assert!(leaf.intersect_sphere(p, r));
+        assert!(!split.intersect_sphere(p, r));
+        assert!(split.intersect_sphere(p, r.next_up()));
     }
 }

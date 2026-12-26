@@ -635,6 +635,9 @@ fn every_partition_mask_preserves_multiplicity_and_visits_each_input_once() {
     assert_eq!(ids, [1, 3, 3, 2, 5, 5]);
 }
 
+#[path = "sphere_descent.rs"]
+mod sphere_descent;
+
 // Scalar traversal descends immediately into the near subtree. Keep the
 // first 64 far siblings inline and spill the rest in the same LIFO order.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
