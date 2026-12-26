@@ -10,7 +10,8 @@ pub fn start() {
         let model = web_sys::window()
             .and_then(|w| w.location().search().ok())
             .and_then(|query| web_sys::UrlSearchParams::new_with_str(&query).ok())
-            .and_then(|args| args.get("model"));
+            .and_then(|args| args.get("model"))
+            .or_else(|| preference("scene"));
         Ok((
             super::app(gpu.device.clone(), gpu.queue.clone(), model),
             NoHost,
@@ -18,6 +19,22 @@ pub fn start() {
     })
     .expect("AGG web shell");
 }
+#[cfg(target_arch = "wasm32")]
+pub fn preference(key: &str) -> Option<String> {
+    web_sys::window()?
+        .local_storage()
+        .ok()??
+        .get_item(&format!("tinybvh.{key}"))
+        .ok()?
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn remember(key: &str, value: &str) {
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = storage.set_item(&format!("tinybvh.{key}"), value);
+    }
+}
+
 pub type Pick = std::sync::mpsc::Receiver<Option<(String, Vec<u8>)>>;
 pub fn pick() -> Pick {
     let (tx, rx) = std::sync::mpsc::channel();

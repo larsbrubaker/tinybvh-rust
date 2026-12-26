@@ -46,6 +46,9 @@ impl Hud {
             example_rotation(view)
         };
     }
+    pub fn face_example(&mut self, direction: [f32; 3]) {
+        self.0.camera.orientation = example_rotation(Vec3::from_array(direction));
+    }
     pub fn pose(&self) -> Vec<f32> {
         let mut q = self.0.camera.orientation.to_array().to_vec();
         q.push((self.0.camera.projection == Projection::Perspective) as u8 as f32);

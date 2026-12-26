@@ -48,7 +48,7 @@ pub const MODELS: &[(&str, &str)] = &[
     ("minimal_amd", "11  AMD BOX32"),
     ("pt", "12  Path tracer"),
     ("voxel", "13  Voxel car"),
-    ("xray", "14  Sponza leaf X-ray"),
+    ("xray", "14  Sponza BVH study"),
     ("gpu2", "15  Dragon grid"),
     ("hair_curly", "16  Curly hair"),
     ("hair_straight", "16a  Straight hair"),

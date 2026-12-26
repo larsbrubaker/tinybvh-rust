@@ -299,3 +299,44 @@ fn courtyard_reset_matches_primary_ray_basis() {
         assert!(view.up.distance([0., 0.8, 0.].into()) < 1e-6);
     }
 }
+
+#[test]
+#[ignore = "renders Sponza frames for the browser control test"]
+fn oriented_views() {
+    let mut scene = Scene::load("xray", request("xray").recv().unwrap().unwrap(), 1).unwrap();
+    let Scene::Xray(view) = &mut scene else {
+        unreachable!()
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/dobb");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (wide, heat, camera, samples) in [
+        (false, false, 0, 1),
+        (true, false, 0, 1),
+        (true, true, 0, 2),
+        (false, true, 0, 1),
+        (false, true, 1, 1),
+        (true, true, 23, 8),
+    ] {
+        view.wide = wide;
+        view.heat = heat;
+        view.camera = camera;
+        let preview = view.preview();
+        assert_eq!(preview.len(), 100 * 100 * 4);
+        assert!(preview.chunks_exact(4).all(|p| p[3] == 255));
+        for sample in 1..=samples {
+            let pixels = view.frame(sample);
+            if !heat {
+                // The X-ray uses only primary hits. Every fourth full-size
+                // pixel traces exactly the same ray as the preview.
+                for (i, pixel) in preview.chunks_exact(4).enumerate() {
+                    let start = ((i / 100) * 400 + i % 100) * 16;
+                    assert_eq!(pixel, &pixels[start..start + 4], "preview {i}");
+                }
+            }
+            assert_eq!(pixels.len(), 400 * 400 * 4);
+            assert!(view.work.iter().all(|&v| v > 0));
+            let name = format!("{}-{}-{camera}-{sample}", wide as u8, heat as u8);
+            std::fs::write(dir.join(name), pixels).unwrap();
+        }
+    }
+}

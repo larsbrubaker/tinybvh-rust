@@ -187,6 +187,15 @@ impl Explorer {
         self.reference.clear();
         self.model = index;
         self.scene = scene;
+        #[cfg(target_arch = "wasm32")]
+        if let Scene::Xray(s) = &mut self.scene {
+            s.wide = platform::preference("xray.wide").as_deref() == Some("1");
+            s.heat = platform::preference("xray.heat").as_deref() == Some("1");
+            s.camera = platform::preference("xray.camera")
+                .and_then(|v| v.parse().ok())
+                .filter(|&i| i < 25)
+                .unwrap_or(0);
+        }
         self.frame = Arc::default();
         self.width = 0;
         self.ms = 0.;
@@ -265,6 +274,11 @@ impl Explorer {
     }
     fn reset(&mut self) {
         self.hud.reset(scene::kind(self.id()));
+        if let Scene::Xray(s) = &self.scene {
+            if s.camera != 0 {
+                self.hud.face_example(s.direction());
+            }
+        }
         self.zoom = if self.id() == "flake" { 0.86 } else { 1. };
         self.offset = [0.; 2];
         self.turning = false;
@@ -410,6 +424,9 @@ impl Explorer {
                 return Ok(());
             }
         }
+        if matches!(self.scene, Scene::Xray(_)) && self.tick >= 8 {
+            self.playing = false;
+        }
         if self.playing && !self.dirty {
             self.tick += 1;
             self.dirty = true;
@@ -430,6 +447,13 @@ impl Explorer {
                 let width = if self.drag.is_some() { 480 } else { 1080 };
                 let pixels = v.render(width, self.zoom, self.depth, self.mode as u8);
                 self.pixels(width, pixels);
+            }
+            Scene::Xray(s)
+                if self.tick == 1
+                    && (self.drag.is_some() || self.hud_drag == "Cube" || self.turning) =>
+            {
+                let pixels = s.preview();
+                self.pixels(100, pixels);
             }
             Scene::Ascii(_t, _) => {
                 #[cfg(all(feature = "frame-tests", target_arch = "wasm32"))]

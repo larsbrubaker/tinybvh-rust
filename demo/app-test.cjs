@@ -13,7 +13,7 @@ const assert=require('node:assert/strict');
  page.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.error(m.text())}});
  await page.route('**/*',async route=>{
  const u=new URL(route.request().url());
- const file=process.env.FRAMES&&u.pathname.startsWith('/pkg/')?path.join(__dirname,'target/test-web',u.pathname):(u.pathname.startsWith('/frames/')||u.pathname.startsWith('/cubes/'))?path.join(__dirname,'target',u.pathname):u.hostname==='localhost'?path.join(__dirname,'site',u.pathname==='/'?'index.html':u.pathname):path.join(__dirname,'../cpp-reference/testdata',u.pathname.split('/testdata/').pop());
+ const file=process.env.FRAMES&&u.pathname.startsWith('/pkg/')?path.join(__dirname,'target/test-web',u.pathname):(u.pathname.startsWith('/frames/')||u.pathname.startsWith('/cubes/')||u.pathname.startsWith('/dobb/'))?path.join(__dirname,'target',u.pathname):u.hostname==='localhost'?path.join(__dirname,'site',u.pathname==='/'?'index.html':u.pathname):path.join(__dirname,'../cpp-reference/testdata',u.pathname.split('/testdata/').pop());
  await route.fulfill({path:file,headers:{'Access-Control-Allow-Origin':'*'}});
  });
  await page.goto('http://localhost/');
@@ -82,6 +82,55 @@ const assert=require('node:assert/strict');
  return [different,max,actual.length,expected.length,cubeDiff];
  },id);
  if(process.env.SHOTS&&['optimizer','pt','voxel','wavefront'].includes(id))await snap(id);
+ if(process.env.DOBB&&id==='xray'){
+ const check=async name=>{
+   await page.evaluate(async name=>{
+     const api=await import('./pkg/tinybvh_explorer.js');
+     const expected=new Uint8Array(await (await fetch('/dobb/'+name)).arrayBuffer());
+     const start=performance.now();
+     for(;;){
+       await new Promise(r=>setTimeout(r,100));
+       if(document.querySelector('canvas').width!==1200*devicePixelRatio){
+         if(performance.now()-start>45000)throw Error('Canvas unavailable for '+name);
+         continue;
+       }
+       const actual=api.frame();
+       const first=expected.findIndex((b,i)=>actual[i]!==b);
+       if(first===-1&&actual.length===expected.length)return;
+       if(performance.now()-start>45000)throw Error(name+' differs at '+first+' '+actual[first]+' vs '+expected[first]+' '+JSON.stringify({...localStorage}));
+     }
+   },name);
+   console.log('Matched Sponza',name);
+ };
+ const select=async(y,row)=>{
+   await page.mouse.click(1010,y);
+   await page.waitForTimeout(250);
+   await page.mouse.click(1010,y+28+22*row);
+ };
+ await select(128,1);await check('1-0-0-1');
+ await select(171,1);await check('1-1-0-1');
+ await page.mouse.click(1010,300);await check('1-1-0-2');
+ await select(128,0);await check('0-1-0-1');
+ await select(214,1);await check('0-1-1-1');
+ await page.reload();await check('0-1-1-1');
+ await page.evaluate(()=>{
+   localStorage.setItem('tinybvh.xray.camera','23');
+   localStorage.setItem('tinybvh.xray.wide','1');
+ });
+ await page.reload();await check('1-1-23-1');
+ await page.mouse.click(1010,257);await check('1-1-23-8');
+ await page.mouse.move(420,350);await page.mouse.down();
+ await page.mouse.move(470,360,{steps:3});
+ const size=bytes=>page.waitForFunction(async n=>(await import('./pkg/tinybvh_explorer.js')).frame().length===n,bytes);
+ await size(100*100*4);
+ await page.mouse.up();await size(400*400*4);
+ assert(await page.evaluate(async()=>{
+   const api=await import('./pkg/tinybvh_explorer.js');
+   const initial=new Uint8Array(await (await fetch('/dobb/1-1-23-1')).arrayBuffer());
+   return api.frame().some((b,i)=>initial[i]!==b);
+ }),'orbit should move the camera');
+ await page.mouse.click(853,701);await check('1-1-23-1');
+ }
  if(process.env.CONTROLS&&id==='optimizer'){
  const searchButton=()=>page.screenshot({clip:{x:948,y:243,width:214,height:28}});
  const ready=await searchButton();

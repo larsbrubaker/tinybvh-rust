@@ -13,6 +13,8 @@ The native and browser shells follow the system theme. The scene selector uses A
 - Select a scene from the top dropdown. Choose a construction method and Shaded, Depth or Cost in the mesh explorer.
 - Drag to orbit, middle-drag to pan, and scroll to zoom. Click to pin a ray. The view cube and projection controls are shared across platforms.
 - Use Step or Play for collision and Add sample or Refine for progressive rendering.
+- Run `cargo run -- xray` or select **14 Sponza BVH study**. Switch between DOBB and MBVH8, then compare leaf visits or traversal costs. Dragging uses a 100 × 100 preview. Release to render at 400 × 400. Reset returns to the selected viewpoint.
+- The browser remembers the last manually selected scene and the Sponza layout, display mode and viewpoint. A `?model=` link overrides the saved scene. Camera drags and accumulated samples reset on reload.
 - Select the optimizer to change bin counts, switch representative ray sets, or run the full sweep. The panel shows how many of the 240 settings have been tested. Cancel keeps the previous settings.
 - Select a GPU batch example to compare GPU output with the CPU reference and save a CSV.
 
@@ -43,10 +45,10 @@ With Playwright and Chromium installed, run `node demo/app-test.cjs` for the bro
 cargo test --manifest-path demo/app/Cargo.toml --target-dir demo/target --release --lib -- --include-ignored --test-threads=1
 cargo build --manifest-path demo/app/Cargo.toml --target-dir demo/target --lib --target wasm32-unknown-unknown --release --features frame-tests
 wasm-bindgen --target web --out-dir demo/target/test-web/pkg --no-typescript demo/target/wasm32-unknown-unknown/release/tinybvh_explorer.wasm
-FRAMES=1 METAL=1 node demo/app-test.cjs
+FRAMES=1 METAL=1 DOBB=1 node demo/app-test.cjs
 ```
 
-The browser test routes requests to local fixture files. It compares all first-frame RGBA bytes or ASCII output before the UI overlays and separately compares navigation images. Set `CONTROLS=1` for theme switching and scrolling checks. The Retina test checks the open menu independently on a 2× GPU surface.
+The browser test routes requests to local fixture files. It compares all first-frame RGBA bytes or ASCII output before the UI overlays and separately compares navigation images. The `oriented_views` native test writes Sponza fixtures for `DOBB=1`, which checks layout and mode changes, refinement, reload, drag and reset. Set `CONTROLS=1` for theme switching and scrolling checks. The Retina test checks the open menu independently on a 2× GPU surface.
 
 ## Mixed GPU instance test
 

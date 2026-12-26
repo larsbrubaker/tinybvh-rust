@@ -49,16 +49,27 @@ pub(crate) fn resume_pass(steps: u32, after_leaf: bool) -> u32 {
     steps.wrapping_add(after_leaf as u32)
 }
 
-// Scalar BVH8 children and SIMD BVH4 opacity lanes store one hit bit
+// DOBB, scalar BVH8 and SIMD BVH4 opacity lanes store one hit bit
 // in the low bit of each byte.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     requires bits != 0,
     ensures r.0 == bits.trailing_zeros() / 8, r.0 < 8,
             r.1 == bits & ((bits - 1u64) as u64),
+            r.1 < bits, r.1 & bits == r.1,
+            (bits ^ r.1) & (((bits ^ r.1) - 1u64) as u64) == 0,
 ))]
 pub(crate) fn next_shadow_lane(bits: u64) -> (usize, u64) {
-    ((bits.trailing_zeros() / 8) as usize, bits & (bits - 1))
+    let rest = bits & (bits - 1);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        // A strict subset with a power-of-two difference loses exactly one hit.
+        assert(rest < bits && rest & bits == rest &&
+            (bits ^ rest) & (((bits ^ rest) - 1u64) as u64) == 0)
+            by(bit_vector)
+            requires bits != 0, rest == bits & ((bits - 1u64) as u64);
+    }
+    ((bits.trailing_zeros() / 8) as usize, rest)
 }
 
 // A full byte mask lets LLVM narrow ARM vector comparisons together.

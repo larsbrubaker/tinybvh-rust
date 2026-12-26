@@ -10,6 +10,9 @@ use std::{
 enum Action {
     Scene(usize),
     Builder(usize),
+    Hierarchy(usize),
+    Visualization(usize),
+    Viewpoint(usize),
     Depth(usize),
     Mode(usize),
     Probe(bool),
@@ -41,6 +44,7 @@ struct Layout {
     pending: Option<usize>,
     pinned: bool,
     playing: bool,
+    refined: bool,
     csv: bool,
     comparison: bool,
     sweep: bool,
@@ -64,10 +68,38 @@ impl Explorer {
             match a {
                 Action::Scene(i) => {
                     if i < MODELS.len() {
+                        #[cfg(target_arch = "wasm32")]
+                        platform::remember("scene", MODELS[i].0);
                         self.choose(i)
                     } else {
                         self.loading = None;
                         self.status.clear()
+                    }
+                }
+                Action::Hierarchy(i) | Action::Visualization(i) | Action::Viewpoint(i) => {
+                    if let Scene::Xray(s) = &mut self.scene {
+                        match a {
+                            Action::Hierarchy(_) => s.wide = i == 1,
+                            Action::Visualization(_) => s.heat = i == 1,
+                            _ => s.camera = i,
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let key = match a {
+                                Action::Hierarchy(_) => "xray.wide",
+                                Action::Visualization(_) => "xray.heat",
+                                _ => "xray.camera",
+                            };
+                            platform::remember(key, &i.to_string());
+                        }
+                        if matches!(a, Action::Viewpoint(_)) {
+                            self.reset();
+                        } else {
+                            self.tick = 1;
+                            self.playing = false;
+                            self.dirty = true;
+                        }
+                        self.controls.invalidate();
                     }
                 }
                 Action::Builder(i) => {
@@ -107,7 +139,9 @@ impl Explorer {
                 Action::Reset => self.reset(),
                 Action::Play => self.playing = !self.playing,
                 Action::Step => {
-                    if self.readback.is_none() {
+                    if self.readback.is_none()
+                        && (!matches!(self.scene, Scene::Xray(_)) || self.tick < 8)
+                    {
                         self.playing = false;
                         self.tick += 1;
                         self.dirty = true;
@@ -293,6 +327,38 @@ impl Explorer {
                 .with_font_size(14.)
                 .on_change(move |i| mode.send(Action::Mode(i))),
             );
+        } else if let Scene::Xray(s) = &self.scene {
+            let (wide, heat, camera) = (s.wide, s.heat, s.camera);
+            self.combo(
+                1,
+                vec!["DOBB · Oriented", "MBVH8 · Axis aligned"],
+                wide as usize,
+                Action::Hierarchy,
+            );
+            self.combo(
+                2,
+                vec!["Leaf X-ray", "Traversal heatmap"],
+                heat as usize,
+                Action::Visualization,
+            );
+            self.combo(
+                3,
+                (1..=25).map(|i| format!("Viewpoint {i} of 25")).collect(),
+                camera,
+                Action::Viewpoint,
+            );
+            if heat && self.tick < 8 {
+                self.command(
+                    4,
+                    if self.playing {
+                        "Pause"
+                    } else {
+                        "Refine to 8 samples"
+                    },
+                    || Action::Play,
+                );
+                self.command(5, "Add sample", || Action::Step);
+            }
         } else if matches!(self.id(), "collide" | "pt" | "wavefront")
             || (self.id() == "gpu2" && self.compute.is_some())
         {
@@ -382,6 +448,7 @@ impl Explorer {
             pending: self.loading.as_ref().map(|l| l.0),
             pinned: self.pinned,
             playing: self.playing,
+            refined: matches!(self.scene, Scene::Xray(_)) && self.tick >= 8,
             csv: !self.csv.is_empty(),
             comparison: self.comparison.is_some(),
             sweep: self.sweep.is_some(),
@@ -411,7 +478,15 @@ impl Explorer {
         } else {
             String::new()
         };
-        let status = if self.probe.len() >= 3 && self.id() != "optimizer" {
+        let status = if let Scene::Xray(s) = &self.scene {
+            if !self.status.is_empty() {
+                self.status.clone()
+            } else if s.heat {
+                "Red · nodes     Green · triangles     Blue · boxes".into()
+            } else {
+                "Brighter pixels indicate more leaf tests".into()
+            }
+        } else if self.probe.len() >= 3 && self.id() != "optimizer" {
             format!(
                 "Face {}    Depth {}    {} boxes    {} triangle tests",
                 self.probe[0],
@@ -429,6 +504,16 @@ impl Explorer {
             Scene::Voxel(v) => {
                 count = format!("{} bricks", v.nodes());
                 format!("{} voxels", v.voxels())
+            }
+            Scene::Xray(s) => {
+                let primaries = (self.frame.len() / 4).max(1) as f64;
+                frame = format!("{} spp", self.tick);
+                count = format!("{:.1} box tests / primary", s.work[2] as f64 / primaries);
+                format!(
+                    "{:.1} nodes · {:.1} triangles",
+                    s.work[0] as f64 / primaries,
+                    s.work[1] as f64 / primaries
+                )
             }
             Scene::Path(p) => {
                 frame = format!("{} spp", p.samples());

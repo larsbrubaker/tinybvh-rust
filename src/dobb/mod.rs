@@ -11,6 +11,7 @@ use crate::packed_load::Data;
 mod build;
 mod lut;
 mod protocol;
+mod slabs;
 pub(crate) use build::Decision;
 pub use lut::DobbLut;
 pub(crate) use protocol::ProtocolDobb;
@@ -419,6 +420,25 @@ impl<'a> DobbBvh<'a> {
         options: DobbOptions<impl Alpha>,
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Self {
+        Self::pack_with_source_nodes(tree, options, ctx).0
+    }
+
+    /// Retain the intermediate MBVH8 used by tiny_bvh_dobb_test.cpp.
+    /// The binary tree is compacted, paired and refitted in place. Wide
+    /// leaves refer to its updated primitive permutation, not the packed one.
+    #[cfg(feature = "diagnostics")]
+    pub fn from_bvh_with_source_nodes(
+        tree: &mut Bvh<'a>,
+        options: DobbOptions,
+    ) -> (Self, Vec<WideNode<8>>) {
+        Self::pack_with_source_nodes(tree, options, None)
+    }
+
+    fn pack_with_source_nodes(
+        tree: &mut Bvh<'a>,
+        options: DobbOptions<impl Alpha>,
+        ctx: Option<&crate::BvhContext<'_>>,
+    ) -> (Self, Vec<WideNode<8>>) {
         let threads = options.threads;
         assert!(!tree.spatial, "DOBB cannot refit spatial splits");
         match ctx {
@@ -426,7 +446,10 @@ impl<'a> DobbBvh<'a> {
             None => tree.compact_with_threads(threads),
         }
         let wide = build::widen(tree, threads);
-        Self::pack(tree, &wide, options, tree.costs().traversal)
+        (
+            Self::pack(tree, &wide, options, tree.costs().traversal),
+            wide,
+        )
     }
     /// Convert an ordered MBVH8 of the same geometry with at most three
     /// triangles per leaf. The root must be an interior node. Like a fresh
@@ -622,21 +645,14 @@ impl DobbBvh<'_> {
             } else {
                 world_inv
             };
-            let scale = n.exponent.map(|e| power(e as i32));
+            let (near, mut mask) = n.child_hits(&local, inv);
             let mut slots = [(0usize, 0f32); 8];
             let mut count = 0;
-            // pack() writes a contiguous prefix of nonzero metadata.
-            for s in 0..8 {
-                if n.meta[s] == 0 {
-                    break;
-                }
-                let decode = |v: &[[u8; 8]; 3]| {
-                    std::array::from_fn(|k| n.min[k] + v[k][s] as f32 * scale[k])
-                };
-                let dist = local.slab_distance(decode(&n.lo), decode(&n.hi), inv);
-                if dist >= FAR {
-                    continue;
-                }
+            // Consume low lanes first so equal distances retain C++ slot order.
+            while mask != 0 {
+                let (s, rest) = crate::octant_sort::next_shadow_lane(mask);
+                mask = rest;
+                let dist = near[s];
                 let mut p = count;
                 while !ANY && p > 0 && slots[p - 1].1 > dist {
                     slots[p] = slots[p - 1];

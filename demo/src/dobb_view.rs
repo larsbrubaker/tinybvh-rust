@@ -42,33 +42,5 @@ pub fn render(tree: &DobbBvh<'_>, mesh: &[Triangle]) -> Vec<u8> {
 }
 
 #[cfg(not(test))]
-pub mod view {
-    use super::*;
-    self_cell::self_cell!(
-        struct Scene {
-            owner: Vec<Triangle>,
-            #[covariant]
-            dependent: DobbBvh,
-        }
-    );
-    pub struct DobbView(Scene);
-    impl DobbView {
-        pub fn new(bytes: &[u8]) -> Result<DobbView, String> {
-            if bytes.len() != 4 + 262267 * 48 {
-                return Err("Invalid Sponza mesh".into());
-            }
-            Ok(Self(Scene::new(mesh(bytes), |v| build(v))))
-        }
-        pub fn nodes(&self) -> usize {
-            self.0.borrow_dependent().nodes().len()
-        }
-        pub fn render(&self) -> Vec<u8> {
-            let mut pixels = render(self.0.borrow_dependent(), self.0.borrow_owner());
-            for p in pixels.as_chunks_mut::<4>().0 {
-                p.swap(0, 2);
-                p[3] = 255
-            }
-            pixels
-        }
-    }
-}
+#[path = "dobb_explorer.rs"]
+pub mod view;

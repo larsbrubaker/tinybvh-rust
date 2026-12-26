@@ -125,7 +125,7 @@ impl Scene {
             ),
             Self::Path(s) => (800, s.render(tick)),
             Self::Voxel(s) => (800, s.render()),
-            Self::Xray(s) => (400, s.render()),
+            Self::Xray(s) => (400, s.frame(tick)),
             Self::Dragon(s, ..) => (320, s.preview()),
             Self::Hair(s) => (640, colors(s.trace(640)?.chunks_exact(12).map(|r| r[0]))),
             Self::Tree(s, _) => (800, bytemuck::cast_slice(&s.draw()?).to_vec()),

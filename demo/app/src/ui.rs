@@ -347,9 +347,8 @@ impl Explorer {
             Event::MouseCaptureLost | Event::FocusLost => {
                 self.hud.end_drag();
                 self.hud.pointer(3, 0., 0.);
-                self.hud_drag.clear();
-
-                if self.drag.take().is_some() {
+                let cube_drag = std::mem::take(&mut self.hud_drag) == "Cube";
+                if self.drag.take().is_some() || cube_drag {
                     self.dirty = true;
                 }
             }

@@ -20,6 +20,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 # Instrument the existing traversal for the interactive tester.
 diagnostics = []
 
+[[example]]
+name = "dobb_test"
+required-features = ["diagnostics"]
+
 [[bench]]
 name = "compare"
 harness = false
