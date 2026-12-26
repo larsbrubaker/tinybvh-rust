@@ -45,10 +45,10 @@ With Playwright and Chromium installed, run `node demo/app-test.cjs` for the bro
 cargo test --manifest-path demo/app/Cargo.toml --target-dir demo/target --release --lib -- --include-ignored --test-threads=1
 cargo build --manifest-path demo/app/Cargo.toml --target-dir demo/target --lib --target wasm32-unknown-unknown --release --features frame-tests
 wasm-bindgen --target web --out-dir demo/target/test-web/pkg --no-typescript demo/target/wasm32-unknown-unknown/release/tinybvh_explorer.wasm
-FRAMES=1 METAL=1 DOBB=1 node demo/app-test.cjs
+FRAMES=1 METAL=1 DOBB=1 PT=1 node demo/app-test.cjs
 ```
 
-The browser test routes requests to local fixture files. It compares all first-frame RGBA bytes or ASCII output before the UI overlays and separately compares navigation images. The `oriented_views` native test writes Sponza fixtures for `DOBB=1`, which checks layout and mode changes, refinement, reload, drag and reset. Set `CONTROLS=1` for theme switching and scrolling checks. The Retina test checks the open menu independently on a 2× GPU surface.
+The browser test routes requests to local fixture files. It compares all first-frame RGBA bytes or ASCII output before the UI overlays and separately compares navigation images. The `oriented_views` native test writes Sponza fixtures for `DOBB=1`, which checks layout and mode changes, refinement, reload, drag and reset. Set `PT=1` to compare the path tracer after adding a sample, switching projection, refining and resetting the view. Set `CONTROLS=1` for theme switching and scrolling checks. The Retina test checks the open menu independently on a 2× GPU surface.
 
 ## Mixed GPU instance test
 

@@ -1,3 +1,10 @@
+#[path = "pt.rs"]
+mod pt;
+#[path = "pt_sequence.rs"]
+mod pt_sequence;
+pub use pt::PT_PARTS;
+pub use pt_sequence::render_pt;
+
 #[path = "spheres.rs"]
 mod spheres;
 #[path = "viewer.rs"]
@@ -18,12 +25,12 @@ fn lens_at(_: Vec3, _: Vec3, _: f32) -> Option<Lens> {
     None
 }
 
-struct Pose {
+pub struct Pose {
     eye: Vec3,
     view: Vec3,
 }
 impl Pose {
-    fn load(bytes: &[u8]) -> io::Result<Self> {
+    pub fn load(bytes: &[u8]) -> io::Result<Self> {
         let words: &[u8; 24] = bytes.try_into().map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -49,27 +56,52 @@ impl Pose {
         }
         bytes
     }
-    fn advance(&mut self, step: &spheres::Step) {
-        // UpdateCamera uses the previous frame's basis for every movement and turn.
+    pub fn projection(&self) -> ([Vec3; 5], impl Fn(f32, f32) -> tinybvh_rust::Ray + Sync) {
+        viewer::projection(1., self.eye, self.view, 18.)
+    }
+
+    // In UpdateCamera the six translations and four turns each use the
+    // basis at the start of the tick. Opposing additions round separately.
+    pub fn advance(&mut self, dt: f32, input: [bool; 10]) -> bool {
         let right = unit(cross([0., 1., 0.], self.view));
         let up = scale(cross(self.view, right), 0.8);
-        let dt = step.seconds;
-        for ((axis, speed), sign) in [(right, 10.), (self.view, 10.), (up, 20.)]
-            .into_iter()
-            .zip(step.movement)
+        for ((axis, speed), active) in [
+            (scale(right, -1.), 10.),
+            (right, 10.),
+            (self.view, 10.),
+            (scale(self.view, -1.), 10.),
+            (up, 20.),
+            (scale(up, -1.), 20.),
+        ]
+        .into_iter()
+        .zip(input)
         {
-            if sign != 0 {
-                self.eye = add(self.eye, scale(scale(scale(axis, sign as f32), dt), speed));
+            if active {
+                self.eye = add(self.eye, scale(scale(axis, dt), speed));
             }
         }
-        for ((axis, sign), turn) in [(right, -1.), (right, 1.), (up, -1.), (up, 1.)]
+        for (axis, active) in [scale(right, -1.), right, scale(up, -1.), up]
             .into_iter()
-            .zip(step.turns)
+            .zip(&input[6..])
         {
-            if turn {
-                self.view = unit(add(self.view, scale(scale(axis, sign), dt)));
+            if *active {
+                self.view = unit(add(self.view, scale(axis, dt)));
             }
         }
+        input.into_iter().any(|pressed| pressed)
+    }
+    fn scripted(&mut self, i: usize, pt: bool) -> bool {
+        let step = &spheres::STEPS[i];
+        let [x, z, y] = step.movement;
+        let mut input = [false; 10];
+        input[..6].copy_from_slice(&[x < 0, x > 0, z > 0, z < 0, y > 0, y < 0]);
+        if i == 2 {
+            // All keys held. Viewer and raybundle take only the first
+            // movement per axis, while pt evaluates every branch.
+            input[..6].copy_from_slice(&[true, pt, true, pt, true, pt]);
+        }
+        input[6..].copy_from_slice(&step.turns);
+        self.advance(step.seconds, input)
     }
 }
 
@@ -111,11 +143,8 @@ pub fn render_viewer(
         let (pixels, nodes) = draw(pose.eye, pose.view);
         write(0, pixels, nodes)?;
         if animate {
-            // Viewer and raybundle give A priority over D on the last step.
-            let mut steps = spheres::STEPS;
-            steps[2].movement[0] = -1;
-            for (i, step) in steps.iter().enumerate() {
-                pose.advance(step);
+            for i in 0..spheres::STEPS.len() {
+                pose.scripted(i, false);
                 let (pixels, nodes) = draw(pose.eye, pose.view);
                 write(i + 1, pixels, nodes)?;
             }
@@ -149,7 +178,8 @@ pub fn run(name: &str) -> io::Result<()> {
     let mut save = None;
     let mut cache = None;
     let mut serial = false;
-    let viewer = matches!(name, "viewer" | "raybundle");
+    let viewer = matches!(name, "viewer" | "raybundle" | "pt");
+    let mut reverse = false;
     let bundle = name == "raybundle";
     let mut fused = cfg!(any(target_feature = "fma", target_arch = "aarch64"));
     while let Some(arg) = args.next() {
@@ -164,6 +194,7 @@ pub fn run(name: &str) -> io::Result<()> {
             Some("--camera") if viewer => camera = Some(path()?),
             Some("--save-camera") if viewer => save = Some(path()?),
             Some("--save-bvh") if name == "viewer" => cache = Some(path()?),
+            Some("--reverse-rng") if name == "pt" => reverse = true,
             Some("--serial-build") if name == "viewer" => serial = true,
             Some("--fused") if name == "viewer" => fused = true,
             Some("--unfused") if name == "viewer" => fused = false,
@@ -176,7 +207,7 @@ pub fn run(name: &str) -> io::Result<()> {
         }
     }
     let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cpp-reference/testdata");
-    let room = fs::read(data.join("cryteksponza.bin"))?;
+
     fs::create_dir_all(&out)?;
     let (width, height) = match name {
         "viewer" => (1600, 900),
@@ -206,6 +237,21 @@ pub fn run(name: &str) -> io::Result<()> {
             .save()
             .to_vec()
         };
+        if name == "pt" {
+            let saved = render_pt(&data, &initial, reverse, animate, |i, pass| {
+                debug_assert_eq!(pass.sum.len(), width * height);
+                println!(
+                    "Seed frame {} · {} spp · eye {:?}",
+                    pass.index, pass.samples, pass.camera[0]
+                );
+                write(i, pass.pixels, pass.nodes)
+            })?;
+            if let Some(path) = save {
+                fs::write(path, saved)?;
+            }
+            return Ok(());
+        }
+        let room = fs::read(data.join("cryteksponza.bin"))?;
         let mut file = cache
             .map(fs::File::create)
             .transpose()?
@@ -227,6 +273,7 @@ pub fn run(name: &str) -> io::Result<()> {
         }
         Ok(())
     } else {
+        let room = fs::read(data.join("cryteksponza.bin"))?;
         let bunny = if name.starts_with("instancing") {
             fs::read(data.join("bunny.bin"))?
         } else {

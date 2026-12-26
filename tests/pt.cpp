@@ -1,0 +1,46 @@
+// Drive the original path tracer in a private working directory. Keep the
+// per-pixel floats as well as the display bytes to catch hidden rounding errors.
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#define FENSTER_H
+#define NO_THREADED_BUILDS
+#define TINYBVH_NO_SIMD
+struct fenster { int keys[256] = {}; };
+void fenster_update_title(fenster*, const char*) {}
+#include "examples/tiny_bvh_pt.cpp"
+
+int main() {
+    Init();
+    threadCount = threadCount ? threadCount : 1;
+    unsigned a = 47, b = 47;
+    bvhvec3 probe(RandomFloat(a), 0, RandomFloat(a));
+    std::ofstream out("frames.bin", std::ios::binary);
+    out.put(probe.x != RandomFloat(b));
+    constexpr int count = SCRWIDTH * SCRHEIGHT;
+    std::vector<uint32_t> pixels(count);
+    static_assert(sizeof(bvhvec3) == 12);
+    for (const char* keys : {"", "", "AWR\024\021", "", "DSF\023\022", "ADWSRF\024\023\021\022", "", ""}) {
+        fenster f;
+        while (*keys) f.keys[int(*keys++)] = 1;
+        Tick(1.f / 32, f, pixels.data());
+        const int state[] = { frameIdx, spp - 1 };
+        out.write((const char*)state, sizeof(state));
+        for (auto v : {eye, view, p1, p2, p3}) out.write((const char*)&v, sizeof(v));
+        out.write((const char*)accumulator, sizeof(accumulator));
+        out.write((const char*)pixels.data(), count * 4);
+    }
+    Shutdown();
+    // Probe every simultaneous combination, including zero duration, without
+    // writing another camera file or tracing another 1,024 full frames.
+    const int inputs[] = {'A','D','W','S','R','F',20,19,17,18};
+    for (int mask = 0; mask < 1024; mask++) {
+        fenster f;
+        for (int i = 0; i < 10; i++) f.keys[inputs[i]] = (mask >> i) & 1;
+        out.put(UpdateCamera(float(mask % 17) / 503.f, f));
+        for (auto v : {eye, view, p1, p2, p3}) out.write((const char*)&v, sizeof(v));
+    }
+    free64(tris);
+    return out.flush() ? 0 : 1;
+}

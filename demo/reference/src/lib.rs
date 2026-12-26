@@ -313,6 +313,10 @@ impl PathTracer {
         self.0.nodes()
     }
     pub fn render(&mut self, tick: u32) -> Vec<u8> {
+        // The legacy worker replays a saved pose from its first sample.
+        if tick == 1 {
+            self.0.reset();
+        }
         self.0.render(tick)
     }
 }

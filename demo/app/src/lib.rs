@@ -273,6 +273,9 @@ impl Explorer {
         Ok(())
     }
     fn reset(&mut self) {
+        if let Scene::Path(s) = &mut self.scene {
+            s.reset();
+        }
         self.hud.reset(scene::kind(self.id()));
         if let Scene::Xray(s) = &self.scene {
             if s.camera != 0 {

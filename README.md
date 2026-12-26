@@ -342,7 +342,15 @@ Images go to `target/viewer/` and `target/raybundle/`. Add `--save-bvh target/bi
 
 Example 11 builds the upstream AMD BOX32 buffer from 8,192 triangles with spatial splits. The WebGPU shader decodes it in software and traces the same 1,024 rays as Example 07. The tests check the packed buffer against C++ and the hit records against the C++ host traversal. Native AMD hardware instructions still require device validation.
 
-Example 12 loads nine meshes on demand (78 MiB of geometry, 1,697,195 triangles). Select **Add sample** for one pass or **Refine** to keep sampling. Each pass estimates direct light and traces two diffuse bounces. Moving the camera starts a new accumulation. Refreshing restores the view and starts paused at one sample. Native and browser tests compare both initial 800 × 600 frames with the upstream [path tracer](https://github.com/jbikker/tinybvh/blob/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2/examples/tiny_bvh_pt.cpp).
+Example 12 loads nine meshes on demand (78 MiB of geometry, 1,697,195 triangles). Select **Add sample** for one pass or **Refine** to keep sampling. Each pass estimates direct light and traces two diffuse bounces. A camera move clears the light sums and keeps the current random seed for that frame. **Reset view** also restarts the seed sequence.
+
+Run the [path tracer](examples/pt.rs) from a checkout to save eight 800 × 600 images, including three camera moves and progressive samples between poses.
+
+```sh
+cargo run --release --example pt -- --sequence --save-camera target/pt-camera.bin
+```
+
+Use `--camera FILE` to start from a viewer or path tracer camera. The images go to `target/pt/` by default. Use `--reverse-rng` for C++ compilers that evaluate the random vector components from right to left. The [comparison test](tests/pt.rs) probes the compiler and checks the floating-point light sums and displayed pixels against the [upstream path tracer](https://github.com/jbikker/tinybvh/blob/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2/examples/tiny_bvh_pt.cpp).
 
 Example 13 loads the upstream voxel car. The grid stores 44,692 colored voxels in 8 × 8 × 8 bricks. A ray can skip an empty group of 64 bricks in a single step. The browser and native tests compare all 480,000 pixels of the original camera view. The C++ test driver needs zlib headers and the tests use gzip to unpack the same grid.
 

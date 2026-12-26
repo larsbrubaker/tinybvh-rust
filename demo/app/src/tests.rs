@@ -102,6 +102,31 @@ fn reference_frames() {
         if !matches!(app.scene, Scene::Ascii(..)) {
             std::fs::write(cubes.join(id), app.hud.paint()).unwrap();
         }
+        if id == "pt" {
+            let sequence = dir.with_file_name("pt");
+            std::fs::create_dir_all(&sequence).unwrap();
+            let initial = app.frame.clone();
+            for (name, samples) in [("step", 2), ("ortho", 1), ("refine", 2), ("reset", 1)] {
+                match name {
+                    "ortho" => {
+                        assert!(app.hud.shortcut('o'));
+                        app.change();
+                    }
+                    "reset" => app.reset(),
+                    _ => {
+                        app.tick += 1;
+                        app.dirty = true;
+                    }
+                }
+                app.poll().unwrap();
+                let Scene::Path(scene) = &app.scene else {
+                    unreachable!()
+                };
+                assert_eq!(scene.samples(), samples);
+                assert_eq!(app.frame == initial, name == "reset");
+                std::fs::write(sequence.join(name), app.frame.as_slice()).unwrap();
+            }
+        }
     }
 }
 

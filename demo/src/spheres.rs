@@ -142,6 +142,8 @@ pub mod view {
     }
 }
 
+#[path = "../../examples/common/pt.rs"]
+mod path_kernel;
 #[path = "pt.rs"]
 pub mod pt;
 

@@ -13,7 +13,7 @@ const assert=require('node:assert/strict');
  page.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.error(m.text())}});
  await page.route('**/*',async route=>{
  const u=new URL(route.request().url());
- const file=process.env.FRAMES&&u.pathname.startsWith('/pkg/')?path.join(__dirname,'target/test-web',u.pathname):(u.pathname.startsWith('/frames/')||u.pathname.startsWith('/cubes/')||u.pathname.startsWith('/dobb/'))?path.join(__dirname,'target',u.pathname):u.hostname==='localhost'?path.join(__dirname,'site',u.pathname==='/'?'index.html':u.pathname):path.join(__dirname,'../cpp-reference/testdata',u.pathname.split('/testdata/').pop());
+ const file=process.env.FRAMES&&u.pathname.startsWith('/pkg/')?path.join(__dirname,'target/test-web',u.pathname):(u.pathname.startsWith('/frames/')||u.pathname.startsWith('/cubes/')||u.pathname.startsWith('/dobb/')||u.pathname.startsWith('/pt/'))?path.join(__dirname,'target',u.pathname):u.hostname==='localhost'?path.join(__dirname,'site',u.pathname==='/'?'index.html':u.pathname):path.join(__dirname,'../cpp-reference/testdata',u.pathname.split('/testdata/').pop());
  await route.fulfill({path:file,headers:{'Access-Control-Allow-Origin':'*'}});
  });
  await page.goto('http://localhost/');
@@ -82,11 +82,10 @@ const assert=require('node:assert/strict');
  return [different,max,actual.length,expected.length,cubeDiff];
  },id);
  if(process.env.SHOTS&&['optimizer','pt','voxel','wavefront'].includes(id))await snap(id);
- if(process.env.DOBB&&id==='xray'){
  const check=async name=>{
-   await page.evaluate(async name=>{
+   await page.evaluate(async ({id,name})=>{
      const api=await import('./pkg/tinybvh_explorer.js');
-     const expected=new Uint8Array(await (await fetch('/dobb/'+name)).arrayBuffer());
+     const expected=new Uint8Array(await (await fetch((id==='pt'?'/pt/':'/dobb/')+name)).arrayBuffer());
      const start=performance.now();
      for(;;){
        await new Promise(r=>setTimeout(r,100));
@@ -99,9 +98,16 @@ const assert=require('node:assert/strict');
        if(first===-1&&actual.length===expected.length)return;
        if(performance.now()-start>45000)throw Error(name+' differs at '+first+' '+actual[first]+' vs '+expected[first]+' '+JSON.stringify({...localStorage}));
      }
-   },name);
-   console.log('Matched Sponza',name);
+   },{id,name});
+   console.log('Matched',id,name);
  };
+ if(process.env.PT&&id==='pt'){
+   await page.mouse.click(1010,171);await check('step');
+   await page.keyboard.press('o');await check('ortho');
+   await page.mouse.click(1010,171);await check('refine');
+   await page.keyboard.press('Home');await check('reset');
+ }
+ if(process.env.DOBB&&id==='xray'){
  const select=async(y,row)=>{
    await page.mouse.click(1010,y);
    await page.waitForTimeout(250);

@@ -19,6 +19,14 @@ pub(crate) fn camera_at(
     view: Vec3,
     focus: f32,
 ) -> impl Fn(f32, f32) -> Ray + Sync {
+    projection(aspect, eye, view, focus).1
+}
+pub(crate) fn projection(
+    aspect: f32,
+    eye: Vec3,
+    view: Vec3,
+    focus: f32,
+) -> ([Vec3; 5], impl Fn(f32, f32) -> Ray + Sync) {
     let basis = |v| {
         let right = unit(cross([0., 1., 0.], v));
         (right, scale(cross(v, right), 0.8))
@@ -34,7 +42,7 @@ pub(crate) fn camera_at(
     let p2 = add(add(center, across), up);
     let p3 = sub(sub(center, across), up);
     let (du, dv) = (sub(p2, p1), sub(p3, p1));
-    move |u, v| {
+    ([eye, view, p1, p2, p3], move |u, v| {
         if ortho {
             return Ray::new(
                 add(eye, add(scale(across, 2. * u - 1.), scale(up, 1. - 2. * v))),
@@ -44,7 +52,7 @@ pub(crate) fn camera_at(
         }
         let p = add(add(p1, scale(du, u)), scale(dv, v));
         Ray::new(eye, unit(sub(p, eye)), FAR)
-    }
+    })
 }
 pub(super) fn draw_at(tree: &Bvh<'_>, fused: bool, eye: Vec3, view: Vec3) -> (Vec<u8>, usize) {
     let primary = camera_at(1600. / 900., eye, view, 18.);

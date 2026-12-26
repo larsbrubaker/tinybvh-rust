@@ -6,17 +6,7 @@ pub type Files = HashMap<&'static str, Vec<u8>>;
 pub type Pending = Receiver<Result<Files, String>>;
 pub const SPONZA: &str = "cryteksponza.bin";
 pub const NOISE: &str = "blue_noise_128x128x8_2d.raw";
-pub const PARTS: [&str; 9] = [
-    SPONZA,
-    "dragon.bin",
-    "lucy.bin",
-    "bunny.bin",
-    "legocar.bin",
-    "armadillo.bin",
-    "xyzrgb_dragon.bin",
-    "suzanne.bin",
-    "head.bin",
-];
+pub use tinybvh_demo::spheres::pt::PT_PARTS as PARTS;
 pub const TREE: [&str; 7] = [
     "sky_15.hdr",
     "mangotree/scene.gltf",
