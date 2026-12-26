@@ -8,10 +8,11 @@ using namespace tinybvh;
 
 template<int M, class F, class I, class V> void compare() {
     using Cpu = std::conditional_t<M == 4, impl::BVH4_CPU<F,I>, impl::BVH8_CPU<F,I>>;
-    for (I n : {1, 37, 4097, 257, 69630}) {
+    for (bool quads : {true, false}) for (I n : {1, 37, 4097, 257, 69630}) {
         BVHContext ctx;
         ctx.malloc = [](size_t bytes, void*) { return memset(malloc64(bytes), 0, bytes); };
         Cpu cpu(ctx);
+        cpu.lQuads = quads;
         cpu.settings.enableThreading = false;
 #if defined(BVH_USENEON) || defined(BVH_USEAVX2)
         cpu.settings.useSIMDifavailable = n == 69630;
@@ -53,7 +54,18 @@ template<int M, class F, class I, class V> void compare() {
         else if (n == 257) cpu.BuildHQ(v.data(), n);
         else cpu.Build(v.data(), n);
         auto dump = [&]() { snapshot<M,F>(cpu); };
+        auto& wide = [&]() -> auto& {
+            if constexpr (M == 4) return cpu.bvh4;
+            else return cpu.bvh8;
+        }();
+        if (wide.bvh.lQuads || wide.lQuads != quads) std::abort();
         dump();
+        if (!quads) {
+            if (n == 257) cpu.Optimize(3, 8);
+            else cpu.Refit();
+            dump();
+            continue;
+        }
         if (n == 257) {
             cpu.Optimize(3, 8); dump();
             cpu.lQuads = false;

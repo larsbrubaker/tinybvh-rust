@@ -90,23 +90,48 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     /// Build the binary tree and collapse it using the same SAH weights.
     /// The CPU layout forces splits and caps SBVH leaves at four primitives.
     pub fn build_configured(mesh: &[Triangle], settings: BuildSettings) -> Self {
-        Self::configured(Geometry::Soup(mesh), settings)
+        Self::build_with_leaf_quads(mesh, settings, true)
     }
     pub fn build_indexed_configured(
         vertices: &[Vec3],
         faces: &[[Index; 3]],
         settings: BuildSettings,
     ) -> Self {
-        Self::configured(Geometry::Indexed(vertices, faces), settings)
+        Self::build_indexed_with_leaf_quads(vertices, faces, settings, true)
     }
     pub fn build_strided_configured(
         vertices: super::VertexSlice<'_>,
         faces: Option<&[[Index; 3]]>,
         settings: BuildSettings,
     ) -> Self {
+        Self::build_strided_with_leaf_quads(vertices, faces, settings, true)
+    }
+    /// Set the CPU destination's BVHBase::lQuads before Build or BuildHQ.
+    /// When false, collapse charges for the actual triangle count. Leaves
+    /// still hold up to four triangles. The binary builder is unaffected.
+    pub fn build_with_leaf_quads(mesh: &[Triangle], settings: BuildSettings, quads: bool) -> Self {
+        Self::configured(Geometry::Soup(mesh), settings, quads)
+    }
+    /// Indexed variant of [Self::build_with_leaf_quads].
+    pub fn build_indexed_with_leaf_quads(
+        vertices: &[Vec3],
+        faces: &[[Index; 3]],
+        settings: BuildSettings,
+        quads: bool,
+    ) -> Self {
+        Self::configured(Geometry::Indexed(vertices, faces), settings, quads)
+    }
+    /// Interleaved variant of [Self::build_with_leaf_quads].
+    pub fn build_strided_with_leaf_quads(
+        vertices: super::VertexSlice<'_>,
+        faces: Option<&[[Index; 3]]>,
+        settings: BuildSettings,
+        quads: bool,
+    ) -> Self {
         Self::configured(
             Geometry::Strided(vertices, faces.map(Faces::Native)),
             settings,
+            quads,
         )
     }
     fn binary(g: Geometry<'_>, settings: BuildSettings) -> Bvh<'_> {
@@ -123,12 +148,16 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             },
         )
     }
-    fn configured(g: Geometry<'_>, settings: BuildSettings) -> Self {
+    fn configured(g: Geometry<'_>, settings: BuildSettings, quads: bool) -> Self {
         let mut tree = Self::binary(g, settings);
-        let wide = Self::cpu_wide(
+        let wide = Mbvh::<M>::for_cpu_layout_with_pool(
             &mut tree,
-            settings.threads,
-            settings.costs,
+            super::WideOptions {
+                quads,
+                costs: settings.costs,
+                threads: settings.threads,
+                ..Default::default()
+            },
             settings.minimize_mem_use,
         );
         if settings.discard_intermediates {
@@ -144,6 +173,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
             Vec::new(),
         );
         packed.info.saved_settings = Some(Box::new(settings.into()));
+        packed.info.set_cpu_leaf_quads(quads);
         packed
     }
     /// Whether this CPU destination prices leaves in groups of four.
@@ -295,18 +325,6 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     ) -> Self {
         let wide = Mbvh::<M>::for_cpu_with_costs(tree, threads, costs);
         Self::pack_into(tree, &wide, threads, opacity, costs, Vec::new())
-    }
-    fn cpu_wide(tree: &mut Bvh<'_>, threads: usize, costs: SahCosts, minimize: bool) -> Mbvh<M> {
-        Mbvh::for_cpu_layout_with_pool(
-            tree,
-            super::WideOptions {
-                quads: true,
-                costs,
-                threads,
-                ..Default::default()
-            },
-            minimize,
-        )
     }
     /// Convert a caller-owned wide tree in place. Its binary and wide pools
     /// stay with the caller even if the destination requests discard.

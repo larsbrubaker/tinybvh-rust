@@ -398,13 +398,16 @@ pub(crate) fn mask_start(cap: usize, first: usize, count: usize, depth: u32) -> 
 }
 
 // The SBVH fragment budget is at most 1.5 times the input length,
-// which is bounded by one third of the index range.
+// which is bounded by one third of the index range. Packed CPU collapse
+// also uses this price for candidate leaves of one to four triangles.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     requires count <= u64::MAX - 3,
     ensures
         !quads ==> r == count,
         quads ==> r == ((count + 3) / 4) * 4,
+        1 <= count <= 4 ==> r == (if quads { 4int } else { count as int }),
+        (r != count) == (quads && count % 4 != 0),
         count <= r <= count + 3,
         (r == 0) == (count == 0),
 ))]

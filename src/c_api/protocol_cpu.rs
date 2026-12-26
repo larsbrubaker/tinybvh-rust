@@ -82,6 +82,7 @@ where
             let mut cpu = DynamicCpuBvh::from_configured_binary(
                 binary,
                 build,
+                true, // C handles use the default CPU leaf pricing.
                 Some(&header.context.unwrap_or_default()),
             )
             .map_err(|e| {

@@ -89,7 +89,7 @@ The layouts share 21 declarations each. BVH4_CPU adds two bundle queries.
 
 | C++ operations | Count per layout | Rust coverage and limits |
 | --- | ---: | --- |
-| `Build`, `BuildHQ` | 8 | The [wide oracle](tests/wide.cpp) and [Rust comparisons](tests/support/wide.rs) exercise triangle soup, indexed, strided and indexed strided inputs. |
+| `Build`, `BuildHQ` | 8 | The [wide oracle](tests/wide.cpp) and [Rust comparisons](tests/support/wide.rs) exercise triangle soup, indexed, strided and indexed strided inputs with both leaf pricing modes. [Initial builds and edits](tests/support/dynamic.rs) check that the binary tree keeps its own pricing. |
 | `Save`, `Load` | 3 | [Cache exchange](tests/cache.rs) and [member reloads](tests/cpu_reload.rs) cover both widths. |
 | `operator=`, `ConvertFrom`, `Optimize`, `Refit`, `SAHCost` | 5 | [Conversion](tests/cpu_conversion.rs), [dynamic edits](tests/dynamic.rs), [caller-scheduled refit and optimization](tests/cpu_refit_context.rs) and [subtree costs](tests/packed_sah.rs) exercise owned sources. [External edits](tests/external_cpu.rs) compare both destination leaf pricing modes, source costs, primitive order, wide counts, packed bytes and rays after conversion, refit and optimization. [Memory settings](tests/memory_settings.rs) compare retained pools and cache fields. |
 | `EmitNode` | 1 | [Direct emission](tests/emit_node.rs) checks shifted addresses, sparse children, leaf no-ops and BVH8 null leaves. [Invalid ranges](tests/emit_limits.rs) are rejected before writing. |

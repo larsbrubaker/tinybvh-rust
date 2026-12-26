@@ -17,36 +17,65 @@ pub struct DynamicCpuBvh<'a, const M: usize> {
 
 impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     pub fn build(mesh: &'a [Triangle], settings: BuildSettings) -> Self {
-        Self::configured(Geometry::Soup(mesh), settings)
+        Self::build_with_leaf_quads(mesh, settings, true)
     }
     pub fn build_indexed(
         vertices: &'a [Vec3],
         faces: &'a [[Index; 3]],
         settings: BuildSettings,
     ) -> Self {
-        Self::configured(Geometry::Indexed(vertices, faces), settings)
+        Self::build_indexed_with_leaf_quads(vertices, faces, settings, true)
     }
     pub fn build_strided(
         vertices: VertexSlice<'a>,
         faces: Option<&'a [[Index; 3]]>,
         settings: BuildSettings,
     ) -> Self {
+        Self::build_strided_with_leaf_quads(vertices, faces, settings, true)
+    }
+    /// Set the CPU destination's BVHBase::lQuads before Build or BuildHQ.
+    /// When false, collapse charges for the actual triangle count. Leaves
+    /// still hold up to four triangles. The binary builder is unaffected.
+    pub fn build_with_leaf_quads(
+        mesh: &'a [Triangle],
+        settings: BuildSettings,
+        quads: bool,
+    ) -> Self {
+        Self::configured(Geometry::Soup(mesh), settings, quads)
+    }
+    /// Indexed variant of [Self::build_with_leaf_quads].
+    pub fn build_indexed_with_leaf_quads(
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        settings: BuildSettings,
+        quads: bool,
+    ) -> Self {
+        Self::configured(Geometry::Indexed(vertices, faces), settings, quads)
+    }
+    /// Interleaved variant of [Self::build_with_leaf_quads].
+    pub fn build_strided_with_leaf_quads(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        settings: BuildSettings,
+        quads: bool,
+    ) -> Self {
         Self::configured(
             Geometry::Strided(vertices, faces.map(Faces::Native)),
             settings,
+            quads,
         )
     }
-    fn configured(g: Geometry<'a>, settings: BuildSettings) -> Self {
+    fn configured(g: Geometry<'a>, settings: BuildSettings, quads: bool) -> Self {
         let threads = settings.threads;
         if settings.discard_intermediates {
             return Self {
                 source: None,
-                packed: CpuBvh::configured(g, settings),
+                packed: CpuBvh::configured(g, settings, quads),
                 threads: PackThreads::new(threads),
             };
         }
         let binary = CpuBvh::<M>::binary(g, settings);
-        Self::from_configured_binary(binary, settings, None)
+        Self::from_configured_binary(binary, settings, quads, None)
             .expect("native conversion uses a growable stack")
     }
 
@@ -54,10 +83,12 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     pub(crate) fn from_configured_binary(
         binary: Bvh<'a>,
         settings: BuildSettings,
+        quads: bool,
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Result<Self, crate::convert_tasks::TooDeep> {
-        let mut result = Self::from_bvh_in(binary, settings.threads, ctx)?;
+        let mut result = Self::from_bvh_in(binary, settings.threads, quads, ctx)?;
         result.set_destination_settings(settings);
+        result.set_leaf_quads(quads);
         if settings.discard_intermediates {
             result.discard_source();
         }
@@ -85,17 +116,19 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
 
     /// Take ownership of an existing triangle tree and retain its costs.
     pub fn from_bvh(binary: Bvh<'a>, threads: usize) -> Self {
-        Self::from_bvh_in(binary, threads, None).expect("native conversion uses a growable stack")
+        Self::from_bvh_in(binary, threads, true, None)
+            .expect("native conversion uses a growable stack")
     }
 
     fn from_bvh_in(
         mut binary: Bvh<'a>,
         threads: usize,
+        quads: bool,
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Result<Self, crate::convert_tasks::TooDeep> {
         binary.ensure_ordered(threads, ctx);
         binary.split_leaves(4);
-        let source = DynamicMbvh::from_bvh_in(binary, 4, true, threads, ctx)?;
+        let source = DynamicMbvh::from_bvh_in(binary, 4, quads, threads, ctx)?;
         let packed = CpuBvh::pack_using(
             source.binary(),
             source.wide(),

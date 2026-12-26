@@ -42,18 +42,21 @@ void compare(){
             std::vector<Record> records;
             for(const V& point:vertices)records.push_back({point,{F(-20),F(17),F(2),F(9)}});
             typename B::Slice view(&records[0].point,n*3,sizeof(Record));
-            for(int k=0;k<6;k++){
+            for(int k=0;k<14;k++){
                 Cpu alt(ctx);
                 configure(alt);
+                alt.lQuads=k<6;
                 alt.settings.enableThreading=false;
                 alt.settings.useSIMDifavailable=false;
-                switch(k){
+                switch(k<6 ? k : k-6){
                     case 0:alt.Build(view);break;
                     case 1:alt.Build(view,idx.data(),n);break;
                     case 2:alt.BuildHQ(view);break;
                     case 3:alt.BuildHQ(view,idx.data(),n);break;
                     case 4:alt.BuildHQ(vertices.data(),idx.data(),n);break;
-                    default:alt.BuildHQ(vertices.data(),n);
+                    case 5:alt.BuildHQ(vertices.data(),n);break;
+                    case 6:alt.Build(vertices.data(),idx.data(),n);break;
+                    default:alt.Build(vertices.data(),n);
                 }
                 emit(alt.usedBlocks);
                 if constexpr(M==4)fwrite(alt.bvh4Data,64,alt.usedBlocks,stdout);

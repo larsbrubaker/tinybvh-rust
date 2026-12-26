@@ -32,6 +32,12 @@ fn refit<'a, const M: usize>(
 }
 
 pub fn compare<const M: usize>(input: &mut impl Read, kernel: CpuKernel) {
+    for quads in [true, false] {
+        compare_pricing::<M>(input, kernel, quads);
+    }
+}
+
+fn compare_pricing<const M: usize>(input: &mut impl Read, kernel: CpuKernel, quads: bool) {
     for n in [1, 37, 4097, 257, 69630] {
         let original = mesh(n);
         let mut moved = original.clone();
@@ -72,23 +78,94 @@ pub fn compare<const M: usize>(input: &mut impl Read, kernel: CpuKernel) {
             ..Default::default()
         };
         type Tree<'a, const W: usize> = b::DynamicCpuBvh<'a, W>;
-        let mut tree = match n {
-            37 => Tree::<M>::build_indexed(original.as_flattened(), &faces, cfg),
-            4097 => Tree::<M>::build_strided(
+        let build = |settings| match n {
+            37 => Tree::<M>::build_indexed_with_leaf_quads(
+                original.as_flattened(),
+                &faces,
+                settings,
+                quads,
+            ),
+            4097 => Tree::<M>::build_strided_with_leaf_quads(
                 b::VertexSlice::new(&records, n * 3, stride).unwrap(),
                 Some(&faces),
-                cfg,
+                settings,
+                quads,
             ),
-            _ => Tree::<M>::build(&original, cfg),
+            _ => Tree::<M>::build_with_leaf_quads(&original, settings, quads),
         };
+        let mut tree = if quads {
+            match n {
+                37 => Tree::<M>::build_indexed(original.as_flattened(), &faces, cfg),
+                4097 => Tree::<M>::build_strided(
+                    b::VertexSlice::new(&records, n * 3, stride).unwrap(),
+                    Some(&faces),
+                    cfg,
+                ),
+                _ => Tree::<M>::build(&original, cfg),
+            }
+        } else {
+            build(cfg)
+        };
+        assert_eq!(tree.packed().leaf_quads(), quads);
+        assert!(!tree.binary().leaf_quads());
         tree.set_kernel(kernel);
         snapshot(input, tree.packed(), n, "initial");
+        if !quads {
+            // The same input must produce identical traversal blocks even
+            // when no editable hierarchy survives the initial collapse.
+            let check = |packed: &b::CpuBvh<'_, M>| {
+                assert!(!packed.leaf_quads());
+                assert_eq!(
+                    packed.sah_cost().to_bits(),
+                    tree.packed().sah_cost().to_bits()
+                );
+                assert_eq!(packed.lines(), tree.packed().lines());
+                let mut bytes = Vec::new();
+                packed.save(&mut bytes).unwrap();
+                assert!(!b::CpuBvh::<M>::load(&bytes).unwrap().leaf_quads());
+            };
+            let discarded = build(BuildSettings {
+                discard_intermediates: true,
+                ..cfg
+            });
+            assert!(discarded.intermediates().is_none());
+            check(discarded.packed());
+            type Packed<'a, const W: usize> = b::CpuBvh<'a, W>;
+            let packed = match n {
+                37 => Packed::<M>::build_indexed_with_leaf_quads(
+                    original.as_flattened(),
+                    &faces,
+                    cfg,
+                    false,
+                ),
+                4097 => Packed::<M>::build_strided_with_leaf_quads(
+                    b::VertexSlice::new(&records, n * 3, stride).unwrap(),
+                    Some(&faces),
+                    cfg,
+                    false,
+                ),
+                _ => Packed::<M>::build_with_leaf_quads(&original, cfg, false),
+            };
+            check(&packed);
+            if n == 257 {
+                tree.optimize(3, 8);
+            } else {
+                refit(&mut tree, &original, &faces, &records, stride);
+            }
+            snapshot(input, tree.packed(), n, "unrounded maintenance");
+            continue;
+        }
         if n == 257 {
             tree.optimize(3, 8);
             snapshot(input, tree.packed(), n, "spatial optimize");
             tree.set_leaf_quads(false);
             tree.optimize(1, 8);
-            snapshot(input, tree.packed(), n, "spatial optimize without quad pricing");
+            snapshot(
+                input,
+                tree.packed(),
+                n,
+                "spatial optimize without quad pricing",
+            );
             continue;
         }
         let ids = tree.binary().primitive_indices().to_vec();
@@ -122,7 +199,9 @@ pub fn compare<const M: usize>(input: &mut impl Read, kernel: CpuKernel) {
             tree.set_leaf_quads(true);
             refit(&mut tree, &original, &faces, &records, stride);
             snapshot(input, tree.packed(), n, "restore quad pricing");
-            assert!(b::CpuBvh::<M>::load(&save(tree.packed())).unwrap().leaf_quads());
+            assert!(b::CpuBvh::<M>::load(&save(tree.packed()))
+                .unwrap()
+                .leaf_quads());
         }
     }
 }

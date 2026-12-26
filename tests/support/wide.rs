@@ -102,7 +102,19 @@ fn compare_weights<const M: usize>(
                     b::CpuBvh::<M>::build_hq(&mesh, 4),
                 ]
             };
-            for (k, alt) in variants.into_iter().enumerate() {
+            type Cpu<'a, const W: usize> = b::CpuBvh<'a, W>;
+            let exact = [
+                Cpu::<M>::build_strided_with_leaf_quads(v, None, cfg, false),
+                Cpu::<M>::build_strided_with_leaf_quads(v, Some(&faces), cfg, false),
+                Cpu::<M>::build_strided_with_leaf_quads(v, None, hq, false),
+                Cpu::<M>::build_strided_with_leaf_quads(v, Some(&faces), hq, false),
+                Cpu::<M>::build_indexed_with_leaf_quads(mesh.as_flattened(), &faces, hq, false),
+                Cpu::<M>::build_with_leaf_quads(&mesh, hq, false),
+                Cpu::<M>::build_indexed_with_leaf_quads(mesh.as_flattened(), &faces, cfg, false),
+                Cpu::<M>::build_with_leaf_quads(&mesh, cfg, false),
+            ];
+            for (k, alt) in variants.into_iter().chain(exact).enumerate() {
+                assert_eq!(alt.leaf_quads(), k < 6);
                 let (count, rest) = input.split_at(4);
                 assert_eq!(
                     u32::from_ne_bytes(count.try_into().unwrap()) as usize,
