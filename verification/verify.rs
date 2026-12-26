@@ -4,6 +4,7 @@
 #[path="../examples/common/bundle_offset.rs"] mod bundle_offset;
 #[path="../examples/common/scanline.rs"] mod sphere_scanline;
 #[path="../examples/dobb_test/tile.rs"] mod dobb_tile;
+#[path="../examples/speedtest/grid.rs"] mod speed_grid;
 #[path="../demo/src/dobb_preview.rs"] mod dobb_preview;
 #[path="../demo/scene/src/opacity.rs"]
 mod scene_opacity;

@@ -23,6 +23,19 @@ fn x86_packed_kernels() {
 }
 
 fn exercise(kernel: CpuKernel) {
+    run(kernel, false);
+}
+
+#[test]
+fn sponza_builder_reports() {
+    let kernel = CpuKernel::native();
+    run(kernel, true);
+    if !cfg!(debug_assertions) && kernel != CpuKernel::Scalar {
+        run(CpuKernel::Scalar, true);
+    }
+}
+
+fn run(kernel: CpuKernel, builders: bool) {
     let src = fs::read_to_string("cpp-reference/examples/tiny_bvh_speedtest.cpp").unwrap();
     let defs = &src[src.find("#define SCRWIDTH").unwrap()..src.find("// GPU ray tracing").unwrap()];
     let view = &src
@@ -33,7 +46,10 @@ fn exercise(kernel: CpuKernel) {
         .find("for (int ty = 0; ty < SCRHEIGHT / 4; ty++)")
         .unwrap()..];
     let tile = tile.trim().strip_suffix('}').unwrap();
-    let base = format!("target/speedtest-{}-{kernel:?}", std::process::id());
+    let base = format!(
+        "target/speedtest-{}-{kernel:?}-{builders}",
+        std::process::id()
+    );
     let camera = format!("{base}.inc");
     let section = |begin: &str, end: &str| {
         let start = src.find(begin).unwrap();
@@ -46,12 +62,20 @@ fn exercise(kernel: CpuKernel) {
         "// estimate correct shadow ray epsilon",
         "#ifdef TRAVERSE_2WAY_ST",
     );
-    fs::write(&camera, format!("#if PART == 0\n{rng}\n{trace}\n#elif PART == 1\n{defs}\n{view}\n{tile}\n#elif PART == 2\n{diffuse}\n{shadow}\n#endif\n")).unwrap();
+    let builds = section("#ifdef BUILD_MIDPOINT", "#if defined MADMAN_BUILD_FAST");
+    let optimized = section(
+        "#if defined TRAVERSE_OPTIMIZED_ST",
+        "#ifdef TRAVERSE_8WAY_OPTIMIZED",
+    );
+    let optimize = !cfg!(debug_assertions) && kernel == CpuKernel::native();
+    fs::write(&camera, format!("#if PART == 0\n{rng}\n{trace}\n#elif PART == 1\n{defs}\n{view}\n{tile}\n#elif PART == 2\n{diffuse}\n{shadow}\n#elif PART == 3\n{builds}\n#elif PART == 4\n{optimized}\n#endif\n")).unwrap();
     let include = format!(
         "-DSPEEDTEST_CAMERA=\"{}\"",
         fs::canonicalize(&camera).unwrap().display()
     );
     let status = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+        .args(optimize.then_some("-DSPEED_OPT"))
+        .args(builders.then_some("-DSPEED_BUILD"))
         .args(kernels::flags(kernel))
         .args([
             "-std=c++17",
@@ -86,6 +110,20 @@ fn exercise(kernel: CpuKernel) {
         threads: 1,
         ..Default::default()
     };
+    if builders {
+        let mut reports = Vec::new();
+        input.read_to_end(&mut reports).unwrap();
+        for threads in [1, 4] {
+            if threads > 1 && cfg!(debug_assertions) {
+                break;
+            }
+            let settings = BuildSettings { threads, ..cfg };
+            check_reports(&mesh, settings, fused, optimize, &reports);
+        }
+        assert!(child.wait().unwrap().success());
+        fs::remove_file(base).unwrap();
+        return;
+    }
     let (tree, stats) = scene::refits(&mesh, cfg);
     for (_, _, sah) in stats {
         assert_eq!(word(), sah.to_bits());
@@ -160,10 +198,53 @@ fn exercise(kernel: CpuKernel) {
         fused,
         |layout| compare(&mut input, layout, &batches, true),
     );
+    if optimize {
+        scene::optimized_eight(&mesh, cfg, kernel, |layout| {
+            compare(&mut input, layout, &batches, true)
+        });
+    }
     assert_eq!(input.read(&mut [0]).unwrap(), 0);
     let status = child.wait().unwrap();
     fs::remove_file(base).unwrap();
     assert!(status.success());
+}
+
+fn check_reports(
+    mesh: &[tinybvh_rust::Triangle],
+    cfg: BuildSettings,
+    fused: bool,
+    optimize: bool,
+    mut data: &[u8],
+) {
+    let mut word = || {
+        let mut bytes = [0; 4];
+        data.read_exact(&mut bytes).unwrap();
+        u32::from_ne_bytes(bytes)
+    };
+    scene::builders::compare(mesh, cfg, fused, |r| {
+        eprintln!("{} built in {:?}", r.name, r.time);
+        assert_eq!(word() as usize, r.nodes, "{} nodes", r.name);
+        let mut bytes = [0; 8];
+        for part in bytes.chunks_exact_mut(4) {
+            part.copy_from_slice(&word().to_ne_bytes());
+        }
+        assert_eq!(u64::from_ne_bytes(bytes), r.sah.to_bits(), "{} SAH", r.name);
+        for (key, value) in [("EPO", r.epo), ("cost", r.cost)] {
+            if let Some(x) = value {
+                assert_eq!(word(), x.to_bits(), "{} {key}", r.name);
+            }
+        }
+    });
+    if optimize {
+        scene::builders::optimize(mesh, cfg, fused, |r| {
+            eprintln!("{} optimized in {:?}", r.name, r.time);
+            assert_eq!(word(), r.nodes, "{} optimized nodes", r.name);
+            assert_eq!(word(), r.before.to_bits(), "{} initial SAH", r.name);
+            assert_eq!(word(), r.after.to_bits(), "{} optimized SAH", r.name);
+            assert_eq!(word(), r.cost.to_bits(), "{} optimized cost", r.name);
+        });
+    }
+    assert!(data.is_empty());
 }
 
 trait Record: Copy {

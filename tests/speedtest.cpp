@@ -18,6 +18,22 @@ template<class Tree> void refits(Tree& tree, bvhvec4* data, uint32_t count) {
     for (int pass = 0; pass < 10; pass++) tree.Refit();
     emit(tree.SAHCost(0));
 }
+#ifdef SPEED_BUILD
+// Capture the unrounded arguments at the upstream print sites. Elapsed
+// times vary between runs and are deliberately excluded.
+void report(const char*) {}
+void report(const char*,float,uint32_t nodes,float before,float after,float cost) {
+    emit(nodes); emit(before); emit(after); emit(cost);
+}
+void report(const char*,float,int) {}
+void report(const char*,uint32_t nodes,float sah) { emit(nodes); emit(double(sah)); }
+template<class N,class S> void report(const char*,N nodes,S sah,float cost) {
+    emit(uint32_t(nodes)); emit(double(sah)); emit(cost);
+}
+void report(const char*,uint32_t nodes,float sah,float epo,float cost) {
+    emit(nodes); emit(double(sah)); emit(epo); emit(cost);
+}
+#endif
 int main() {
     // FP_FAST_FMAF can differ from Rust target_feature even on the same CPU.
     // The separate product rounds to 1, while the fused result is -2^-46.
@@ -30,10 +46,12 @@ int main() {
     if (fread(data.data(),16,3*n,f) != 3*n) return 2;
     fclose(f);
     BVH tree;
+#ifndef SPEED_BUILD
     refits(tree,data.data(),n);
     { MBVH<4> four; refits(four,data.data(),n); }
     { MBVH<8> eight; refits(eight,data.data(),n); }
 
+#endif
     // Compute the identical primary camera once, then give TestRays three
     // separate hit buffers so its warmup and reset affect the correct view.
     constexpr int i = 0;
@@ -51,16 +69,56 @@ int main() {
 #define PART 1
 #include SPEEDTEST_CAMERA
 #undef PART
+#ifndef SPEED_BUILD
     emit(Nfull);
     emit(Nsmall);
     for (const Ray& r : fullBatch[0]) {
         emit(r.D.x); emit(r.D.y); emit(r.D.z);
     }
+#endif
     std::vector<Ray>().swap(fullBatch[0]);
     for (int k=1;k<3;k++) {
         std::copy_n(smallBatch[0],Nsmall,smallBatch[k]);
         std::copy_n(doubleBatch[0],Nsmall,doubleBatch[k]);
     }
+#ifdef SPEED_BUILD
+    BVH sweep, presplit;
+    BVH *mybvh=&tree, *sweepbvh=&sweep, *presplitbvh=&presplit;
+    BVH_Double dbl, *bvh_double=&dbl;
+    tree.settings.enableThreading=sweep.settings.enableThreading=false;
+    presplit.settings.enableThreading=dbl.settings.enableThreading=false;
+    auto* triangles=data.data();
+    int verts=int(data.size());
+    Timer t;
+    float buildTime, avgCost;
+    tree.Build(triangles,n);
+#define BUILD_MIDPOINT
+#define BUILD_REFERENCE
+#define BUILD_FULLSWEEP
+#define BUILD_PRESPLIT
+#define BUILD_PRESPLIT_POST
+#define BUILD_DOUBLE
+#define BUILD_AVX
+#define BUILD_NEON
+#define BUILD_SBVH
+#define printf(...) report(__VA_ARGS__)
+#define PART 3
+#include SPEEDTEST_CAMERA
+#undef PART
+#undef printf
+    tinybvh::free64(triEx);
+#ifdef SPEED_OPT
+    float optimizeTime;
+#define PrepareTest() ((void)0) // Cache eviction only affects timing.
+#define TRAVERSE_OPTIMIZED_ST
+#define printf(...) report(__VA_ARGS__)
+#define PART 4
+#include SPEEDTEST_CAMERA
+#undef PART
+#undef printf
+#undef PrepareTest
+#endif
+#else
     auto hits=[&](auto& bvh,auto* batch){
         for(unsigned j=0;j<Nsmall;j++) {
             auto r=batch[j];
@@ -126,9 +184,20 @@ int main() {
     { BVH_GPU gpu; hq(gpu); }
     { BVH4_CPU four; hq(four); }
     { BVH8_CPU eight; hq(eight); }
+#ifdef SPEED_OPT
+    BVH8_CPU optimized;
+    optimized.settings.enableThreading=false;
+    optimized.Build(data.data(),n);
+    optimized.Optimize(50,true);
+    hits(optimized,smallBatch[0]);
+    secondary(optimized,smallDiffuse,shadowBatch);
+#endif
+    for(int k=0;k<3;k++) {
+        free64(shadowBatch[k]); free64(doubleShadow[k]); delete[] refOccl[k];
+    }
+#endif
     for(int k=0;k<3;k++) {
         delete[] smallBatch[k]; delete[] smallDiffuse[k];
         delete[] doubleBatch[k]; delete[] doubleDiffuse[k];
-        free64(shadowBatch[k]); free64(doubleShadow[k]); delete[] refOccl[k];
     }
 }

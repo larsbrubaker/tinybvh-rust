@@ -1,3 +1,7 @@
+#[path = "builders.rs"]
+pub mod builders;
+#[path = "grid.rs"]
+mod grid;
 // tiny_bvh_speedtest.cpp, Crytek Sponza and the 4x4 tiled primary batch.
 use std::time::{Duration, Instant};
 use tinybvh_rust::{BuildSettings, Bvh, CpuKernel, Mbvh, Ray, Triangle, Vec3, FAR};
@@ -40,12 +44,9 @@ pub fn primary() -> impl Iterator<Item = Ray> {
     let p2: Vec3 = std::array::from_fn(|i| center[i] + right[i] + up[i]);
     let p3: Vec3 = std::array::from_fn(|i| center[i] - right[i] - up[i]);
     (0usize..480 * 320 * 16).map(move |i| {
-        let tile = i / 256;
-        let pixel = (i / 16) % 16;
-        let x = (tile % 120) * 4 + pixel % 4;
-        let y = (tile / 120) * 4 + pixel / 4;
-        let u = (x * 4 + i % 4) as f32 / (480. * 4.);
-        let v = (y * 4 + (i % 16) / 4) as f32 / (320. * 4.);
+        let (x, y) = grid::sample(i);
+        let u = x as f32 / (480. * 4.);
+        let v = y as f32 / (320. * 4.);
         let direction = normalize(std::array::from_fn(|k| {
             p1[k] + u * (p2[k] - p1[k]) + v * (p3[k] - p1[k]) - eye[k]
         }));
@@ -167,4 +168,17 @@ pub fn spatial(
     let mut tree = CpuBvh::<8>::build_configured(mesh, settings);
     tree.set_kernel(kernel);
     run(layout!("BVH8 HQ f32", tree, threads));
+}
+
+pub fn optimized_eight(
+    mesh: &[Triangle],
+    cfg: BuildSettings,
+    kernel: CpuKernel,
+    mut run: impl FnMut(Layout<'_, Ray>),
+) {
+    let mut tree = tinybvh_rust::DynamicCpuBvh::<8>::build(mesh, cfg);
+    tree.optimize(50, 1);
+    tree.set_kernel(kernel);
+    let packed = tree.packed();
+    run(layout!("BVH8 optimized", packed, cfg.threads));
 }

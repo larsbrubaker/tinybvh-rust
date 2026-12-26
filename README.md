@@ -214,8 +214,12 @@ Run `cargo run --release --example speedtest` from the repository root with the 
 
 The table reports millions of primary, shadow and diffuse rays per second. Each column measures three batches of 307,200 rays after warmup. Compare single- and double-precision BVH2, double-precision BVH4 HQ, and single-precision HQ variants of BVH2, BVH4, BVH8 and BVH_GPU. All seven run on the CPU, including the host traversal of BVH_GPU.
 
-- Use `-- --serial` for one worker or omit it to use available CPU threads for tracing.
+- Use `-- --builders` for build times and tree quality. Compare midpoint, reference, full sweep, presplitting with and without a post-pass, double precision, native SIMD when available, and spatial splits.
+- Use `-- --optimize` for the change in surface area heuristic (SAH) and ray cost after optimizing the reference and full-sweep trees, followed by optimized BVH8 throughput.
+- Use `-- --serial` for one worker or omit it to use available CPU threads for building and tracing.
 - Use `-- --scalar` to disable SIMD builders and select scalar packed traversal. The flags can be combined.
+
+The [Sponza test](tests/speedtest.rs) compares the unrounded C++ node counts, SAH, endpoint overlap (EPO) and ray costs wherever the original example reports them. A dash means the example omits that metric. Its ray cost includes the warmup in the total and divides by the number of rays in the three timed passes. Throughput excludes warmup.
 - The example reproduces the random sequences and argument order for Apple Clang on macOS and GCC with glibc on Linux. Other C runtimes may generate different diffuse rays.
 
 The parity test compiles the upstream camera and secondary-ray loops. It checks each ray, hit, traversal cost and shadow result. For single-precision triangle BVH2, `intersect_mesh_batch_with_fma` and `occluded_mesh_batch_with_fma` let you match the reference compiler’s fused or separate slab arithmetic.
