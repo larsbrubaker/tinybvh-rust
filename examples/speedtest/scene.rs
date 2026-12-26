@@ -2,6 +2,8 @@
 pub mod builders;
 #[path = "grid.rs"]
 mod grid;
+#[path = "workers.rs"]
+pub mod workers;
 // tiny_bvh_speedtest.cpp, Crytek Sponza and the 4x4 tiled primary batch.
 use std::time::{Duration, Instant};
 use tinybvh_rust::{BuildSettings, Bvh, CpuKernel, Mbvh, Ray, Triangle, Vec3, FAR};
@@ -181,4 +183,23 @@ pub fn optimized_eight(
     tree.set_kernel(kernel);
     let packed = tree.packed();
     run(layout!("BVH8 optimized", packed, cfg.threads));
+}
+
+pub fn compressed(
+    mesh: &[Triangle],
+    cfg: BuildSettings,
+    kernel: CpuKernel,
+    precomputed: bool,
+) -> tinybvh_rust::CwBvh {
+    tinybvh_rust::CwFormat {
+        precomputed,
+        avx2_order: kernel == CpuKernel::Avx2,
+    }
+    .build(
+        mesh,
+        BuildSettings {
+            use_spatial_splits: true,
+            ..cfg
+        },
+    )
 }

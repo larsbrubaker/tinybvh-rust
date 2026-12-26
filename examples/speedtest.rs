@@ -41,16 +41,22 @@ fn main() {
     let mut kernel = CpuKernel::native();
     let mut builders = false;
     let mut optimize = false;
+    let mut full = false;
+    let mut compressed = false;
     for option in std::env::args().skip(1) {
         match option.as_str() {
             "--scalar" => {
                 kernel = CpuKernel::Scalar;
                 cfg.simd = None;
             }
+            "--compressed" => compressed = true,
+            "--full" => full = true,
             "--optimize" => optimize = true,
             "--builders" => builders = true,
             "--serial" => cfg.threads = 1,
-            _ => panic!("expected --builders, --optimize, --serial or --scalar"),
+            _ => panic!(
+                "expected --builders, --optimize, --full, --compressed, --serial or --scalar"
+            ),
         }
     }
     let fused = cfg!(any(target_arch = "aarch64", target_feature = "fma"));
@@ -68,9 +74,36 @@ fn main() {
                 metric(r.cost)
             );
         });
-        if !optimize {
-            return;
+    }
+    if full {
+        let tree = scene::workers::build(&mesh, cfg);
+        let mut rays: Vec<_> = scene::primary().collect();
+        // The upstream warmup and three timed passes reuse the hit buffers.
+        let count = scene::workers::trace(&tree, &mut rays, cfg.threads, fused);
+        let start = Instant::now();
+        for _ in 0..3 {
+            scene::workers::trace(&tree, &mut rays, cfg.threads, fused);
         }
+        let scale = 3e-6 / start.elapsed().as_secs_f64();
+        println!("Full batch, {count} of {} rays traced per pass", rays.len());
+        println!(
+            "Traced {:.2} Mrays/s, upstream count {:.2} Mrays/s",
+            count as f64 * scale,
+            rays.len() as f64 * scale
+        );
+    }
+    if compressed {
+        let primary: Vec<_> = scene::primary().step_by(8).collect();
+        for (name, precomputed) in [("edges", false), ("transforms", true)] {
+            let tree = scene::compressed(&mesh, cfg, kernel, precomputed);
+            let speed = rate([&primary; 3], |rays| {
+                std::hint::black_box(tree.intersect_batch(rays, cfg.threads));
+            });
+            println!("BVH8/CWBVH {name}, {speed:.2} primary Mrays/s");
+        }
+    }
+    if (builders || full || compressed) && !optimize {
+        return;
     }
     if optimize {
         scene::builders::optimize(&mesh, cfg, fused, |r| {

@@ -34,6 +34,34 @@ void report(const char*,uint32_t nodes,float sah,float epo,float cost) {
     emit(nodes); emit(double(sah)); emit(epo); emit(cost);
 }
 #endif
+#ifdef SPEED_WORKERS
+#include <atomic>
+#include <thread>
+BVH* mybvh;
+#define TRAVERSE_2WAY_MT
+#define PART 5
+#include SPEEDTEST_CAMERA
+#undef PART
+void snapshot(int pass, Ray* rays, unsigned count) {
+    emit(uint32_t(pass));
+    for (unsigned i=0; i<count; i++) {
+        const auto& hit=rays[i].hit;
+        emit(hit.t); emit(hit.u); emit(hit.v); emit(hit.prim);
+    }
+}
+void workers(Ray** fullBatch, unsigned Nfull) {
+    Timer t;
+    float traceTime;
+    threadCount=4;
+#define printf(...) ((void)0)
+#define PrepareTest() ((void)0)
+#define PART 6
+#include SPEEDTEST_CAMERA
+#undef PART
+#undef PrepareTest
+#undef printf
+}
+#endif
 int main() {
     // FP_FAST_FMAF can differ from Rust target_feature even on the same CPU.
     // The separate product rounds to 1, while the fused result is -2^-46.
@@ -46,7 +74,7 @@ int main() {
     if (fread(data.data(),16,3*n,f) != 3*n) return 2;
     fclose(f);
     BVH tree;
-#ifndef SPEED_BUILD
+#if !defined(SPEED_BUILD) && !defined(SPEED_WORKERS) && !defined(SPEED_CW)
     refits(tree,data.data(),n);
     { MBVH<4> four; refits(four,data.data(),n); }
     { MBVH<8> eight; refits(eight,data.data(),n); }
@@ -69,7 +97,16 @@ int main() {
 #define PART 1
 #include SPEEDTEST_CAMERA
 #undef PART
-#ifndef SPEED_BUILD
+#ifdef SPEED_WORKERS
+    // The preceding optimization section leaves the full-sweep tree active.
+    mybvh=&tree;
+    tree.settings.enableThreading=false;
+    tree.settings.useFullSweep=true;
+    tree.Build(data.data(),n);
+    tree.Optimize(50,true);
+    Ray* primary[] = { fullBatch[0].data() };
+    workers(primary,Nfull);
+#elif !defined(SPEED_BUILD) && !defined(SPEED_CW)
     emit(Nfull);
     emit(Nsmall);
     for (const Ray& r : fullBatch[0]) {
@@ -118,7 +155,22 @@ int main() {
 #undef printf
 #undef PrepareTest
 #endif
-#else
+#elif defined(SPEED_CW)
+    // The example guards the timing display with BVH_USEAVX. The host
+    // implementation itself is also available on scalar and NEON builds.
+    BVH8_CWBVH compressed;
+    compressed.settings.enableThreading=false;
+    compressed.BuildHQ(data.data(),n);
+    emit(compressed.usedBlocks);
+    for (uint32_t j=0; j<compressed.usedBlocks; ++j) emit(compressed.bvh8Data[j]);
+    emit(compressed.usedTriBlocks);
+    for (uint32_t j=0; j<compressed.usedTriBlocks; ++j) emit(compressed.bvh8Tris[j]);
+    TestRays(&compressed,smallBatch,Nsmall,3);
+    for (unsigned j=0; j<Nsmall; ++j) {
+        const auto& hit=smallBatch[0][j].hit;
+        emit(hit.t); emit(hit.u); emit(hit.v); emit(hit.prim);
+    }
+#elif !defined(SPEED_WORKERS)
     auto hits=[&](auto& bvh,auto* batch){
         for(unsigned j=0;j<Nsmall;j++) {
             auto r=batch[j];

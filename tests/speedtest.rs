@@ -23,19 +23,42 @@ fn x86_packed_kernels() {
 }
 
 fn exercise(kernel: CpuKernel) {
-    run(kernel, false);
+    run(kernel, Mode::Traversal);
 }
 
 #[test]
 fn sponza_builder_reports() {
     let kernel = CpuKernel::native();
-    run(kernel, true);
+    run(kernel, Mode::Builders);
     if !cfg!(debug_assertions) && kernel != CpuKernel::Scalar {
-        run(CpuKernel::Scalar, true);
+        run(CpuKernel::Scalar, Mode::Builders);
     }
 }
 
-fn run(kernel: CpuKernel, builders: bool) {
+#[test]
+fn sponza_full_batch_workers() {
+    run(CpuKernel::native(), Mode::Workers);
+}
+
+#[test]
+fn sponza_compressed_primary() {
+    run(CpuKernel::native(), Mode::Compressed);
+    if !cfg!(debug_assertions) {
+        run(CpuKernel::native(), Mode::Transforms);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Traversal,
+    Builders,
+    Workers,
+    Compressed,
+    Transforms,
+}
+
+fn run(kernel: CpuKernel, mode: Mode) {
+    let builders = mode == Mode::Builders;
     let src = fs::read_to_string("cpp-reference/examples/tiny_bvh_speedtest.cpp").unwrap();
     let defs = &src[src.find("#define SCRWIDTH").unwrap()..src.find("// GPU ray tracing").unwrap()];
     let view = &src
@@ -47,7 +70,7 @@ fn run(kernel: CpuKernel, builders: bool) {
         .unwrap()..];
     let tile = tile.trim().strip_suffix('}').unwrap();
     let base = format!(
-        "target/speedtest-{}-{kernel:?}-{builders}",
+        "target/speedtest-{}-{kernel:?}-{mode:?}",
         std::process::id()
     );
     let camera = format!("{base}.inc");
@@ -67,14 +90,44 @@ fn run(kernel: CpuKernel, builders: bool) {
         "#if defined TRAVERSE_OPTIMIZED_ST",
         "#ifdef TRAVERSE_8WAY_OPTIMIZED",
     );
+    let worker = section(
+        "static unsigned threadCount",
+        "#ifdef TRAVERSE_2WAY_MT_PACKET",
+    );
+    let passes = section(
+        "#ifdef TRAVERSE_2WAY_MT\n",
+        "#ifdef TRAVERSE_2WAY_MT_PACKET",
+    );
+    let join = "for (auto& thread : threads) thread.join();";
+    assert_eq!(passes.matches(join).count(), 1);
+    let passes = passes.replace(
+        join,
+        &format!("{join} snapshot(pass, fullBatch[0], Nfull);"),
+    );
     let optimize = !cfg!(debug_assertions) && kernel == CpuKernel::native();
-    fs::write(&camera, format!("#if PART == 0\n{rng}\n{trace}\n#elif PART == 1\n{defs}\n{view}\n{tile}\n#elif PART == 2\n{diffuse}\n{shadow}\n#elif PART == 3\n{builds}\n#elif PART == 4\n{optimized}\n#endif\n")).unwrap();
+    let parts = [
+        format!("{rng}\n{trace}"),
+        format!("{defs}\n{view}\n{tile}"),
+        format!("{diffuse}\n{shadow}"),
+        builds.into(),
+        optimized.into(),
+        worker.into(),
+        passes,
+    ];
+    let mut header = String::new();
+    for (i, body) in parts.iter().enumerate() {
+        header.push_str(&format!("#if PART == {i}\n{body}\n#endif\n"));
+    }
+    fs::write(&camera, header).unwrap();
     let include = format!(
         "-DSPEEDTEST_CAMERA=\"{}\"",
         fs::canonicalize(&camera).unwrap().display()
     );
     let status = Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
         .args(optimize.then_some("-DSPEED_OPT"))
+        .args(matches!(mode, Mode::Compressed | Mode::Transforms).then_some("-DSPEED_CW"))
+        .args((mode == Mode::Transforms).then_some("-DCWBVH_COMPRESSED_TRIS"))
+        .args((mode == Mode::Workers).then_some("-DSPEED_WORKERS"))
         .args(builders.then_some("-DSPEED_BUILD"))
         .args(kernels::flags(kernel))
         .args([
@@ -94,6 +147,14 @@ fn run(kernel: CpuKernel, builders: bool) {
     assert!(status.success());
     let mut child = Command::new(&base).stdout(Stdio::piped()).spawn().unwrap();
     let mut input = BufReader::new(child.stdout.take().unwrap());
+    check_output(&mut input, kernel, mode, optimize);
+    assert_eq!(input.read(&mut [0]).unwrap(), 0);
+    let status = child.wait().unwrap();
+    fs::remove_file(base).unwrap();
+    assert!(status.success());
+}
+
+fn check_output(mut input: impl Read, kernel: CpuKernel, mode: Mode, optimize: bool) {
     let mut word = || {
         let mut buf = [0; 4];
         input.read_exact(&mut buf).unwrap();
@@ -110,7 +171,62 @@ fn run(kernel: CpuKernel, builders: bool) {
         threads: 1,
         ..Default::default()
     };
-    if builders {
+    if matches!(mode, Mode::Compressed | Mode::Transforms) {
+        let tree = scene::compressed(
+            &mesh,
+            BuildSettings { threads: 4, ..cfg },
+            kernel,
+            mode == Mode::Transforms,
+        );
+        for (kind, blocks) in [
+            ("node", tree.node_blocks()),
+            ("triangle", tree.triangle_blocks()),
+        ] {
+            assert_eq!(word() as usize, blocks.len(), "{mode:?} {kind} count");
+            for (i, block) in blocks.iter().enumerate() {
+                assert_eq!(
+                    std::array::from_fn::<_, 4, _>(|_| word()),
+                    *block,
+                    "{mode:?} {kind} {i}"
+                );
+            }
+        }
+        let mut rays: Vec<_> = scene::primary().step_by(8).collect();
+        let costs = tree.intersect_batch(&mut rays, 4);
+        assert!(costs.iter().all(|&cost| cost == 0));
+        for (i, r) in rays.iter().enumerate() {
+            let h = &r.hit;
+            assert_eq!(
+                std::array::from_fn::<_, 4, _>(|_| word()),
+                [h.t.to_bits(), h.u.to_bits(), h.v.to_bits(), h.prim],
+                "{mode:?} ray {i}"
+            );
+        }
+        return;
+    }
+    if mode == Mode::Workers {
+        let mut rays: Vec<_> = scene::primary().collect();
+        let settings = BuildSettings { threads: 4, ..cfg };
+        let tree = scene::workers::build(&mesh, settings);
+        for pass in 0..4 {
+            scene::workers::trace(&tree, &mut rays, settings.threads, fused);
+            assert_eq!(word(), pass);
+            for (i, ray) in rays.iter().enumerate() {
+                let h = &ray.hit;
+                let fields = [h.t.to_bits(), h.u.to_bits(), h.v.to_bits(), h.prim];
+                assert_eq!(
+                    std::array::from_fn::<_, 4, _>(|_| word()),
+                    fields,
+                    "pass {pass}, ray {i}"
+                );
+                if i >= 2_450_000 {
+                    assert_eq!(fields, [tinybvh_rust::FAR.to_bits(), 0, 0, 0]);
+                }
+            }
+        }
+        return;
+    }
+    if mode == Mode::Builders {
         let mut reports = Vec::new();
         input.read_to_end(&mut reports).unwrap();
         for threads in [1, 4] {
@@ -120,8 +236,6 @@ fn run(kernel: CpuKernel, builders: bool) {
             let settings = BuildSettings { threads, ..cfg };
             check_reports(&mesh, settings, fused, optimize, &reports);
         }
-        assert!(child.wait().unwrap().success());
-        fs::remove_file(base).unwrap();
         return;
     }
     let (tree, stats) = scene::refits(&mesh, cfg);
@@ -203,10 +317,6 @@ fn run(kernel: CpuKernel, builders: bool) {
             compare(&mut input, layout, &batches, true)
         });
     }
-    assert_eq!(input.read(&mut [0]).unwrap(), 0);
-    let status = child.wait().unwrap();
-    fs::remove_file(base).unwrap();
-    assert!(status.success());
 }
 
 fn check_reports(
