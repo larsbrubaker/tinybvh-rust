@@ -1,5 +1,7 @@
 //! Binary workload analysis from tools/bvhopt.cpp.
 //! cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -camera
+#[path = "bvhopt/calibration.rs"]
+pub mod calibration;
 #[path = "bvhopt/work.rs"]
 pub mod work;
 use std::{array::from_fn, io};
@@ -127,10 +129,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = args.next().ok_or("expected a .bin mesh")?;
     let (mut seed, mut count, mut threshold) = (0x12345678u32, 100000u32, 8u32);
     let (mut camera, mut reverse, mut hot) = (false, false, false);
+    let (mut calibrate, mut detail, mut runs) = (false, false, 3u32);
+    let mut targets = [false; 2];
     while let Some(opt) = args.next() {
         let mut value = || args.next().ok_or("missing argument");
         match opt.as_str() {
             "-camera" => camera = true,
+            "-calibrate" => calibrate = true,
+            "-fitdetail" => detail = true,
+            "-timingruns" => runs = value()?.parse()?,
+            "--target" | "-target" => {
+                for name in value()?.split(',') {
+                    match name {
+                        "bvh" => targets[0] = true,
+                        "bvhgpu" => targets[1] = true,
+                        _ => return Err(format!("unsupported calibration target {name}").into()),
+                    }
+                }
+            }
             "-hotorder" => hot = true,
             "-seed" => seed = value()?.parse()?,
             "-visitmin" => threshold = value()?.parse()?,
@@ -138,6 +154,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--reverse-rng" => reverse = true,
             _ => return Err(format!("unknown option {opt}").into()),
         }
+    }
+    if calibrate != targets.contains(&true) {
+        return Err("use -calibrate with --target bvh,bvhgpu".into());
     }
     if count == 0 {
         return Err("expected positive ray count".into());
@@ -170,6 +189,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let fit = sample("fit", 0x9e3779b9)?;
     let score = sample("score", 0x85ebca6b)?;
+    if calibrate {
+        let buckets = calibration::split(&tree, &fit, fused, 4000);
+        if detail {
+            println!(
+                "ray buckets {:?}",
+                buckets.iter().map(Vec::len).collect::<Vec<_>>()
+            );
+        }
+        println!("target,ns/node,ns/prim,c_int,r2,r2+MB,corr,residual,noise,verdict");
+        for (gpu, target) in [(false, "bvh"), (true, "bvhgpu")] {
+            if !targets[gpu as usize] {
+                continue;
+            }
+            let f = calibration::binary(
+                &mesh,
+                &buckets,
+                gpu,
+                runs.max(5),
+                detail,
+                calibration::measure,
+            );
+            if detail {
+                eprintln!("{target} fit on {} samples over {} populations, pooled r2 {:.3}, footprint slope {:+.2} ns/MB",f.points,f.groups,f.pooled,f.per_mb);
+            }
+            let cost = if f.reason.is_none() {
+                format!("{:.3}", f.intersection)
+            } else {
+                "-".into()
+            };
+            println!(
+                "{target},{:.3},{:.3},{cost},{:.3},{:.3},{:+.3},{:.1},{:.1},\"{}\"",
+                f.per_node,
+                f.per_prim,
+                f.r2,
+                f.with_size,
+                f.corr,
+                f.residual,
+                f.noise,
+                f.reason.unwrap_or("ok")
+            );
+        }
+        return Ok(());
+    }
     println!("layout,collapse,boxes,triangles,node_tests,charged_primitives");
     for (layout, root) in [("bvh", true), ("bvhgpu", false)] {
         let [boxes, prims, nodes] = work::steps(&tree, &mesh, &score, root);

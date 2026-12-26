@@ -276,6 +276,14 @@ One set of rays estimates how often each node is visited. A separate set scores 
 
 Omit `-camera` to sample around the scene. Use `-seed` for reproducible inputs and `-visitmin` to adjust when a child falls back to its surface area ratio. The defaults are 100,000 primary rays per set and eight visits. This command currently analyzes the initial tree. Use the native optimizer above to search for and save a lower-cost tree.
 
+To estimate the cost of a triangle test relative to a node test, run calibration on an idle machine.
+
+```sh
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -calibrate --target bvh,bvhgpu -rays 24576
+```
+
+Both targets run on the CPU. `bvhgpu` times the binary GPU memory layout. The analyzer groups misses separately and divides hits by distance, then times eight builds in rotating order. Add `-fitdetail` to see the samples and `-timingruns 8` for more passes. A dash under `c_int` means the fit failed an upstream reliability check. Read the verdict before using the result. The command leaves the library defaults unchanged.
+
 ## Ray explorer
 
 ### Run the native demo while editing

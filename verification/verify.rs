@@ -6,6 +6,7 @@
 #[path="../examples/dobb_test/tile.rs"] mod dobb_tile;
 #[path="../examples/speedtest/grid.rs"] mod speed_grid;
 #[path="../examples/speedtest/worker_ranges.rs"] mod speed_workers;
+#[path="../examples/bvhopt/schedule.rs"] mod bvhopt_schedule;
 #[path="../examples/bvhopt/stack.rs"] mod bvhopt_stack;
 #[path="../examples/optimizer/hploc_ranges.rs"] mod hploc_ranges;
 #[path="../demo/src/dobb_preview.rs"] mod dobb_preview;
