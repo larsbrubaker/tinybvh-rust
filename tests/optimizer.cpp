@@ -15,8 +15,19 @@ bvhvec4 *tris = nullptr;
 int triCount = 0;
 #define CALCULATE_EPO
 #include OPTIMIZER
+#include "optimizer_hploc.h"
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 5)
+    if (argc == 4) {
+        AddMesh(argv[1]);
+        AddMesh(argv[2], 1);
+        std::ofstream out(argv[3],std::ios::binary);
+        out.write((char*)tris,48*triCount);
+        tinybvh::free64(tris);
+        delete[] rayset;
+        out.close();
+        return out ? 0 : 1;
+    }
+    if (argc != 3 && argc != 5 && argc != 6)
         return 1;
     FILE *out = fopen(argv[2], "wb");
     if (!out)
@@ -53,7 +64,7 @@ int main(int argc, char **argv) {
                 bvh.hqbvhoddeven = bins % 2;
             }
             bvh.Build(tris, triCount);
-            if (argc == 5 && bins == 16 && mode == RRS_INTERIOR) {
+            if (argc >= 5 && bins == 16 && mode == RRS_INTERIOR) {
                 if (!bvh.Save(argv[3])) return 3;
                 BVH resumed;
                 if (!resumed.Load(argv[3], tris, triCount)) return 4;
@@ -95,11 +106,20 @@ int main(int argc, char **argv) {
     }
     // Stage 3, using the most recent (object) rayset. Compare the exact
     // work of RRSTraceTimeCPU, since the timer itself is nondeterministic.
-    for (int variant = 0; variant < 4; ++variant) {
+    for (int variant = 0; variant < (argc==6 ? 5 : 4); ++variant) {
         BVH bvh;
         bvh.settings.enableThreading = false;
         bvh.settings.useFullSweep = variant == 0;
-        if (variant < 2)
+        if (variant == 4) {
+            hplocInput(bvh,argv[5]);
+            emit(bvh.usedNodes);
+            for (uint32_t i=0; i<bvh.usedNodes; i++) if (i!=1) {
+                const auto& node=bvh.bvhNode[i];
+                emit(node.aabbMin); emit(node.leftFirst);
+                emit(node.aabbMax); emit(node.triCount);
+            }
+            for (int i=0;i<triCount;i++) emit(bvh.primIdx[i]);
+        } else if (variant < 2)
             bvh.Build(tris, triCount);
         else {
             bvh.hqbvhbins = variant == 2 ? 8 : 32;
@@ -133,7 +153,7 @@ int main(int argc, char **argv) {
             }
         };
         snapshot();
-        if (variant != 2) {
+        if (variant != 2 && variant != 4) {
             bvh.Optimize(50);
             snapshot();
         }

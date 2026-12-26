@@ -9,6 +9,11 @@
 //! Use --reverse-rng for C++ compilers evaluating arguments right to left.
 //! Pass --report for the CPU comparison in stage three, including any
 //! available stage one and two caches under the selected prefix.
+//! Use --hploc FILE with --report to include an external verbose tree.
+#[path = "optimizer/hploc.rs"]
+pub(crate) mod hploc;
+#[path = "optimizer/input.rs"]
+pub(crate) mod input;
 #[path = "optimizer/report.rs"]
 pub(crate) mod report;
 #[path = "optimizer/scene.rs"]
@@ -31,11 +36,13 @@ pub fn run(mut options: impl Iterator<Item = String>) -> Result<(), Box<dyn std:
     let mut epo = false;
     let mut reverse = false;
     let mut compare = false;
+    let mut hploc = None;
     let mut cfg = scene::settings(BuildSettings::default());
     let mut kernel = CpuKernel::native();
     while let Some(option) = options.next() {
         let mut value = || options.next().ok_or("missing option value");
         match option.as_str() {
+            "--hploc" => hploc = Some(std::path::PathBuf::from(value()?)),
             "--mesh" => mesh = value()?,
             "--prefix" => prefix = value()?,
             "--rays" => count = value()?.parse()?,
@@ -58,18 +65,15 @@ pub fn run(mut options: impl Iterator<Item = String>) -> Result<(), Box<dyn std:
     if compare && iterations > 0 {
         return Err("--report and --iterations select different optimizer stages".into());
     }
-    let mut file = fs::read(&mesh)?;
-    let mesh = scene::parse(&file)?;
-    // AddMesh transforms xyz and retains the fourth word (packed color).
-    // Traversal uses triangle soup. Bind the original float4 records only
-    // when exporting a winning tree so the cache also preserves color.
-    let records = &mut file[4..];
-    for (dst, xyz) in records.chunks_exact_mut(16).zip(mesh.iter().flatten()) {
-        for (field, value) in dst.chunks_exact_mut(4).zip(xyz) {
-            field.copy_from_slice(&value.to_ne_bytes());
-        }
+    if hploc.is_some() && !compare {
+        return Err("--hploc requires --report".into());
     }
-    let vertices = VertexSlice::new(records, mesh.len() * 3, 16).unwrap();
+    if compare && hploc.is_none() {
+        hploc = input::companion(mesh.as_ref()).filter(|p| p.is_file());
+    }
+    let (mesh, records) = input::load(&mesh)?;
+    // Bind float4 records only when exporting a winner. Traversal uses soup.
+    let vertices = VertexSlice::new(&records, mesh.len() * 3, 16).unwrap();
     let save = |tree: &Bvh<'_>, path: &str| -> std::io::Result<()> {
         let mut topology = Vec::new();
         tree.save(&mut topology, false)?;
@@ -99,7 +103,10 @@ pub fn run(mut options: impl Iterator<Item = String>) -> Result<(), Box<dyn std:
                 println!("{name},{sah:.6},{rrs:.6},{overlap:.6},{seconds:.6}");
             };
         println!("builder,sah,rrs,epo,cpu_seconds");
-        report.run(&mesh, print);
+        let mut imported = hploc
+            .map(|path| hploc::load(&fs::read(path)?, &mesh, cfg.costs))
+            .transpose()?;
+        report.run(&mesh, imported.as_mut(), print);
         for (label, path) in [
             ("sbvh best bins", best_file),
             ("sbvh (ours)", optimized_file),

@@ -44,13 +44,17 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
         .unwrap()
         .success());
     let input = "cpp-reference/testdata/suzanne.bin";
+    let hploc = format!("{path}.hploc");
     let reference = [format!("{path}.stage1"), format!("{path}.stage2")];
     assert!(Command::new(&path)
-        .args([input, &output, &reference[0], &reference[1]])
+        .args([input, &output, &reference[0], &reference[1], &hploc])
         .status()
         .unwrap()
         .success());
     check_saved_trees(&path, input, reference);
+    if !cfg!(debug_assertions) {
+        check_bistro(&path);
+    }
     let bytes = fs::read(&output).unwrap();
     for file in [path, header, output] {
         fs::remove_file(file).unwrap();
@@ -165,7 +169,10 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
         settings,
     };
     let mut rows = 0;
-    report.run(&mesh, |name, metrics, packed| {
+    let mut check = |name: &str,
+                     metrics: [f32; 3],
+                     packed: &tinybvh_rust::CpuBvh<'_, 8>,
+                     word: &mut dyn FnMut() -> u32| {
         rows += 1;
         assert_eq!(
             metrics.map(f32::to_bits),
@@ -188,8 +195,32 @@ fn optimizer_ray_sets_bin_sweep_and_reinsertion() {
                 "{name} ray {i}"
             );
         }
+    };
+    report.run(&mesh, None, |n, m, p| check(n, m, p, &mut word));
+    let raw = fs::read(&hploc).unwrap();
+    fs::remove_file(hploc).unwrap();
+    let mut imported = cli::hploc::load(&raw, &mesh, settings.costs).unwrap();
+    assert_eq!(word() as usize, imported.nodes().len());
+    for (i, node) in imported.nodes().iter().enumerate() {
+        if i == 1 {
+            continue;
+        }
+        for x in node.min {
+            assert_eq!(word(), x.to_bits(), "minimum {i}");
+        }
+        assert_eq!(word(), node.left_first, "left {i}");
+        for x in node.max {
+            assert_eq!(word(), x.to_bits(), "maximum {i}");
+        }
+        assert_eq!(word(), node.tri_count, "count {i}");
+    }
+    for &id in imported.primitive_indices() {
+        assert_eq!(word(), id);
+    }
+    report.row("hploc", &mut imported, true, |n, m, p| {
+        check(n, m, p, &mut word)
     });
-    assert_eq!(rows, 7);
+    assert_eq!(rows, 8);
     if std::env::var_os("TINYBVH_OPTIMIZER_ORACLE").is_some() {
         for bins in 16..=255 {
             let tree = scene::build(&mesh, settings, bins);
@@ -263,4 +294,28 @@ fn check_saved_trees(prefix: &str, mesh: &str, reference: [String; 2]) {
     for name in ["best", "optimized"] {
         fs::remove_file(format!("{prefix}-{name}.bin")).unwrap();
     }
+}
+
+// Match both AddMesh calls, including the boundary between the two files.
+fn check_bistro(exe: &str) {
+    use std::io::Read;
+    let first = "cpp-reference/testdata/bistro_ext_part1.bin";
+    let second = "cpp-reference/testdata/bistro_ext_part2.bin";
+    let path = format!("{exe}.bistro");
+    assert!(Command::new(exe)
+        .args([first, second, &path])
+        .status()
+        .unwrap()
+        .success());
+    let (mesh, records) = cli::input::load(first).unwrap();
+    assert_eq!(mesh.len(), 2_837_209);
+    assert_eq!(records.len(), 48 * mesh.len());
+    let mut expected = fs::File::open(&path).unwrap();
+    let mut chunk = vec![0u8; 48 * 4096];
+    for (i, b) in records.chunks(chunk.len()).enumerate() {
+        expected.read_exact(&mut chunk[..b.len()]).unwrap();
+        assert!(chunk[..b.len()] == *b, "Bistro chunk {i}");
+    }
+    assert_eq!(expected.read(&mut [0]).unwrap(), 0);
+    fs::remove_file(path).unwrap();
 }

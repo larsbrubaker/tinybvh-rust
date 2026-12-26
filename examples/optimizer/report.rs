@@ -11,7 +11,12 @@ pub struct Report<'a> {
 }
 
 impl Report<'_> {
-    pub fn run(&self, mesh: &[Triangle], mut emit: impl FnMut(&str, [f32; 3], &CpuBvh<'_, 8>)) {
+    pub fn run(
+        &self,
+        mesh: &[Triangle],
+        mut imported: Option<&mut Bvh<'_>>,
+        mut emit: impl FnMut(&str, [f32; 3], &CpuBvh<'_, 8>),
+    ) {
         for (name, optimized, use_full_sweep, bins) in [
             ("full sweep", Some("full sweep optimized"), true, 0),
             ("binned[8]", Some("binned[8] optimized"), false, 0),
@@ -30,6 +35,11 @@ impl Report<'_> {
             if let Some(label) = optimized {
                 tree.optimize_with_threads(50, 8, 0.1, settings.threads);
                 self.row(label, &mut tree, self.epo, &mut emit);
+            }
+            if use_full_sweep {
+                if let Some(tree) = imported.take() {
+                    self.row("hploc", tree, self.epo, &mut emit);
+                }
             }
         }
     }

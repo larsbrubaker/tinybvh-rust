@@ -6,6 +6,8 @@ use super::{Bvh, Index, Node, Triangle, Vec3, VertexSlice};
 use crate::partition::cache_span;
 use std::io::{Error, ErrorKind, Result, Write};
 
+#[path = "ordered_nodes.rs"]
+mod ordered_nodes;
 #[path = "binary_reload.rs"]
 mod reload;
 pub use reload::BvhSlot;
