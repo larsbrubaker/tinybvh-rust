@@ -264,6 +264,18 @@ Add `--hploc FILE` to compare a prebuilt H-PLOC tree for the same mesh and trian
 
 To import your own ordered binary tree in either precision, use `Bvh::from_ordered_nodes`. Start at node zero, reserve slot one and store siblings in forward pairs starting at even indices. The leaves must partition the primitive permutation from left to right. The constructor checks the hierarchy and bounds before returning a refittable tree.
 
+### Measure traversal work with bvhopt
+
+The [offline analyzer](examples/bvhopt.rs) ports the sampling and traversal measurements from upstream’s newer `tools/bvhopt.cpp`. Try a fixed camera and put the more frequently visited child first.
+
+```sh
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -camera -hotorder -rays 1024
+```
+
+One set of rays estimates how often each node is visited. A separate set scores the resulting trees. Compare the plain and weighted rows to see how those estimates affect BVH4 and BVH8. The last column counts four primitive slots for each group of up to four triangles. The binary GPU row models a walk that skips the root box test. All rows report average work per ray on the CPU.
+
+Omit `-camera` to sample around the scene. Use `-seed` for reproducible inputs and `-visitmin` to adjust when a child falls back to its surface area ratio. The defaults are 100,000 primary rays per set and eight visits. This command currently analyzes the initial tree. Use the native optimizer above to search for and save a lower-cost tree.
+
 ## Ray explorer
 
 ### Run the native demo while editing

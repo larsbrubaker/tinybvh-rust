@@ -1,0 +1,204 @@
+//! Binary workload analysis from tools/bvhopt.cpp.
+//! cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -camera
+#[path = "bvhopt/work.rs"]
+pub mod work;
+use std::{array::from_fn, io};
+use tinybvh_rust::{math::*, BonsaiTopTree, BuildSettings, Bvh, Ray, Triangle, Vec3, FAR};
+
+pub fn load(bytes: &[u8]) -> io::Result<Vec<Triangle>> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected triangle count and three float4 records per triangle",
+        )
+    };
+    let (header, data) = bytes.split_first_chunk::<4>().ok_or_else(invalid)?;
+    let n = u32::from_le_bytes(*header) as usize;
+    let records = data.as_chunks::<48>().0;
+    if n == 0 || n > records.len() || n > u32::MAX as usize / 3 {
+        return Err(invalid());
+    }
+    Ok(records[..n]
+        .iter()
+        .map(|row| {
+            from_fn(|i| {
+                from_fn(|k| {
+                    let pos = i * 16 + k * 4;
+                    f32::from_le_bytes(row[pos..pos + 4].try_into().unwrap())
+                })
+            })
+        })
+        .collect())
+}
+
+pub fn build(mesh: &[Triangle]) -> Bvh<'_> {
+    let mut settings = BuildSettings {
+        simd: None,
+        ..Default::default()
+    };
+    settings.bonsai.top_tree = BonsaiTopTree::Cheapest;
+    Bvh::build_configured(mesh, settings)
+}
+
+struct Rng {
+    state: u32,
+    reverse: bool,
+}
+impl Rng {
+    fn unit(&mut self) -> f32 {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 17;
+        self.state ^= self.state << 5;
+        (self.state >> 8) as f32 * (1. / 16777216.)
+    }
+    fn point(&mut self, lo: Vec3, hi: Vec3) -> Vec3 {
+        let mut u: Vec3 = from_fn(|_| self.unit());
+        if self.reverse {
+            u.reverse()
+        }
+        add(lo, mul(sub(hi, lo), u))
+    }
+    fn dir(&mut self) -> Vec3 {
+        loop {
+            let v = self.point([-1.; 3], [1.; 3]);
+            let l = length(v);
+            if l > 1e-3 && l <= 1. {
+                return scale(v, 1. / l);
+            }
+        }
+    }
+}
+
+pub type Sample = (Vec3, Vec3);
+pub fn generate(
+    tree: &Bvh<'_>,
+    count: u32,
+    seed: u32,
+    camera: bool,
+    reverse: bool,
+    fused: bool,
+    mut emit: impl FnMut(Sample, f32, i32),
+) -> f64 {
+    let mut rng = Rng {
+        state: seed.max(1),
+        reverse,
+    };
+    let root = tree.nodes()[0];
+    let (lo, hi) = (root.min, root.max);
+    let mid = scale(add(lo, hi), 0.5);
+    let radius = 0.5 * length(sub(hi, lo));
+    let eye = add(mid, scale([0.72, 0.28, 0.63], radius * 1.6));
+    let (mut total, mut n) = (0., 0u64);
+    let mut sample = |o, d, start| {
+        let mut ray = Ray::new(start, d, FAR);
+        let cost = tree.intersect_mesh_with_fma(&mut ray, fused);
+        total += cost as f64;
+        n += 1;
+        emit((o, d), ray.hit.t, cost);
+        ray.hit.t
+    };
+    for _ in 0..count {
+        let o = if camera {
+            eye
+        } else {
+            add(mid, scale(rng.dir(), radius * 1.5))
+        };
+        let d = sub(rng.point(lo, hi), o);
+        let l = length(d);
+        if l <= 0. || l.is_nan() {
+            continue;
+        }
+        let d = scale(d, 1. / l);
+        let t = sample(o, d, o);
+        if t >= FAR {
+            continue;
+        }
+        let p = add(o, scale(d, t));
+        let bounce = rng.dir();
+        // ForEachSampleRay traces from the offset but reports the surface point.
+        sample(p, bounce, add(p, scale(bounce, radius * 1e-4)));
+    }
+    total / n.max(1) as f64
+}
+
+#[allow(dead_code)]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().ok_or("expected a .bin mesh")?;
+    let (mut seed, mut count, mut threshold) = (0x12345678u32, 100000u32, 8u32);
+    let (mut camera, mut reverse, mut hot) = (false, false, false);
+    while let Some(opt) = args.next() {
+        let mut value = || args.next().ok_or("missing argument");
+        match opt.as_str() {
+            "-camera" => camera = true,
+            "-hotorder" => hot = true,
+            "-seed" => seed = value()?.parse()?,
+            "-visitmin" => threshold = value()?.parse()?,
+            "-rays" => count = value()?.parse()?,
+            "--reverse-rng" => reverse = true,
+            _ => return Err(format!("unknown option {opt}").into()),
+        }
+    }
+    if count == 0 {
+        return Err("expected positive ray count".into());
+    }
+    let mesh = load(&std::fs::read(path)?)?;
+    let tree = build(&mesh);
+    println!(
+        "{} triangles, {} nodes, depth {}",
+        mesh.len(),
+        tree.node_count(),
+        tree.depth()
+    );
+    let fused = cfg!(any(target_arch = "aarch64", target_feature = "fma"));
+    let sample = |name: &str, salt: u32| -> Result<Vec<Sample>, &'static str> {
+        let mut rays = Vec::new();
+        let cost = generate(
+            &tree,
+            count,
+            seed ^ salt,
+            camera,
+            reverse,
+            fused,
+            |r, _, _| rays.push(r),
+        );
+        if rays.is_empty() {
+            return Err("scene generated no rays");
+        }
+        println!("{name}  {} rays, mean traversal cost {cost:.6}", rays.len());
+        Ok(rays)
+    };
+    let fit = sample("fit", 0x9e3779b9)?;
+    let score = sample("score", 0x85ebca6b)?;
+    println!("layout,collapse,boxes,triangles,node_tests,charged_primitives");
+    for (layout, root) in [("bvh", true), ("bvhgpu", false)] {
+        let [boxes, prims, nodes] = work::steps(&tree, &mesh, &score, root);
+        println!("{layout},binary,{boxes:.6},{prims:.6},{nodes:.6},{prims:.6}");
+    }
+    let mut tree = tree;
+    tree.split_leaves(4);
+    tree.compact();
+    let mut visits = work::visits(&tree, &mesh, &fit);
+    if hot {
+        let (ordered, [swaps, ties, pairs]) = work::hot_order(&tree, &mesh, &visits)?;
+        tree = ordered;
+        eprintln!("hot-child order  {swaps} of {pairs} pairs swapped, {ties} tied");
+        visits = work::visits(&tree, &mesh, &fit);
+    }
+    let field = work::probabilities(&tree, &visits, threshold);
+    for (label, weights) in [("plain", None), ("weighted", Some(field.as_slice()))] {
+        for (width, [boxes, prims, nodes, pay]) in [
+            (
+                4,
+                work::wide_steps::<4>(&tree, &mesh, &score, weights, true),
+            ),
+            (
+                8,
+                work::wide_steps::<8>(&tree, &mesh, &score, weights, true),
+            ),
+        ] {
+            println!("bvh{width}cpu,{label},{boxes:.6},{prims:.6},{nodes:.6},{pay:.6}");
+        }
+    }
+    Ok(())
+}
