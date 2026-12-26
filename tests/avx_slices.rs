@@ -57,6 +57,56 @@ fn avx_native_slicing_tracks_depth_and_survives_worker_exhaustion() {
         options.bonsai.as_mut().unwrap().grid_prims = n;
         check(&Bvh::build_simd(&mesh, options), &expected);
     }
+    // An odd budget changes both horizontal partitions. The same order
+    // must survive shared vertices, a padded stride and Bonsai fallback.
+    let custom = tinybvh_rust::SimdSlicing::new(7, 12_500);
+    let odd: Vec<_> = partition(&ids, 2, 7)
+        .into_iter()
+        .flat_map(|side| partition(&side, 1, 5))
+        .flatten()
+        .collect();
+    assert_ne!(odd, expected);
+    let mut settings = tinybvh_rust::BuildSettings {
+        threads: 2,
+        simd: Some(SimdBuilder::Avx),
+        binned_bvh: true,
+        ..Default::default()
+    };
+    let faces: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let i = 3 * (id % 4);
+            [i, i + 1, i + 2]
+        })
+        .collect();
+    let vertices = mesh.as_flattened();
+    let mut bytes = Vec::with_capacity(vertices.len() * 32);
+    for v in vertices {
+        for x in v {
+            bytes.extend(x.to_ne_bytes());
+        }
+        bytes.extend([0x91; 20]);
+    }
+    let strided = tinybvh_rust::VertexSlice::new(&bytes, vertices.len(), 32).unwrap();
+    check(&custom.build(&mesh, settings, None), &odd);
+    check(
+        &custom.build_indexed(&vertices[..12], &faces, settings, None),
+        &odd,
+    );
+    for indices in [None, Some(faces.as_slice())] {
+        check(
+            &custom.build_strided(strided, indices, settings, None),
+            &odd,
+        );
+    }
+    settings.binned_bvh = false;
+    settings.bonsai.grid_prims = n;
+    check(&custom.build(&mesh, settings, None), &odd);
+    let single_slice = tinybvh_rust::SimdSlicing::new(1, 0);
+    check(
+        &single_slice.build(&mesh, settings, None),
+        serial.primitive_indices(),
+    );
     let small = &mesh[..50_000];
     let a = Bvh::build_avx(small, 1, false);
     check(&Bvh::build_avx(small, 4, false), a.primitive_indices());

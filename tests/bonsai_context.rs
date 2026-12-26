@@ -62,6 +62,15 @@ enum Mode {
 
 #[test]
 fn native_bonsai_follows_the_callers_subtree_order() {
+    check_bonsai(None);
+}
+
+#[test]
+fn custom_slicing_reaches_bonsai_top_and_fallback() {
+    check_bonsai(Some(tinybvh_rust::SimdSlicing::new(11, 0)));
+}
+
+fn check_bonsai(slicing: Option<tinybvh_rust::SimdSlicing>) {
     use Mode::*;
     let Some(builder) = SimdBuilder::native() else {
         return;
@@ -74,7 +83,14 @@ fn native_bonsai_follows_the_callers_subtree_order() {
         }
         compiler.args(["-mavx2", "-mfma"]);
     }
-    let exe = format!("target/bonsai-context-{}", std::process::id());
+    if slicing.is_some() {
+        compiler.args(["-DMT_SIMD_MAX_SLICES=11", "-DMT_SIMD_SLICE_THRESHOLD=0"]);
+    }
+    let exe = format!(
+        "target/bonsai-context-{}-{}",
+        std::process::id(),
+        slicing.is_some()
+    );
     assert!(compiler
         .args([
             "-std=c++17",
@@ -206,7 +222,11 @@ fn native_bonsai_follows_the_callers_subtree_order() {
             threads: usize::from(matches!(mode, Disabled | HQDisabled)),
             ..BuildSettings::default()
         };
-        let mut tree = Bvh::build_configured_with_context(&mesh[..n], settings, &ctx);
+        let build = |ctx: &BvhContext<'static>| match slicing {
+            Some(policy) => policy.build(&mesh[..n], settings, Some(ctx)),
+            None => Bvh::build_configured_with_context(&mesh[..n], settings, ctx),
+        };
+        let mut tree = build(&ctx);
         assert!(PENDING.with_borrow(VecDeque::is_empty));
         let label = format!("{builder:?} {mode:?}");
         let events = EVENTS.take();
@@ -217,29 +237,41 @@ fn native_bonsai_follows_the_callers_subtree_order() {
         .collect();
         // Independent checks ensure the fixture actually reaches the intended
         // branch of the C++ scheduler. Negative events are spawn and barrier.
-        match mode {
-            HQInline | HQFifo => {
-                assert!(expected.starts_with(&[6, 6, 6, 6, 6, -1]));
-                assert!(expected.ends_with(&[6, 128, 128, 128, -2, -2, 6]));
-                // The larger child runs either immediately or inside the barrier.
-                assert_eq!(expected.windows(2).any(|w| w == [-2, 4]), mode == HQFifo);
+        if slicing.is_some() {
+            match mode {
+                Single => assert!(expected.starts_with(&[3, 11])),
+                HQFallback => assert!(expected.starts_with(&[3, 3, -2, 11])),
+                Capped => assert!(expected.starts_with(&[3, 3, 3, 128, 128, 128, 11])),
+                Below | Disabled | HQDisabled | NoSpawn | NoBarrier => assert!(expected.is_empty()),
+                _ => {}
             }
-            HQFallback => {
-                assert!(expected.starts_with(&[3, 3, -2, 24]));
-                assert!(expected.ends_with(&[-2, 3]));
-            }
-            Below | Disabled | HQDisabled | NoSpawn | NoBarrier => assert!(expected.is_empty()),
-            Capped => assert_eq!(expected, [3, 3, 3, 128, 128, 128, -2, -2]),
-            Single => assert!(expected.starts_with(&[3, 24])),
-            NoLoop | HQNoLoop => assert!(expected.iter().all(|&v| v < 0) && expected.contains(&-1)),
-            Fifo | ShortFifo => {
-                assert!(expected.starts_with(&[6, 6, 6, -1]));
-                assert!(expected.windows(2).any(|w| w == [-2, -1]));
-            }
-            Sweep | Hploc => assert!(expected.ends_with(&[9, 9, -2])),
-            _ => {
-                assert!(expected.starts_with(&[3, 3, 3, -1]));
-                assert!(expected.ends_with(&[-2, -2]));
+        } else {
+            match mode {
+                HQInline | HQFifo => {
+                    assert!(expected.starts_with(&[6, 6, 6, 6, 6, -1]));
+                    assert!(expected.ends_with(&[6, 128, 128, 128, -2, -2, 6]));
+                    // The larger child runs either immediately or inside the barrier.
+                    assert_eq!(expected.windows(2).any(|w| w == [-2, 4]), mode == HQFifo);
+                }
+                HQFallback => {
+                    assert!(expected.starts_with(&[3, 3, -2, 24]));
+                    assert!(expected.ends_with(&[-2, 3]));
+                }
+                Below | Disabled | HQDisabled | NoSpawn | NoBarrier => assert!(expected.is_empty()),
+                Capped => assert_eq!(expected, [3, 3, 3, 128, 128, 128, -2, -2]),
+                Single => assert!(expected.starts_with(&[3, 24])),
+                NoLoop | HQNoLoop => {
+                    assert!(expected.iter().all(|&v| v < 0) && expected.contains(&-1))
+                }
+                Fifo | ShortFifo => {
+                    assert!(expected.starts_with(&[6, 6, 6, -1]));
+                    assert!(expected.windows(2).any(|w| w == [-2, -1]));
+                }
+                Sweep | Hploc => assert!(expected.ends_with(&[9, 9, -2])),
+                _ => {
+                    assert!(expected.starts_with(&[3, 3, 3, -1]));
+                    assert!(expected.ends_with(&[-2, -2]));
+                }
             }
         }
         if events != expected {
@@ -307,8 +339,7 @@ fn native_bonsai_follows_the_callers_subtree_order() {
         if matches!(mode, Fifo | Capped | HQFifo) {
             // Parallel cell claims can assign different physical sibling pairs.
             // The primitive order and compacted tree must still agree exactly.
-            let mut pooled =
-                Bvh::build_configured_with_context(&mesh[..n], settings, &BvhContext::default());
+            let mut pooled = build(&BvhContext::default());
             assert_eq!(pooled.primitive_indices(), ids);
             pooled.compact_with_threads(1);
             tree.compact_with_threads(1);

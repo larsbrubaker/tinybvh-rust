@@ -3,6 +3,17 @@ use tinybvh_rust::{BuildSettings, Bvh, Ray, SimdBuilder, Triangle, FAR};
 
 #[test]
 fn native_threaded_simd_preserves_cpp_ties_and_primitive_order() {
+    compare_native(None);
+}
+
+#[test]
+fn native_custom_slice_budgets_preserve_ties() {
+    for budget in [1, 7] {
+        compare_native(Some(budget));
+    }
+}
+
+fn compare_native(budget: Option<u32>) {
     let Some(builder) = SimdBuilder::native() else {
         return;
     };
@@ -14,7 +25,18 @@ fn native_threaded_simd_preserves_cpp_ties_and_primitive_order() {
         }
         cxx.args(["-mavx2", "-mfma"]);
     }
-    let exe = format!("target/native-simd-{}", std::process::id());
+    let exe = format!("target/native-simd-{}-{budget:?}", std::process::id());
+    if let Some(maximum) = budget {
+        cxx.arg(format!("-DMT_SIMD_MAX_SLICES={maximum}"));
+    }
+    fn build(mesh: &[Triangle], settings: BuildSettings, budget: Option<u32>) -> Bvh<'_> {
+        match budget {
+            Some(maximum) => {
+                tinybvh_rust::SimdSlicing::new(maximum, 50_000).build(mesh, settings, None)
+            }
+            None => Bvh::build_configured(mesh, settings),
+        }
+    }
     assert!(cxx
         .args([
             "-std=c++17",
@@ -64,7 +86,10 @@ fn native_threaded_simd_preserves_cpp_ties_and_primitive_order() {
             } else {
                 // AVX uses a different scatter strictly above the slicing threshold.
                 let changed = hits.iter().zip(&serial).any(|(a, b)| a[4] != b[4]);
-                assert_eq!(changed, builder == SimdBuilder::Avx && n > 50000);
+                assert_eq!(
+                    changed,
+                    builder == SimdBuilder::Avx && n > 50000 && budget != Some(1)
+                );
             }
             for &threads in if threaded { &[0, 2, 4][..] } else { &[1][..] } {
                 let settings = BuildSettings {
@@ -73,7 +98,7 @@ fn native_threaded_simd_preserves_cpp_ties_and_primitive_order() {
                     threads,
                     ..BuildSettings::default()
                 };
-                let mut bvh = Bvh::build_configured(&mesh[..n], settings);
+                let mut bvh = build(&mesh[..n], settings, budget);
                 let label = format!("{builder:?} n={n} threads={threads}");
                 for (i, hit) in hits.iter().enumerate() {
                     let mut r = Ray::new(
@@ -126,7 +151,7 @@ fn native_threaded_simd_preserves_cpp_ties_and_primitive_order() {
                 }
                 assert_eq!(counts[0] as usize, n);
                 if n == 110013 {
-                    // Both depth-one subtrees must also use the sliced path.
+                    // Both depth-one subtrees exceed the slicing threshold.
                     assert!(counts[2] > 50000 && counts[3] > 50000);
                 }
                 for (i, &id) in reordered.iter().enumerate() {
@@ -164,7 +189,7 @@ fn native_threaded_simd_preserves_cpp_ties_and_primitive_order() {
             },
             ..Default::default()
         };
-        let mut tree = Bvh::build_configured(&mesh, settings);
+        let mut tree = build(&mesh, settings, budget);
         assert!(tree.primitive_indices().len() > 50000);
         assert_eq!(tree.primitive_indices().len(), next() as usize);
         for (i, &id) in tree.primitive_indices().iter().enumerate() {

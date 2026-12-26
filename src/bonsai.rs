@@ -99,7 +99,7 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
     nodes: &mut Vec<Node>,
     ids: &mut [u32],
     (force, costs): (bool, crate::SahCosts),
-    (workers, native_slices): (usize, bool),
+    (workers, native_slices): (usize, Option<crate::SimdSlicing>),
     options: BonsaiOptions,
     partitions: Option<Vec<Node>>,
 ) -> bool {
@@ -206,7 +206,7 @@ pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
     root: Node,
     fragments: Vec<Node>,
     pricing: (bool, crate::SahCosts),
-    ctx: crate::BvhContext<'static>,
+    (ctx, slicing): (crate::BvhContext<'static>, crate::SimdSlicing),
     (nodes, mut ids): (Vec<Node>, Vec<u32>),
     options: BonsaiOptions,
     partitions: Option<Vec<Node>>,
@@ -230,7 +230,7 @@ pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
             fragments,
             pricing.0,
             pricing.1,
-            ctx,
+            (ctx, slicing),
             (nodes, ids),
             None,
         );
@@ -255,7 +255,14 @@ pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
         super::FAR
     };
     let (promoted, pairs) = passes::prune(&nodes, count, threshold, &ctx);
-    graft::<SIGNED, AVX>(&mut nodes, promoted, pairs, options, (1, false), Some(ctx));
+    graft::<SIGNED, AVX>(
+        &mut nodes,
+        promoted,
+        pairs,
+        options,
+        (1, None),
+        Some((ctx, slicing)),
+    );
     ctx.barrier();
     (nodes, ids)
 }
@@ -265,8 +272,8 @@ fn graft<const SIGNED: bool, const AVX: bool>(
     mut promoted: Vec<Node>,
     pairs: Vec<usize>,
     options: BonsaiOptions,
-    (workers, native_slices): (usize, bool),
-    ctx: Option<crate::BvhContext<'static>>,
+    (workers, native_slices): (usize, Option<crate::SimdSlicing>),
+    scheduled: Option<(crate::BvhContext<'static>, crate::SimdSlicing)>,
 ) {
     let root = nodes[0];
     debug_assert_eq!(pairs.len() + 1, promoted.len());
@@ -275,7 +282,7 @@ fn graft<const SIGNED: bool, const AVX: bool>(
         ..root
     };
     let mut make_top = |method| {
-        if let Some(ctx) = ctx {
+        if let Some((ctx, slicing)) = scheduled {
             match method {
                 BonsaiTopTree::Binned | BonsaiTopTree::Cheapest => {
                     return super::neon::context::build::<SIGNED, AVX>(
@@ -283,7 +290,7 @@ fn graft<const SIGNED: bool, const AVX: bool>(
                         promoted.clone(),
                         true,
                         Default::default(),
-                        ctx,
+                        (ctx, slicing),
                         (Vec::new(), Vec::new()),
                         None,
                     )

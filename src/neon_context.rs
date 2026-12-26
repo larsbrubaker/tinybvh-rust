@@ -1,7 +1,7 @@
 // Scheduled BuildSIMDSubtree. Fragments stay immutable after presplitting.
 // Every job owns a disjoint span of the ID permutation.
 use super::super::{scheduled, tree};
-use super::{grow, split_scheduled, Geometry, Node, SimdBuilder};
+use super::{grow, slices::split_scheduled, Geometry, Node, SimdBuilder};
 use crate::{context::dispatch, hq_tasks, task_slices::slice_start, BvhContext, SahCosts};
 use std::{ops::Range, sync::Arc};
 
@@ -74,6 +74,7 @@ struct Task<const SIGNED: bool, const AVX: bool, const SLICES: bool> {
     force: bool,
     costs: SahCosts,
     ctx: BvhContext<'static>,
+    slicing: crate::SimdSlicing,
 }
 
 pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
@@ -81,7 +82,7 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
     fragments: Vec<Node>,
     force: bool,
     costs: SahCosts,
-    ctx: BvhContext<'static>,
+    (ctx, slicing): (BvhContext<'static>, crate::SimdSlicing),
     buffers: (Vec<Node>, Vec<u32>),
     mut supplied: Option<&mut super::super::protocol_binary::BinaryBuffers>,
 ) -> (Vec<Node>, Vec<u32>) {
@@ -92,6 +93,7 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
         .and_then(|s| s.avx.take())
         .map(Arc::new);
     let work = Task::<SIGNED, AVX, true> {
+        slicing,
         scratch: scratch.clone(),
         fragments: fragments.clone(),
         root,
@@ -136,7 +138,7 @@ impl<const SIGNED: bool, const AVX: bool, const SLICES: bool> scheduled::Work
                 ids,
                 self.force,
                 self.costs,
-                depth,
+                self.slicing.count(ids.len(), depth),
                 if let Some(pad) = &self.scratch {
                     let range = crate::hq_tasks::scatter_span(
                         node.left_first as usize,
@@ -216,6 +218,7 @@ pub(in super::super) fn mini_trees<const SIGNED: bool, const AVX: bool>(
         let start = cell.left_first as usize;
         let n = cell.tri_count as usize;
         let work = Task::<SIGNED, AVX, false> {
+            slicing: Default::default(),
             scratch: None,
             fragments: Arc::clone(&fragments),
             root,

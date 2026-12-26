@@ -113,27 +113,42 @@ fn upstream_thresholds_and_axis_slots() {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(tasks =>
     ensures
-        1 <= tasks <= 24,
-        (tasks > 1) == (n > 50000 && depth < 12),
-        tasks > 1 ==> tasks + 2 * depth == 24,
-        n > 0 ==> tasks <= n,
+        1 <= tasks <= u32::MAX,
+        (tasks > 1) == (n > 4 && n > threshold && 2 * depth + 1 < maximum),
+        tasks > 1 ==> tasks + 2 * depth == maximum,
+        maximum > 0 ==> tasks <= maximum,
 ))]
-pub(crate) fn simd(n: usize, depth: u32) -> usize {
-    if n <= 50000 || depth >= 12 {
+pub(crate) fn simd(n: usize, depth: u32, maximum: u32, threshold: u32) -> usize {
+    // The specialized two-, three- and four-fragment paths precede binning.
+    if n <= 4 || n <= threshold as usize || maximum / 2 <= depth {
         1
     } else {
-        24 - 2 * depth as usize
+        (maximum - 2 * depth) as usize
     }
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+fn default_simd(n: usize, depth: u32) {
+    let tasks = simd(n, depth, 24, 50000);
+    assert(1 <= tasks <= 24);
+    assert((tasks > 1) == (n > 50000 && depth < 12));
+    assert(n > 0 ==> tasks <= n);
+}
 }
 
 #[test]
 fn simd_slices_follow_both_children() {
     for depth in 0..12 {
-        assert_eq!(simd(50000, depth), 1);
-        assert_eq!(simd(50001, depth), 24 - 2 * depth as usize);
+        assert_eq!(simd(50000, depth, 24, 50000), 1);
+        assert_eq!(simd(50001, depth, 24, 50000), 24 - 2 * depth as usize);
     }
-    assert_eq!(simd(50001, 12), 1);
-    assert_eq!(simd(usize::MAX, u32::MAX), 1);
+    assert_eq!(simd(50001, 12, 24, 50000), 1);
+    assert_eq!(simd(usize::MAX, u32::MAX, u32::MAX, 0), 1);
+    assert_eq!(simd(4, 0, 7, 0), 1);
+    assert_eq!(simd(5, 0, 7, 0), 7);
+    assert_eq!(simd(5, 2, 7, 0), 3);
+    assert_eq!(simd(5, 3, 7, 0), 1);
 }
 
 // The AVX scratch slice fills from both ends. Only the chosen endpoint

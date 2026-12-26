@@ -17,7 +17,7 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
     nodes: &mut Vec<Node>,
     ids: &mut [u32],
     (force, costs): (bool, crate::SahCosts),
-    (workers, allow_slices): (usize, bool),
+    (workers, slicing): (usize, Option<crate::SimdSlicing>),
 ) {
     super::super::tree::Builder {
         root,
@@ -25,15 +25,16 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
         force,
         sah: true,
         split: |node, root, frags: &[Node], ids: &mut [u32], depth, budget| {
-            if allow_slices && ids.len() > 50_000 {
-                super::split_scheduled::<SIGNED, AVX>(
+            let count = slicing.map_or(1, |policy| policy.count(ids.len(), depth));
+            if count > 1 {
+                split_scheduled::<SIGNED, AVX>(
                     node,
                     root,
                     frags,
                     ids,
                     force,
                     costs,
-                    depth,
+                    count,
                     Pool::Native(budget),
                 )
             } else {
@@ -42,6 +43,28 @@ pub(in super::super) fn build<const SIGNED: bool, const AVX: bool>(
         },
     }
     .run(nodes, 0, ids, workers, 0, 0);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn split_scheduled<const SIGNED: bool, const AVX: bool>(
+    node: Node,
+    root: Node,
+    frags: &[Node],
+    ids: &mut [u32],
+    force: bool,
+    costs: crate::SahCosts,
+    count: usize,
+    pool: Pool<'_>,
+) -> Option<(Node, Node, u32)> {
+    if count == 1 {
+        return super::split::<SIGNED, AVX>(node, root, frags, ids, force, costs);
+    }
+    let area = node.surface_area();
+    if area == 0. && !force {
+        return None;
+    }
+    let schedule = Schedule { count, pool };
+    super::binned::<SIGNED, AVX, true>(node, root, frags, ids, force, costs, area, Some(schedule))
 }
 
 #[derive(Clone, Copy)]
@@ -211,14 +234,14 @@ fn avx_sliced_split_bins_then_packs_both_halves() {
         .collect();
     for (depth, count) in [(0, 24), (11, 2)] {
         let mut ids: Vec<_> = (0..N).collect();
-        let (a, b, cut) = super::split_scheduled::<false, true>(
+        let (a, b, cut) = split_scheduled::<false, true>(
             root,
             root,
             &frags,
             &mut ids,
             false,
             Default::default(),
-            depth,
+            crate::SimdSlicing::default().count(N as usize, depth),
             Pool::Caller(&ctx),
         )
         .unwrap();

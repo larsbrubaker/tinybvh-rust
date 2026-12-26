@@ -246,7 +246,7 @@ fn top<const SIGNED: bool, const AVX: bool>(
                     std::mem::take(top.fragments.vector()),
                     true,
                     costs,
-                    ctx,
+                    (ctx, Default::default()),
                     buffers,
                     Some(&mut top),
                 );
@@ -261,7 +261,7 @@ fn top<const SIGNED: bool, const AVX: bool>(
                     top.nodes.vector(),
                     top.indices.vector(),
                     (true, costs),
-                    (1, false),
+                    (1, None),
                 );
             }
         }

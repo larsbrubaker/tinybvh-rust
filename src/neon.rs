@@ -299,7 +299,8 @@ impl<'a> Bvh<'a> {
         let threaded = context.filter(|_| threaded_build);
         // The threading decision precedes presplitting. A subtree with
         // just one remaining worker must still partition in slice order.
-        let native_slices = context.is_none() && threaded_build;
+        let slicing = pool.slicing;
+        let native_slices = (context.is_none() && threaded_build).then_some(slicing);
         let mut supplied = pool.supplied.take();
         let (mut root, mut fragments) = if let Some(s) = supplied.as_deref_mut() {
             (
@@ -383,7 +384,7 @@ impl<'a> Bvh<'a> {
                     root,
                     std::mem::take(&mut fragments),
                     (force, costs),
-                    ctx,
+                    (ctx, slicing),
                     (nodes, indices),
                     options,
                     cells,
@@ -393,7 +394,7 @@ impl<'a> Bvh<'a> {
                     std::mem::take(&mut fragments),
                     force,
                     costs,
-                    ctx,
+                    (ctx, slicing),
                     (nodes, indices),
                     supplied.as_deref_mut(),
                 ),
@@ -646,29 +647,6 @@ use histogram::union;
 
 #[path = "neon_slices.rs"]
 pub(super) mod slices;
-
-#[allow(clippy::too_many_arguments)]
-fn split_scheduled<const SIGNED: bool, const AVX: bool>(
-    node: Node,
-    root: Node,
-    frags: &[Node],
-    ids: &mut [u32],
-    force: bool,
-    costs: crate::SahCosts,
-    depth: u32,
-    pool: slices::Pool<'_>,
-) -> Option<(Node, Node, u32)> {
-    let count = crate::hq_tasks::simd(ids.len(), depth);
-    if count == 1 {
-        return split::<SIGNED, AVX>(node, root, frags, ids, force, costs);
-    }
-    let area = node.surface_area();
-    if area == 0. && !force {
-        return None;
-    }
-    let schedule = slices::Schedule { count, pool };
-    binned::<SIGNED, AVX, true>(node, root, frags, ids, force, costs, area, Some(schedule))
-}
 
 // Keep the ordinary histogram and in-place partition free of hook checks.
 #[inline(never)]

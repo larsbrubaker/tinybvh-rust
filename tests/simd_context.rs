@@ -57,6 +57,16 @@ enum Mode {
 
 #[test]
 fn native_binned_simd_follows_the_callers_subtree_order() {
+    check_slicing(24, 50000);
+}
+
+#[test]
+fn custom_simd_slices_follow_depth_and_strict_threshold() {
+    check_slicing(7, 12500);
+    check_slicing(257, 50000);
+}
+
+fn check_slicing(max_slices: u32, threshold: u32) {
     use Mode::*;
     let Some(builder) = SimdBuilder::native() else {
         return;
@@ -69,7 +79,12 @@ fn native_binned_simd_follows_the_callers_subtree_order() {
         }
         compiler.args(["-mavx2", "-mfma"]);
     }
-    let exe = format!("target/simd-context-{}", std::process::id());
+    let exe = format!("target/simd-context-{}-{max_slices}", std::process::id());
+    if max_slices != 24 {
+        compiler
+            .arg(format!("-DMT_SIMD_MAX_SLICES={max_slices}"))
+            .arg(format!("-DMT_SIMD_SLICE_THRESHOLD={threshold}"));
+    }
     assert!(compiler
         .args([
             "-std=c++17",
@@ -123,7 +138,7 @@ fn native_binned_simd_follows_the_callers_subtree_order() {
             },
             parallel_for: match mode {
                 NoLoop => None,
-                Fifo => Some(&concurrent),
+                Fifo if max_slices <= 24 => Some(&concurrent),
                 _ => Some(&reverse),
             },
         };
@@ -138,7 +153,15 @@ fn native_binned_simd_follows_the_callers_subtree_order() {
             threads: usize::from(mode == Disabled),
             ..BuildSettings::default()
         };
-        let tree = Bvh::build_configured_with_context(&mesh[..n], settings, &ctx);
+        let tree = if max_slices == 24 {
+            Bvh::build_configured_with_context(&mesh[..n], settings, &ctx)
+        } else {
+            tinybvh_rust::SimdSlicing::new(max_slices, threshold).build(
+                &mesh[..n],
+                settings,
+                Some(&ctx),
+            )
+        };
         assert!(PENDING.with_borrow(VecDeque::is_empty));
         let label = format!("{builder:?} {mode:?}");
         let events = EVENTS.take();
@@ -149,11 +172,14 @@ fn native_binned_simd_follows_the_callers_subtree_order() {
         .collect();
         match mode {
             Below | Disabled | NoSpawn | NoBarrier => assert!(expected.is_empty()),
-            Inline => assert!(expected.starts_with(&[3, -1])),
+            Inline if threshold == 50000 => assert!(expected.starts_with(&[3, -1])),
+            Inline => assert!(expected.starts_with(&[3, max_slices as i32])),
             Fifo => {
-                assert!(expected.starts_with(&[6, 24]));
+                assert!(expected.starts_with(&[6, max_slices as i32]));
                 // A queued child bins its 50k+ primitives during the barrier.
-                assert!(expected.windows(2).any(|w| w == [-2, 22]));
+                assert!(expected
+                    .windows(2)
+                    .any(|w| w == [-2, max_slices as i32 - 2]));
             }
             NoLoop => assert!(expected.windows(2).any(|w| w == [-2, -1])),
         }

@@ -68,7 +68,9 @@ proof fn endpoints(n: int, slices: int)
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires 0 < slices <= 256, s <= slices, n <= u64::MAX as int / 256,
+    requires 0 < slices, s <= slices,
+        (slices <= 256 && n <= u64::MAX as int / 256)
+        || (slices <= u32::MAX && n <= u32::MAX),
     ensures
         out == cut(n as int, s as int, slices as int),
         out <= n,
@@ -78,8 +80,13 @@ proof fn endpoints(n: int, slices: int)
 pub(crate) fn slice_start(n: usize, s: usize, slices: usize) -> usize {
     #[cfg(verus_keep_ghost)]
     proof! {
-        assert(0 <= n * s <= u64::MAX) by(nonlinear_arith)
-            requires n <= u64::MAX as int / 256, s <= 256;
+        if slices <= 256 && n <= u64::MAX as int / 256 {
+            assert(0 <= n * s <= u64::MAX) by(nonlinear_arith)
+                requires n <= u64::MAX as int / 256, s <= 256;
+        } else {
+            assert(0 <= n * s <= u64::MAX) by(nonlinear_arith)
+                requires n <= u32::MAX, s <= u32::MAX;
+        }
         endpoints(n as int, slices as int);
         ordered(n as int, 0, s as int, slices as int);
         ordered(n as int, s as int, slices as int, slices as int);

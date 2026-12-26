@@ -92,6 +92,9 @@ mod epo;
 #[path = "neon.rs"]
 mod neon;
 pub use neon::{SimdBuildOptions, SimdBuilder};
+#[path = "simd_slicing.rs"]
+mod simd_slicing;
+pub use simd_slicing::SimdSlicing;
 
 #[path = "bonsai.rs"]
 mod bonsai;
