@@ -49,7 +49,8 @@ pub(crate) fn resume_pass(steps: u32, after_leaf: bool) -> u32 {
     steps.wrapping_add(after_leaf as u32)
 }
 
-// Scalar BVH8 shadows store one hit bit in the low bit of each byte.
+// Scalar BVH8 children and SIMD BVH4 opacity lanes store one hit bit
+// in the low bit of each byte.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     requires bits != 0,
@@ -73,8 +74,8 @@ pub(crate) fn slab_byte(hit: bool) -> u8 {
     }
 }
 
-// AVX2 shadows need just the low bit of each byte. Keeping all other
-// bits clear lets the traversal test the full word for an empty node.
+// BVH4 uses one bit per byte for AVX2 shadow slabs and SIMD opacity.
+// Keeping other bits clear lets the gather consume each lane once.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_spec(mask =>
     ensures mask == ((if hit[0] {1u32} else {0u32}) |
@@ -180,6 +181,15 @@ fn shadow_mask_filters_empty_children_in_lane_order() {
         let lanes = std::array::from_fn(|i| hits & (1 << i) != 0);
         let mask = shadow_mask(lanes);
         assert_eq!(mask == 0, hits == 0);
+        let mut remaining = u64::from(mask);
+        for (i, &hit) in lanes.iter().enumerate() {
+            if hit {
+                let (lane, rest) = next_shadow_lane(remaining);
+                assert_eq!(lane, i);
+                remaining = rest;
+            }
+        }
+        assert_eq!(remaining, 0);
         for empty in 0..16 {
             for (i, overlap) in lanes.into_iter().enumerate() {
                 let absent = empty & (1 << i) != 0;

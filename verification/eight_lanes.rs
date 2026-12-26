@@ -73,6 +73,28 @@ fn isolate(bits: u64, i: u32) -> (hits: u32)
     hits
 }
 
+// BVH4 opacity reuses the byte scan on the zero-extended four-lane
+// predicate. Each active lane occurs once and no upper lane can occur.
+fn opacity_visits(hit: [bool; 4], i: u32) -> (visits: u32)
+    requires i < 8,
+    ensures visits == if i < 4 && hit[i as int] { 1u32 } else { 0u32 },
+{
+    let word = crate::octant_sort::shadow_mask(hit);
+    let bits = word as u64;
+    let a = hit[0];
+    let b = hit[1];
+    let c = hit[2];
+    let d = hit[3];
+    assert(bits & 0x0101010101010101u64 == bits &&
+        (((bits >> (8 * i)) & 1u64 != 0) ==
+         (if i == 0 { a } else if i == 1 { b } else if i == 2 { c } else { i == 3 && d })))
+        by(bit_vector)
+        requires i < 8, bits == word as u64,
+            word == ((if a {1u32} else {0u32}) | (if b {0x100u32} else {0u32}) |
+                (if c {0x10000u32} else {0u32}) | (if d {0x1000000u32} else {0u32}));
+    isolate(bits, i)
+}
+
 // IsOccluded pushes the old candidate before advancing. Appending
 // every active lane and popping the last is the same operation. Neither
 // the mask iteration nor shadow traversal relies on ordered distances.

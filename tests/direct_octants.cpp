@@ -73,6 +73,10 @@ template<class F,class I,class V,class Vertex> void run() {
     // Orthographic batches with distinct origins and per-ray cutoffs.
     // The penultimate batch changes the sign of zero on its last ray, then
     // points that ray away from the mesh in the next batch.
+    // Leave a guard word for triangle-edge microindices. Repeat each
+    // batch on the same hierarchy with partial and clear coverage.
+    std::vector<uint32_t> maps(2*count+1), clear(2*count+1);
+    for (uint32_t j=0;j<maps.size();j++) maps[j]=0x5a3c9741u^(j*0x9e3779b9u);
     for (unsigned batch=0;batch<10;batch++) {
         for (unsigned i=0;i<1025;i++) {
             V d((batch&1)?F(.25):F(-.25),(batch&2)?F(.125):F(-.125),(batch&4)?F(1):F(-1));
@@ -88,6 +92,13 @@ template<class F,class I,class V,class Vertex> void run() {
             emit(limit);
             impl::Ray<F,I> ray(o,d,limit);
             emit(uint8_t(four.IsOccluded(ray)));
+            for (auto n : {7u,8u}) {
+                four.SetOpacityMicroMaps(maps.data(),n);
+                emit(uint8_t(four.IsOccluded(ray)));
+            }
+            four.SetOpacityMicroMaps(clear.data(),8);
+            emit(uint8_t(four.IsOccluded(ray)));
+            four.SetOpacityMicroMaps(nullptr,0);
         }
     }
 }

@@ -135,21 +135,32 @@ macro_rules! check {
                 }
             }
         }
+        let maps: Vec<_> = (0..2 * mesh.len() + 1)
+            .map(|j| 0x5a3c9741 ^ (j as u32).wrapping_mul(0x9e3779b9))
+            .collect();
+        let clear = vec![0; maps.len()];
         for batch in 0..10 {
             let mut rays = Vec::with_capacity(1025);
-            let mut flags = Vec::with_capacity(1025);
+            let mut expected: [Vec<bool>; 4] = std::array::from_fn(|_| Vec::with_capacity(1025));
             for _ in 0..1025 {
                 let mut read = || <$f>::from_ne_bytes(take(&mut $input));
                 let od: [[$f; 2]; 3] = std::array::from_fn(|_| [read(), read()]);
                 rays.push(Ray::new(od.map(|v| v[0]), od.map(|v| v[1]), read()));
-                flags.push(take::<1>(&mut $input)[0] != 0);
+                for flags in &mut expected {
+                    flags.push(take::<1>(&mut $input)[0] != 0);
+                }
             }
+            let flags = &expected[0];
             assert!(flags.contains(&true) && flags.contains(&false));
             if batch >= 8 {
                 assert_eq!(flags[1024], batch == 8, "last ray must distinguish mixed directions");
             }
-            for threads in [1, 3] {
-                assert_eq!(four.occluded_batch(&rays, threads), flags, "batch {batch}, {threads} workers");
+            assert!(expected[3].iter().all(|&hit| !hit));
+            for (i, (map, n)) in [(&maps, 0), (&maps, 7), (&maps, 8), (&clear, 8)].into_iter().enumerate() {
+                four.set_opacity_micro_maps(map, n);
+                for threads in [1, 3] {
+                    assert_eq!(four.occluded_batch(&rays, threads), expected[i], "batch {batch}, map {i}, {threads} workers");
+                }
             }
         }
         assert_eq!(hits, [255; 2]);

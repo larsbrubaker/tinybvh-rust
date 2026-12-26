@@ -106,7 +106,7 @@ pub(super) fn test<
     if let Some(map) = opacity {
         // AVX2 BVH8 tests numerators before division. Both query modes
         // need x86 conversion semantics if the reciprocal overflows.
-        if SIMD && (!ANY || (X86 && M == 8)) {
+        if SIMD {
             if !any(valid) {
                 return false;
             }
@@ -115,6 +115,19 @@ pub(super) fn test<
             } else {
                 super::super::triangle::opmap_indices::<false>(u, v, map.resolution())
             };
+            if ANY && M == 4 {
+                // BVH4 shadow kernels gather one bit per active lane, in
+                // increasing order. The first opaque triangle ends the ray.
+                let mut mask = u64::from(crate::octant_sort::shadow_mask(valid));
+                while mask != 0 {
+                    let (lane, rest) = crate::octant_sort::next_shadow_lane(mask);
+                    if map.opaque_at(prim(lane), indices[lane]) {
+                        return true;
+                    }
+                    mask = rest;
+                }
+                return false;
+            }
             for (i, flag) in valid.iter_mut().enumerate() {
                 // Ignore the index of a missed or degenerate triangle.
                 if *flag {
