@@ -221,7 +221,10 @@ fn execute(
         })
         .collect();
     let mut jobs: Vec<_> = slices(nodes, tasks).zip(&mut plans).collect();
-    crate::context::dispatch(&mut jobs, workers, ctx, |group| {
+    // Group short scans to amortize scoped thread creation. The slice
+    // boundaries, caller callbacks and split-pass worker limit stay intact.
+    let scanners = crate::fit_count::scan_workers(n, workers);
+    crate::context::dispatch(&mut jobs, scanners, ctx, |group| {
         for (part, plan) in group {
             plan.scan(part, n, limit, pending);
         }

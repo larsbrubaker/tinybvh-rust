@@ -1,6 +1,6 @@
 [package]
 name = "tinybvh-rust"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Safe, dependency-free Rust port of TinyBVH for building and querying bounding volume hierarchies in single or double precision"

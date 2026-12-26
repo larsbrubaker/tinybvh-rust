@@ -1,6 +1,35 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+// Scoped native workers each process a batch of complete logical slices.
+// Keep two-way parallelism for small threaded trees, subject to the limit.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires workers > 0,
+    ensures 1 <= out <= workers,
+        workers >= 2 ==> out >= 2,
+        out > 2 ==> out * 32768 <= nodes,
+        nodes / 32768 >= workers ==> out == workers,
+))]
+pub(crate) fn scan_workers(nodes: usize, workers: usize) -> usize {
+    workers.min((nodes / 32768).max(2))
+}
+
+#[test]
+fn scan_worker_limits() {
+    for (nodes, expected) in [
+        (8192, 2),
+        (98303, 2),
+        (98304, 3),
+        (139264, 4),
+        (327680, 10),
+        (usize::MAX, 10),
+    ] {
+        assert_eq!(scan_workers(nodes, 10), expected);
+        assert_eq!(scan_workers(nodes, 1), 1);
+    }
+}
+
 // A zero child count denotes a resolved interior node. Only two leaves
 // can collapse. Both positive counts fit the original primitive span.
 #[inline]

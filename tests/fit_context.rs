@@ -4,9 +4,14 @@ use tinybvh_rust::BvhContext;
 macro_rules! cases {
     ($path:path, $f:ty, $i:ty, $oracle:ident, $cache:expr, $profile:ident) => {{
         use $path as b;
-        for groups in [4095, 4096, 6145, 67585] {
-            let n = groups + 13;
-            let x = |i| if i < groups { i as $f * 4. } else { 0. };
+        for groups in [4095, 4096, 6145, 67585, 12289] {
+            let dense = groups == 12289;
+            let n = if dense { groups * 8 } else { groups + 13 };
+            let fitted_nodes = if dense { groups * 6 } else { groups * 2 + 8 };
+            let x = |i: usize| {
+                let group = if dense { i / 8 } else if i < groups { i } else { 0 };
+                group as $f * 4.
+            };
             let mesh: Vec<b::Triangle> = (0..n)
                 .map(|i| [[x(i), 0., 0.], [x(i) + 1., 0., 0.], [x(i), 1., 0.]])
                 .collect();
@@ -32,7 +37,7 @@ macro_rules! cases {
                     let calls = std::mem::take(&mut *log.lock().unwrap());
                     if let Some((minimum,per,cap,_)) = $profile {
                         if limit != 0 {
-                            let n = 2 * groups + if limit == 3 {0} else {8};
+                            let n = if limit == 3 { 2 * groups } else { fitted_nodes };
                             let tasks = (n as u32 / per).clamp(1,cap);
                             let expected = if mode == 1 || mode == 2 || (n as u32) < minimum || tasks == 1 {
                                 0
@@ -46,9 +51,9 @@ macro_rules! cases {
                         bytes.extend(x.to_ne_bytes());
                     }
                     if limit != 0 {
-                        assert_eq!(nodes.len(), groups * 2 + 8);
+                        assert_eq!(nodes.len(), fitted_nodes);
                     } else {
-                        assert!(nodes.len() < groups * 2 + 8);
+                        assert!(nodes.len() < fitted_nodes);
                     }
                     bytes.extend((nodes.len() as $i).to_ne_bytes());
                     for (i, node) in nodes.iter().enumerate() {
@@ -104,7 +109,7 @@ macro_rules! cases {
                     let mut serial = b::Bvh::load($cache).unwrap();
                     let mut parallel = b::Bvh::load($cache).unwrap();
                     for limit in [3, 7] {
-                        fit!(tree,limit);
+                        fit!(tree, limit);
                         serial.fit_leaves_with_threads(limit, 1);
                         if let Some(policy) = slicing {
                             parallel.fit_leaves_with_slicing(limit,policy,4,None);
@@ -127,11 +132,31 @@ macro_rules! cases {
                         .map(|i| [[x(i), 0., 0.], [x(i) + 1., 1., 0.]])
                         .collect();
                     let mut tree = b::Bvh::build_aabb(&boxes);
-                    for limit in [3, 7] { fit!(tree,limit); }
+                    for limit in [3, 7] { fit!(tree, limit); }
                     compact!(tree);
                 } else {
                     let mut tree = b::Bvh::build_quick_with_threads(&mesh, 1);
-                    for limit in [3, 7] { fit!(tree,limit); }
+                    // Compare native worker grouping with the C++-checked tree.
+                    // One fixture has a single split chain, the other has 12,289.
+                    let mut native = Vec::new();
+                    if $profile.is_none() && (groups == 67585 || dense) {
+                        for threads in [1, 2, 4, 10, 0] {
+                            native.push((threads, b::Bvh::build_quick_with_threads(&mesh, 1)));
+                        }
+                    }
+                    for limit in [3, 7] {
+                        fit!(tree, limit);
+                        for (threads, other) in &mut native {
+                            other.fit_leaves_with_threads(limit, *threads);
+                            assert_eq!(other.primitive_indices(), tree.primitive_indices());
+                            assert_eq!(other.nodes().len(), tree.nodes().len());
+                            for (a, b) in other.nodes().iter().zip(tree.nodes()) {
+                                assert_eq!(a.min.map(<$f>::to_bits), b.min.map(<$f>::to_bits));
+                                assert_eq!(a.max.map(<$f>::to_bits), b.max.map(<$f>::to_bits));
+                                assert_eq!((a.left_first, a.tri_count), (b.left_first, b.tri_count));
+                            }
+                        }
+                    }
                     compact!(tree);
                 }
             }

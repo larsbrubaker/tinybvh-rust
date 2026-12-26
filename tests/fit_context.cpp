@@ -17,12 +17,13 @@ static void reverse(uint32_t n, void (*body)(uint32_t, void*), void* payload, vo
 }
 
 template<class F, class I, class V> static void cases(const char* cache) {
-    for (I groups : {4095, 4096, 6145, 67585}) {
-        // Only one oversized leaf. Other slices still run the split pass.
-        const I n = groups + 13;
+    for (I groups : {4095, 4096, 6145, 67585, 12289}) {
+        // The dense case splits every leaf. Other cases have one oversized leaf.
+        const bool dense = groups == 12289;
+        const I n = dense ? groups * 8 : groups + 13;
         std::vector<V> vertices(3*n), boxes(2*n);
         for (I i = 0; i < n; ++i) {
-            const F x = F(i < groups ? i : 0) * 4;
+            const F x = F(dense ? i / 8 : (i < groups ? i : 0)) * 4;
             for (I k = 0; k < 3; ++k) {
                 V& v = vertices[3*i+k];
                 v.x = x + F(k == 1);

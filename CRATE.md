@@ -4,12 +4,20 @@
 
 Build a bounding volume hierarchy over a triangle mesh, find the closest ray hit, or check whether a segment is blocked. This port of [Jacco Bikker’s TinyBVH](https://github.com/jbikker/tinybvh) uses safe Rust and has **no dependencies**. You can use it without a C++ compiler.
 
+## What changed in 0.2.0
+
+- Tune parallel builds with `HqSlicing` and `SimdSlicing`. Use `MaintenanceSlicing` to control leaf fitting and compaction.
+- Price leaves in groups of four during construction, conversion and optimization. Packed hit IDs now follow TinyBVH’s SIMD overflow behavior.
+- Use `DobbOptions<f64>` to match C++ double-precision area thresholds for DOBB rotation. Existing `DobbOptions` annotations default to `f32`.
+
+If you use 0.1, update the dependency requirement to `"0.2"` to opt in.
+
 ## Quick start
 
 Install [`tinybvh-rust`](https://crates.io/crates/tinybvh-rust) with Cargo. The API can change as the port grows.
 
 ```sh
-cargo add tinybvh-rust@0.1
+cargo add tinybvh-rust@0.2
 ```
 
 ```rust
@@ -40,6 +48,6 @@ The optional `diagnostics` feature exposes traversal instrumentation. The intera
 
 ## Compatibility
 
-Version 0.1.0 is an early release. The project compares deterministic outputs against TinyBVH 1.9.2 in both precisions. Full API coverage, bit identity across all configurations and performance parity remain in progress. See the [coverage plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) for tested cases and limitations.
+Version 0.2.0 is an early release. The project compares deterministic outputs against TinyBVH 1.9.2 in both precisions. Full API coverage, bit identity across all configurations and performance parity remain in progress. See the [coverage plan](https://github.com/larsbrubaker/tinybvh-rust/blob/main/PORTING_PLAN.md) for tested cases and limitations.
 
 Released under the [MIT license](https://github.com/larsbrubaker/tinybvh-rust/blob/main/LICENSE).
