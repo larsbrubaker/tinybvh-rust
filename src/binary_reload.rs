@@ -108,17 +108,9 @@ impl Bvh<'_> {
         if self.leaf_quads() == enabled {
             return;
         }
-        let saved = self.saved_settings.get_or_insert_with(|| {
-            // Unconfigured binary trees use the scalar, serial cache defaults.
-            Box::new(
-                BuildSettings {
-                    simd: None,
-                    threads: 1,
-                    ..Default::default()
-                }
-                .into(),
-            )
-        });
+        let saved = self
+            .saved_settings
+            .get_or_insert_with(super::SavedSettings::scalar);
         saved.native_quads = Some(enabled);
     }
 }

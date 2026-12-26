@@ -54,7 +54,12 @@ template<int M, class F, class I, class V> void compare() {
         else cpu.Build(v.data(), n);
         auto dump = [&]() { snapshot<M,F>(cpu); };
         dump();
-        if (n == 257) { cpu.Optimize(3, 8); dump(); continue; }
+        if (n == 257) {
+            cpu.Optimize(3, 8); dump();
+            cpu.lQuads = false;
+            cpu.Optimize(1, 8); dump();
+            continue;
+        }
         for (I j = 0; j < 3*n; j++) {
             v[j].x += F(int(j % 13) - 6) / 256;
             v[j].z -= v[j].y / 4;
@@ -65,6 +70,13 @@ template<int M, class F, class I, class V> void compare() {
         std::copy(initial.begin(), initial.end(), v.begin());
         sync();
         cpu.Refit(); dump();
+        if (n == 37 || n == 4097) {
+            cpu.lQuads = false;
+            cpu.Refit(); dump();
+            cpu.Optimize(1, 8); dump();
+            cpu.lQuads = true;
+            cpu.Refit(); dump();
+        }
     }
 }
 

@@ -106,11 +106,7 @@ impl<const M: usize> Plan<M> {
         let intersection = costs.intersection as Float;
         let fixed = 0.8 * intersection;
         let leaf_cost = |n: Index| {
-            let prims = if QUADS {
-                crate::partition::quad_prims(n as u64) as Float
-            } else {
-                n as Float
-            };
+            let prims = crate::hq_tasks::priced_count(n as u64, QUADS) as Float;
             area * (fixed + intersection * prims)
         };
         if node.is_leaf() {

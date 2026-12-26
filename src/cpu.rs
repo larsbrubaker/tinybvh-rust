@@ -146,6 +146,10 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         packed.info.saved_settings = Some(Box::new(settings.into()));
         packed
     }
+    /// Whether this CPU destination prices leaves in groups of four.
+    pub fn leaf_quads(&self) -> bool {
+        self.info.cpu_leaf_quads()
+    }
     pub fn costs(&self) -> SahCosts {
         self.info.costs
     }
@@ -307,7 +311,18 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
     /// Convert a caller-owned wide tree in place. Its binary and wide pools
     /// stay with the caller even if the destination requests discard.
     pub fn from_mbvh(source: &mut super::DynamicMbvh<'a, M>, settings: BuildSettings) -> Self {
-        source.prepare_cpu(settings.costs);
+        Self::from_mbvh_with_leaf_quads(source, settings, true)
+    }
+    /// As [Self::from_mbvh], with an explicit destination BVHBase::lQuads.
+    /// The binary tree retains its original pricing.
+    pub fn from_mbvh_with_leaf_quads(
+        source: &mut super::DynamicMbvh<'a, M>,
+        settings: BuildSettings,
+        quads: bool,
+    ) -> Self {
+        source
+            .prepare_cpu_in(settings.costs, quads, None)
+            .expect("native conversion uses a growable stack");
         let mut packed = Self::pack_into(
             source.binary(),
             source.wide(),
@@ -318,6 +333,7 @@ impl<'a, const M: usize> CpuBvh<'a, M> {
         );
         packed.info.rebuildable = false;
         packed.info.saved_settings = Some(Box::new(settings.into()));
+        packed.info.set_cpu_leaf_quads(quads);
         packed
     }
     fn pack_into(

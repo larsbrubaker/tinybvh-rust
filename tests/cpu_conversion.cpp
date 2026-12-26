@@ -1,5 +1,5 @@
 // Standalone MBVH::ConvertForCPULayout keeps the caller's SAH model.
-// Only the packed BVH4_CPU and BVH8_CPU wrappers force quad pricing.
+// Packed BVH4_CPU and BVH8_CPU wrappers supply their own pricing flag.
 #define TINYBVH_IMPLEMENTATION
 #define TINYBVH_NO_SIMD
 #include "tiny_bvh.h"

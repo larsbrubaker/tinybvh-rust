@@ -148,18 +148,14 @@ impl<'a, const M: usize> DynamicMbvh<'a, M> {
         Ok(())
     }
 
-    pub(super) fn prepare_cpu(&mut self, costs: crate::SahCosts) {
-        self.prepare_cpu_in(costs, None)
-            .expect("native conversion uses a growable stack");
-    }
-
     pub(super) fn prepare_cpu_in(
         &mut self,
         costs: crate::SahCosts,
+        quads: bool,
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Result<(), crate::convert_tasks::TooDeep> {
         self.options.costs = costs;
-        self.options.quads = true;
+        self.options.quads = quads;
         self.options.leaf_limit = 4;
         self.binary.split_leaves(4);
         self.recollapse(ctx)

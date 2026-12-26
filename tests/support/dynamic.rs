@@ -86,6 +86,9 @@ pub fn compare<const M: usize>(input: &mut impl Read, kernel: CpuKernel) {
         if n == 257 {
             tree.optimize(3, 8);
             snapshot(input, tree.packed(), n, "spatial optimize");
+            tree.set_leaf_quads(false);
+            tree.optimize(1, 8);
+            snapshot(input, tree.packed(), n, "spatial optimize without quad pricing");
             continue;
         }
         let ids = tree.binary().primitive_indices().to_vec();
@@ -97,6 +100,29 @@ pub fn compare<const M: usize>(input: &mut impl Read, kernel: CpuKernel) {
             snapshot(input, tree.packed(), n, "optimize");
         }
         refit(&mut tree, &original, &faces, &records, stride);
-        snapshot(input, &tree.into_packed(), n, "restore");
+        snapshot(input, tree.packed(), n, "restore");
+        if matches!(n, 37 | 4097) {
+            assert!(tree.packed().leaf_quads());
+            let save = |cpu: &b::CpuBvh<'_, M>| {
+                let mut bytes = Vec::new();
+                cpu.save(&mut bytes).unwrap();
+                bytes
+            };
+            let mut previous = save(tree.packed());
+            tree.set_leaf_quads(false);
+            let w = size_of::<Index>();
+            previous[4 + w + 120 + 5 * w] = 0;
+            assert_eq!(save(tree.packed()), previous);
+            assert!(!b::CpuBvh::<M>::load(&previous).unwrap().leaf_quads());
+            refit(&mut tree, &original, &faces, &records, stride);
+            snapshot(input, tree.packed(), n, "refit without quad pricing");
+            tree.optimize(1, 8);
+            snapshot(input, tree.packed(), n, "optimize without quad pricing");
+            assert!(!tree.packed().leaf_quads());
+            tree.set_leaf_quads(true);
+            refit(&mut tree, &original, &faces, &records, stride);
+            snapshot(input, tree.packed(), n, "restore quad pricing");
+            assert!(b::CpuBvh::<M>::load(&save(tree.packed())).unwrap().leaf_quads());
+        }
     }
 }

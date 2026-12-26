@@ -28,7 +28,7 @@ macro_rules! comparison {
                     },
                     ..source_settings
                 };
-                for n in [37, 257] {
+                for (n, quads) in [(37, true), (257, true), (37, false), (257, false)] {
                     let original = mesh(n);
                     let mut moved = original.clone();
                     for (j, p) in moved.as_flattened_mut().iter_mut().enumerate() {
@@ -36,7 +36,11 @@ macro_rules! comparison {
                         p[2] -= p[1] / 4.;
                     }
                     let wide = b::DynamicMbvh::<M>::build(&original, source_settings);
-                    let mut tree = b::DynamicCpuBvh::from_mbvh(wide, destination);
+                    let mut tree = if quads {
+                        b::DynamicCpuBvh::from_mbvh(wide, destination)
+                    } else {
+                        b::DynamicCpuBvh::from_mbvh_with_leaf_quads(wide, destination, false)
+                    };
                     for stage in ["convert", "refit", "optimize"] {
                         match stage {
                             "refit" => tree.refit(&moved),
@@ -44,6 +48,8 @@ macro_rules! comparison {
                             _ => {}
                         }
                         let source = tree.intermediates().unwrap();
+                        assert_eq!(tree.packed().leaf_quads(), quads);
+                        assert!(!source.binary().leaf_quads());
                         for costs in [source.wide().costs(), source.binary().costs()] {
                             for value in [costs.traversal, costs.intersection] {
                                 let mut bytes = [0; 4];

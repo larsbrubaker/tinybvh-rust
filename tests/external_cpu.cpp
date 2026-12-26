@@ -10,7 +10,7 @@ using namespace tinybvh;
 
 template<int M, class F, class I, class V> void run() {
     using Cpu = std::conditional_t<M==4, impl::BVH4_CPU<F,I>, impl::BVH8_CPU<F,I>>;
-    for (I n : {37, 257}) {
+    for (bool quads : {true, false}) for (I n : {37, 257}) {
         BVHContext ctx;
         ctx.malloc=[](size_t size,void*) {return memset(malloc64(size),0,size);};
         impl::MBVH<M,F,I> source(ctx);
@@ -29,6 +29,7 @@ template<int M, class F, class I, class V> void run() {
             }
         }
         source.Build(v.data(),n);
+        cpu.lQuads = quads;
         cpu.ConvertFrom(source);
         auto dump=[&](){
             auto& wide=[&]() -> auto& {
@@ -37,6 +38,7 @@ template<int M, class F, class I, class V> void run() {
             }();
             // Reacquire pointers if maintenance moved an allocation.
             source.ReferenceFrom(wide);
+            if (source.lQuads != quads || source.bvh.lQuads) std::abort();
             emit(source.c_trav); emit(source.c_int);
             emit(source.bvh.c_trav); emit(source.bvh.c_int);
             emit(source.usedNodes); emit(source.bvh.idxCount);

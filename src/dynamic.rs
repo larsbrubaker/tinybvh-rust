@@ -113,8 +113,16 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     }
     /// Keep a caller-supplied wide tree for CPU refits and optimizations.
     /// Recover the updated tree with [Self::into_parts].
-    pub fn from_mbvh(mut source: DynamicMbvh<'a, M>, settings: BuildSettings) -> Self {
-        let packed = CpuBvh::from_mbvh(&mut source, settings);
+    pub fn from_mbvh(source: DynamicMbvh<'a, M>, settings: BuildSettings) -> Self {
+        Self::from_mbvh_with_leaf_quads(source, settings, true)
+    }
+    /// Apply the destination's leaf pricing during conversion and subsequent edits.
+    pub fn from_mbvh_with_leaf_quads(
+        mut source: DynamicMbvh<'a, M>,
+        settings: BuildSettings,
+        quads: bool,
+    ) -> Self {
+        let packed = CpuBvh::from_mbvh_with_leaf_quads(&mut source, settings, quads);
         Self {
             source: Some(source),
             packed,
@@ -148,6 +156,12 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     pub fn into_packed(self) -> CpuBvh<'a, M> {
         self.packed
     }
+    /// Set BVHBase::lQuads for the next refit or optimization. This changes
+    /// the saved flag immediately. Existing blocks and the four-triangle
+    /// capacity of each CPU leaf stay unchanged.
+    pub fn set_leaf_quads(&mut self, enabled: bool) {
+        self.packed.info.set_cpu_leaf_quads(enabled);
+    }
     pub fn set_kernel(&mut self, kernel: CpuKernel) {
         self.packed.set_kernel(kernel);
     }
@@ -159,7 +173,7 @@ impl<'a, const M: usize> DynamicCpuBvh<'a, M> {
     fn repack(&mut self, ctx: Option<&BvhContext<'_>>) -> Result<(), TooDeep> {
         let old = &mut self.packed;
         let source = self.source.as_mut().expect("CPU intermediates discarded");
-        source.prepare_cpu_in(old.costs(), ctx)?;
+        source.prepare_cpu_in(old.costs(), old.leaf_quads(), ctx)?;
         let mut next = CpuBvh::pack_using(
             source.binary(),
             source.wide(),

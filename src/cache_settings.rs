@@ -45,6 +45,17 @@ impl From<crate::BuildSettings> for SavedSettings {
     }
 }
 impl SavedSettings {
+    pub(super) fn scalar() -> Box<Self> {
+        Box::new(
+            crate::BuildSettings {
+                simd: None,
+                threads: 1,
+                ..Default::default()
+            }
+            .into(),
+        )
+    }
+
     // Spatial builders ignore presplitting. Full sweep and H-PLOC take
     // precedence over the spatial flag in the Build dispatcher.
     pub(super) fn presplit_factor(&self) -> Option<f32> {
@@ -198,5 +209,22 @@ impl SavedSettings {
         saved.hq[4] = u8::from(settings.flags & BUILD_HQ_ODD_EVEN != 0);
         put32(&mut saved.hq, 8, settings.hq_leaf_prims);
         saved.write(obj);
+    }
+}
+
+impl super::PackedInfo {
+    pub(crate) fn cpu_leaf_quads(&self) -> bool {
+        self.saved_settings
+            .as_ref()
+            .and_then(|s| s.native_quads)
+            .unwrap_or(true)
+    }
+
+    pub(crate) fn set_cpu_leaf_quads(&mut self, enabled: bool) {
+        if self.cpu_leaf_quads() != enabled {
+            self.saved_settings
+                .get_or_insert_with(SavedSettings::scalar)
+                .native_quads = Some(enabled);
+        }
     }
 }
