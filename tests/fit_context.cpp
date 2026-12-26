@@ -16,7 +16,7 @@ static void reverse(uint32_t n, void (*body)(uint32_t, void*), void* payload, vo
     }
 }
 
-template<class F, class I, class V> static void cases() {
+template<class F, class I, class V> static void cases(const char* cache) {
     for (I groups : {4095, 4096, 6145, 67585}) {
         // Only one oversized leaf. Other slices still run the split pass.
         const I n = groups + 13;
@@ -36,12 +36,30 @@ template<class F, class I, class V> static void cases() {
                 b.z = F(0);
             }
         }
-        for (unsigned mode : {0, 1, 2, 3}) {
-            if (groups != 6145 && mode != 0) continue;
+        for (unsigned mode : {0, 1, 2, 3, 4}) {
+            if (mode == 4 ? groups != 4096 : (groups != 6145 && mode != 0)) continue;
             impl::BVH<F,I> b;
             b.settings.enableThreading = false;
             if (mode == 3) b.BuildAABB(boxes.data(), n);
             else b.BuildQuick(vertices.data(), n);
+            if (mode == 4) {
+                // All 4095 internal nodes precede the leaves. The first
+                // slice must resolve more than MT_FIT_PENDING entries.
+                using Node = typename impl::BVH<F,I>::BVHNode;
+                std::vector<Node> ordered(2);
+                ordered[0] = b.bvhNode[0];
+                for (I i = 0; i < ordered.size(); ++i) {
+                    if (i == 1 || ordered[i].isLeaf()) continue;
+                    const I child = ordered[i].leftFirst;
+                    ordered[i].leftFirst = I(ordered.size());
+                    ordered.push_back(b.bvhNode[child]);
+                    ordered.push_back(b.bvhNode[child+1]);
+                }
+                if (ordered.size() != b.usedNodes) std::abort();
+                for (I i = 0; i < b.usedNodes; ++i)
+                    if (i != 1) b.bvhNode[i] = ordered[i];
+                if (!b.Save(cache, true)) std::abort();
+            }
             b.context.spawn = nullptr;
             b.context.barrier = nullptr;
             b.context.parallel_for = mode == 1 ? nullptr : reverse;
@@ -61,7 +79,8 @@ template<class F, class I, class V> static void cases() {
         }
     }
 }
-int main() {
-    cases<float, uint32_t, bvhvec4>();
-    cases<double, uint64_t, bvhdbl3>();
+int main(int argc, char** argv) {
+    if (argc != 3) return 1;
+    cases<float, uint32_t, bvhvec4>(argv[1]);
+    cases<double, uint64_t, bvhdbl3>(argv[2]);
 }

@@ -2,7 +2,7 @@ use std::{process::Command, sync::Mutex};
 use tinybvh_rust::BvhContext;
 
 macro_rules! cases {
-    ($path:path, $f:ty, $i:ty, $oracle:ident) => {{
+    ($path:path, $f:ty, $i:ty, $oracle:ident, $cache:expr) => {{
         use $path as b;
         for groups in [4095, 4096, 6145, 67585] {
             let n = groups + 13;
@@ -10,8 +10,9 @@ macro_rules! cases {
             let mesh: Vec<b::Triangle> = (0..n)
                 .map(|i| [[x(i), 0., 0.], [x(i) + 1., 0., 0.], [x(i), 1., 0.]])
                 .collect();
-            for mode in 0..=3 {
-                if groups != 6145 && mode != 0 {
+            for mode in 0..=4 {
+                if mode == 4 && groups != 4096 { continue; }
+                if groups != 6145 && mode != 0 && mode != 4 {
                     continue;
                 }
                 let log = Mutex::new(Vec::new());
@@ -61,7 +62,24 @@ macro_rules! cases {
                         );
                     }
                 };
-                if mode == 3 {
+                if mode == 4 {
+                    let mut tree = b::Bvh::load($cache).unwrap();
+                    assert_eq!(tree.nodes().len(), 8192);
+                    assert!(tree.nodes()[2..4096].iter().all(|n| !n.is_leaf()));
+                    assert!(tree.nodes()[4096..].iter().all(|n| n.is_leaf()));
+                    let mut serial = b::Bvh::load($cache).unwrap();
+                    let mut parallel = b::Bvh::load($cache).unwrap();
+                    for limit in [3, 7] {
+                        tree.fit_leaves_with_context(limit, true, &ctx);
+                        check(limit, tree.nodes(), tree.primitive_indices());
+                        serial.fit_leaves_with_threads(limit, 1);
+                        parallel.fit_leaves_with_threads(limit, 4);
+                        for other in [&serial, &parallel] {
+                            assert_eq!(other.nodes(),tree.nodes());
+                            assert_eq!(other.primitive_indices(), tree.primitive_indices());
+                        }
+                    }
+                } else if mode == 3 {
                     let boxes: Vec<_> = (0..n)
                         .map(|i| [[x(i), 0., 0.], [x(i) + 1., 1., 0.]])
                         .collect();
@@ -101,7 +119,8 @@ fn fit_dispatch_and_physical_nodes() {
             .unwrap()
             .success()
     );
-    let out = Command::new(&exe).output().unwrap();
+    let paths = [format!("{exe}.single"), format!("{exe}.double")];
+    let out = Command::new(&exe).args(&paths).output().unwrap();
     std::fs::remove_file(exe).unwrap();
     assert!(
         out.status.success(),
@@ -109,7 +128,12 @@ fn fit_dispatch_and_physical_nodes() {
         String::from_utf8_lossy(&out.stderr)
     );
     let mut oracle = out.stdout.as_slice();
-    cases!(tinybvh_rust, f32, u32, oracle);
-    cases!(tinybvh_rust::double, f64, u64, oracle);
+    let [single, double] = paths.map(|p| {
+        let cache = std::fs::read(&p).unwrap();
+        std::fs::remove_file(p).unwrap();
+        cache
+    });
+    cases!(tinybvh_rust, f32, u32, oracle, &single);
+    cases!(tinybvh_rust::double, f64, u64, oracle, &double);
     assert!(oracle.is_empty());
 }
