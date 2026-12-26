@@ -46,6 +46,14 @@ fn path_tracer_camera_and_accumulation() {
     let mut order = [0];
     oracle.read_exact(&mut order).unwrap();
     assert!(order[0] <= 1);
+    let observed = if order[0] == 1 { "reverse" } else { "forward" };
+    eprintln!("C++ random argument order: {observed}");
+    if let Ok(expected) = std::env::var("TINYBVH_PT_ORDER") {
+        assert_eq!(
+            observed, expected,
+            "the requested path tracer order was not exercised"
+        );
+    }
     let mut count = 0;
     let mut frame = vec![0; 68 + 800 * 600 * 16];
     let camera = cli::render_pt(&data, &initial, order[0] == 1, true, |i, pass| {

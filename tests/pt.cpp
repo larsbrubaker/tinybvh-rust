@@ -14,10 +14,20 @@ void fenster_update_title(fenster*, const char*) {}
 int main() {
     Init();
     threadCount = threadCount ? threadCount : 1;
-    unsigned a = 47, b = 47;
-    bvhvec3 probe(RandomFloat(a), 0, RandomFloat(a));
+    // The light uses two random arguments, the bounce uses three. Verify
+    // both expressions before selecting one of the two supported orders.
+    unsigned a = 47, b = 47, c = 47;
+    const bvhvec3 light(RandomFloat(a), 0, RandomFloat(a));
+    const bvhvec3 bounce(RandomFloat(b), RandomFloat(b), RandomFloat(b));
+    const float first = RandomFloat(c);
+    const float second = RandomFloat(c);
+    const float third = RandomFloat(c);
+    const bool reverse = light.x == second;
+    if (light.x != (reverse ? second : first) || light.z != (reverse ? first : second) ||
+        bounce.x != (reverse ? third : first) || bounce.y != second ||
+        bounce.z != (reverse ? first : third)) return 2;
     std::ofstream out("frames.bin", std::ios::binary);
-    out.put(probe.x != RandomFloat(b));
+    out.put(reverse);
     constexpr int count = SCRWIDTH * SCRHEIGHT;
     std::vector<uint32_t> pixels(count);
     static_assert(sizeof(bvhvec3) == 12);
