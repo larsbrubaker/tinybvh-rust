@@ -43,23 +43,6 @@ fn price(nodes: &[Node], root: usize, b: Node) -> Price {
     result
 }
 
-pub(super) fn sah(tree: &Tree) -> f32 {
-    let area = tree.nodes[0].surface_area();
-    if area <= 0. {
-        return 0.;
-    }
-    let mut sum = 0.;
-    let mut stack = vec![0];
-    while let Some(i) = stack.pop() {
-        let n = tree.nodes[i];
-        sum += n.surface_area() as f64 * n.tri_count.max(1) as f64;
-        if !n.is_leaf() {
-            stack.extend([n.left_first as usize + 1, n.left_first as usize]);
-        }
-    }
-    (sum / area as f64) as f32
-}
-
 fn roots(nodes: &[Node]) -> Vec<usize> {
     let mut owned = vec![0; nodes.len()];
     for (i, n) in nodes.iter().enumerate().rev() {

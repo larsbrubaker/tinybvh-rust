@@ -226,7 +226,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if candidates {
         search.no_splits = no_splits;
         let mut scores = [const { None }; 5];
-        println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,node_slots,refs");
+        println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,final_epo,node_slots,refs");
         for (enabled, (name, target)) in targets.into_iter().zip(calibration::TARGETS) {
             if !enabled {
                 continue;
@@ -235,12 +235,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let rows = scores[limit as usize].get_or_insert_with(|| {
                 candidates::run(&mesh, &filter, limit, search, |t| {
                     format!(
-                        "{},{:.6},{:.6},{:.9},{:.6},{},{}",
+                        "{},{:.6},{:.6},{:.9},{:.6},{:.6},{},{}",
                         t.name,
                         t.sah,
                         t.epo,
                         t.gain,
                         t.final_sah,
+                        t.final_epo,
                         t.nodes.len(),
                         t.refs.len()
                     )

@@ -117,6 +117,7 @@ fn check(mut bytes: &[u8], trees: &[Prepared]) -> usize {
         word!(t.epo);
         word!(t.gain);
         word!(t.final_sah);
+        word!(t.final_epo);
         word!((t.nodes.len() as u32));
         word!((t.refs.len() as u32));
         for (i, n) in t.nodes.iter().enumerate() {
@@ -152,6 +153,8 @@ fn prepare() {
         (&small, 2, 3, true, true, false, true),
         (&small, 2, 0, false, false, false, true),
         (&real, 2, 0, true, false, false, false),
+        (&real, 2, 0, true, false, false, true),
+        (&small, 6, 0, true, false, false, true),
     ] {
         let mesh = tool::load(input).unwrap();
         let filter = tool::geometry::audit(&mesh, filtered);
@@ -203,6 +206,7 @@ fn filtered_rebuild_matches_dense_input() {
     assert!(indexed.iter().any(|t| t.gain > 0.));
     for (a, b) in indexed.iter().zip(compact) {
         assert_eq!(a.gain.to_bits(), b.gain.to_bits());
+        assert_eq!(a.final_epo.to_bits(), b.final_epo.to_bits());
         assert_eq!(a.nodes, b.nodes);
         assert_eq!(a.refs.len(), b.refs.len());
         for (x, y) in a.refs.iter().zip(b.refs) {

@@ -41,6 +41,7 @@ static void run(const std::vector<bvhvec4> &tris, unsigned count, unsigned targe
         double gain = rebuild ? RebuildSubtrees(bvh, pre) : 0.;
         emit(gain);
         emit(bvh.SAHCost());
+        emit(bvh.EPOCost());
         emit(bvh.usedNodes);
         emit(bvh.idxCount);
         std::vector<Optimizer::Ref> refs(bvh.idxCount);
@@ -78,5 +79,7 @@ int main(int argc, char **argv) {
     run(small, CAND_DEFAULT, TGT_BVH8CWBVH, true, true, false, true);
     run(small, CAND_DEFAULT, TGT_BVH, false, false, false, true);
     run(real, CAND_DEFAULT, TGT_BVH, true, false, false, false);
+    run(real, CAND_DEFAULT, TGT_BVH, true, false, false, true);
+    run(small, CAND_SWEEP, TGT_BVH, true, false, false, true);
     return out ? 0 : 3;
 }

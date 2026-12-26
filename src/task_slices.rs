@@ -114,6 +114,34 @@ pub(crate) fn metric_slice<T>(list: &[T], task: usize, tasks: usize) -> &[T] {
     &list[first..last]
 }
 
+// EPO normalizes by PrimArea(slot) over the first triCount slots. Spatial
+// duplicates beyond that prefix are excluded, while a compacted array
+// can have fewer entries than the original presplit count.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires task < tasks <= 256, list.len() <= u64::MAX as int / 256,
+    ensures ({
+        let n = if count < list.len() { count as int } else { list@.len() as int };
+        out@ == list@.subrange(cut(n, task as int, tasks as int),
+                              cut(n, task + 1, tasks as int))
+    }),
+))]
+pub(crate) fn primitive_slice<T>(list: &[T], count: usize, task: usize, tasks: usize) -> &[T] {
+    let n = if count < list.len() {
+        count
+    } else {
+        list.len()
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        ordered(n as int,task as int,task + 1,tasks as int);
+        ordered(n as int,task + 1,tasks as int,tasks as int);
+        endpoints(n as int,tasks as int);
+        ordered(n as int,0,task as int,tasks as int);
+    }
+    metric_slice(&list[..n], task, tasks)
+}
+
 #[test]
 fn metric_boundaries() {
     for n in [
@@ -167,6 +195,13 @@ fn metric_tasks_preserve_both_input_orders() {
                 }
             }
             assert_eq!(seen, n);
+            for count in [0, 1, n / 2, n, n + 1, usize::MAX] {
+                let prefix: Vec<_> = (0..tasks)
+                    .flat_map(|i| primitive_slice(&input, count, i, tasks))
+                    .copied()
+                    .collect();
+                assert_eq!(prefix, input[..count.min(n)]);
+            }
         }
     }
 }

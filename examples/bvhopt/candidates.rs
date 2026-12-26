@@ -8,6 +8,14 @@ use std::{
 use tinybvh_rust::{math::*, BonsaiTopTree, BuildSettings, Bvh, BvhSlot, Node, Triangle, Vec3};
 #[path = "prepass.rs"]
 mod prepass;
+#[path = "../../src/task_slices.rs"]
+mod task_slices;
+use task_slices::{metric_slice, primitive_slice};
+use tinybvh_rust::{BvhContext, EpoWeight};
+type Float = f32;
+type Index = u32;
+#[path = "../../src/epo_kernel.rs"]
+mod kernel;
 
 #[derive(Clone, Copy)]
 pub struct Search {
@@ -74,6 +82,7 @@ pub struct Prepared {
     pub epo: f32,
     pub gain: f64,
     pub final_sah: f32,
+    pub final_epo: f32,
     pub nodes: Vec<Node>,
     pub refs: Vec<Reference>,
 }
@@ -90,6 +99,45 @@ impl Tree {
             nodes: tree.nodes().to_vec(),
             ids: tree.primitive_indices().to_vec(),
         }
+    }
+    fn scores(&self, mesh: &[Triangle], filter: &Audit, serial: bool) -> (f32, f32) {
+        let mut sum = 0.;
+        let mut order = Vec::with_capacity(self.nodes.len());
+        let mut stack = vec![0u32];
+        while let Some(i) = stack.pop() {
+            order.push(i);
+            let n = self.nodes[i as usize];
+            sum += n.surface_area() as f64 * n.tri_count.max(1) as f64;
+            if !n.is_leaf() {
+                stack.extend([n.left_first + 1, n.left_first]);
+            }
+        }
+        let area = self.nodes[0].surface_area();
+        let sah = if area > 0. {
+            (sum / area as f64) as f32
+        } else {
+            0.
+        };
+        let tri_count = if filter.keep.is_empty() {
+            mesh.len()
+        } else {
+            filter.keep.len()
+        };
+        let view = kernel::View {
+            nodes: &self.nodes,
+            indices: &self.ids,
+            tri_count: tri_count as u32,
+            triangle: |p| triangle(mesh, filter, p),
+            node_weight: |n: u32| n.max(1) as f64,
+        };
+        let workers = || {
+            if serial || cfg!(target_family = "wasm") {
+                1
+            } else {
+                thread::available_parallelism().map_or(1, usize::from)
+            }
+        };
+        (sah, view.score(&order, workers, None, EpoWeight::default()))
     }
     fn recover(&self, mesh: &[Triangle], filter: &Audit) -> Vec<Reference> {
         let mut refs = vec![Reference::default(); self.ids.len()];
@@ -168,7 +216,11 @@ fn prepare(
     } else {
         0.
     };
-    let final_sah = if gain == 0. { sah } else { prepass::sah(&tree) };
+    let (final_sah, final_epo) = if gain == 0. {
+        (sah, epo)
+    } else {
+        tree.scores(mesh, filter, serial)
+    };
     let refs = tree.recover(mesh, filter);
     Prepared {
         name: r.name.clone(),
@@ -176,6 +228,7 @@ fn prepare(
         epo,
         gain,
         final_sah,
+        final_epo,
         nodes: tree.nodes,
         refs,
     }
