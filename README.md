@@ -286,6 +286,14 @@ cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --bas
 
 `-audit` reports non-finite, zero-area and duplicate triangles. Replace it with `-fix` to exclude those triangles from the baseline tree while leaving the file and surviving triangle IDs unchanged. Duplicate detection keeps the first copy even if colors differ. Reversing the winding makes a distinct triangle. Add `-nosplits` to measure the baseline without spatial splits.
 
+#### Inspect the density grid
+
+The optimizer estimates how much triangle area lies inside a box by sampling a 3D grid. Compare the total area deposited in the grid with the interpolated estimate at the mesh bounds. Use `-epores` to change the resolution from 128 cells per axis. Doubling it uses roughly eight times the memory.
+
+```sh
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --density -epores 32
+```
+
 #### Compare optimizer starting trees
 
 Try the six-candidate sweep with four workers. The CSV gives SAH and EPO immediately after construction, then the fractional cost removed by subtree rebuilding, the resulting SAH and EPO, node slots and reference count.

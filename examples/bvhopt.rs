@@ -4,6 +4,8 @@
 pub mod calibration;
 #[path = "bvhopt/candidates.rs"]
 pub mod candidates;
+#[path = "bvhopt/density.rs"]
+pub mod density;
 #[path = "bvhopt/geometry.rs"]
 pub mod geometry;
 #[path = "bvhopt/work.rs"]
@@ -137,6 +139,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut audit, mut fix, mut baseline, mut no_splits) = (false, false, false, false);
     let mut search = candidates::Search::default();
     let mut candidates = false;
+    let mut density = false;
+    let mut resolution = None;
     let mut search_options = false;
     let mut targets = [false; calibration::TARGETS.len()];
     while let Some(opt) = args.next() {
@@ -148,6 +152,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "-nosplits" => no_splits = true,
             "--baseline" => baseline = true,
             "--candidates" => candidates = true,
+            "--density" => density = true,
+            "-epores" => resolution = Some(value()?.parse::<u32>()?),
             "-sweep" | "-prepass" | "-profile" | "-noexplode" | "-threads" => {
                 search_options = true;
                 match opt.as_str() {
@@ -194,6 +200,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into_iter()
         .filter(|&x| x)
         .count();
+    if density && modes != 0 {
+        return Err("use --density independently of the other analysis modes".into());
+    }
+    if resolution.is_some() && !density {
+        return Err("-epores requires --density".into());
+    }
     if modes > 1 {
         return Err("choose one of -calibrate, --baseline or --candidates".into());
     }
@@ -203,8 +215,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if search_options && !candidates {
         return Err("candidate options require --candidates".into());
     }
-    if (fix || no_splits) && !baseline && !candidates {
-        return Err("-fix and -nosplits apply to --baseline and --candidates".into());
+    if ((fix && !density) || no_splits) && !baseline && !candidates {
+        return Err(
+            "use -fix with --density, --baseline or --candidates and -nosplits with the latter two"
+                .into(),
+        );
     }
     if count == 0 {
         return Err("expected positive ray count".into());
@@ -223,6 +238,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         geometry::Audit::default()
     };
+    if density {
+        let res = resolution.unwrap_or(128);
+        let count = if filter.keep.is_empty() {
+            mesh.len()
+        } else {
+            filter.keep.len()
+        };
+        let tris =
+            (0..count).map(|i| mesh[filter.keep.get(i).copied().unwrap_or(i as u32) as usize]);
+        let (lo, hi) = density::bounds(tris.clone());
+        let field = density::Density::build(tris, lo, hi, res)?;
+        println!("triangles,resolution,cell_diagonal,total_area,area_in_mesh_bounds");
+        println!(
+            "{count},{res},{},{},{}",
+            field.diagonal,
+            field.table.last().unwrap(),
+            field.inside(lo, hi)
+        );
+        return Ok(());
+    }
     if candidates {
         search.no_splits = no_splits;
         let mut scores = [const { None }; 5];
