@@ -148,12 +148,25 @@ impl Ray {
     }
 }
 
+// Only the common triangle kernel is specialized for all eight octants.
+const DYNAMIC: usize = 8;
+
 #[inline(always)]
-fn distance<const FUSED: bool>(node: &Node, inv: Vec3, offset: Vec3, limit: Float) -> Float {
+fn distance<const FUSED: bool, const OCT: usize>(
+    node: &Node,
+    inv: Vec3,
+    offset: Vec3,
+    limit: Float,
+) -> Float {
     let mut near = [0.; 3];
     let mut far = [0.; 3];
     for k in 0..3 {
-        let (a, b) = if inv[k] >= 0. {
+        let positive = if OCT == DYNAMIC {
+            inv[k] >= 0.
+        } else {
+            OCT & (1 << k) != 0
+        };
+        let (a, b) = if positive {
             (node.min[k], node.max[k])
         } else {
             (node.max[k], node.min[k])
@@ -187,9 +200,14 @@ impl Bvh<'_> {
         if !self.is_tlas() {
             return self.intersect(ray);
         }
-        self.walk_inner::<false, false, FUSED_SLAB, false, true>(ray, |_| {}, &[])
-            .expect("unchecked traversal cannot fail")
-            .0
+        self.walk_inner::<false, false, FUSED_SLAB, false, true, DYNAMIC>(
+            ray,
+            |_| {},
+            &[],
+            ray.reciprocal(),
+        )
+        .expect("unchecked traversal cannot fail")
+        .0
     }
 
     /// Stops at the first hit in [0, hit.t).
@@ -225,7 +243,12 @@ impl Bvh<'_> {
         if !self.is_tlas() {
             return Ok(self.trace::<ANY>(ray, |_| {}));
         }
-        self.walk_inner::<ANY, false, FUSED_SLAB, true, false>(ray, |_| {}, &[])
+        self.walk_inner::<ANY, false, FUSED_SLAB, true, false, DYNAMIC>(
+            ray,
+            |_| {},
+            &[],
+            ray.reciprocal(),
+        )
     }
 
     pub(super) fn walk<const ANY: bool, const PLAIN: bool, const FUSED: bool>(
@@ -234,8 +257,28 @@ impl Bvh<'_> {
         visit: impl FnMut(usize),
         mesh: &[Triangle],
     ) -> (i32, bool) {
-        self.walk_inner::<ANY, PLAIN, FUSED, false, false>(ray, visit, mesh)
-            .expect("unchecked traversal cannot fail")
+        let inv = ray.reciprocal();
+        macro_rules! walk {
+            ($oct:expr) => {
+                self.walk_inner::<ANY, PLAIN, FUSED, false, false, $oct>(ray, visit, mesh, inv)
+            };
+        }
+        let result = if PLAIN && FUSED == FUSED_SLAB && !cfg!(target_family = "wasm") {
+            match crate::octant_sort::index(inv[0] >= 0., inv[1] >= 0., inv[2] >= 0.) {
+                0 => walk!(0),
+                1 => walk!(1),
+                2 => walk!(2),
+                3 => walk!(3),
+                4 => walk!(4),
+                5 => walk!(5),
+                6 => walk!(6),
+                7 => walk!(7),
+                _ => unreachable!(),
+            }
+        } else {
+            walk!(DYNAMIC)
+        };
+        result.expect("unchecked traversal cannot fail")
     }
 
     fn walk_inner<
@@ -244,14 +287,15 @@ impl Bvh<'_> {
         const FUSED: bool,
         const CHECKED: bool,
         const DEBUG: bool,
+        const OCT: usize,
     >(
         &self,
         ray: &mut Ray,
         mut visit: impl FnMut(usize),
         mesh: &[Triangle],
+        inv: Vec3,
     ) -> Result<(i32, bool), Code> {
         let geometry = self.geometry.view();
-        let inv = ray.reciprocal();
         let offset = std::array::from_fn(|i| ray.origin[i] * inv[i]);
         let mut cost = 0.0 as Float;
         // Descend immediately into the nearer child. Only deferred siblings
@@ -348,8 +392,8 @@ impl Bvh<'_> {
                 }
             } else {
                 let pair = &self.nodes[first..first + 2];
-                let a = distance::<FUSED>(&pair[0], inv, offset, ray.hit.t);
-                let b = distance::<FUSED>(&pair[1], inv, offset, ray.hit.t);
+                let a = distance::<FUSED, OCT>(&pair[0], inv, offset, ray.hit.t);
+                let b = distance::<FUSED, OCT>(&pair[1], inv, offset, ray.hit.t);
                 let (near, far) = if a > b {
                     ((first + 1, b), (first, a))
                 } else {

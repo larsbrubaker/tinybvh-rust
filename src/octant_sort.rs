@@ -12,9 +12,19 @@ type Row = [i32; 8];
     ensures
         o == (if x {1int} else {0int}) + (if y {2int} else {0int}) + (if z {4int} else {0int}),
         o < 8,
+        (o & 1usize != 0) == x,
+        (o & 2usize != 0) == y,
+        (o & 4usize != 0) == z,
 ))]
 pub(crate) fn index(x: bool, y: bool, z: bool) -> usize {
-    (if x { 1 } else { 0 }) + (if y { 2 } else { 0 }) + (if z { 4 } else { 0 })
+    let o = (if x { 1 } else { 0 }) + (if y { 2 } else { 0 }) + (if z { 4 } else { 0 });
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((o & 1usize != 0) == x && (o & 2usize != 0) == y && (o & 4usize != 0) == z)
+            by(bit_vector)
+            requires o == (if x { 1usize } else { 0usize }) + (if y { 2usize } else { 0usize }) + (if z { 4usize } else { 0usize });
+    }
+    o
 }
 
 #[inline(always)]

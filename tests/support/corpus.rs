@@ -73,6 +73,20 @@ pub fn run(exe: &str, watertight: bool) {
             FAR,
         ));
     }
+    // Reach the same point from every octant, including an exact hit cutoff.
+    // Vary one component through signed zero and the reciprocal clamp.
+    for octant in 0..8 {
+        for x in [0., 1e-38, 0.125] {
+            let d: [Float; 3] = std::array::from_fn(|k| {
+                let magnitude = [x, 0.25, 1.][k];
+                if octant & (1 << k) == 0 { -magnitude } else { magnitude }
+            });
+            let o = [0.25 - d[0], 0.25 - d[1], -d[2]];
+            for limit in [1., 2.] {
+                rays.push(Ray::new(o, d, limit));
+            }
+        }
+    }
     let mut data = Vec::new();
     for scene in &scenes {
         data.extend((scene.len() as u32).to_ne_bytes());
