@@ -130,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut seed, mut count, mut threshold) = (0x12345678u32, 100000u32, 8u32);
     let (mut camera, mut reverse, mut hot) = (false, false, false);
     let (mut calibrate, mut detail, mut runs) = (false, false, 3u32);
-    let mut targets = [false; 2];
+    let mut targets = [false; calibration::TARGETS.len()];
     while let Some(opt) = args.next() {
         let mut value = || args.next().ok_or("missing argument");
         match opt.as_str() {
@@ -140,10 +140,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "-timingruns" => runs = value()?.parse()?,
             "--target" | "-target" => {
                 for name in value()?.split(',') {
-                    match name {
-                        "bvh" => targets[0] = true,
-                        "bvhgpu" => targets[1] = true,
-                        _ => return Err(format!("unsupported calibration target {name}").into()),
+                    if name == "all" {
+                        targets.fill(true);
+                    } else if let Some(i) = calibration::TARGETS
+                        .iter()
+                        .position(|&(key, _)| name == key)
+                    {
+                        targets[i] = true;
+                    } else {
+                        return Err(format!("unknown target {name}").into());
                     }
                 }
             }
@@ -198,16 +203,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         println!("target,ns/node,ns/prim,c_int,r2,r2+MB,corr,residual,noise,verdict");
-        for (gpu, target) in [(false, "bvh"), (true, "bvhgpu")] {
-            if !targets[gpu as usize] {
+        for (enabled, (target, layout)) in targets.into_iter().zip(calibration::TARGETS) {
+            if !enabled {
                 continue;
             }
-            let f = calibration::binary(
+            let f = calibration::calibrate(
                 &mesh,
                 &buckets,
-                gpu,
+                layout,
+                tinybvh_rust::CpuKernel::native(),
                 runs.max(5),
-                detail,
+                |points| {
+                    if detail {
+                        calibration::report(points, buckets.len())
+                    }
+                },
                 calibration::measure,
             );
             if detail {

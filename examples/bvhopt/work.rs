@@ -204,6 +204,17 @@ pub fn wide_steps<const M: usize>(
             ..Default::default()
         },
     );
+    count_wide(tree, &wide, mesh, rays, quads)
+}
+
+// Calibration measures the very hierarchy used to encode the timed layout.
+pub fn count_wide<const M: usize>(
+    tree: &Bvh<'_>,
+    wide: &tinybvh_rust::Mbvh<M>,
+    mesh: &[Triangle],
+    rays: &[Sample],
+    quads: bool,
+) -> [f64; 4] {
     let nodes = wide.nodes();
     let mut stack = [(0usize, 0f32); 256];
     let (mut boxes, mut prims, mut tests, mut pay) = (0., 0., 0., 0.);

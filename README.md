@@ -279,10 +279,19 @@ Omit `-camera` to sample around the scene. Use `-seed` for reproducible inputs a
 To estimate the cost of a triangle test relative to a node test, run calibration on an idle machine.
 
 ```sh
-cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -calibrate --target bvh,bvhgpu -rays 24576
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin -calibrate --target all -rays 24576
 ```
 
-Both targets run on the CPU. `bvhgpu` times the binary GPU memory layout. The analyzer groups misses separately and divides hits by distance, then times eight builds in rotating order. Add `-fitdetail` to see the samples and `-timingruns 8` for more passes. A dash under `c_int` means the fit failed an upstream reliability check. Read the verdict before using the result. The command leaves the library defaults unchanged.
+Choose a comma-separated list such as `--target bvh4cpu,bvh8cpu` to compare specific layouts. All timings use CPU traversal, including for layouts designed for GPUs.
+
+| Targets | What calibration measures |
+| --- | --- |
+| `bvh`, `bvhgpu` | Binary trees with and without a root box test |
+| `bvh4cpu`, `bvh8cpu` | Packed CPU traversal with the native kernel |
+| `bvh4gpu`, `bvh8cwbvh` | CPU traversal of four-wide and compressed eight-wide GPU data |
+| `bvh4amdhw`, `cwbvh8amdhw` | No CPU traversal available. The tool reports this and skips timing. |
+
+The analyzer groups misses separately and divides hits by distance, then times eight builds in rotating order. Add `-fitdetail` to see individual samples and `-timingruns 8` for more passes. A dash under `c_int` means there is no usable estimate. Read the verdict before using the result. The command leaves the library defaults unchanged.
 
 ## Ray explorer
 

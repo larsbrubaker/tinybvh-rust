@@ -15,11 +15,11 @@ template<class T> static void emit(T v){out.write((char*)&v,sizeof(v));}
 struct RaySet;
 template<class T> static double WideTime(const T&,const RaySet&,uint32_t);
 #include CALIBRATION
-static size_t tick=0;
+static size_t tick=0, warmup=0;
 template<class T> static double WideTime(const T& tree,const RaySet& rays,uint32_t runs) {
     // Count by call number so that changing traversal order changes the fit.
     const size_t k=tick++;
-    if(k<32){
+    if(k<32+warmup){
         float sink=0;
         for(size_t i=0;i<rays.Count();i++){
             tinybvh::Ray ray(rays.O[i],rays.D[i]);
@@ -67,9 +67,10 @@ int main(int argc,char**argv){
             for(auto v:{bucket[g].O[i],bucket[g].D[i]})
                 for(int k=0;k<3;k++)emit(v[k]);
     }
-    for(bool gpu:{false,true}) {
+    for(uint32_t target=0;target<TGT_COUNT;target++) {
         tick=0;
-        result(FitBinaryCostModel(mesh,gpu,rays,5,false));
+        warmup=target>=TGT_BVH4CPU;
+        result(CalibrateCostModel(target,g_target[target],mesh,rays,5,false));
         emit(uint32_t(tick));
     }
     // Distinguish all decisions, including singular size fits, clamps,

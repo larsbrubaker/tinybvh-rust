@@ -9,24 +9,45 @@ fn oracle() -> Vec<u8> {
     for (start, end) in [
         ("struct SampleRNG", "// TreeDepth:"),
         ("struct RaySet", "// CountPassTests:"),
-        ("static void CountBinarySteps(", "// per-layout plumbing"),
+        (
+            "template <typename M> static void CountWideSteps(",
+            "// per-layout plumbing",
+        ),
+        (
+            "static const tinybvh::MBVH<4>* WideBuild(",
+            "// Wall clock, best",
+        ),
+        ("// Block sizes differ:", "// the measured round gate"),
         ("struct CostFit", "static void ReportCostFit"),
         (
             "static const uint32_t CAL_BUCKETS",
-            "template <typename T, int M> static CostFit FitWideCostModel",
-        ),
-        (
-            "static bool FitsGPULayout( tinybvh::BVH& bvh );",
-            "static CostFit CalibrateCostModel",
+            "// The candidates. Two builders",
         ),
         (
             "static bool FitsGPULayout( tinybvh::BVH& bvh )\n{",
             "// The BVH_GPU target:",
         ),
     ] {
+        if start == "static const uint32_t CAL_BUCKETS" {
+            // Record the exact calibration input before calling the original solver.
+            code.push_str(
+                r#"
+static CostFit capture(const std::vector<CalPoint>& pt,uint32_t groups) {
+    emit(uint32_t(pt.size()));
+    for (const auto& p:pt) {
+        emit(p.bucket);
+        for(double x:{p.n,p.p,p.ns,p.err,p.mb,p.leaves})emit(x);
+    }
+    return SolveCostFit(pt,groups);
+}
+#define SolveCostFit capture
+"#,
+            );
+        }
         let part = &src[src.find(start).unwrap()..];
         code.push_str(&part[..part.find(end).unwrap()]);
     }
+    code.push_str("\n#undef SolveCostFit\n");
     fs::write(&header, code).unwrap();
     let include = format!(
         "-DCALIBRATION=\"{}\"",
@@ -140,27 +161,53 @@ fn calibration() {
             }
         }
     }
-    for gpu in [false, true] {
+    for (i, (name, target)) in calibration::TARGETS.into_iter().enumerate() {
+        let warmup = u32::from(i >= 2);
         let mut tick = 0;
-        let result = calibration::binary(&mesh, &buckets, gpu, 5, false, |tree, rays| {
-            let k = tick;
-            tick += 1;
-            if k < 32 {
-                let expected = f32::from_bits(data.word());
-                let actual = tree.trace(rays);
-                assert_eq!(
-                    expected.to_bits(),
-                    actual.to_bits(),
-                    "gpu {gpu} tree {} bucket {} expected {expected} got {actual}",
-                    k / 4,
-                    k % 4
-                );
+        let mut recorded = Vec::new();
+        let result = calibration::calibrate(
+            &mesh,
+            &buckets,
+            target,
+            tinybvh_rust::CpuKernel::Scalar,
+            5,
+            |points| recorded.extend_from_slice(points),
+            |tree, rays| {
+                let k = tick;
+                tick += 1;
+                if k < 32 + warmup {
+                    let expected = f32::from_bits(data.word());
+                    let actual = tree.trace(rays);
+                    assert_eq!(
+                        expected.to_bits(),
+                        actual.to_bits(),
+                        "{name} sample {k} expected {expected} got {actual}"
+                    );
+                }
+                100. + f64::from((k * 223 + 7) % 503) / 16.
+            },
+        );
+        if i < 6 {
+            assert_eq!(data.word() as usize, recorded.len());
+            assert_eq!(recorded.len(), 32);
+            for (j, p) in recorded.iter().enumerate() {
+                assert_eq!(data.word() as usize, p.bucket);
+                for (field, x) in [p.nodes, p.prims, p.ns, p.error, p.mb, p.leaves]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let expected = data.value();
+                    assert_eq!(
+                        expected.to_bits(),
+                        x.to_bits(),
+                        "{name} point {j} field {field} expected {expected}, got {x}"
+                    );
+                }
             }
-            100. + f64::from((k * 223 + 7) % 503) / 16.
-        });
+        }
         data.fit(&result);
         assert_eq!(tick, data.word());
-        assert_eq!(tick, 320);
+        assert_eq!(tick, if i < 6 { 320 + warmup } else { 0 });
     }
     let mut reasons = std::collections::HashSet::new();
     for _ in 0..15 {
@@ -196,9 +243,15 @@ fn equal_distances_move_to_last_band_and_small_buckets_drop() {
     let split = calibration::split(&tree, &rays, false, 4000);
     assert_eq!(split, vec![vec![hit; 4000]]);
     assert!(calibration::split(&tree, &[miss], false, 1).is_empty());
-    let failed = calibration::binary(&mesh, &split, false, 5, false, |_, _| {
-        panic!("no timing for one bucket")
-    });
+    let failed = calibration::calibrate(
+        &mesh,
+        &split,
+        calibration::Target::Binary,
+        tinybvh_rust::CpuKernel::Scalar,
+        5,
+        |_| panic!("no fit for one bucket"),
+        |_, _| panic!("no timing for one bucket"),
+    );
     assert_eq!(
         failed.reason,
         Some("the ray set does not split into usable buckets")
