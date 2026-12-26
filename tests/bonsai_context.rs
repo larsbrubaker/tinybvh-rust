@@ -62,15 +62,22 @@ enum Mode {
 
 #[test]
 fn native_bonsai_follows_the_callers_subtree_order() {
-    check_bonsai(None);
+    check_bonsai(None, None);
 }
 
 #[test]
 fn custom_slicing_reaches_bonsai_top_and_fallback() {
-    check_bonsai(Some(tinybvh_rust::SimdSlicing::new(11, 0)));
+    check_bonsai(Some(tinybvh_rust::SimdSlicing::new(11, 0)), None);
 }
 
-fn check_bonsai(slicing: Option<tinybvh_rust::SimdSlicing>) {
+#[test]
+fn custom_preparation_reaches_small_partitions_and_final_remap() {
+    for prep in [(1024, 7), (10200, 12), (1000, 1)] {
+        check_bonsai(None, Some(prep));
+    }
+}
+
+fn check_bonsai(slicing: Option<tinybvh_rust::SimdSlicing>, prep: Option<(u32, u32)>) {
     use Mode::*;
     let Some(builder) = SimdBuilder::native() else {
         return;
@@ -86,10 +93,16 @@ fn check_bonsai(slicing: Option<tinybvh_rust::SimdSlicing>) {
     if slicing.is_some() {
         compiler.args(["-DMT_SIMD_MAX_SLICES=11", "-DMT_SIMD_SLICE_THRESHOLD=0"]);
     }
+    if let Some((size, cap)) = prep {
+        compiler
+            .arg(format!("-DMT_PREP_TASK_PRIMS={size}"))
+            .arg(format!("-DMT_PREP_MAX_TASKS={cap}"));
+    }
     let exe = format!(
-        "target/bonsai-context-{}-{}",
+        "target/bonsai-context-{}-{}-{}",
         std::process::id(),
-        slicing.is_some()
+        slicing.is_some(),
+        prep.map_or(0, |p| p.0)
     );
     assert!(compiler
         .args([
@@ -222,6 +235,9 @@ fn check_bonsai(slicing: Option<tinybvh_rust::SimdSlicing>) {
             threads: usize::from(matches!(mode, Disabled | HQDisabled)),
             ..BuildSettings::default()
         };
+        let slicing = prep
+            .map(|(size, cap)| tinybvh_rust::SimdSlicing::default().with_preparation(size, cap))
+            .or(slicing);
         let build = |ctx: &BvhContext<'static>| match slicing {
             Some(policy) => policy.build(&mesh[..n], settings, Some(ctx)),
             None => Bvh::build_configured_with_context(&mesh[..n], settings, ctx),
@@ -237,7 +253,20 @@ fn check_bonsai(slicing: Option<tinybvh_rust::SimdSlicing>) {
         .collect();
         // Independent checks ensure the fixture actually reaches the intended
         // branch of the C++ scheduler. Negative events are spawn and barrier.
-        if slicing.is_some() {
+        if let Some((size, cap)) = prep {
+            let jobs = (n as u32 / size).clamp(1, cap) as i32;
+            match mode {
+                Below | Disabled | HQDisabled | NoSpawn | NoBarrier => assert!(expected.is_empty()),
+                NoLoop | HQNoLoop => assert!(expected.iter().all(|&v| v < 0)),
+                HQFifo | HQInline if jobs > 1 => {
+                    assert!(expected.starts_with(&[jobs, jobs, jobs, jobs, jobs, -1]));
+                    assert!(expected.ends_with(&[-2, -2, jobs]));
+                }
+                Single if jobs == 1 => assert_eq!(expected[0], 24),
+                _ if jobs > 1 => assert_eq!(expected[0], jobs),
+                _ => {}
+            }
+        } else if slicing.is_some() {
             match mode {
                 Single => assert!(expected.starts_with(&[3, 11])),
                 HQFallback => assert!(expected.starts_with(&[3, 3, -2, 11])),
@@ -339,31 +368,45 @@ fn check_bonsai(slicing: Option<tinybvh_rust::SimdSlicing>) {
         if matches!(mode, Fifo | Capped | HQFifo) {
             // Parallel cell claims can assign different physical sibling pairs.
             // The primitive order and compacted tree must still agree exactly.
-            let mut pooled = build(&BvhContext::default());
-            assert_eq!(pooled.primitive_indices(), ids);
-            pooled.compact_with_threads(1);
+            let mut builds = vec![build(&BvhContext::default())];
+            if let Some(policy) = slicing {
+                builds.push(policy.build(
+                    &mesh[..n],
+                    BuildSettings {
+                        threads: 4,
+                        ..settings
+                    },
+                    None,
+                ));
+            }
+            for other in &builds {
+                assert_eq!(other.primitive_indices(), ids);
+            }
             tree.compact_with_threads(1);
-            assert_eq!(pooled.primitive_indices(), tree.primitive_indices());
-            assert_eq!(pooled.nodes().len(), tree.nodes().len());
-            for (i, (a, b)) in pooled.nodes().iter().zip(tree.nodes()).enumerate() {
-                if i == 1 {
-                    continue;
+            for mut pooled in builds {
+                pooled.compact_with_threads(1);
+                assert_eq!(pooled.primitive_indices(), tree.primitive_indices());
+                assert_eq!(pooled.nodes().len(), tree.nodes().len());
+                for (i, (a, b)) in pooled.nodes().iter().zip(tree.nodes()).enumerate() {
+                    if i == 1 {
+                        continue;
+                    }
+                    assert_eq!(
+                        a.min.map(f32::to_bits),
+                        b.min.map(f32::to_bits),
+                        "{label} {i}"
+                    );
+                    assert_eq!(
+                        a.max.map(f32::to_bits),
+                        b.max.map(f32::to_bits),
+                        "{label} {i}"
+                    );
+                    assert_eq!(
+                        (a.left_first, a.tri_count),
+                        (b.left_first, b.tri_count),
+                        "{label} {i}"
+                    );
                 }
-                assert_eq!(
-                    a.min.map(f32::to_bits),
-                    b.min.map(f32::to_bits),
-                    "{label} {i}"
-                );
-                assert_eq!(
-                    a.max.map(f32::to_bits),
-                    b.max.map(f32::to_bits),
-                    "{label} {i}"
-                );
-                assert_eq!(
-                    (a.left_first, a.tri_count),
-                    (b.left_first, b.tri_count),
-                    "{label} {i}"
-                );
             }
         }
     }

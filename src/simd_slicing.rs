@@ -5,13 +5,14 @@ use super::{
     tree::BuildPool,
     Bvh, Triangle, Vec3, VertexSlice,
 };
-use crate::{BuildSettings, BvhContext};
+use crate::{hq_slicing::Preparation, BuildSettings, BvhContext};
 
 /// Horizontal slicing for single-precision NEON and AVX builds, including
 /// binned Bonsai top trees. Mini trees always use serial binning. Changing
 /// the AVX slice boundaries can change primitive order on equal hits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimdSlicing {
+    pub(super) preparation: Preparation,
     max_slices: u32,
     threshold: u32,
 }
@@ -30,9 +31,18 @@ impl SimdSlicing {
     pub const fn new(max_slices: u32, threshold: u32) -> Self {
         assert!(max_slices > 0);
         Self {
+            preparation: Preparation::DEFAULT,
             max_slices,
             threshold,
         }
+    }
+
+    /// Set MT_PREP_TASK_PRIMS and MT_PREP_MAX_TASKS for fragment preparation,
+    /// Bonsai grid passes and Bonsai HQ partitioning. Both must be positive.
+    /// The cap is independent of the SIMD binning budget and worker count.
+    pub const fn with_preparation(mut self, prims: u32, maximum: u32) -> Self {
+        self.preparation = Preparation::new(prims, maximum);
+        self
     }
 
     #[inline]

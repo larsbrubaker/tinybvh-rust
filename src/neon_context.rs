@@ -11,8 +11,13 @@ pub(in super::super) fn prepare_supplied(
     bounds: &mut Vec<Node>,
     ctx: Option<&crate::BvhContext<'_>>,
 ) -> Node {
+    let slices = if ctx.is_some() {
+        hq_tasks::prep(g.count())
+    } else {
+        1
+    };
     if builder == SimdBuilder::Avx {
-        prepare::<false>(g.count(), |i| g.fragment(i as u32), ctx, bounds)
+        prepare::<false>(g.count(), |i| g.fragment(i as u32), slices, 1, ctx, bounds)
     } else {
         prepare::<true>(
             g.count(),
@@ -23,6 +28,8 @@ pub(in super::super) fn prepare_supplied(
                 }
                 f
             },
+            slices,
+            1,
             ctx,
             bounds,
         )
@@ -32,14 +39,11 @@ pub(in super::super) fn prepare_supplied(
 pub(super) fn prepare<const SIGNED: bool>(
     count: usize,
     fragment: impl Fn(usize) -> Node + Sync,
+    slices: usize,
+    workers: usize,
     ctx: Option<&BvhContext<'_>>,
     bounds: &mut Vec<Node>,
 ) -> Node {
-    let slices = if ctx.is_some() {
-        hq_tasks::prep(count)
-    } else {
-        1
-    };
     bounds.clear();
     bounds.resize(count, Node::default());
     let mut rest = bounds.as_mut_slice();
@@ -50,7 +54,7 @@ pub(super) fn prepare<const SIGNED: bool>(
         rest = tail;
         parts.push((start, part, Node::empty()));
     }
-    dispatch(&mut parts, 1, ctx, |parts| {
+    dispatch(&mut parts, workers, ctx, |parts| {
         for (start, part, root) in parts {
             for (j, f) in part.iter_mut().enumerate() {
                 *f = fragment(*start + j);

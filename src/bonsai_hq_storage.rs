@@ -2,8 +2,8 @@
 // tasks may run concurrently and alternate between the two mask banks.
 use super::super::super::{bonsai::storage, protocol_binary::BinaryBuffers};
 use super::{
-    dispatch, partition_in, prep, ranges, BvhContext, Fragment, Geometry, HandlePart, Header, Node,
-    Partition, Plane, Storage,
+    dispatch, partition_in, ranges, BvhContext, Fragment, Geometry, HandlePart, Header, Node,
+    Partition, Plane, Preparation, Storage,
 };
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
 
@@ -99,7 +99,7 @@ impl Workspace {
             summary,
         } = step;
         let slices = if self.counter.is_some() {
-            prep(source.len())
+            Preparation::DEFAULT.count(source.len())
         } else {
             1
         };
@@ -255,6 +255,11 @@ pub(in super::super::super) fn build(
         source,
         main.slots / 2,
         ctx.unwrap_or_else(BvhContext::serial),
+        if ctx.is_some() {
+            Preparation::DEFAULT
+        } else {
+            Preparation::SERIAL
+        },
         Some(header),
     )?;
     let mut tmp = tmp?;

@@ -300,6 +300,11 @@ impl<'a> Bvh<'a> {
         // The threading decision precedes presplitting. A subtree with
         // just one remaining worker must still partition in slice order.
         let slicing = pool.slicing;
+        let prep = if threaded_build {
+            slicing.preparation
+        } else {
+            crate::hq_slicing::Preparation::SERIAL
+        };
         let native_slices = (context.is_none() && threaded_build).then_some(slicing);
         let mut supplied = pool.supplied.take();
         let (mut root, mut fragments) = if let Some(s) = supplied.as_deref_mut() {
@@ -308,7 +313,13 @@ impl<'a> Bvh<'a> {
                 std::mem::take(s.fragments.vector()),
             )
         } else {
-            prepare_bounds::<SIGNED>(geometry, count, workers, threaded.as_ref())
+            prepare_bounds::<SIGNED>(
+                geometry,
+                count,
+                prep.count(count),
+                workers,
+                threaded.as_ref(),
+            )
         };
         let hq = options.spatial_splits && bonsai.is_some();
         // PrepareSIMDBuild reserves the entire fragment budget, including
@@ -334,10 +345,16 @@ impl<'a> Bvh<'a> {
                 .collect();
             let clipped = if hq {
                 let (all, groups) = match threaded {
-                    Some(ctx) => {
-                        super::bonsai_hq::context::partition(geometry, source, capacity / 2, ctx)
+                    Some(ctx) => super::bonsai_hq::context::partition(
+                        geometry,
+                        source,
+                        capacity / 2,
+                        ctx,
+                        prep,
+                    ),
+                    None => {
+                        super::bonsai_hq::partition(geometry, source, workers, capacity / 2, prep)
                     }
-                    None => super::bonsai_hq::partition(geometry, source, workers, capacity / 2),
                 };
                 cells = Some(groups);
                 root.tri_count = all.len() as u32;
@@ -430,7 +447,8 @@ impl<'a> Bvh<'a> {
             if hq {
                 super::bonsai_hq::context::finish_with(
                     &mut indices,
-                    count,
+                    prep.count(count),
+                    1,
                     threaded.as_ref(),
                     |id| s.fragments.as_slice()[id].left_first,
                 );
@@ -443,8 +461,15 @@ impl<'a> Bvh<'a> {
                     |id| pieces[id].left_first,
                 );
             }
-        } else if let (true, Some(ctx)) = (hq, threaded) {
-            super::bonsai_hq::context::finish(&mut indices, pieces.as_ref().unwrap(), count, &ctx);
+        } else if hq {
+            let pieces = pieces.as_ref().unwrap();
+            super::bonsai_hq::context::finish_with(
+                &mut indices,
+                prep.count(count),
+                workers,
+                threaded.as_ref(),
+                |id| pieces[id].id,
+            );
         } else if let Some(pieces) = pieces.as_ref() {
             super::hq::presplit::finish(
                 &mut nodes,
@@ -481,6 +506,7 @@ impl<'a> Bvh<'a> {
 fn prepare_bounds<const SIGNED: bool>(
     geometry: Geometry<'_>,
     count: usize,
+    slices: usize,
     workers: usize,
     ctx: Option<&crate::BvhContext<'_>>,
 ) -> (Node, Vec<Node>) {
@@ -494,46 +520,19 @@ fn prepare_bounds<const SIGNED: bool>(
         }
         f
     };
-    if let Some(ctx) = ctx {
+    if slices > 1 {
         let mut bounds = Vec::new();
-        let root = context::prepare::<SIGNED>(count, fragment, Some(ctx), &mut bounds);
+        let root = context::prepare::<SIGNED>(count, fragment, slices, workers, ctx, &mut bounds);
         return (root, bounds);
     }
     let mut root = Node::empty();
-    let tasks = workers.min(count.div_ceil(8192));
-    let fragments = if tasks == 1 {
-        (0..count)
-            .map(|i| {
-                let f = fragment(i);
-                grow::<SIGNED>(&mut root, f.min, f.max);
-                f
-            })
-            .collect()
-    } else {
-        let size = count.div_ceil(tasks);
-        let mut out = vec![Node::default(); count];
-        let fill = |part: &mut [Node], start: usize| {
-            let mut bounds = Node::empty();
-            for (index, f) in part.iter_mut().enumerate() {
-                *f = fragment(start + index);
-                grow::<SIGNED>(&mut bounds, f.min, f.max);
-            }
-            bounds
-        };
-        std::thread::scope(|scope| {
-            let mut chunks = out.chunks_mut(size).enumerate();
-            let (_, first) = chunks.next().unwrap();
-            let handles: Vec<_> = chunks
-                .map(|(i, chunk)| scope.spawn(move || fill(chunk, i * size)))
-                .collect();
-            root = fill(first, 0);
-            for h in handles {
-                let b = h.join().unwrap();
-                grow::<SIGNED>(&mut root, b.min, b.max);
-            }
-        });
-        out
-    };
+    let fragments = (0..count)
+        .map(|i| {
+            let f = fragment(i);
+            grow::<SIGNED>(&mut root, f.min, f.max);
+            f
+        })
+        .collect();
     root.tri_count = count as u32;
     (root, fragments)
 }

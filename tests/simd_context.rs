@@ -57,16 +57,21 @@ enum Mode {
 
 #[test]
 fn native_binned_simd_follows_the_callers_subtree_order() {
-    check_slicing(24, 50000);
+    check_slicing(24, 50000, None);
 }
 
 #[test]
 fn custom_simd_slices_follow_depth_and_strict_threshold() {
-    check_slicing(7, 12500);
-    check_slicing(257, 50000);
+    check_slicing(7, 12500, None);
+    check_slicing(257, 50000, None);
 }
 
-fn check_slicing(max_slices: u32, threshold: u32) {
+#[test]
+fn custom_preparation_is_independent_of_subtree_slicing() {
+    check_slicing(7, 12500, Some((10_000, 9)));
+}
+
+fn check_slicing(max_slices: u32, threshold: u32, prep: Option<(u32, u32)>) {
     use Mode::*;
     let Some(builder) = SimdBuilder::native() else {
         return;
@@ -79,7 +84,16 @@ fn check_slicing(max_slices: u32, threshold: u32) {
         }
         compiler.args(["-mavx2", "-mfma"]);
     }
-    let exe = format!("target/simd-context-{}-{max_slices}", std::process::id());
+    let exe = format!(
+        "target/simd-context-{}-{max_slices}-{}",
+        std::process::id(),
+        prep.is_some()
+    );
+    if let Some((size, cap)) = prep {
+        compiler
+            .arg(format!("-DMT_PREP_TASK_PRIMS={size}"))
+            .arg(format!("-DMT_PREP_MAX_TASKS={cap}"));
+    }
     if max_slices != 24 {
         compiler
             .arg(format!("-DMT_SIMD_MAX_SLICES={max_slices}"))
@@ -156,11 +170,13 @@ fn check_slicing(max_slices: u32, threshold: u32) {
         let tree = if max_slices == 24 {
             Bvh::build_configured_with_context(&mesh[..n], settings, &ctx)
         } else {
-            tinybvh_rust::SimdSlicing::new(max_slices, threshold).build(
-                &mesh[..n],
-                settings,
-                Some(&ctx),
-            )
+            let policy = tinybvh_rust::SimdSlicing::new(max_slices, threshold);
+            let policy = if let Some((size, cap)) = prep {
+                policy.with_preparation(size, cap)
+            } else {
+                policy
+            };
+            policy.build(&mesh[..n], settings, Some(&ctx))
         };
         assert!(PENDING.with_borrow(VecDeque::is_empty));
         let label = format!("{builder:?} {mode:?}");
@@ -170,12 +186,13 @@ fn check_slicing(max_slices: u32, threshold: u32) {
             (event != 0).then_some(event)
         })
         .collect();
+        let (small, large) = if prep.is_some() { (5, 9) } else { (3, 6) };
         match mode {
             Below | Disabled | NoSpawn | NoBarrier => assert!(expected.is_empty()),
             Inline if threshold == 50000 => assert!(expected.starts_with(&[3, -1])),
-            Inline => assert!(expected.starts_with(&[3, max_slices as i32])),
+            Inline => assert!(expected.starts_with(&[small, max_slices as i32])),
             Fifo => {
-                assert!(expected.starts_with(&[6, max_slices as i32]));
+                assert!(expected.starts_with(&[large, max_slices as i32]));
                 // A queued child bins its 50k+ primitives during the barrier.
                 assert!(expected
                     .windows(2)

@@ -111,7 +111,12 @@ pub(super) fn build<const SIGNED: bool, const AVX: bool>(
         if dim == [1; 3] {
             return false;
         }
-        scatter(root, dim, frags, ids)
+        let slices = native_slices.map_or(1, |s| s.preparation.count(ids.len()));
+        if slices > 1 {
+            passes::scatter(root, dim, frags, ids, slices, workers, None)
+        } else {
+            scatter(root, dim, frags, ids)
+        }
     };
     let count = cells.len();
     if count < 2 {
@@ -221,7 +226,15 @@ pub(super) fn scheduled<const SIGNED: bool, const AVX: bool>(
             Vec::new()
         } else {
             ids.resize(fragments.len(), 0);
-            passes::scatter(root, dim, &fragments, &mut ids, &ctx)
+            passes::scatter(
+                root,
+                dim,
+                &fragments,
+                &mut ids,
+                slicing.preparation.count(fragments.len()),
+                1,
+                Some(&ctx),
+            )
         }
     };
     if cells.len() < 2 {

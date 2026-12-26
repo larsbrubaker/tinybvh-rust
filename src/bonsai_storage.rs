@@ -51,7 +51,7 @@ pub(in super::super) fn build(
         dim,
         main.fragments.as_slice(),
         ids,
-        ctx.as_ref().unwrap_or(&serial),
+        (1, Some(ctx.as_ref().unwrap_or(&serial))),
         hist.vector(),
         || {
             cell_store = Some(header.buffer(HandlePart::BonsaiCells(grid.min(n)))?);

@@ -2,13 +2,31 @@
 // local to construction, outside the serialized BVHSettings record.
 use crate::hq_tasks;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Preparation {
+    prims: u32,
+    maximum: u32,
+}
+impl Preparation {
+    pub(crate) const DEFAULT: Self = Self::new(16384, 32);
+    pub(crate) const SERIAL: Self = Self::new(1, 1);
+
+    pub(crate) const fn new(prims: u32, maximum: u32) -> Self {
+        assert!(prims > 0 && maximum > 0);
+        Self { prims, maximum }
+    }
+
+    pub(crate) fn count(self, n: usize) -> usize {
+        hq_tasks::tasks(n, 0, self.prims, self.maximum)
+    }
+}
+
 /// Work partitioning for scheduled BuildHQ in both precisions.
 /// Use with [crate::Bvh::build_hq_with_context] or
 /// [crate::double::Bvh::build_hq_with_context].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HqSlicing {
-    prep_prims: u32,
-    prep_max: u32,
+    preparation: Preparation,
     threshold: u32,
     slice_prims: u32,
     slice_max: u32,
@@ -27,8 +45,7 @@ impl HqSlicing {
     pub const fn new(threshold: u32, slice_prims: u32, slice_max: u32) -> Self {
         assert!(slice_prims > 0 && slice_max > 0 && slice_max <= u32::MAX / 3);
         Self {
-            prep_prims: 16384,
-            prep_max: 32,
+            preparation: Preparation::DEFAULT,
             threshold,
             slice_prims,
             slice_max,
@@ -37,14 +54,12 @@ impl HqSlicing {
 
     /// Set MT_PREP_TASK_PRIMS and MT_PREP_MAX_TASKS. Both must be positive.
     pub const fn with_preparation(mut self, prims: u32, maximum: u32) -> Self {
-        assert!(prims > 0 && maximum > 0);
-        self.prep_prims = prims;
-        self.prep_max = maximum;
+        self.preparation = Preparation::new(prims, maximum);
         self
     }
 
     pub(crate) fn prep(self, n: usize) -> usize {
-        hq_tasks::tasks(n, 0, self.prep_prims, self.prep_max)
+        self.preparation.count(n)
     }
 
     pub(crate) fn bins(self, n: usize) -> usize {

@@ -68,6 +68,21 @@ pub(crate) fn axis_job(i: usize) -> (usize, usize) {
 
 #[cfg(verus_keep_ghost)]
 verus! {
+// A Bonsai HQ split emits at most one piece per input on either side.
+// Once a parent uses one preparation job, no descendant can need two.
+fn serial_preparation_descends(n: usize, child: usize, per: u32, cap: u32)
+    requires child <= n, per > 0, cap > 0,
+{
+    let parent_jobs = tasks(n, 0, per, cap);
+    let child_jobs = tasks(child, 0, per, cap);
+    proof { vstd::arithmetic::div_mod::lemma_div_is_ordered(child as int, n as int, per as int); }
+    assert(child_jobs <= parent_jobs);
+    if parent_jobs == 1 && n <= 5000 {
+        assert(child_jobs == 1);
+        assert(child <= 5000);
+    }
+}
+
 // Each dispatched job owns one in-range pair. Conversely every legal pair
 // encodes to an in-range job and decodes to its original coordinates.
 fn spatial_jobs(n: usize, i: usize, s: usize, axis: usize, threshold: u32, per: u32, cap: u32)

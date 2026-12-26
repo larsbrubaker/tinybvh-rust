@@ -50,6 +50,7 @@ fn cost(n: Node) -> f32 {
 }
 
 struct Partition<'a> {
+    prep: crate::hq_slicing::Preparation,
     geometry: Geometry<'a>,
     threshold: usize,
 }
@@ -167,8 +168,8 @@ impl Partition<'_> {
         else {
             return vec![source];
         };
-        let (split, nl, nr) = Self::choose(self.classify(&source, plane), capacity);
-        let children = self.distribute(&source, plane, split, nl, nr);
+        let children = context::divide(self, &source, plane, capacity, workers, None);
+        let [nl, nr] = children.each_ref().map(Vec::len);
         drop(source);
         let [a, b] = children;
         let (lc, rc) = crate::partition::hq_capacity(capacity, nl, nr);
@@ -193,10 +194,12 @@ pub(super) fn partition(
     frags: Vec<Fragment>,
     workers: usize,
     capacity: usize,
+    prep: crate::hq_slicing::Preparation,
 ) -> (Vec<Fragment>, Vec<Node>) {
     let n = frags.len();
     let threshold = threshold(n);
     let groups = Partition {
+        prep,
         geometry,
         threshold,
     }

@@ -1,9 +1,7 @@
 // BuildBonsai and BuildBonsaiTrees, tiny_bvh_base.h. Each scatter task
 // owns the part of every occupied cell belonging to its input slice.
 use super::Node;
-use crate::{
-    context::dispatch, hq_tasks::prep, partition::cell_span, task_slices::slice_start, BvhContext,
-};
+use crate::{context::dispatch, partition::cell_span, task_slices::slice_start, BvhContext};
 
 struct Slice<'a> {
     start: usize,
@@ -17,12 +15,17 @@ pub(super) fn scatter(
     dim: [usize; 3],
     frags: &[Node],
     ids: &mut [u32],
-    ctx: &BvhContext<'_>,
+    slices: usize,
+    workers: usize,
+    ctx: Option<&BvhContext<'_>>,
 ) -> Vec<Node> {
     let grid: usize = dim.iter().product();
-    let mut hist = vec![0; prep(ids.len()) * grid];
+    let mut hist = vec![0; slices.checked_mul(grid).expect("Bonsai histogram overflow")];
     let mut cells = Vec::new();
-    scatter_into(root, dim, frags, ids, ctx, &mut hist, || Some(&mut cells)).unwrap();
+    scatter_into(root, dim, frags, ids, (workers, ctx), &mut hist, || {
+        Some(&mut cells)
+    })
+    .unwrap();
     cells
 }
 pub(super) fn scatter_into<'a>(
@@ -30,7 +33,7 @@ pub(super) fn scatter_into<'a>(
     dim: [usize; 3],
     frags: &[Node],
     ids: &mut [u32],
-    ctx: &BvhContext<'_>,
+    (workers, ctx): (usize, Option<&BvhContext<'_>>),
     hist: &mut [u32],
     request: impl FnOnce() -> Option<&'a mut Vec<Node>>,
 ) -> Option<()> {
@@ -56,7 +59,7 @@ pub(super) fn scatter_into<'a>(
             runs: Vec::new(),
         })
         .collect();
-    dispatch(&mut jobs, 1, Some(ctx), |batch| {
+    dispatch(&mut jobs, workers, ctx, |batch| {
         for job in batch {
             for (key, f) in job.keys.iter_mut().zip(&frags[job.start..]) {
                 let coord = |k: usize| {
@@ -92,7 +95,7 @@ pub(super) fn scatter_into<'a>(
         }
     }
     debug_assert!(rest.is_empty());
-    dispatch(&mut jobs, 1, Some(ctx), |batch| {
+    dispatch(&mut jobs, workers, ctx, |batch| {
         for job in batch {
             for (id, &key) in (job.start..).zip(&job.keys) {
                 let run = &mut job.runs[job.hist[key as usize] as usize];
@@ -241,7 +244,15 @@ fn scatter_preserves_input_order_across_sparse_slices() {
         })
         .collect();
     let mut ids = vec![u32::MAX; n as usize];
-    let cells = scatter(root, [16, 1, 1], &frags, &mut ids, &BvhContext::default());
+    let cells = scatter(
+        root,
+        [16, 1, 1],
+        &frags,
+        &mut ids,
+        3,
+        1,
+        Some(&BvhContext::default()),
+    );
     let mut expected: Vec<_> = (0..n).collect();
     expected.sort_by_key(|&i| coords(i) as u32);
     assert_eq!(ids, expected);

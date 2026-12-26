@@ -3,7 +3,7 @@
 // independent of the order in which the caller runs submitted jobs.
 use super::super::Triangle;
 use super::{threshold, Fragment, Geometry, Node, Partition, Plane};
-use crate::{context::dispatch, hq_tasks::prep, task_slices::slice_start, BvhContext};
+use crate::{context::dispatch, hq_slicing::Preparation, task_slices::slice_start, BvhContext};
 use std::sync::{Arc, Mutex};
 
 #[path = "bonsai_hq_storage.rs"]
@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering::Relaxed;
 type Completed = (usize, usize, Vec<Vec<Fragment>>);
 
 struct State {
+    prep: Preparation,
     triangles: Vec<Triangle>,
     threshold: usize,
     ctx: BvhContext<'static>,
@@ -65,12 +66,13 @@ impl State {
             depth,
         } = job;
         let partition = Partition {
+            prep: self.prep,
             geometry: Geometry::Soup(&self.triangles),
             threshold: self.threshold,
         };
         // No child can contain more references than its parent. Below this
         // limit there are no further slice loops or submissions.
-        if (self.workspace.is_none() && source.len() <= 5000)
+        if (self.workspace.is_none() && source.len() <= 5000 && self.prep.count(source.len()) == 1)
             || source.len() <= self.threshold
             || depth == 64
         {
@@ -107,7 +109,7 @@ impl State {
             };
             children
         } else {
-            divide(&partition, &source, plane, capacity, &self.ctx)
+            divide(&partition, &source, plane, capacity, 1, Some(&self.ctx))
         };
         drop(source);
         let nl = left.len();
@@ -159,14 +161,15 @@ impl State {
 // Recompute the classification for predicted planes in the first pass.
 // This avoids storing masks across jobs. Each pass still uses the C++
 // slice boundaries and the reduction always proceeds in input order.
-fn divide(
+pub(super) fn divide(
     p: &Partition<'_>,
     source: &[Fragment],
     plane: Plane,
     capacity: usize,
-    ctx: &BvhContext<'_>,
+    workers: usize,
+    ctx: Option<&BvhContext<'_>>,
 ) -> [Vec<Fragment>; 2] {
-    let slices = prep(source.len());
+    let slices = p.prep.count(source.len());
     if slices == 1 {
         let (split, l, r) = Partition::choose(p.classify(source, plane), capacity);
         return p.distribute(source, plane, split, l, r);
@@ -180,7 +183,7 @@ fn divide(
             )
         })
         .collect();
-    dispatch(&mut parts, 1, Some(ctx), |batch| {
+    dispatch(&mut parts, workers, ctx, |batch| {
         for (src, summary, _) in batch {
             *summary = p.classify(src, plane);
         }
@@ -195,7 +198,7 @@ fn divide(
         }
     }
     let (split, l, r) = Partition::choose(total, capacity);
-    dispatch(&mut parts, 1, Some(ctx), |batch| {
+    dispatch(&mut parts, workers, ctx, |batch| {
         for (src, summary, out) in batch {
             let [a, b] = summary[usize::from(split)];
             *out = p.distribute(
@@ -220,7 +223,7 @@ fn divide(
             y,
         ));
     }
-    dispatch(&mut copies, 1, Some(ctx), |batch| {
+    dispatch(&mut copies, workers, ctx, |batch| {
         for (a, x, b, y) in batch {
             a.copy_from_slice(x);
             b.copy_from_slice(y);
@@ -234,8 +237,9 @@ pub(in super::super) fn partition(
     source: Vec<Fragment>,
     capacity: usize,
     ctx: BvhContext<'static>,
+    prep: Preparation,
 ) -> (Vec<Fragment>, Vec<Node>) {
-    let (pieces, cells, _) = partition_in(geometry, source, capacity, ctx, None).unwrap();
+    let (pieces, cells, _) = partition_in(geometry, source, capacity, ctx, prep, None).unwrap();
     (pieces, cells)
 }
 
@@ -245,11 +249,12 @@ fn partition_in(
     source: Vec<Fragment>,
     capacity: usize,
     ctx: BvhContext<'static>,
+    prep: Preparation,
     header: Option<&Storage<Header>>,
 ) -> Option<Packed> {
     let n = source.len();
     let scheduled = ctx.spawn.is_some();
-    let slices = if scheduled { prep(n) } else { 1 };
+    let slices = prep.count(n);
     let mut triangles = vec![[[0.; 3]; 3]; n];
     let mut remaining = triangles.as_mut_slice();
     let mut tasks: Vec<_> = ranges(n, slices)
@@ -283,6 +288,7 @@ fn partition_in(
         (None, None)
     };
     let state = Arc::new(State {
+        prep,
         workspace,
         triangles,
         threshold: threshold(n),
@@ -374,25 +380,18 @@ fn partition_in(
     Some((ordered, cells, tmp))
 }
 
-pub(in super::super) fn finish(
-    ids: &mut [u32],
-    fragments: &[Fragment],
-    n: usize,
-    ctx: &BvhContext<'_>,
-) {
-    finish_with(ids, n, Some(ctx), |id| fragments[id].id)
-}
 pub(in super::super) fn finish_with(
     ids: &mut [u32],
-    n: usize,
+    slices: usize,
+    workers: usize,
     ctx: Option<&BvhContext<'_>>,
     lookup: impl Fn(usize) -> u32 + Sync,
 ) {
     let mut rest = &mut *ids;
-    let mut jobs: Vec<_> = ranges(rest.len(), if ctx.is_some() { prep(n) } else { 1 })
+    let mut jobs: Vec<_> = ranges(rest.len(), slices)
         .map(|r| rest.split_off_mut(..r.len()).unwrap())
         .collect();
-    dispatch(&mut jobs, 1, ctx, |batch| {
+    dispatch(&mut jobs, workers, ctx, |batch| {
         for chunk in batch {
             for id in chunk.iter_mut() {
                 *id = lookup(*id as usize);
