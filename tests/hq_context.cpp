@@ -77,7 +77,13 @@ template<class F, class I> static void run() {
         b.hqLeafPrims = 4;
         b.c_trav = 1.25f;
         b.c_int = 1.75f;
+#ifdef TEST_HQ_INDEXED
+        std::vector<I> ids(3*n);
+        for (I i = 0; i < 3*n; ++i) ids[i] = 3*n-1-i;
+        b.Build(vertices.data(), ids.data(), n);
+#else
         b.Build(vertices.data(), n); // BuildHQ includes Compact.
+#endif
         if (!scheduler.pending.empty()) std::abort();
         emit(int32_t(0));
         emit(b.usedNodes);

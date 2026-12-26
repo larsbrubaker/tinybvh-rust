@@ -63,8 +63,13 @@ impl Workspace {
         let (root, mut jobs) = if scheduled {
             bounds.clear();
             bounds.resize(n, Node::default());
-            let (root, jobs) =
-                schedule::prepare(geometry, bounds, |b, _| b, header.context.as_ref().unwrap());
+            let (root, jobs) = schedule::prepare(
+                geometry,
+                bounds,
+                |b, _| b,
+                Default::default(),
+                header.context.as_ref().unwrap(),
+            );
             (root, Some(jobs))
         } else {
             (super::super::tree::prepare_into(geometry, bounds), None)

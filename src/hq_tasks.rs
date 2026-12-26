@@ -1,7 +1,31 @@
-// BuildHQ's threaded path, with the default MT_PREP_* and MT_HQ_* settings.
+// BuildHQ preparation and horizontal binning.
 // Slice counts depend on primitive counts, independent of the worker supply.
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires per > 0, maximum > 0,
+    ensures
+        1 <= out <= maximum,
+        out == if n < threshold || n / (per as usize) < 2 { 1 }
+               else if n / (per as usize) > maximum { maximum as usize } else { n / (per as usize) },
+        n > 0 ==> out <= n,
+        maximum <= u32::MAX / 3 ==> 3 * out <= u32::MAX,
+))]
+pub(crate) fn tasks(n: usize, threshold: u32, per: u32, maximum: u32) -> usize {
+    if n < threshold as usize {
+        return 1;
+    }
+    let t = n / per as usize;
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(n / (per as usize) <= n) by(nonlinear_arith) requires per > 0; }
+    if t < 2 {
+        1
+    } else {
+        t.min(maximum as usize)
+    }
+}
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_spec(tasks =>
@@ -13,7 +37,7 @@ use vstd::prelude::*;
         n > 0 ==> tasks <= n,
 ))]
 pub(crate) fn prep(n: usize) -> usize {
-    (n / 16384).clamp(1, 32)
+    tasks(n, 0, 16384, 32)
 }
 
 #[inline]
@@ -27,11 +51,7 @@ pub(crate) fn prep(n: usize) -> usize {
         n > 0 ==> slices <= n,
 ))]
 pub(crate) fn bins(n: usize) -> usize {
-    if n < 50000 {
-        1
-    } else {
-        (n / 8192).min(32)
-    }
+    tasks(n, 50000, 8192, 32)
 }
 
 // Axis masking skips work inside a job, preserving all three slots per slice.
@@ -50,11 +70,13 @@ pub(crate) fn axis_job(i: usize) -> (usize, usize) {
 verus! {
 // Each dispatched job owns one in-range pair. Conversely every legal pair
 // encodes to an in-range job and decodes to its original coordinates.
-fn spatial_jobs(n: usize, i: usize, s: usize, axis: usize) {
-    let slices = bins(n);
+fn spatial_jobs(n: usize, i: usize, s: usize, axis: usize, threshold: u32, per: u32, cap: u32)
+    requires per > 0, 0 < cap <= u32::MAX / 3,
+{
+    let slices = tasks(n, threshold, per, cap);
     if slices > 1 {
         let jobs = 3 * slices;
-        assert(18 <= jobs <= 96);
+        assert(6 <= jobs <= u32::MAX);
         if i < jobs {
             let (slice, a) = axis_job(i);
             assert(slice < slices && a < 3);

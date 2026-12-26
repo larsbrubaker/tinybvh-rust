@@ -285,6 +285,60 @@ impl<'a> Bvh<'a> {
         Self::configured_with_pool(g, settings, BuildPool::scheduled(ctx))
     }
 
+    /// Scheduled BuildHQ with per-build preparation and binning limits.
+    /// Pass [BvhContext::default] for the built-in pool. Explicit BuildHQ
+    /// selects spatial subdivision even if other build flags were set.
+    pub fn build_hq_with_context(
+        mesh: &'a [Triangle],
+        settings: BuildSettings,
+        slicing: crate::HqSlicing,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::scheduled_hq(Geometry::Soup(mesh), settings, slicing, ctx)
+    }
+
+    /// Scheduled [Self::build_hq_with_context] with shared vertices.
+    pub fn build_hq_indexed_with_context(
+        vertices: &'a [Vec3],
+        faces: &'a [[Index; 3]],
+        settings: BuildSettings,
+        slicing: crate::HqSlicing,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::scheduled_hq(Geometry::Indexed(vertices, faces), settings, slicing, ctx)
+    }
+
+    /// Scheduled [Self::build_hq_with_context] with interleaved vertex records.
+    pub fn build_hq_strided_with_context(
+        vertices: VertexSlice<'a>,
+        faces: Option<&'a [[Index; 3]]>,
+        settings: BuildSettings,
+        slicing: crate::HqSlicing,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        Self::scheduled_hq(
+            Geometry::Strided(vertices, faces.map(Faces::Native)),
+            settings,
+            slicing,
+            ctx,
+        )
+    }
+
+    fn scheduled_hq(
+        g: Geometry<'a>,
+        mut settings: BuildSettings,
+        slicing: crate::HqSlicing,
+        ctx: &BvhContext<'static>,
+    ) -> Self {
+        settings.use_full_sweep = false;
+        settings.use_hploc = false;
+        settings.use_spatial_splits = true;
+        settings.binned_bvh = true;
+        let mut pool = BuildPool::scheduled(ctx);
+        pool.hq_slicing = slicing;
+        Self::configured_with_pool(g, settings, pool)
+    }
+
     /// BuildAABB uses the scalar binned builder regardless of triangle flags.
     pub fn build_aabb_with_context(
         boxes: &[[Vec3; 2]],

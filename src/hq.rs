@@ -326,6 +326,7 @@ mod schedule;
 
 #[derive(Clone, Copy)]
 struct Builder<'a, const NEON: bool> {
+    slicing: crate::HqSlicing,
     ctx: Option<crate::BvhContext<'static>>,
     costs: crate::SahCosts,
     g: Geometry<'a>,
@@ -368,9 +369,10 @@ impl<const NEON: bool> Builder<'_, NEON> {
         let sliced = self
             .ctx
             .as_ref()
-            .filter(|_| crate::hq_tasks::bins(f.len()) > 1);
+            .map(|ctx| (ctx, self.slicing.bins(f.len())))
+            .filter(|&(_, slices)| slices > 1);
         let bins = match sliced {
-            Some(ctx) => schedule::objects(f, ctx, count, scratch.as_deref_mut(), fill),
+            Some(batch) => schedule::objects(f, batch, count, scratch.as_deref_mut(), fill),
             None => bin_slices(f, workers, count, fill),
         };
         for k in 0..3 {
@@ -408,8 +410,9 @@ impl<const NEON: bool> Builder<'_, NEON> {
         let smallest = if extent[k] < extent[2] { k } else { 2 };
         axes = crate::partition::spatial_axes(axes, smallest as u8, self.skip_smallest);
         score *= 0.985f32 as Float;
-        let parallel = sliced
-            .map(|ctx| schedule::spatial::<BINS, NEON>(f, ctx, self.g, n, count, axes, scratch));
+        let parallel = sliced.map(|batch| {
+            schedule::spatial::<BINS, NEON>(f, batch, self.g, n, count, axes, scratch)
+        });
         for k in 0..3 {
             if axes & (1 << k) == 0 {
                 continue;
@@ -661,7 +664,8 @@ impl<'a> Bvh<'a> {
             (s.root, std::mem::take(&mut s.src), s.jobs.take())
         } else if let Some(ctx) = &threaded {
             let mut src = vec![Fragment::default(); capacity];
-            let (root, jobs) = schedule::prepare(geometry, &mut src, Fragment::new, ctx);
+            let (root, jobs) =
+                schedule::prepare(geometry, &mut src, Fragment::new, pool.hq_slicing, ctx);
             (root, src, Some(jobs))
         } else {
             let (root, src) = prepare(geometry, capacity, workers);
@@ -675,11 +679,13 @@ impl<'a> Bvh<'a> {
             &mut local
         };
         let slots = crate::reload_policy::node_slots(count, false).expect("SBVH pool overflow");
+        let slicing = pool.hq_slicing;
         let leaf_quads = pool.leaf_quads;
         let (mut nodes, mut indices) = pool.buffers(slots);
         nodes.extend([root, Node::default()]);
         let small = std::array::from_fn(|k| (root.max[k] - root.min[k]) * 1e-7f32 as Float);
         let builder = Builder::<NEON> {
+            slicing,
             ctx: threaded,
             costs,
             g: geometry,

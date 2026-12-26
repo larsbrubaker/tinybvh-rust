@@ -26,10 +26,11 @@ pub(super) fn prepare<T: Send>(
     g: Geometry<'_>,
     fragments: &mut [T],
     record: fn(Node, Index) -> T,
+    slicing: crate::HqSlicing,
     ctx: &BvhContext<'_>,
 ) -> (Node, Jobs) {
     let n = g.count();
-    let count = hq_tasks::prep(n);
+    let count = slicing.prep(n);
     let mut triangles = vec![[[0.; 3]; 3]; n];
 
     let mut tris = triangles.as_mut_slice();
@@ -103,7 +104,7 @@ impl Jobs {
             };
             if let Some(c) = &jobs.counters {
                 let n = node.tri_count as usize;
-                if n > builder.leaf_prims && hq_tasks::bins(n) > 1 {
+                if n > builder.leaf_prims && builder.slicing.bins(n) > 1 {
                     jobs.scratch = c.bins();
                     if jobs.scratch.is_none() {
                         // Join outstanding owned work before invalidating the handle.
@@ -183,12 +184,11 @@ fn combine<const NEON: bool>(dst: &mut [Bin<NEON>], src: &[Bin<NEON>]) {
 
 pub(super) fn objects<const B: usize, const NEON: bool>(
     f: &[Fragment],
-    ctx: &BvhContext<'_>,
+    (ctx, count): (&BvhContext<'_>, usize),
     active: usize,
     scratch: Option<&mut super::storage::Bins>,
     fill: impl Fn(&[Fragment], &mut [Bins<B, NEON>; 3]) + Sync,
 ) -> [Bins<B, NEON>; 3] {
-    let count = hq_tasks::bins(f.len());
     if let Some(s) = scratch {
         return s.reduce(count, active, 3, ctx, |i, out| fill(span(f, i, count), out));
     }
@@ -209,14 +209,13 @@ pub(super) fn objects<const B: usize, const NEON: bool>(
 
 pub(super) fn spatial<const B: usize, const NEON: bool>(
     f: &[Fragment],
-    ctx: &BvhContext<'_>,
+    (ctx, count): (&BvhContext<'_>, usize),
     g: Geometry<'_>,
     n: Node,
     active: usize,
     axes: u8,
     scratch: Option<&mut super::storage::Bins>,
 ) -> Vec<Bins<B, NEON>> {
-    let count = hq_tasks::bins(f.len());
     if let Some(s) = scratch {
         return s
             .reduce::<B, NEON>(count, active, 1, ctx, |i, out| {

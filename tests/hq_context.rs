@@ -45,8 +45,15 @@ enum Mode {
     Wide,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Profile {
+    Default,
+    Custom,
+    Indexed,
+}
+
 macro_rules! cases {
-    ($api:path, $f:ty, $i:ty, $oracle:ident, $errors:ident) => {{
+    ($api:path, $f:ty, $i:ty, $oracle:ident, $errors:ident, $profile:ident) => {{
         use $api as b;
         use Mode::*;
         let mesh: Vec<b::Triangle> = (0..50011)
@@ -83,6 +90,7 @@ macro_rules! cases {
                 parallel_for: if mode == NoLoop { None } else { Some(&reverse) },
             };
             let settings = BuildSettings {
+                simd: None,
                 costs: SahCosts {
                     traversal: 1.25,
                     intersection: 1.75,
@@ -96,7 +104,31 @@ macro_rules! cases {
                 threads: usize::from(mode == Disabled),
                 ..BuildSettings::default()
             };
-            let tree = b::Bvh::build_scalar_with_context(&mesh[..n], settings, &ctx);
+            let mut faces: Vec<[$i; 3]> = Vec::new();
+            let mut records = Vec::new();
+            if $profile == Profile::Indexed {
+                faces.extend((0..n).map(|i| std::array::from_fn(|j| (3*n-1-3*i-j) as $i)));
+                for &[x,y,z] in mesh[..n].as_flattened() {
+                    for v in [x,y,z,123.] { records.extend(v.to_ne_bytes()); }
+                }
+            }
+            let build = |ctx: &BvhContext<'static>| match $profile {
+                Profile::Default => b::Bvh::build_scalar_with_context(&mesh[..n], settings, ctx),
+                Profile::Custom => {
+                    let slicing = tinybvh_rust::HqSlicing::new(12000, 5000, 9).with_preparation(7000, 5);
+                    b::Bvh::build_hq_with_context(&mesh[..n], settings, slicing, ctx)
+                }
+                Profile::Indexed => {
+                    let slicing = tinybvh_rust::HqSlicing::new(50000, 1200, 41).with_preparation(7000, 1);
+                    if matches!(mode, Inline | Wide | NoLoop) {
+                        let view = b::VertexSlice::new(&records, n*3, 4*size_of::<$f>()).unwrap();
+                        b::Bvh::build_hq_strided_with_context(view, Some(&faces), settings, slicing, ctx)
+                    } else {
+                        b::Bvh::build_hq_indexed_with_context(mesh[..n].as_flattened(), &faces, settings, slicing, ctx)
+                    }
+                }
+            };
+            let tree = build(&ctx);
             assert!(PENDING.with_borrow(VecDeque::is_empty));
             let label = format!("{} {mode:?}", stringify!($f));
             let events = EVENTS.take();
@@ -106,8 +138,14 @@ macro_rules! cases {
             })
             .collect();
             if mode == Fifo {
-                assert!(expected.starts_with(&[3, 6, 18]));
-                assert!(expected.windows(2).any(|v| v == [-2, -1]));
+                let prefix: &[i32] = match $profile {
+                    Profile::Default => &[3,6,18],
+                    Profile::Custom => &[5,9,27],
+                    Profile::Indexed => &[41,123],
+                };
+                assert!(expected.starts_with(prefix));
+                let deferred: &[i32] = if $profile == Profile::Custom { &[-2, 5, 15, -1] } else { &[-2, -1] };
+                assert!(expected.windows(deferred.len()).any(|v| v == deferred));
             }
             if events != expected {
                 $errors.push(format!("{label}: Rust {events:?}, C++ {expected:?}"));
@@ -153,9 +191,7 @@ macro_rules! cases {
             if matches!(mode, Fifo | Wide) {
                 // The built-in pool can finish siblings in a different order.
                 // After compaction its physical output must still match.
-                let pooled = b::Bvh::build_scalar_with_context(
-                    &mesh[..n], settings, &BvhContext::default()
-                );
+                let pooled = build(&BvhContext::default());
                 assert_eq!(pooled.primitive_indices(), ids);
                 assert_eq!(pooled.nodes().len(), tree.nodes().len());
                 for (i, (a, b)) in pooled.nodes().iter().zip(tree.nodes()).enumerate() {
@@ -171,9 +207,42 @@ macro_rules! cases {
 
 #[test]
 fn spatial_splits_follow_context_through_compaction() {
-    let exe = format!("target/hq-context-{}", std::process::id());
+    compare(Profile::Default);
+}
+
+#[test]
+fn custom_preparation_and_spatial_slices() {
+    compare(Profile::Custom);
+}
+
+#[test]
+fn indexed_single_preparation_and_large_slice_budget() {
+    compare(Profile::Indexed);
+}
+
+fn compare(profile: Profile) {
+    let flags = match profile {
+        Profile::Default => vec![],
+        Profile::Indexed => vec![
+            "-DTEST_HQ_INDEXED",
+            "-DMT_PREP_TASK_PRIMS=7000",
+            "-DMT_PREP_MAX_TASKS=1",
+            "-DMT_HQ_BIN_THRESHOLD=50000",
+            "-DMT_HQ_SLICE_PRIMS=1200",
+            "-DMT_HQ_MAX_SLICES=41",
+        ],
+        Profile::Custom => vec![
+            "-DMT_PREP_TASK_PRIMS=7000",
+            "-DMT_PREP_MAX_TASKS=5",
+            "-DMT_HQ_BIN_THRESHOLD=12000",
+            "-DMT_HQ_SLICE_PRIMS=5000",
+            "-DMT_HQ_MAX_SLICES=9",
+        ],
+    };
+    let exe = format!("target/hq-context-{}-{profile:?}", std::process::id());
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
+            .args(flags)
             .args([
                 "-std=c++17",
                 "-O2",
@@ -197,8 +266,8 @@ fn spatial_splits_follow_context_through_compaction() {
     );
     let mut oracle = out.stdout.as_slice();
     let mut errors = Vec::new();
-    cases!(tinybvh_rust, f32, u32, oracle, errors);
-    cases!(tinybvh_rust::double, f64, u64, oracle, errors);
+    cases!(tinybvh_rust, f32, u32, oracle, errors, profile);
+    cases!(tinybvh_rust::double, f64, u64, oracle, errors, profile);
     assert!(oracle.is_empty());
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }

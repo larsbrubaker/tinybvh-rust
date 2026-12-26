@@ -58,6 +58,7 @@ pub(super) fn grow<const SIGNED: bool>(n: &mut Node, lo: Vec3, hi: Vec3) {
 // The logical size is independent of allocator rounding and Vec growth.
 #[derive(Default)]
 pub(super) struct BuildPool<'p> {
+    pub(super) hq_slicing: crate::HqSlicing,
     #[allow(dead_code, reason = "only the f32 specialization builds SIMD trees")]
     pub(super) slicing: crate::SimdSlicing,
     pub(super) supplied: Option<&'p mut super::protocol_binary::BinaryBuffers>,
@@ -184,6 +185,7 @@ impl<'a> Bvh<'a> {
         BuildPool {
             supplied: None,
             slicing: Default::default(),
+            hq_slicing: Default::default(),
             context: None,
             leaf_quads: self.leaf_quads(),
             previous_threaded: Some(self.threaded_build),
