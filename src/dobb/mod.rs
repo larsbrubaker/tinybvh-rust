@@ -10,6 +10,7 @@ use crate::packed_load::Data;
 
 mod build;
 mod lut;
+mod projection;
 mod protocol;
 mod slabs;
 pub(crate) use build::Decision;
@@ -89,6 +90,7 @@ impl Side {
     fn axis_bounds(&self) -> [Vec3; 2] {
         std::array::from_fn(|i| std::array::from_fn(|d| self.extent[d][i]))
     }
+    #[cfg(test)]
     fn oriented(&self, lut: &DobbLut, rotation: usize) -> [Vec3; 2] {
         let axes = lut::columns(lut.rotations[rotation]);
         let h: [f32; 6] = std::array::from_fn(|i| {
@@ -512,7 +514,7 @@ impl<'a> DobbBvh<'a> {
         nodes: &mut Vec<DobbNode>,
         indices: &mut Vec<u32>,
     ) {
-        let lut = DobbLut::get();
+        let frames = projection::Frame::table();
         let mut stack = vec![(0, 0)];
         nodes.clear();
         nodes.push(DobbNode::default());
@@ -522,11 +524,12 @@ impl<'a> DobbBvh<'a> {
             let children = &n.child[..n.child_count as usize];
             let mut boxes = [[[0.; 3]; 2]; 8];
             let mut rotation = side[i].rotation;
+            let frame = &frames[rotation as usize];
             let mut area = 0.;
             let mut has_leaf = false;
             for (k, &j) in children.iter().enumerate() {
                 let j = j as usize;
-                let [lo, hi] = side[j].oriented(lut, rotation as usize);
+                let [lo, hi] = frame.bounds(&side[j]);
                 boxes[k] = [lo, hi];
                 let [x, y, z] = sub(hi, lo);
                 area += 2. * (x * y + x * z + y * z);
@@ -646,6 +649,49 @@ impl DobbBvh<'_> {
                 world_inv
             };
             let (near, mut mask) = n.child_hits(&local, inv);
+            let mut test_leaf = |s: usize, ray: &mut Ray| {
+                visit(i, Some(s));
+                let first = (n.triangle_base + (n.meta[s] & 31) as u32) as usize;
+                let num = (n.meta[s] >> 5).count_ones() as usize;
+                for &id in &self.indices[first..first + num] {
+                    if let Some(hit) = ray.triangle(self.geometry.view().triangle(id), id) {
+                        if opacity.is_some_and(|map| !map.opaque(hit)) {
+                            continue;
+                        }
+                        if ANY {
+                            return true;
+                        }
+                        ray.hit = hit;
+                    }
+                }
+                false
+            };
+            let mut push = |s: usize, dist: f32| {
+                let offset = (n.interior_mask & ((1 << s) - 1)).count_ones();
+                let next = (n.child_base() + offset, dist);
+                if len < stack.len() {
+                    stack[len] = next;
+                } else {
+                    spill.push(next);
+                }
+                len += 1;
+            };
+            if ANY {
+                let (mut leaves, mut branches) =
+                    crate::partition::dobb_shadow_masks(mask, n.interior_mask);
+                while leaves != 0 {
+                    let s = leaves.trailing_zeros() as usize;
+                    if test_leaf(s, ray) {
+                        return (steps, true);
+                    }
+                    leaves &= leaves - 1;
+                }
+                while branches != 0 {
+                    push(branches.trailing_zeros() as usize, 0.);
+                    branches &= branches - 1;
+                }
+                continue;
+            }
             let mut slots = [(0usize, 0f32); 8];
             let mut count = 0;
             // Consume low lanes first so equal distances retain C++ slot order.
@@ -654,7 +700,7 @@ impl DobbBvh<'_> {
                 mask = rest;
                 let dist = near[s];
                 let mut p = count;
-                while !ANY && p > 0 && slots[p - 1].1 > dist {
+                while p > 0 && slots[p - 1].1 > dist {
                     slots[p] = slots[p - 1];
                     p -= 1
                 }
@@ -665,37 +711,15 @@ impl DobbBvh<'_> {
                 if n.interior_mask & (1 << s) != 0 {
                     continue;
                 }
-                if !ANY && dist >= ray.hit.t {
+                if dist >= ray.hit.t {
                     break;
                 }
-                visit(i, Some(s));
-                let first = (n.triangle_base + (n.meta[s] & 31) as u32) as usize;
-                let num = (n.meta[s] >> 5).count_ones() as usize;
-                for &id in &self.indices[first..first + num] {
-                    if let Some(hit) = ray.triangle(self.geometry.view().triangle(id), id) {
-                        if opacity.is_some_and(|map| !map.opaque(hit)) {
-                            continue;
-                        }
-                        if ANY {
-                            return (steps, true);
-                        }
-                        ray.hit = hit;
-                    }
-                }
+                test_leaf(s, ray);
             }
-            for k in 0..count {
-                let (s, dist) = slots[if ANY { k } else { count - 1 - k }];
-                if n.interior_mask & (1 << s) == 0 || (!ANY && dist >= ray.hit.t) {
-                    continue;
+            for &(s, dist) in slots[..count].iter().rev() {
+                if n.interior_mask & (1 << s) != 0 && dist < ray.hit.t {
+                    push(s, dist);
                 }
-                let offset = (n.interior_mask & ((1 << s) - 1)).count_ones();
-                let next = (n.child_base() + offset, dist);
-                if len < stack.len() {
-                    stack[len] = next;
-                } else {
-                    spill.push(next);
-                }
-                len += 1;
             }
         }
         (steps, false)

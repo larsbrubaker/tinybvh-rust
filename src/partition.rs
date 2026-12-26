@@ -303,7 +303,9 @@ pub(crate) fn local_children(
 
 #[path = "dobb_fields.rs"]
 mod dobb_fields;
-pub(crate) use dobb_fields::{dobb_address, dobb_cell, dobb_rotation};
+pub(crate) use dobb_fields::{
+    dobb_address, dobb_cell, dobb_endpoint, dobb_rotation, dobb_shadow_masks,
+};
 
 // AVX2 BVH8 ranks three or more entries by signed integer key. The
 // original distance is retained separately for pruning after a leaf hit.

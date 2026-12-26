@@ -167,6 +167,10 @@ fn check_case(
         assert_eq!(id, word(input), "primitive order")
     }
     assert_eq!(tree.primitive_indices().len(), mesh.len());
+    check_queries(input, &tree, flags, rays);
+}
+
+fn check_queries(input: &mut &[u8], tree: &DobbBvh<'_>, flags: u32, rays: &[Ray]) {
     let mut actual = rays.to_vec();
     let costs = tree.intersect_batch(&mut actual, 4);
     let shadow = tree.occluded_batch(rays, 4);
@@ -285,6 +289,28 @@ fn compare_alpha(alpha: Option<f64>, double: bool) {
             FAR,
         ));
     }
+    // Include all eight octants, starts inside the root and almost parallel
+    // directions. The flat grid puts the crossing exactly at t = 1.
+    for octant in 0..8 {
+        let signs: [f32; 3] =
+            std::array::from_fn(|i| if octant & (1 << i) == 0 { 1. } else { -1. });
+        for _ in 0..128 {
+            let point = [rng(), rng(), rng()];
+            let dir = signs.map(|sign| sign * (0.125 + rng()));
+            rays.push(Ray::new(point, dir, FAR));
+            let outside = std::array::from_fn(|k| point[k] - dir[k] * 2.);
+            rays.push(Ray::new(outside, dir, FAR));
+        }
+        for dx in [0., f32::MIN_POSITIVE, 1e-31, 0.125] {
+            for limit in [1f32.next_down(), 1., 1f32.next_up()] {
+                rays.push(Ray::new(
+                    [0.25, 0.25, -signs[2]],
+                    [dx * signs[0], 0. * signs[1], signs[2]],
+                    limit,
+                ));
+            }
+        }
+    }
     let coincident = vec![flat[0]; 13];
     let cases = [
         (0, &flat),
@@ -325,17 +351,20 @@ fn compare_alpha(alpha: Option<f64>, double: bool) {
     };
     let mut bytes = Vec::new();
     for &(mode, mesh) in cases {
-        for x in [mode, mesh.len() as u32, rays.len() as u32] {
-            bytes.extend(x.to_ne_bytes())
-        }
-        for f in mesh.as_flattened().as_flattened() {
-            bytes.extend(f.to_ne_bytes())
-        }
-        for r in &rays {
-            for f in r.origin.into_iter().chain(r.direction).chain([r.hit.t]) {
-                bytes.extend(f.to_ne_bytes())
+        encode(&mut bytes, mode, mesh, &rays);
+    }
+    let deep = alpha.is_none().then(deep_mesh);
+    let mut probes = vec![];
+    if let Some(mesh) = &deep {
+        for sign in [1., -1.] {
+            let origin = if sign > 0. { -1. } else { mesh.len() as f32 };
+            for xy in [0.25, 0.5, 0.9] {
+                for limit in [1., 1f32.next_up(), FAR] {
+                    probes.push(Ray::new([xy, xy, origin], [-0., 0., sign], limit));
+                }
             }
         }
+        encode(&mut bytes, 6, mesh, &probes);
     }
     let file = format!("{path}.input");
     fs::write(&file, bytes).unwrap();
@@ -355,19 +384,51 @@ fn compare_alpha(alpha: Option<f64>, double: bool) {
     for &(mode, mesh) in cases {
         check_case(&mut input, mode, mesh, &rays, alpha, double)
     }
+    if let Some(mesh) = &deep {
+        let mut binary = Bvh::build(mesh);
+        binary.split_leaves(3);
+        let wide = Mbvh::<8>::from_bvh(&binary, 3);
+        let tree = DobbBvh::from_wide(&binary, &wide, true);
+        assert_eq!(tree.nodes().len(), word(&mut input) as usize);
+        for node in tree.nodes() {
+            assert_eq!(node.to_ne_bytes(), read::<80>(&mut input));
+        }
+        for &id in tree.primitive_indices() {
+            assert_eq!(id, word(&mut input));
+        }
+        check_queries(&mut input, &tree, 6, &probes);
+    }
     assert!(input.is_empty());
+}
+
+fn encode(bytes: &mut Vec<u8>, mode: u32, mesh: &[Triangle], rays: &[Ray]) {
+    for x in [mode, mesh.len() as u32, rays.len() as u32] {
+        bytes.extend(x.to_ne_bytes())
+    }
+    for f in mesh.as_flattened().as_flattened() {
+        bytes.extend(f.to_ne_bytes())
+    }
+    for r in rays {
+        for f in r.origin.into_iter().chain(r.direction).chain([r.hit.t]) {
+            bytes.extend(f.to_ne_bytes())
+        }
+    }
 }
 
 // All planes overlap in projection. A ray through a corner of every box
 // misses every triangle and must drain both the inline and spill stacks.
-#[test]
-fn deep_overlapping_boxes() {
-    let mesh: Vec<Triangle> = (0..131072)
+fn deep_mesh() -> Vec<Triangle> {
+    (0..131072)
         .map(|i| {
             let z = i as f32;
             [[0., 0., z], [1., 0., z], [0., 1., z]]
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn deep_overlapping_boxes() {
+    let mesh = deep_mesh();
     let bvh = Bvh::build_with_threads(&mesh, 4);
     let wide = Mbvh::<8>::from_bvh(&bvh, 3);
     let tree = DobbBvh::from_wide(&bvh, &wide, true);
