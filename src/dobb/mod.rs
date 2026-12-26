@@ -262,14 +262,34 @@ impl Maps<'_> {
 
 /// Rotation selection and worker limit for DOBB construction.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DobbOptions {
+pub struct DobbOptions<A = f32> {
     /// Upstream `DOBB_ALPHA`. Rotate only if the sum of oriented child
     /// areas is strictly below this factor times the axis-aligned sum.
-    pub alpha: f32,
+    /// Use `DobbOptions<f64>` with the double-threshold constructors to
+    /// match a C++ floating-point literal without the `f` suffix.
+    pub alpha: A,
     /// Keep nodes without leaf children axis-aligned.
     pub force_internal_aabb: bool,
     /// Zero selects the available native workers.
     pub threads: usize,
+}
+
+// The sums are always accumulated in float. Only the final comparison
+// and threshold multiplication follow the type of the macro expression.
+trait Alpha: Copy {
+    fn accepts(self, area: f32, axis: f32) -> bool;
+}
+
+impl Alpha for f32 {
+    fn accepts(self, area: f32, axis: f32) -> bool {
+        area < self * axis
+    }
+}
+
+impl Alpha for f64 {
+    fn accepts(self, area: f32, axis: f32) -> bool {
+        f64::from(area) < self * f64::from(axis)
+    }
 }
 
 impl Default for DobbOptions {
@@ -389,9 +409,14 @@ impl<'a> DobbBvh<'a> {
     pub fn from_bvh_configured(mut tree: Bvh<'a>, options: DobbOptions) -> Self {
         Self::build_from_source(&mut tree, options, None)
     }
-    pub(crate) fn build_from_source(
+    /// Like [Self::from_bvh_configured] for an unsuffixed C++ `DOBB_ALPHA`
+    /// literal. Only the threshold comparison uses double precision.
+    pub fn from_bvh_with_f64_alpha(mut tree: Bvh<'a>, options: DobbOptions<f64>) -> Self {
+        Self::build_from_source(&mut tree, options, None)
+    }
+    fn build_from_source(
         tree: &mut Bvh<'a>,
-        options: DobbOptions,
+        options: DobbOptions<impl Alpha>,
         ctx: Option<&crate::BvhContext<'_>>,
     ) -> Self {
         let threads = options.threads;
@@ -418,6 +443,18 @@ impl<'a> DobbBvh<'a> {
     }
     /// Like [Self::from_wide], with a per-conversion `DOBB_ALPHA` and worker limit.
     pub fn from_wide_configured(tree: &Bvh<'a>, wide: &Mbvh<8>, options: DobbOptions) -> Self {
+        Self::pack_wide(tree, wide, options)
+    }
+    /// Like [Self::from_wide_configured] for an unsuffixed C++ `DOBB_ALPHA`
+    /// literal. Only the threshold comparison uses double precision.
+    pub fn from_wide_with_f64_alpha(
+        tree: &Bvh<'a>,
+        wide: &Mbvh<8>,
+        options: DobbOptions<f64>,
+    ) -> Self {
+        Self::pack_wide(tree, wide, options)
+    }
+    fn pack_wide(tree: &Bvh<'a>, wide: &Mbvh<8>, options: DobbOptions<impl Alpha>) -> Self {
         let mut result = Self::pack(tree, wide.nodes(), options, 1.);
         result.opacity = wide.opacity.clone().map(Maps::Wide);
         if let Some(map) = &result.opacity {
@@ -428,7 +465,12 @@ impl<'a> DobbBvh<'a> {
         }
         result
     }
-    fn pack(tree: &Bvh<'a>, wide: &[WideNode<8>], options: DobbOptions, traversal: f32) -> Self {
+    fn pack(
+        tree: &Bvh<'a>,
+        wide: &[WideNode<8>],
+        options: DobbOptions<impl Alpha>,
+        traversal: f32,
+    ) -> Self {
         assert!(!wide[0].is_leaf());
         let lut = DobbLut::get();
         let mut side = vec![Side::default(); wide.len()];
@@ -443,7 +485,7 @@ impl<'a> DobbBvh<'a> {
         tree: &Bvh<'a>,
         wide: &[WideNode<8>],
         side: &[Side],
-        options: DobbOptions,
+        options: DobbOptions<impl Alpha>,
         nodes: &mut Vec<DobbNode>,
         indices: &mut Vec<u32>,
     ) {
@@ -467,10 +509,13 @@ impl<'a> DobbBvh<'a> {
                 area += 2. * (x * y + x * z + y * z);
                 has_leaf |= wide[j].is_leaf();
             }
-            let rotate =
-                (!options.force_internal_aabb || has_leaf) && area < options.alpha * side[i].area;
-            if !rotate {
-                rotation = 255;
+            rotation = crate::partition::dobb_rotation(
+                rotation,
+                options.force_internal_aabb,
+                has_leaf,
+                options.alpha.accepts(area, side[i].area),
+            );
+            if rotation == 255 {
                 for (k, &j) in children.iter().enumerate() {
                     boxes[k] = side[j as usize].axis_bounds()
                 }

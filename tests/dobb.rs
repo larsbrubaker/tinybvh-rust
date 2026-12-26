@@ -53,7 +53,14 @@ fn check_tables(input: &mut &[u8]) {
         assert_eq!(word(input), actual.to_bits());
     }
 }
-fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], alpha: Option<f32>) {
+fn check_case(
+    input: &mut &[u8],
+    flags: u32,
+    mesh: &[Triangle],
+    rays: &[Ray],
+    alpha: Option<f64>,
+    double: bool,
+) {
     let faces: Vec<_> = (0..mesh.len())
         .map(|i| std::array::from_fn(|j| (3 * (mesh.len() - i) - 1 - j) as u32))
         .collect();
@@ -66,6 +73,11 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], al
     }
     let force = flags & 2 != 0;
     let options = alpha.map(|alpha| DobbOptions {
+        alpha: alpha as f32,
+        force_internal_aabb: force,
+        threads: 4,
+    });
+    let double_options = alpha.filter(|_| double).map(|alpha| DobbOptions {
         alpha,
         force_internal_aabb: force,
         threads: 4,
@@ -81,9 +93,10 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], al
             ..Default::default()
         };
         let tree = Bvh::build_configured(mesh, settings);
-        match options {
-            Some(opts) => DobbBvh::from_bvh_configured(tree, opts),
-            None => DobbBvh::from_bvh(tree, force),
+        match (double_options, options) {
+            (Some(opts), _) => DobbBvh::from_bvh_with_f64_alpha(tree, opts),
+            (_, Some(opts)) => DobbBvh::from_bvh_configured(tree, opts),
+            _ => DobbBvh::from_bvh(tree, force),
         }
     } else if flags & 16 != 0 {
         DobbBvh::from_bvh(Bvh::build_bonsai(mesh, 4, false), false)
@@ -91,9 +104,10 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], al
         let mut tree = Bvh::build(mesh);
         tree.split_leaves(3);
         let wide = Mbvh::<8>::from_bvh(&tree, 3);
-        match options {
-            Some(opts) => DobbBvh::from_wide_configured(&tree, &wide, opts),
-            None => DobbBvh::from_wide(&tree, &wide, force),
+        match (double_options, options) {
+            (Some(opts), _) => DobbBvh::from_wide_with_f64_alpha(&tree, &wide, opts),
+            (_, Some(opts)) => DobbBvh::from_wide_configured(&tree, &wide, opts),
+            _ => DobbBvh::from_wide(&tree, &wide, force),
         }
     } else if let Some(opts) = options {
         let tree = if flags & 8 != 0 {
@@ -104,7 +118,11 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], al
         } else {
             Bvh::build(mesh)
         };
-        DobbBvh::from_bvh_configured(tree, opts)
+        if let Some(opts64) = double_options {
+            DobbBvh::from_bvh_with_f64_alpha(tree, opts64)
+        } else {
+            DobbBvh::from_bvh_configured(tree, opts)
+        }
     } else if flags & 8 != 0 {
         let v = VertexSlice::new(&raw, mesh.len() * 3, 32).unwrap();
         DobbBvh::build_strided(v, (flags & 1 != 0).then_some(&faces), 4, force)
@@ -136,6 +154,9 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], al
             rotated += 1
         }
         assert_eq!(node.leaf_mask() & node.interior_mask, 0);
+    }
+    if mesh.len() == 16 {
+        assert_eq!(tree.nodes()[2].rotation(), if double { 83 } else { 255 });
     }
     if alpha == Some(0.) {
         assert_eq!(rotated, 0);
@@ -169,16 +190,27 @@ fn check_case(input: &mut &[u8], flags: u32, mesh: &[Triangle], rays: &[Ray], al
 #[test]
 fn oriented_boxes() {
     for alpha in [None, Some(0.0), Some(1.0), Some(1.25)] {
-        compare_alpha(alpha);
+        compare_alpha(alpha, false);
     }
 }
-fn compare_alpha(alpha: Option<f32>) {
+
+#[test]
+fn threshold_literal_precision() {
+    // Node 2 of the 16-triangle prefix has area 0.06685811281204224.
+    // Float multiplication rounds the threshold to that exact area.
+    // Double multiplication places the threshold strictly above it.
+    for double in [false, true] {
+        compare_alpha(Some(1.4928128), double);
+    }
+}
+
+fn compare_alpha(alpha: Option<f64>, double: bool) {
     assert_eq!(size_of::<tinybvh_rust::DobbNode>(), 80);
-    let path = format!("target/dobb-{}", std::process::id());
+    let path = format!("target/dobb-{}-{alpha:?}-{double}", std::process::id());
     fs::create_dir_all("target").unwrap();
     assert!(
         Command::new(std::env::var_os("CXX").unwrap_or_else(|| "c++".into()))
-            .args(alpha.map(|v| format!("-DDOBB_ALPHA={v:.8}f")))
+            .args(alpha.map(|v| format!("-DDOBB_ALPHA={v:.8}{}", if double { "" } else { "f" })))
             .args([
                 "-std=c++17",
                 "-O2",
@@ -281,7 +313,12 @@ fn compare_alpha(alpha: Option<f32>) {
         (0, &flat),
         (0, &coincident),
     ];
-    let cases = if alpha.is_some() {
+    let prefix = random[..16].to_vec();
+    let mut boundary = vec![(0, &prefix), (4, &prefix), (0, &bunny)];
+    boundary.extend(custom);
+    let cases = if alpha == Some(1.4928128) {
+        &boundary[..]
+    } else if alpha.is_some() {
         &custom[..]
     } else {
         &cases[..]
@@ -316,7 +353,7 @@ fn compare_alpha(alpha: Option<f32>) {
     let mut input = out.stdout.as_slice();
     check_tables(&mut input);
     for &(mode, mesh) in cases {
-        check_case(&mut input, mode, mesh, &rays, alpha)
+        check_case(&mut input, mode, mesh, &rays, alpha, double)
     }
     assert!(input.is_empty());
 }
