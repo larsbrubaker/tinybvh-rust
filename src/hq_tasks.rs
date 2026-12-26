@@ -396,3 +396,22 @@ pub(crate) fn mask_start(cap: usize, first: usize, count: usize, depth: u32) -> 
         _ => cap + first,
     }
 }
+
+// The SBVH fragment budget is at most 1.5 times the input length,
+// which is bounded by one third of the index range.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires count <= u64::MAX - 3,
+    ensures
+        !quads ==> r == count,
+        quads ==> r == ((count + 3) / 4) * 4,
+        count <= r <= count + 3,
+        (r == 0) == (count == 0),
+))]
+pub(crate) fn priced_count(count: u64, quads: bool) -> u64 {
+    if quads {
+        crate::partition::quad_prims(count)
+    } else {
+        count
+    }
+}

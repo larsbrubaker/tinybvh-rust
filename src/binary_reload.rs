@@ -45,6 +45,7 @@ enum Contents<'a> {
         cleared: Option<(Vec3, Vec3)>,
         flags: [bool; 6],
         threaded_build: bool,
+        leaf_quads: bool,
         next_frag: Index,
         costs: SahCosts,
         opacity: Option<Opacity<'a>>,
@@ -73,6 +74,7 @@ impl Default for BvhSlot<'_> {
             bounds: None,
             cleared: None,
             threaded_build: true,
+            leaf_quads: false,
             next_frag: 0,
             flags: [true, true, false, true, false, false],
             costs: SahCosts::default(),
@@ -93,7 +95,45 @@ macro_rules! base_flag {
     };
 }
 
+impl Bvh<'_> {
+    /// Whether SBVH construction prices partial groups of four as full quads.
+    pub fn leaf_quads(&self) -> bool {
+        self.saved_settings
+            .as_ref()
+            .and_then(|s| s.native_quads)
+            .unwrap_or(false)
+    }
+
+    fn set_leaf_quads(&mut self, enabled: bool) {
+        if self.leaf_quads() == enabled {
+            return;
+        }
+        let saved = self.saved_settings.get_or_insert_with(|| {
+            // Unconfigured binary trees use the scalar, serial cache defaults.
+            Box::new(
+                BuildSettings {
+                    simd: None,
+                    threads: 1,
+                    ..Default::default()
+                }
+                .into(),
+            )
+        });
+        saved.native_quads = Some(enabled);
+    }
+}
+
 impl<'a> BvhSlot<'a> {
+    /// Set TinyBVH's binary `lQuads` flag. SBVH evaluates each leaf as
+    /// groups of four primitives. Existing nodes and hit IDs are unchanged.
+    /// The flag survives rebuilds and release. Loading replaces it from the file.
+    pub fn set_leaf_quads(&mut self, enabled: bool) {
+        match &mut self.0 {
+            Contents::Loaded(tree) => tree.set_leaf_quads(enabled),
+            Contents::Inactive { leaf_quads, .. } => *leaf_quads = enabled,
+        }
+    }
+
     base_flag!(is_refittable, 0);
     base_flag!(is_rebuildable, 1);
     base_flag!(may_have_holes, 2);
@@ -184,6 +224,7 @@ impl<'a> BvhSlot<'a> {
                 tree.is_over_indices(),
             ],
             threaded_build: tree.threaded_build,
+            leaf_quads: tree.leaf_quads(),
             next_frag: tree.next_frag,
             costs: tree.costs(),
             opacity: tree.opacity,
@@ -281,17 +322,20 @@ impl<'a> BvhSlot<'a> {
         if let Contents::Inactive {
             next_frag,
             threaded_build,
+            leaf_quads,
             ..
         } = &self.0
         {
             pool.previous_threaded = Some(*threaded_build);
             pool.next_frag = *next_frag;
+            pool.leaf_quads = *leaf_quads;
         }
         pool.context = context;
         if let Some(buffers) = buffers {
             buffers.attach(&mut pool);
         }
         let prior = pool.capacity;
+        let quads = pool.leaf_quads;
         let mut next = if quick {
             let mut tree = Bvh::build_in(
                 geometry,
@@ -315,6 +359,7 @@ impl<'a> BvhSlot<'a> {
         } else {
             Bvh::configured_with_pool(geometry, settings, pool)
         };
+        next.set_leaf_quads(quads);
         next.opacity = opacity;
         next.watertight = watertight;
         self.0 = Contents::Loaded(next);
@@ -407,6 +452,7 @@ impl<'a> BvhSlot<'a> {
             )),
             flags: std::array::from_fn(|i| file.image[i] != 0),
             threaded_build: file.image[8 + super::W] != 0,
+            leaf_quads: file.image[crate::reload_policy::base_flag_offsets(super::W).1] != 0,
             next_frag: super::word(&file.image, super::NEXT + super::W),
             costs: read_costs(&file.image),
             opacity,

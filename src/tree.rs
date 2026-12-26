@@ -63,6 +63,7 @@ pub(super) struct BuildPool<'p> {
     pub(super) context: Option<crate::BvhContext<'static>>,
     pub(super) capacity: usize,
     pub(super) previous_threaded: Option<bool>,
+    pub(super) leaf_quads: bool,
     // A non-spatial rebuild leaves the receiver's previous counter intact.
     pub(super) next_frag: Index,
     pub(super) nodes: Vec<Node>,
@@ -173,6 +174,7 @@ impl<'a> Bvh<'a> {
         if !self.has_build_pool() {
             return BuildPool {
                 next_frag: self.next_frag,
+                leaf_quads: self.leaf_quads(),
                 previous_threaded: Some(self.threaded_build),
                 ..Default::default()
             };
@@ -180,6 +182,7 @@ impl<'a> Bvh<'a> {
         BuildPool {
             supplied: None,
             context: None,
+            leaf_quads: self.leaf_quads(),
             previous_threaded: Some(self.threaded_build),
             next_frag: self.next_frag,
             capacity: self.allocated_nodes(),

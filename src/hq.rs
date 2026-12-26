@@ -82,18 +82,10 @@ fn union(mut a: Node, b: Node) -> Node {
 fn area(b: Node) -> Float {
     super::math::half_area(std::array::from_fn(|k| b.max[k] - b.min[k]))
 }
-#[derive(Clone, Copy)]
-struct SplitCost {
-    traversal: Float,
-    scale: Float,
-}
-impl SplitCost {
-    fn score(self, l: Node, n: usize, r: Node, m: usize) -> Float {
-        let a = if n == 0 { FAR } else { area(l) };
-        let b = if m == 0 { FAR } else { area(r) };
-        self.traversal + self.scale * (a * n as Float + b * m as Float)
-    }
-}
+#[path = "hq_cost.rs"]
+mod cost;
+use cost::SplitCost;
+
 fn edge(a: Vec3, b: Vec3, k: usize, pos: Float) -> Vec3 {
     let t = (pos - a[k]) / (b[k] - a[k]);
     let mut c = std::array::from_fn(|i| a[i] + t * (b[i] - a[i]));
@@ -343,14 +335,9 @@ struct Builder<'a, const NEON: bool> {
     skip_smallest: bool,
     force: bool,
     leaf_prims: usize,
+    leaf_quads: bool,
 }
 impl<const NEON: bool> Builder<'_, NEON> {
-    fn split_cost(&self, n: Node) -> SplitCost {
-        SplitCost {
-            traversal: self.costs.traversal as Float,
-            scale: self.costs.intersection as Float * (1. / area(n)),
-        }
-    }
     fn choose<const BINS: usize>(
         &self,
         n: Node,
@@ -363,7 +350,8 @@ impl<const NEON: bool> Builder<'_, NEON> {
         let extent: Vec3 = std::array::from_fn(|k| n.max[k] - n.min[k]);
         let split_cost = self.split_cost(n);
         let mut best = None;
-        let mut score = f.len() as Float * self.costs.intersection as Float;
+        let unsplit = self.no_split_cost(f.len());
+        let mut score = unsplit;
         let scale = extent.map(|x| count as Float / x);
         let fill = |f: &[Fragment], bins: &mut [Bins<BINS, NEON>; 3]| {
             for item in f {
@@ -406,8 +394,8 @@ impl<const NEON: bool> Builder<'_, NEON> {
                 min: p.right.min,
                 ..Default::default()
             };
-            let consider_spatial = area(overlap) / self.root_area > self.min_overlap
-                || score >= f.len() as Float * self.costs.intersection as Float;
+            let consider_spatial =
+                area(overlap) / self.root_area > self.min_overlap || score >= unsplit;
             if !consider_spatial {
                 return best;
             }
@@ -687,6 +675,7 @@ impl<'a> Bvh<'a> {
             &mut local
         };
         let slots = crate::reload_policy::node_slots(count, false).expect("SBVH pool overflow");
+        let leaf_quads = pool.leaf_quads;
         let (mut nodes, mut indices) = pool.buffers(slots);
         nodes.extend([root, Node::default()]);
         let small = std::array::from_fn(|k| (root.max[k] - root.min[k]) * 1e-7f32 as Float);
@@ -700,6 +689,7 @@ impl<'a> Bvh<'a> {
             small,
             force: options.keep_splitting,
             leaf_prims: options.leaf_prims as usize,
+            leaf_quads,
         };
         builder.build::<EVEN, ODD>(
             &mut nodes,

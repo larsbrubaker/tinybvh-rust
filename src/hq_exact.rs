@@ -1,5 +1,5 @@
 // TinyBVH SplitSmallExact and SortByCentroid.
-use super::{Bin, Builder, Float, Fragment, Index, Node};
+use super::{Bin, Builder, Fragment, Index, Node};
 
 #[inline]
 fn centroid_key(item: &Fragment, k: usize) -> u64 {
@@ -15,7 +15,7 @@ impl<const NEON: bool> Builder<'_, NEON> {
         f: &[Fragment],
         out: &mut [Fragment],
     ) -> Option<(Node, Node, usize, usize)> {
-        let mut best = f.len() as Float * self.costs.intersection as Float;
+        let mut best = self.no_split_cost(f.len());
         let split_cost = self.split_cost(n);
         // Two fragments have just one cut. Reversing the operands
         // preserves its finite SAH score, so the first eligible axis

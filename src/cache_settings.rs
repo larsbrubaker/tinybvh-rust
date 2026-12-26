@@ -6,8 +6,8 @@ use super::{put32, INDICES, W};
 pub struct SavedSettings {
     pub(crate) build: [u8; 44],
     pub(crate) hq: [u8; 12],
-    // Only native Load restores lQuads. Builds and cross-layout
-    // conversions retain the default of the destination layout.
+    // Native loads and binary rebuilds retain lQuads. Cross-layout
+    // conversions use the destination default.
     pub(super) native_quads: Option<bool>,
 }
 
