@@ -2,6 +2,8 @@
 
 Target [TinyBVH 1.9.2](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2). The gitlink is the revision of record. No extension phase until the complete upstream surface is implemented, compared and reviewed.
 
+Version 0.1.0 is the first early release. Its [crate guide](CRATE.md) covers installation and basic queries. The full parity goal still includes the API audit, reproducible byte comparisons, native performance and formal validation. The package contains the safe Rust library, documentation and license. Run the C++ comparisons, examples and verification tools from the repository.
+
 | Area | Evidence or remaining work |
 | --- | --- |
 | Float and double BVH2 | BuildQuick, scalar Build, full sweep, forced splits, sphere collisions, SAH cost, counts, depth, standalone slabs, normalization, closest hit and occlusion compared by tests/parity.rs. Configured triangle builds cover dispatch precedence, presplitting, post-optimization and SBVH overlap and axis controls. BVH2 tests compare fractional and zero weights in both precisions across scalar binned, full sweep, H-PLOC, presplitting, forced leaf merging, SBVH and post-optimization. Checks include SAH, EPO on the binned path, ray costs and cache round trips. Configured bounds, custom geometry and top-level builds use the scalar binned path with independent weights. |

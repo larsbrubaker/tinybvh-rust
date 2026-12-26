@@ -1,6 +1,6 @@
 # Working on tinybvh-rust
 
-Keep crates.io publication on hold until the entire port passes parity review.
+Publish only with explicit release approval. Document known parity gaps for early releases.
 Read PORTING_PLAN.md and the corresponding code in cpp-reference before editing.
 The initial contract is byte-identical output on the same inputs and configuration.
 Keep the library dependency-free and entirely safe Rust. C++ runs only as a separate

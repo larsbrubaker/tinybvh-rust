@@ -1,4 +1,14 @@
-//! Scalar TinyBVH SAH and midpoint construction and ray traversal for triangle meshes.
+//! Build bounding volume hierarchies and trace rays through triangle meshes.
+//!
+//! This dependency-free port of [TinyBVH](https://github.com/jbikker/tinybvh)
+//! uses safe Rust. Start with [Bvh] and [Ray] for single precision or
+//! [double::Bvh] and [double::Ray] for double precision. The tree borrows
+//! the mesh. Use [Bvh::build_quick] for midpoint splits or [Bvh::build]
+//! for a surface area heuristic build.
+//!
+//! The return value of [Bvh::intersect] measures traversal work. Check the
+//! updated distance to detect a closer hit, or call [Bvh::is_occluded]
+//! when you only need a yes or no answer.
 //!
 //! ```
 //! use tinybvh_rust::{Bvh, Ray, FAR};

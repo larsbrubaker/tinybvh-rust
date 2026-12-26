@@ -3,11 +3,15 @@ name = "tinybvh-rust"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Pure Rust port of TinyBVH, starting with scalar SAH and midpoint BVH construction and triangle ray queries"
+description = "Safe, dependency-free Rust port of TinyBVH for building and querying bounding volume hierarchies in single or double precision"
 repository = "https://github.com/larsbrubaker/tinybvh-rust"
 keywords = ["bvh", "raytracing", "geometry", "graphics"]
 categories = ["algorithms", "graphics"]
-include = ["/src/**", "/README.md", "/LICENSE"]
+readme = "CRATE.md"
+include = ["/src/**", "/CRATE.md", "/LICENSE"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
