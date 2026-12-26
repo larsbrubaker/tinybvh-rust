@@ -1,8 +1,8 @@
 //! Headless Rust port of tiny_bvh_instancing.cpp.
 //! Pass --sequence to render three camera moves after the first frame.
-#[path = "common/sphere_cli.rs"]
+#[path = "common/scene_cli.rs"]
 mod cli;
 
 fn main() -> std::io::Result<()> {
-    cli::run("instancing", false, true)
+    cli::run(env!("CARGO_CRATE_NAME"))
 }

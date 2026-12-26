@@ -325,11 +325,20 @@ Example 07 runs the upstream `minimal_gpu` batch of 1,024 rays on WebGPU when av
 
 The test compares the WebGPU output with `BVH8_CWBVH::Intersect` and `IsOccluded` on the C++ host. Each layout produced **817 hits, 207 misses and 662 blocked shadows** on Apple Metal and software WebGPU. Download the CSV to inspect each hit, shadow limit and comparison. These are traversal tests for the layout used by `gpu2`. For the instanced scene and lighting comparison, see Example 15.
 
-Example 08 reproduces the 1600 × 900 Sponza viewer. It maps the sum of node visits and triangle tests to the upstream heat palette, saturating at 256. White pixels miss the scene. The browser uses fused single-precision ray-box arithmetic to match C++ hosts advertising FP_FAST_FMAF. This example skips desktop cache and camera file writes.
+Example 08 reproduces the 1600 × 900 Sponza viewer. It maps the sum of node visits and triangle tests to the upstream heat palette, saturating at 256. White pixels miss the scene. The browser uses fused single-precision ray-box arithmetic to match C++ hosts advertising FP_FAST_FMAF. The native viewer accepts `--fused` or `--unfused` to match the reference compiler.
 
 Example 09 renders 259 tessellated spheres as a 120 × 50 character image. Run `cargo run --release --example renderer` for the terminal version. Both versions trace 16 samples per character and compare the complete output with the original C++ example. Native rendering uses the available CPUs for tree construction and the batch of 96,000 rays.
 
 Example 10 reproduces the upstream ray-bundle viewer. It builds a spatial BVH4 over Sponza, traces 16 × 16 tiles in packets of 64 rays and displays the surface normals.
+
+The two native viewers can exchange the original 24-byte `camera.bin`. These commands render four Sponza heatmaps and then start the ray-bundle viewer from the last pose.
+
+```sh
+cargo run --release --example viewer -- --sequence --save-camera target/camera.bin
+cargo run --release --example raybundle -- --camera target/camera.bin
+```
+
+Images go to `target/viewer/` and `target/raybundle/`. Add `--save-bvh target/bistro_opt.bvh` to the first command to save the tree with its vertex colors. Use `--serial-build` for repeatable node numbering. Frames render in parallel in both modes.
 
 Example 11 builds the upstream AMD BOX32 buffer from 8,192 triangles with spatial splits. The WebGPU shader decodes it in software and traces the same 1,024 rays as Example 07. The tests check the packed buffer against C++ and the hit records against the C++ host traversal. Native AMD hardware instructions still require device validation.
 

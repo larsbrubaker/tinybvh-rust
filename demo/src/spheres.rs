@@ -3,6 +3,8 @@
 
 #[path = "collide.rs"]
 mod collide;
+#[path = "../../examples/common/viewer.rs"]
+mod projection;
 #[path = "viewer.rs"]
 mod viewer;
 #[cfg(test)]
@@ -27,14 +29,18 @@ fn scanline_order_matches_serial_pixels() {
     }
 }
 
+fn lens(eye: [f32; 3], dir: [f32; 3]) -> Option<Lens> {
+    lens_at(eye, dir, 18.)
+}
+
 #[cfg(test)]
-fn lens(_: [f32; 3], _: [f32; 3]) -> Option<Lens> {
+fn lens_at(_: [f32; 3], _: [f32; 3], _: f32) -> Option<Lens> {
     None
 }
 
 #[cfg(not(test))]
-fn lens(eye: [f32; 3], dir: [f32; 3]) -> Option<Lens> {
-    crate::hud::lens(eye.into(), dir.into()).map(|l| Lens {
+fn lens_at(eye: [f32; 3], dir: [f32; 3], focus: f32) -> Option<Lens> {
+    crate::hud::lens_at(eye.into(), dir.into(), focus).map(|l| Lens {
         eye: l.eye.to_array(),
         dir: l.dir.to_array(),
         right: l.right.to_array(),

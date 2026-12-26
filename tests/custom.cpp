@@ -5,7 +5,9 @@
 // Drive the untouched example's own Init, Tick and Shutdown without opening
 // a window. No key input during the first frame.
 #define FENSTER_H
+#if !defined(CAMERA_SEQUENCE) || !defined(VIEWER)
 #define NO_THREADED_BUILDS
+#endif
 #define TINYBVH_NO_SIMD
 struct fenster {int keys[256]={};};
 void fenster_update_title(fenster*,const char*){}
@@ -20,8 +22,7 @@ void fenster_update_title(fenster*,const char*){}
 #define FP_FAST_FMAF 1
 #endif
 #endif
-// Stub Windows-only console setup. Drive AddMesh and Build directly to
-// avoid writing a cache or reading a saved camera in the reference checkout.
+// Stub Windows-only console setup. Only call Init in an isolated directory.
 struct CONSOLE_SCREEN_BUFFER_INFO { struct { int X,Y; } dwSize; };
 #define AllocConsole()
 #define GetConsoleScreenBufferInfo(...)
@@ -55,17 +56,33 @@ int main(int argc, char**argv){
     bvhvec3 probe(RandomFloat(a),0,RandomFloat(a));
     printf("reversed=%d\n",probe.x!=RandomFloat(b));
     threadCount=threadCount?threadCount:1;
+#elif defined(CAMERA_SEQUENCE)
+    // The test runner provides a private directory for bistro_opt.bvh and camera.bin.
+#ifdef VIEWER
+    // Match Rust's threaded scalar configuration, including serialized flags.
+    bvh.settings.useSIMDifavailable = false;
+    if (argc > 2 && !std::strcmp(argv[2],"serial")) bvh.settings.enableThreading = false;
+#endif
+    Init();
+#ifdef VIEWER
+    if (argc > 2 && !std::strcmp(argv[2],"reload")) {
+        bvh = BVH::Load("rust.bvh");
+        if (bvh.triCount != unsigned(triCount)) return 5;
+    }
+#endif
 #elif defined(BUNDLE)
     AddMesh("./testdata/cryteksponza.bin");
     bvh.BuildHQ(verts,triCount);
 #elif defined(VIEWER)
-    // Unfused arithmetic rounds this product to 1 before subtracting 1.
-    volatile float a=1.0f+0x1p-23f, b=1.0f-0x1p-23f;
-    std::printf("fused=%d\n",tinybvh_fma(a,b,-1.f)!=0.f);
     AddMesh("./testdata/cryteksponza.bin");
     bvh.Build(verts,triCount);
 #else
     Init();
+#endif
+#ifdef VIEWER
+    // Unfused arithmetic rounds this product to 1 before subtracting 1.
+    volatile float a=1.0f+0x1p-23f, b=1.0f-0x1p-23f;
+    std::printf("fused=%d\n",tinybvh_fma(a,b,-1.f)!=0.f);
 #endif
     fenster f;
     auto buffer=new uint32_t[SCRWIDTH*SCRHEIGHT];
@@ -73,7 +90,7 @@ int main(int argc, char**argv){
     auto file=std::fopen(argv[1],"wb");
     if(!file)return 1;
     auto count=std::fwrite(buffer,4,SCRWIDTH*SCRHEIGHT,file);
-#if !defined(PATH_TRACER) && !defined(BUNDLE) && !defined(VIEWER) && !defined(COLLIDE)
+#if defined(CAMERA_SEQUENCE) || (!defined(PATH_TRACER) && !defined(BUNDLE) && !defined(VIEWER) && !defined(COLLIDE))
     // Exercise all camera axes and simultaneous turns. Keep the original
     // movement priority when two opposite keys are pressed.
     for (const char* keys : {"AWR\024\021", "DSF\023\022", "ADWSRF\024\023\021\022"}) {
@@ -111,6 +128,9 @@ int main(int argc, char**argv){
 #if defined(PATH_TRACER)
     free64(tris); // Shutdown would write a camera into the submodule.
 #elif defined(VIEWER) || defined(BUNDLE)
+#ifdef CAMERA_SEQUENCE
+    Shutdown();
+#endif
     free64(verts);
 #else
     Shutdown();
