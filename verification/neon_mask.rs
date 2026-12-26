@@ -210,3 +210,40 @@ fn closest_leaf_lane(dist: [u64; 4]) -> (lane: usize)
     lane
 }
 }
+
+// The byte-mask proof in eight_lanes covers enumeration. Here the active
+// predicates already include opacity, and ordered ranks stand in for t.
+// Below the sentinel the minimum cannot be an inactive lane on a hit.
+verus! {
+fn opaque_closest(active: [bool;4], t: [u64;4], limit: u64, sentinel: u64) -> (r: Option<usize>)
+    requires
+        limit <= sentinel,
+        forall |i:int| 0 <= i < 4 && #[trigger] active[i] ==> t[i] < limit,
+    ensures
+        r.is_none() <==> forall |i:int| 0 <= i < 4 ==> !active[i],
+        r.is_some() ==> r.unwrap() < 4 && active[r.unwrap() as int],
+        r.is_some() ==> forall |i:int| 0 <= i < 4 ==>
+            t[r.unwrap() as int] <= (if active[i] { t[i] } else { sentinel }),
+        r.is_some() ==> forall |i:int| 0 <= i < 4 &&
+            t[r.unwrap() as int] == (if active[i] { t[i] } else { sentinel }) ==> i <= r.unwrap(),
+{
+    let mut best = limit;
+    let mut winner = 0usize;
+    let mut i = 0usize;
+    while i < 4
+        invariant
+            i <= 4, limit <= sentinel, best <= limit,
+            forall |j:int| 0 <= j < 4 && #[trigger] active[j] ==> t[j] < limit,
+            best < limit ==> winner < i && active[winner as int] && t[winner as int] == best,
+            forall |j:int| 0 <= j < i && active[j] ==> best <= t[j] && (best == t[j] ==> j <= winner),
+        decreases 4 - i,
+    {
+        if active[i] && t[i] <= best {
+            winner = i;
+            best = t[i];
+        }
+        i += 1;
+    }
+    if best == limit { None } else { Some(winner) }
+}
+}

@@ -3,7 +3,55 @@
 // The compiler can vectorize the four independent slab comparisons.
 use super::{leaf, read, CpuBvh, Float, Ray, Vec3, LEAF, LEAF_LINES, MASK, S};
 
+macro_rules! dispatch_octant {
+    ($octant:expr, $run:ident) => {{
+        match $octant {
+            0 => $run!(0),
+            1 => $run!(1),
+            2 => $run!(2),
+            3 => $run!(3),
+            4 => $run!(4),
+            5 => $run!(5),
+            6 => $run!(6),
+            7 => $run!(7),
+            _ => unreachable!(),
+        }
+    }};
+}
+
 impl<const M: usize> CpuBvh<'_, M> {
+    // Equal direction bits preserve signed zero. Mixed batches stop
+    // scanning at the first mismatch and dispatch per ray.
+    pub(super) fn uniform_neon(&self, rays: &[Ray]) -> bool {
+        if self.kernel != crate::CpuKernel::Neon || rays.len() < 8 {
+            return false;
+        }
+        let direction = rays[0].direction.map(Float::to_bits);
+        rays[1..]
+            .iter()
+            .all(|r| r.direction.map(Float::to_bits) == direction)
+    }
+
+    pub(super) fn neon_closest<const DEBUG: bool>(
+        &self,
+        rays: &mut [Ray],
+        costs: &mut [i32],
+        stack: &mut super::TraversalStack,
+    ) {
+        let inv = rays[0].reciprocal();
+        macro_rules! run {
+            ($o:literal) => {{
+                for (ray, cost) in rays.iter_mut().zip(costs) {
+                    *cost = self.fused_octant::<false, DEBUG, false, $o>(ray, stack, inv);
+                }
+            }};
+        }
+        dispatch_octant!(
+            crate::octant_sort::index(inv[0] >= 0., inv[1] >= 0., inv[2] >= 0.),
+            run
+        )
+    }
+
     // The caller checked that every ray has identical direction bits.
     // Select one specialized loop per worker, keeping per-ray distance
     // limits, origins and opacity handling in the ordinary shadow kernel.
@@ -22,17 +70,10 @@ impl<const M: usize> CpuBvh<'_, M> {
                 }
             }};
         }
-        match crate::octant_sort::index(inv[0] >= 0., inv[1] >= 0., inv[2] >= 0.) {
-            0 => run!(0),
-            1 => run!(1),
-            2 => run!(2),
-            3 => run!(3),
-            4 => run!(4),
-            5 => run!(5),
-            6 => run!(6),
-            7 => run!(7),
-            _ => unreachable!(),
-        }
+        dispatch_octant!(
+            crate::octant_sort::index(inv[0] >= 0., inv[1] >= 0., inv[2] >= 0.),
+            run
+        )
     }
 
     // Fix all six plane offsets before entering the traversal loop.
@@ -44,17 +85,12 @@ impl<const M: usize> CpuBvh<'_, M> {
         inv: Vec3,
         octant: usize,
     ) -> i32 {
-        match octant {
-            0 => self.fused_octant::<ANY, DEBUG, X86, 0>(ray, stack, inv),
-            1 => self.fused_octant::<ANY, DEBUG, X86, 1>(ray, stack, inv),
-            2 => self.fused_octant::<ANY, DEBUG, X86, 2>(ray, stack, inv),
-            3 => self.fused_octant::<ANY, DEBUG, X86, 3>(ray, stack, inv),
-            4 => self.fused_octant::<ANY, DEBUG, X86, 4>(ray, stack, inv),
-            5 => self.fused_octant::<ANY, DEBUG, X86, 5>(ray, stack, inv),
-            6 => self.fused_octant::<ANY, DEBUG, X86, 6>(ray, stack, inv),
-            7 => self.fused_octant::<ANY, DEBUG, X86, 7>(ray, stack, inv),
-            _ => unreachable!(),
+        macro_rules! run {
+            ($o:literal) => {
+                self.fused_octant::<ANY, DEBUG, X86, $o>(ray, stack, inv)
+            };
         }
+        dispatch_octant!(octant, run)
     }
 
     fn fused_octant<const ANY: bool, const DEBUG: bool, const X86: bool, const OCT: usize>(

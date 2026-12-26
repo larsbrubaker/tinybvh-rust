@@ -115,6 +115,19 @@ template<class F, class I, class V> void run(const char* path) {
                         tree.SetOpacityMicroMaps(nullptr, 0);
                         emit(shadows);
                         emit(hits);
+                        // Intersect all 16 triangle masks with all 16 opacity
+                        // masks. Every surviving triangle in a leaf ties.
+                        if (plane == -2) for (unsigned visible=0; visible<16; ++visible) {
+                            uint32_t map[32];
+                            for (unsigned w=0; w<32; ++w)
+                                map[w] = visible & (1u << ((w/2)%4)) ? ~0u : 0;
+                            tree.SetOpacityMicroMaps(map,8);
+                            impl::Ray<F,I> probe(V(-4*d.x,-4*d.y,-4*d.z),d,limit);
+                            probe.hit.prim=81;
+                            emit(int32_t(tree.Intersect(probe)));
+                            emit(probe.hit.t); emit(probe.hit.prim);
+                            tree.SetOpacityMicroMaps(nullptr,0);
+                        }
                     }
                 }
             }
@@ -173,6 +186,19 @@ template<class F, class I, class V> void run(const char* path) {
             tree.SetOpacityMicroMaps(nullptr,0);
         }
         emit(uint32_t(0));
+        // Test both sides of the finite inactive-lane distance. A valid
+        // triangle can be farther away when the caller supplies a large limit.
+        const F sentinel = sizeof(F)==4 ? F(1e34f) : F(BVH_DBL_FAR);
+        tree.SetOpacityMicroMaps(maps[lane],8);
+        for (F z : {std::nextafter(sentinel,F(0)), sentinel, std::nextafter(sentinel,F(2)*sentinel)})
+            for (F limit : {sentinel, F(2)*sentinel}) {
+                impl::Ray<F,I> ray(V(F(.25),F(.25),z),V(0,0,-1),limit);
+                ray.hit.prim=81; ray.hit.u=F(-1); ray.hit.v=F(-2);
+                emit(z); emit(limit);
+                emit(int32_t(tree.Intersect(ray)));
+                emit(ray.hit.t); emit(ray.hit.u); emit(ray.hit.v); emit(ray.hit.prim);
+            }
+        tree.SetOpacityMicroMaps(nullptr,0);
     }
     tree.bvh4Data = nullptr;
 }

@@ -91,13 +91,24 @@ template<class F,class I,class V,class Vertex> void run() {
             for (int k=0;k<3;k++) { emit(o[k]); emit(d[k]); }
             emit(limit);
             impl::Ray<F,I> ray(o,d,limit);
-            emit(uint8_t(four.IsOccluded(ray)));
+            // Misses must preserve a previous hit. A closer triangle
+            // replaces the ID and both barycentric coordinates.
+            ray.instIdx=I(i+1);
+            ray.hit.u=F(-0.5); ray.hit.v=F(0.25);
+            ray.hit.prim=I(37); ray.hit.inst=I(42);
+            auto query = [&](auto r) {
+                emit(uint8_t(four.IsOccluded(r)));
+                emit(int32_t(four.Intersect(r)));
+                emit(r.hit.t); emit(r.hit.u); emit(r.hit.v);
+                emit(r.hit.prim); emit(r.hit.inst);
+            };
+            query(ray);
             for (auto n : {7u,8u}) {
                 four.SetOpacityMicroMaps(maps.data(),n);
-                emit(uint8_t(four.IsOccluded(ray)));
+                query(ray);
             }
             four.SetOpacityMicroMaps(clear.data(),8);
-            emit(uint8_t(four.IsOccluded(ray)));
+            query(ray);
             four.SetOpacityMicroMaps(nullptr,0);
         }
     }

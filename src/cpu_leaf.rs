@@ -62,6 +62,7 @@ pub(super) fn test<
     let mut v = dot::<FUSED>([dx, dy, dz], q);
     let mut t = dot::<FUSED>([fx, fy, fz], q);
     let limit = ray.hit.t;
+    let sentinel = if S == 4 { 1e34 as Float } else { FAR };
     let any = |m: [bool; 4]| m[0] | m[1] | m[2] | m[3];
     let mut valid = [false; 4];
     let mut divisor = det;
@@ -115,21 +116,33 @@ pub(super) fn test<
             } else {
                 super::super::triangle::opmap_indices::<false>(u, v, map.resolution())
             };
-            if ANY && M == 4 {
-                // BVH4 shadow kernels gather one bit per active lane, in
-                // increasing order. The first opaque triangle ends the ray.
+            // Every active BVH4 distance is strictly below the limit. If
+            // the limit exceeds the sentinel, an inactive lane can win
+            // the closest-hit reduction, so keep the full scan below.
+            if M == 4 && (ANY || limit <= sentinel) {
                 let mut mask = u64::from(crate::octant_sort::shadow_mask(valid));
+                let mut best = limit;
+                let mut winner = 0;
                 while mask != 0 {
                     let (lane, rest) = crate::octant_sort::next_shadow_lane(mask);
-                    if map.opaque_at(prim(lane), indices[lane]) {
+                    let opaque = map.opaque_at(prim(lane), indices[lane]);
+                    if ANY && opaque {
                         return true;
+                    }
+                    // Lanes arrive in ascending order. The last tie wins.
+                    if opaque && t[lane] <= best {
+                        winner = lane;
+                        best = t[lane];
                     }
                     mask = rest;
                 }
-                return false;
+                if ANY || best == limit {
+                    return false;
+                }
+                ray.hit = hit(winner);
+                return true;
             }
             for (i, flag) in valid.iter_mut().enumerate() {
-                // Ignore the index of a missed or degenerate triangle.
                 if *flag {
                     *flag = map.opaque_at(prim(i), indices[i]);
                 }
@@ -148,7 +161,6 @@ pub(super) fn test<
     // SIMD uses a finite inactive lane sentinel and the highest lane on
     // equal distances. The scalar loop accepts only strict improvements.
     if SIMD {
-        let sentinel = if S == 4 { 1e34 as Float } else { FAR };
         let dist: Quad = std::array::from_fn(|i| if valid[i] { t[i] } else { sentinel });
         let (best, lane) = if FUSED && !X86 && M == 4 {
             // NEON tests t after division, so every distance is ordered

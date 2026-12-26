@@ -111,6 +111,27 @@ macro_rules! check {
                                 if plane < 0 {
                                     assert_eq!(probe(CpuKernel::Avx2), expected);
                                 }
+                                if plane == -2 {
+                                    for visible in 0u32..16 {
+                                        let map: [u32; 32] = std::array::from_fn(|w| {
+                                            if visible & (1 << ((w / 2) % 4)) != 0 {
+                                                u32::MAX
+                                            } else {
+                                                0
+                                            }
+                                        });
+                                        let mut mapped = CpuBvh::<4>::load(&cache).unwrap();
+                                        mapped.set_kernel($kernel);
+                                        mapped.set_opacity_micro_maps(&map, 8);
+                                        let mut candidate = ray;
+                                        let cost = mapped.intersect(&mut candidate);
+                                        assert_eq!(
+                                            (cost, candidate.hit.t.to_bits(), candidate.hit.prim),
+                                            (read!(i32), read!($f).to_bits(), read!($idx)),
+                                            "octant {oct}, hit mask {mask}, opacity mask {visible}"
+                                        );
+                                    }
+                                }
                             }
                             // Exercise the safe ARM implementation on other hosts too.
                             // Strict limits retain the first equal-distance child.
@@ -202,6 +223,31 @@ macro_rules! check {
                         );
                     }
                 }
+            }
+            let mut tree = CpuBvh::<4>::load(&cache).unwrap();
+            tree.set_kernel($kernel);
+            tree.set_opacity_micro_maps(&maps[lane], 8);
+            for _ in 0..6 {
+                let z = read!($f);
+                let limit = read!($f);
+                let mut ray = Ray::new([0.25, 0.25, z], [0., 0., -1.], limit);
+                ray.hit.prim = 81;
+                ray.hit.u = -1.;
+                ray.hit.v = -2.;
+                let cost = tree.intersect(&mut ray);
+                let h = ray.hit;
+                assert_eq!(
+                    (cost, h.t.to_bits(), h.u.to_bits(), h.v.to_bits(), h.prim),
+                    (
+                        read!(i32),
+                        read!($f).to_bits(),
+                        read!($f).to_bits(),
+                        read!($f).to_bits(),
+                        read!($idx)
+                    ),
+                    "{} sentinel probe lane={lane} z={z} limit={limit}",
+                    stringify!($f)
+                );
             }
         }
         assert!(orders.iter().all(|seen| seen.len() == 24));

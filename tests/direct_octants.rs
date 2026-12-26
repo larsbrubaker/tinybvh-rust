@@ -142,12 +142,22 @@ macro_rules! check {
         for batch in 0..10 {
             let mut rays = Vec::with_capacity(1025);
             let mut expected: [Vec<bool>; 4] = std::array::from_fn(|_| Vec::with_capacity(1025));
-            for _ in 0..1025 {
+            let mut closest: [Vec<_>; 4] = std::array::from_fn(|_| Vec::with_capacity(1025));
+            for i in 0..1025 {
                 let mut read = || <$f>::from_ne_bytes(take(&mut $input));
                 let od: [[$f; 2]; 3] = std::array::from_fn(|_| [read(), read()]);
-                rays.push(Ray::new(od.map(|v| v[0]), od.map(|v| v[1]), read()));
-                for flags in &mut expected {
+                let mut ray = Ray::new(od.map(|v| v[0]), od.map(|v| v[1]), read());
+                ray.inst_idx = (i + 1) as $idx;
+                ray.hit.u = -0.5;
+                ray.hit.v = 0.25;
+                ray.hit.prim = 37;
+                ray.hit.inst = 42;
+                rays.push(ray);
+                for (flags, hits) in expected.iter_mut().zip(&mut closest) {
                     flags.push(take::<1>(&mut $input)[0] != 0);
+                    let cost = i32::from_ne_bytes(take(&mut $input));
+                    let words: [$idx; 5] = std::array::from_fn(|_| <$idx>::from_ne_bytes(take(&mut $input)));
+                    hits.push((cost, words));
                 }
             }
             let flags = &expected[0];
@@ -160,6 +170,14 @@ macro_rules! check {
                 four.set_opacity_micro_maps(map, n);
                 for threads in [1, 3] {
                     assert_eq!(four.occluded_batch(&rays, threads), expected[i], "batch {batch}, map {i}, {threads} workers");
+                    let mut traced = rays.clone();
+                    let costs = four.$batch(&mut traced, threads);
+                    for (j, ray) in traced.iter().enumerate() {
+                        let (t, u, v, prim, inst) = bits(ray.hit);
+                        assert_eq!((costs[j], [t, u, v, prim, inst]), closest[i][j],
+                            "{:?} {} batch {batch}, map {i}, {threads} workers, ray {j}", $kernel, stringify!($f));
+                        assert_eq!(Ray { hit: rays[j].hit, ..*ray }, rays[j]);
+                    }
                 }
             }
         }
