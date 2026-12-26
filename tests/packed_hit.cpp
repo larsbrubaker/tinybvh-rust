@@ -64,24 +64,37 @@ template <class F, class I, class V, class Vertex> void check() {
     }
     tlas.settings.enableThreading = tlas.settings.useSIMDifavailable = false;
     tlas.Build(instances.data(), count, list, 3);
-    R rays[64];
-    for (I i = 0; i < 64; i++) {
-        const I j = (count - 1 - i) % count;
-        R ray(V(F(2 * j) + F(0.25), F(2 * (i % 8)) + F(0.125), 2), V(0, -0., -1),
-              i % 11 == 1 ? F(1) : F(16));
-        ray.mask = i % 7 == 3 ? 0 : 7;
-        rays[i] = ray;
-        emit(int32_t(tlas.IsOccluded(ray)));
-        emit(int32_t(tlas.Intersect(ray)));
-        record(ray);
+    // IDs 0..3 and 4..7 alias when only one or two primitive bits
+    // remain. Opacity must use the original triangle index.
+    uint32_t maps[8] = {0, 0, 0, 0, 0xffff, 0xffff, 0xffff, 0xffff};
+    for (bool mapped : {false, true}) {
+        if (mapped)
+            for (auto b : list)
+                b->SetOpacityMicroMaps(maps, 4);
+        R rays[64];
+        for (I i = 0; i < 64; i++) {
+            const I j = (count - 1 - i) % count;
+            R ray(V(F(2 * j) + F(0.25), F(2 * (i % 8)) + F(0.125), 2), V(0, -0., -1),
+                  i % 11 == 1 ? F(1) : F(16));
+            ray.mask = i % 7 == 3 ? 0 : 7;
+            if (mapped) {
+                ray.hit.u = F(-0.);
+                ray.hit.v = F(-.25);
+                ray.SetHitPrim(37);
+            }
+            rays[i] = ray;
+            emit(int32_t(tlas.IsOccluded(ray)));
+            emit(int32_t(tlas.Intersect(ray)));
+            record(ray);
+        }
+        bool shadow[64];
+        emit(int32_t(tlas.IsOccludedBundle(rays, shadow)));
+        for (bool x : shadow)
+            emit(int32_t(x));
+        emit(int32_t(tlas.IntersectBundle(rays)));
+        for (auto &r : rays)
+            record(r);
     }
-    bool shadow[64];
-    emit(int32_t(tlas.IsOccludedBundle(rays, shadow)));
-    for (bool x : shadow)
-        emit(int32_t(x));
-    emit(int32_t(tlas.IntersectBundle(rays)));
-    for (auto &r : rays)
-        record(r);
 
     // Two overlapping callback primitives, repeated at equal distance in
     // four TLAS instances. High primitive IDs exercise every mask bit.

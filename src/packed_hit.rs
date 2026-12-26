@@ -14,14 +14,34 @@ pub struct PackedHit {
 }
 
 impl Hit {
-    /// Pack the intersection as in TinyBVH with `INST_IDX_BITS` in 1..32.
-    /// As with `packed_prim`, excess bits in either index are discarded.
+    /// Pack as in TinyBVH scalar `SetHitPrim` with `INST_IDX_BITS` in 1..32.
+    /// Excess bits in either index are discarded. For hits written by a
+    /// wide SIMD leaf, see [Self::pack_simd_leaf].
     pub fn pack(self, instance_bits: u32) -> PackedHit {
         PackedHit {
             t: self.t,
             u: self.u,
             v: self.v,
             prim: self.packed_prim(instance_bits),
+        }
+    }
+
+    /// Pack a successful single-ray SIMD leaf hit from NEON or SSE/AVX2
+    /// BVH4, or AVX2 BVH8. The C++ kernel adds the entire primitive ID
+    /// to the shifted instance ID, wrapping at 32 bits. If the primitive
+    /// exceeds its field, it changes the decoded instance ID.
+    ///
+    /// For scalar hits or `SetHitPrim` use [Self::pack]. A miss retains
+    /// the previous record and its original encoding.
+    ///
+    /// Panics unless `instance_bits` is in `1..32`.
+    pub fn pack_simd_leaf(self, instance_bits: u32) -> PackedHit {
+        assert!((1..32).contains(&instance_bits));
+        PackedHit {
+            t: self.t,
+            u: self.u,
+            v: self.v,
+            prim: crate::hit_ids::pack_simd_leaf(self.inst, self.prim, 32 - instance_bits),
         }
     }
 }

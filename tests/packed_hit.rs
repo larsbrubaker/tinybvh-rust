@@ -47,70 +47,89 @@ macro_rules! check {
                 [[0., y, 0.], [1., y, 0.], [0., y + 1., 0.]]
             })
             .collect();
-        let blas = b::Bvh::build_with_threads(&mesh, 1);
-        let four = b::CpuBvh::<4>::build(&mesh, 1);
-        let eight = b::CpuBvh::<8>::build(&mesh, 1);
-        let instances: Vec<_> = (0..count)
-            .map(|j| {
-                let m = [
-                    1.,
-                    0.,
-                    0.,
-                    (j * 2) as $float,
-                    0.,
-                    1.,
-                    0.,
-                    0.,
-                    0.,
-                    0.,
-                    1.,
-                    0.,
-                    0.,
-                    0.,
-                    0.,
-                    1.,
-                ];
-                let mut inst = match j % 3 {
-                    0 => b::Instance::new(&blas, m),
-                    1 => b::Instance::from_cpu4(&four, m),
-                    _ => b::Instance::from_cpu8(&eight, m),
-                };
-                inst.mask = 1 << (j % 3);
-                inst
-            })
-            .collect();
-        let tlas = b::Bvh::build_instances_with_threads(&instances, 1);
-        let mut rays: [b::Ray; 64] = std::array::from_fn(|i| {
-            let j = count - 1 - i % count;
-            let mut ray = b::Ray::new(
-                [
-                    (2 * j) as $float + 0.25,
-                    (2 * (i % 8)) as $float + 0.125,
-                    2.,
-                ],
-                [0., -0., -1.],
-                if i % 11 == 1 { 1. } else { 16. },
-            );
-            ray.mask = if i % 7 == 3 { 0 } else { 7 };
-            ray
-        });
-        for (i, mut ray) in rays.iter().copied().enumerate() {
-            $out.extend(i32::from(tlas.is_occluded(&ray)).to_ne_bytes());
-            $out.extend(tlas.intersect(&mut ray).to_ne_bytes());
-            if i % 11 != 1 && i % 7 != 3 {
-                assert_eq!(ray.hit.inst as usize, count - 1 - i % count);
-                assert_eq!(ray.hit.prim as usize, i % 8);
+        let maps = [0, 0, 0, 0, 0xffff, 0xffff, 0xffff, 0xffff];
+        for mapped in [false, true] {
+            let mut blas = b::Bvh::build_with_threads(&mesh, 1);
+            let mut four = b::CpuBvh::<4>::build(&mesh, 1);
+            let mut eight = b::CpuBvh::<8>::build(&mesh, 1);
+            if mapped {
+                blas.set_opacity_micro_maps(&maps, 4);
+                four.set_opacity_micro_maps(&maps, 4);
+                eight.set_opacity_micro_maps(&maps, 4);
             }
-            $record($out, ray.hit, $bits);
-        }
-        let mut shadow = [false; 64];
-        $out.extend(tlas.is_occluded_bundle(&rays, &mut shadow).to_ne_bytes());
-        for x in shadow {
-            $out.extend(i32::from(x).to_ne_bytes());
-        }
-        $out.extend(tlas.intersect_bundle(&mut rays).to_ne_bytes());
-        for ray in rays {
-            $record($out, ray.hit, $bits);
+            let instances: Vec<_> = (0..count)
+                .map(|j| {
+                    let m = [
+                        1.,
+                        0.,
+                        0.,
+                        (j * 2) as $float,
+                        0.,
+                        1.,
+                        0.,
+                        0.,
+                        0.,
+                        0.,
+                        1.,
+                        0.,
+                        0.,
+                        0.,
+                        0.,
+                        1.,
+                    ];
+                    let mut inst = match j % 3 {
+                        0 => b::Instance::new(&blas, m),
+                        1 => b::Instance::from_cpu4(&four, m),
+                        _ => b::Instance::from_cpu8(&eight, m),
+                    };
+                    inst.mask = 1 << (j % 3);
+                    inst
+                })
+                .collect();
+            let tlas = b::Bvh::build_instances_with_threads(&instances, 1);
+            let mut rays: [b::Ray; 64] = std::array::from_fn(|i| {
+                let j = count - 1 - i % count;
+                let mut ray = b::Ray::new(
+                    [
+                        (2 * j) as $float + 0.25,
+                        (2 * (i % 8)) as $float + 0.125,
+                        2.,
+                    ],
+                    [0., -0., -1.],
+                    if i % 11 == 1 { 1. } else { 16. },
+                );
+                ray.mask = if i % 7 == 3 { 0 } else { 7 };
+                if mapped {
+                    ray.hit.u = -0.;
+                    ray.hit.v = -0.25;
+                    ray.set_hit_prim(37);
+                }
+                ray
+            });
+            for (i, mut ray) in rays.iter().copied().enumerate() {
+                $out.extend(i32::from(tlas.is_occluded(&ray)).to_ne_bytes());
+                $out.extend(tlas.intersect(&mut ray).to_ne_bytes());
+                let hit = i % 11 != 1 && i % 7 != 3 && (!mapped || i % 8 >= 4);
+                assert_eq!(ray.hit.t == 2., hit, "mapped={mapped}, ray={i}");
+                if hit {
+                    assert_eq!(ray.hit.inst as usize, count - 1 - i % count);
+                    assert_eq!(ray.hit.prim as usize, i % 8);
+                } else if mapped {
+                    assert_eq!(ray.hit.prim, 37);
+                    assert_eq!(ray.hit.u.to_bits(), (-0.0 as $float).to_bits());
+                    assert_eq!(ray.hit.v, -0.25);
+                }
+                $record($out, ray.hit, $bits);
+            }
+            let mut shadow = [false; 64];
+            $out.extend(tlas.is_occluded_bundle(&rays, &mut shadow).to_ne_bytes());
+            for x in shadow {
+                $out.extend(i32::from(x).to_ne_bytes());
+            }
+            $out.extend(tlas.intersect_bundle(&mut rays).to_ne_bytes());
+            for ray in rays {
+                $record($out, ray.hit, $bits);
+            }
         }
         #[derive(Debug)]
         struct Overlap;
