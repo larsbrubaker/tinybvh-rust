@@ -145,6 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut sweeps, mut sizes, mut agglom, mut anneal) = (None, None, None, None);
     let mut depth = None;
     let mut reinsert = None;
+    let mut exact = None;
     let (mut rebuild, mut attempts, mut leaf, mut unsplit) = (None, None, None, true);
     let mut resolution = None;
     let mut search_options = false;
@@ -165,6 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "-rebuild" => rebuild = Some(value()?.parse::<usize>()?),
             "-attempts" => attempts = Some(value()?.parse::<std::num::NonZeroU32>()?.get()),
+            "-exact" => exact = Some(value()?.parse::<usize>()?),
             "-leaf" => leaf = Some(value()?.parse::<std::num::NonZeroU32>()?.get()),
             "-nounsplit" => unsplit = false,
             "-reinsert" => reinsert = Some(value()?.parse::<u32>()?),
@@ -228,8 +230,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if density && modes != 0 {
         return Err("use --density independently of the other analysis modes".into());
     }
-    if (!unsplit && leaf.is_none()) || (attempts.is_some() && rebuild.is_none()) {
-        return Err("-nounsplit requires -leaf and -attempts requires -rebuild".into());
+    if ((!unsplit || exact.is_some()) && leaf.is_none())
+        || (attempts.is_some() && rebuild.is_none())
+    {
+        return Err("-exact and -nounsplit require -leaf and -attempts requires -rebuild".into());
     }
     if (rebuild.is_some()
         || leaf.is_some()
@@ -304,7 +308,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         search.no_splits = no_splits;
         let mut scores = [const { None }; 5];
         if stage_zero {
-            println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,reinsert_accepted,annealed,uphill_area,exact_wins,cluster_wins,rebuilt,merged,subtree_cost");
+            println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,reinsert_accepted,annealed,uphill_area,exact_wins,cluster_wins,rebuilt,merged,bottom_wins,subtree_cost");
         } else {
             println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,final_epo,node_slots,refs");
         }
@@ -357,15 +361,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             0.,
                         );
                         let mut merged = 0;
+                        let mut bottoms = 0;
                         if let Some(max) = leaf {
                             if unsplit {
                                 merged = tree.unsplit(&mut t.refs, &mesh, &filter);
+                            }
+                            if let Some(size) = exact.filter(|&n| n > 1) {
+                                bottoms = tree.exact_bottom(&mut t.refs, &mesh, &filter, size, max);
                             }
                             tree.collapse(&mut t.refs, &mesh, &filter, max);
                         }
                         let root = tree.info[0];
                         return Ok::<_, &'static str>(format!(
-                            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                             t.name,
                             tree.order.len(),
                             root.refs,
@@ -381,6 +389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             wins[1],
                             rebuilt,
                             merged,
+                            bottoms,
                             root.cost
                         ));
                     }

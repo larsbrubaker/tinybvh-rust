@@ -2,6 +2,7 @@
 use super::super::density::Density;
 use super::{kernel, triangle, Audit, Reference};
 use tinybvh_rust::{math::*, Node, SahCosts, Triangle, Vec3, VerboseNode, FAR};
+mod bottom;
 #[path = "depth.rs"]
 mod depth;
 #[path = "finish.rs"]

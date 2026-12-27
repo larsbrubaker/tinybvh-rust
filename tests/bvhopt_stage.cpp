@@ -148,11 +148,15 @@ static void run(std::vector<bvhvec4> &input, bool filtered, bool rebuild, unsign
     st.tMax = tmax.data();
     opt.RefreshOwnArea(st);
     opt.refs = refs.data();
-    for (int pass = 0; pass < 10; pass++) {
+    for (int pass = 0; pass < 11; pass++) {
         if (pass >= 8) {
             if (pass == 8)
                 opt.OptExUnsplit(st);
-            else
+            else if (pass == 9) {
+                s.exactBottomSize = 8;
+                s.maxLeafPrims = 4;
+                opt.OptExExactBottom(s, st);
+            } else
                 opt.OptExCollapse(4, st);
             opt.OptExCompactRefs();
             if (opt.holes) {

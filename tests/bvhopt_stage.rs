@@ -32,6 +32,7 @@ fn oracle() -> Vec<u8> {
             part("static const uint32_t MAX_TREELET", "// PropagateHeight:"),
             part("void Optimizer::PropagateHeight(", "// reinsertion\n"),
             &serial,
+            part("void Optimizer::OptExExactBottom(", "void Optimizer::Run("),
             part("void Optimizer::OptExTreeletSweep(", "// GateScore:"),
             part("float Optimizer::OptExPrimAreaSum(", "// OptExCombined:"),
             part(
@@ -108,7 +109,8 @@ fn stage() {
     let real = tool::load(&fs::read(SUZANNE).unwrap()).unwrap();
     let mut wins = [0; 2];
     let mut actions = [0; 3];
-    let mut changes = [0; 3];
+    let mut changes = [0; 4];
+    let mut stale = 0;
     for (case, (mesh, filtered, guide, explode)) in [
         (&small, false, 0., true),
         (&small, false, 1., true),
@@ -171,10 +173,12 @@ fn stage() {
         if case == 7 {
             assert!(tree.repairs[1] > 0);
         }
-        for pass in 0..10 {
+        for pass in 0..11 {
             if pass >= 8 {
                 if pass == 8 {
                     changes[1] += tree.unsplit(&mut refs, mesh, &filter);
+                } else if pass == 9 {
+                    changes[3] += tree.exact_bottom(&mut refs, mesh, &filter, 8, 4);
                 } else {
                     let before = tree.nodes.len();
                     tree.collapse(&mut refs, mesh, &filter, 4);
@@ -185,12 +189,30 @@ fn stage() {
                     input.word() as usize,
                     "case {case} pass {pass} compact"
                 );
+                // OptExExactBottom rewrites primIdx but leaves the auxiliary boxes
+                // in their old slots. Compare the live order and the full multiset
+                // of (original ID, box) pairs independently after this pass.
+                let mut expected = Vec::new();
+                let mut actual = Vec::new();
                 for r in &refs {
-                    assert_eq!(r.prim, input.word());
-                    assert_eq!(r.prim, input.word());
-                    assert_eq!(r.min.map(f32::to_bits), input.vec().map(f32::to_bits));
-                    assert_eq!(r.max.map(f32::to_bits), input.vec().map(f32::to_bits));
+                    assert_eq!(r.prim, input.word(), "case {case} pass {pass} primitive");
+                    let id = input.word();
+                    stale += usize::from(pass == 9 && r.prim != id);
+                    expected.push((
+                        id,
+                        input.vec().map(f32::to_bits),
+                        input.vec().map(f32::to_bits),
+                    ));
+                    actual.push((r.prim, r.min.map(f32::to_bits), r.max.map(f32::to_bits)));
                 }
+                if pass >= 9 {
+                    expected.sort_unstable();
+                    actual.sort_unstable();
+                }
+                assert!(
+                    actual == expected,
+                    "case {case} pass {pass} reference pairs"
+                );
             } else if pass >= 6 {
                 use tool::candidates::stage::Rebuild;
                 changes[0] += tree.rebuild(
@@ -322,6 +344,7 @@ fn stage() {
         }
     }
     eprintln!("reinsert outcomes {actions:?}");
+    assert_eq!(stale, 9276);
     eprintln!("changes {changes:?}");
     assert!(changes.iter().all(|&n| n > 0));
     assert!(actions.iter().all(|&n| n > 0));

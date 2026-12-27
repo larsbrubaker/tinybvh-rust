@@ -102,7 +102,7 @@ impl Stage {
         true
     }
 
-    fn compact_refs(&mut self, refs: &mut Vec<Reference>) {
+    pub(super) fn compact_refs(&mut self, refs: &mut Vec<Reference>) {
         let mut out = Vec::with_capacity(refs.len());
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {
@@ -118,7 +118,7 @@ impl Stage {
         *refs = out;
     }
 
-    fn compact_nodes(&mut self) {
+    pub(super) fn compact_nodes(&mut self) {
         let mut out = vec![self.nodes[0], VerboseNode::default()];
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {

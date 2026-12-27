@@ -44,9 +44,22 @@ pub fn next_part(set: usize, current: usize) -> usize {
     out
 }
 
+// The exact bottom DP has at most 14 references. Once a descending
+// partition is smaller than its complement, all remaining rows are too.
+#[cfg(verus_keep_ghost)]
+verus! {
+proof fn remaining_are_mirrors(set:usize,p:usize,q:usize)
+    requires set<16384, p & set == p, q & set == q, q<p, p<(set^p),
+    ensures q < (set^q),
+{
+    assert(q < (set^q)) by(bit_vector)
+        requires set<16384, p & set == p, q & set == q, q<p, p<(set^p);
+}
+}
+
 #[test]
 fn treelet_partitions() {
-    for set in 1usize..4096 {
+    for set in 1usize..(1 << 14) {
         let mut p = next_part(set, set);
         let mut count = 0;
         while p > (p ^ set) {
