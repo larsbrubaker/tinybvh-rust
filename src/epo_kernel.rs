@@ -37,7 +37,7 @@ fn clip(input: &[Vec3], out: &mut [Vec3; 10], axis: usize, bound: Float, lower: 
     }
     count
 }
-fn clipped_area(tri: Triangle, node: Node) -> Float {
+pub(super) fn clipped_area(tri: Triangle, node: Node) -> Float {
     if tri
         .iter()
         .all(|v| (0..3).all(|k| v[k] >= node.min[k] && v[k] <= node.max[k]))

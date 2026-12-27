@@ -1,0 +1,184 @@
+#include "common/bvhopt_field.h"
+#include <chrono>
+#include <algorithm>
+#include <string>
+// Expose state to the probe without modifying the optimizer methods.
+#define private public
+#include FIELD
+#undef private
+static std::ofstream out;
+template <class T> void emit(T x) { out.write((char *)&x, sizeof(x)); }
+static void vec(bvhvec3 v) {
+    for (int k = 0; k < 3; k++)
+        emit(v[k]);
+}
+static void run(std::vector<bvhvec4> &input, bool filtered, bool rebuild, unsigned single,
+                float weight, bool explode) {
+    GeometryFilter filter;
+    if (filtered)
+        AuditGeometry(input, true, filter);
+    tinybvh::BVH original;
+    original.settings.binnedBVH = true;
+    original.settings.useSpatialSplits = !single;
+    original.settings.keepSplitting = false;
+    if (filtered)
+        original.Build(tinybvh::bvhvec4slice(input.data(), input.size(), sizeof(bvhvec4)),
+                       filter.vertIdx.data(), filter.keep.size());
+    else
+        original.Build(input.data(), input.size() / 3);
+    if (single > 1) {
+        // A right spine with alternating single and multi-reference leaves.
+        // Its final leaf also requires a second repair after explosion.
+        auto bounds = original.bvhNode[0];
+        unsigned base = 0;
+        original.bvhNode[1] = {};
+        for (unsigned i = 0; i < single; i++) {
+            auto &node = original.bvhNode[i == 0 ? 0 : 2 * i + 1];
+            node = bounds;
+            node.leftFirst = 2 * i + 2;
+            node.triCount = 0;
+            auto &leaf = original.bvhNode[node.leftFirst];
+            leaf = bounds;
+            leaf.leftFirst = base;
+            leaf.triCount = 1 + i % 2;
+            base += leaf.triCount;
+        }
+        auto &tail = original.bvhNode[2 * single + 1];
+        tail = bounds;
+        tail.leftFirst = base;
+        tail.triCount = original.triCount - base;
+        original.usedNodes = 2 * single + 2;
+    } else if (single) {
+        original.bvhNode[0].leftFirst = 0;
+        original.bvhNode[0].triCount = original.triCount;
+        original.usedNodes = 2;
+        original.bvhNode[1] = {};
+    }
+    if (rebuild) {
+        PrePass pre;
+        pre.quiet = true;
+        RebuildSubtrees(original, pre);
+    }
+    tinybvh::BVH_Verbose b;
+    b.ConvertFrom(original);
+    b.c_int = 1.75f;
+    b.c_trav = 0.875f;
+    Optimizer::Settings s;
+    s.epoGuide = weight;
+    s.epoGuideRes = 12;
+    s.maxDepth = 16;
+    s.verbose = false;
+    s.treeletSize = input.size() > 1000 ? 4 : 6;
+    s.treeletSizeTop = input.size() > 1000 ? 5 : 8;
+    s.agglomSize = input.size() > 1000 ? 0 : 12;
+    Optimizer opt(b, s);
+    auto vertIdx = original.vertIdx;
+    std::vector<Optimizer::Ref> refs(b.idxCount);
+    emit(b.usedNodes);
+    emit(b.idxCount);
+    for (uint32_t i = 0; i < b.usedNodes; i++) {
+        auto &n = original.bvhNode[i];
+        vec(n.aabbMin);
+        vec(n.aabbMax);
+        emit(n.leftFirst);
+        emit(n.triCount);
+        for (uint32_t j = 0; j < n.triCount; j++) {
+            auto k = n.leftFirst + j;
+            refs[k] = RecoverRef(b.verts, vertIdx, b.primIdx[k], n.aabbMin, n.aabbMax);
+        }
+    }
+    for (auto &r : refs) {
+        vec(r.bmin);
+        vec(r.bmax);
+        emit(r.primIdx);
+    }
+    const uint32_t cap = 2 * b.idxCount + 8;
+    if (b.allocatedNodes < cap) {
+        auto grown = (Optimizer::Node *)tinybvh::malloc64(cap * sizeof(Optimizer::Node));
+        memset(grown, 0, cap * sizeof(Optimizer::Node));
+        memcpy(grown, b.bvhNode, b.usedNodes * sizeof(Optimizer::Node));
+        tinybvh::free64(b.bvhNode);
+        b.bvhNode = grown;
+        b.allocatedNodes = cap;
+    }
+    std::vector<uint32_t> counts(cap), order(cap), work(cap), workI(cap), height(cap), depth(cap);
+    std::vector<float> costs(cap), own(cap), workF(cap), workO(cap);
+    Optimizer::State st{};
+    st.subCost = costs.data();
+    st.refCount = counts.data();
+    st.order = order.data();
+    st.ownArea = own.data();
+    st.height = height.data();
+    st.depth = depth.data();
+    st.vertIdx = vertIdx;
+    st.work = work.data();
+    st.workF = workF.data();
+    st.workI = workI.data();
+    st.workO = workO.data();
+    st.seed = s.seed;
+    st.primArea = opt.OptExPrimAreaSum(vertIdx);
+    st.rootArea = SurfaceArea(b.bvhNode[0].aabbMin, b.bvhNode[0].aabbMax);
+    if (weight > 0) {
+        opt.field.Build(b.verts, vertIdx, b.triCount, b.bvhNode[0].aabbMin, b.bvhNode[0].aabbMax,
+                        s.epoGuideRes);
+        st.lambda = weight * (wEPO * st.rootArea) / ((1.0f - wEPO) * st.primArea);
+    }
+    emit(st.primArea);
+    emit(st.lambda);
+    emit(opt.EnforceDepth(st));
+    opt.OptExComputeCosts(st);
+    if (explode)
+        opt.OptExExplode(refs.data(), st);
+    emit(explode ? opt.EnforceDepth(st) : 0u);
+    std::vector<float> tc(4096), to(4096);
+    std::vector<uint32_t> tp(4096), th(4096);
+    std::vector<bvhvec3> tmin(4096), tmax(4096);
+    st.tCost = tc.data();
+    st.tOwn = to.data();
+    st.tPart = tp.data();
+    st.tHgt = th.data();
+    st.tMin = tmin.data();
+    st.tMax = tmax.data();
+    opt.RefreshOwnArea(st);
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass)
+            opt.OptExTreeletSweep(s, st, pass == 1 ? 2.0f : 0.0f);
+        opt.OptExComputeCosts(st);
+        emit(b.usedNodes);
+        emit(st.orderCount);
+        for (uint32_t i = 0; i < st.orderCount; i++)
+            emit(order[i]);
+        for (uint32_t i = 0; i < b.usedNodes; i++) {
+            auto &n = b.bvhNode[i];
+            vec(n.aabbMin);
+            vec(n.aabbMax);
+            emit(n.parent);
+            emit(n.left);
+            emit(n.right);
+            emit(n.firstTri);
+            emit(n.triCount);
+            emit(costs[i]);
+            emit(own[i]);
+            emit(counts[i]);
+            emit(height[i]);
+            emit(depth[i]);
+        }
+    }
+}
+int main(int argc, char **argv) {
+    if (argc != 4)
+        return 1;
+    std::vector<bvhvec4> small, real;
+    if (!LoadMesh(argv[1], small) || !LoadMesh(argv[2], real))
+        return 2;
+    out.open(argv[3], std::ios::binary);
+    run(small, false, false, true, 0, true);
+    run(small, false, false, true, 1, true);
+    run(small, true, false, false, 0.5f, false);
+    run(small, true, false, false, 0.5f, true);
+    run(small, false, true, false, 1, true);
+    run(real, false, false, false, 0.5f, true);
+    run(small, false, false, 24, 0.5f, false);
+    run(small, false, false, 24, 0.5f, true);
+    return out ? 0 : 3;
+}

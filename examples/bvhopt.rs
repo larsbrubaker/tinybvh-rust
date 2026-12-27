@@ -140,6 +140,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut search = candidates::Search::default();
     let mut candidates = false;
     let mut density = false;
+    let mut stage_zero = false;
+    let mut guide = None;
+    let (mut sweeps, mut sizes, mut agglom, mut anneal) = (None, None, None, None);
+    let mut depth = None;
     let mut resolution = None;
     let mut search_options = false;
     let mut targets = [false; calibration::TARGETS.len()];
@@ -153,6 +157,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--baseline" => baseline = true,
             "--candidates" => candidates = true,
             "--density" => density = true,
+            "--stage-zero" => {
+                candidates = true;
+                stage_zero = true;
+            }
+            "-sweeps" => sweeps = Some(value()?.parse::<u32>()?),
+            "-agglom" => agglom = Some(value()?.parse::<usize>()?),
+            "-anneal" => anneal = Some(value()?.parse::<f32>()?),
+            "-treelet" => {
+                let v = value()?;
+                let (a, b) = v.split_once(',').unwrap_or((&v, &v));
+                sizes = Some((a.parse::<usize>()?, b.parse::<usize>()?));
+            }
+            "-epoguide" => guide = Some(value()?.parse::<f32>()?),
+            "-maxdepth" => depth = Some(value()?.parse::<u32>()?),
             "-epores" => resolution = Some(value()?.parse::<u32>()?),
             "-sweep" | "-prepass" | "-profile" | "-noexplode" | "-threads" => {
                 search_options = true;
@@ -203,8 +221,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if density && modes != 0 {
         return Err("use --density independently of the other analysis modes".into());
     }
-    if resolution.is_some() && !density {
-        return Err("-epores requires --density".into());
+    if (sweeps.is_some() || sizes.is_some() || agglom.is_some() || anneal.is_some()) && !stage_zero
+    {
+        return Err("treelet options require --stage-zero".into());
+    }
+    if (guide.is_some() || depth.is_some()) && !stage_zero {
+        return Err("-epoguide and -maxdepth require --stage-zero".into());
+    }
+    if resolution.is_some() && !density && !stage_zero {
+        return Err("-epores requires --density or --stage-zero".into());
     }
     if modes > 1 {
         return Err("choose one of -calibrate, --baseline or --candidates".into());
@@ -261,7 +286,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if candidates {
         search.no_splits = no_splits;
         let mut scores = [const { None }; 5];
-        println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,final_epo,node_slots,refs");
+        if stage_zero {
+            println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,exact_wins,cluster_wins,subtree_cost");
+        } else {
+            println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,final_epo,node_slots,refs");
+        }
         for (enabled, (name, target)) in targets.into_iter().zip(calibration::TARGETS) {
             if !enabled {
                 continue;
@@ -269,7 +298,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let limit = geometry::budget(target);
             let rows = scores[limit as usize].get_or_insert_with(|| {
                 candidates::run(&mesh, &filter, limit, search, |t| {
-                    format!(
+                    if stage_zero {
+                        use candidates::stage::{Options, Stage};
+                        let opts = Options {
+                            guide: guide.unwrap_or(0.5),
+                            resolution: resolution.unwrap_or(128),
+                            max_depth: depth.unwrap_or(128),
+                            explode: search.explode,
+                            ..Default::default()
+                        };
+                        let mut tree = Stage::prepare(&t.nodes, &t.refs, &mesh, &filter, opts)?;
+                        let initial = tree.info[0].cost;
+                        let (tiny, large) = sizes.unwrap_or((7, 10));
+                        let passes = sweeps.unwrap_or(0);
+                        let temp = anneal.unwrap_or(0.) * tree.nodes[0].surface_area();
+                        let mut wins = [0; 2];
+                        for k in 0..passes {
+                            let start = if k + 1 == passes { 0. } else { temp };
+                            let [dp, cluster] =
+                                tree.sweep(tiny, large, agglom.unwrap_or(0), start, seed.max(1));
+                            wins[0] += dp;
+                            wins[1] += cluster;
+                        }
+                        let root = tree.info[0];
+                        return Ok::<_, &'static str>(format!(
+                            "{},{},{},{},{},{},{},{},{},{},{}",
+                            t.name,
+                            tree.order.len(),
+                            root.refs,
+                            root.height,
+                            tree.prim_area,
+                            tree.lambda,
+                            root.own,
+                            initial,
+                            wins[0],
+                            wins[1],
+                            root.cost
+                        ));
+                    }
+                    Ok(format!(
                         "{},{:.6},{:.6},{:.9},{:.6},{:.6},{},{}",
                         t.name,
                         t.sah,
@@ -279,11 +346,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         t.final_epo,
                         t.nodes.len(),
                         t.refs.len()
-                    )
+                    ))
                 })
             });
             for row in rows {
-                println!("{name},{limit},{row}");
+                println!("{name},{limit},{}", row.as_ref().map_err(|e| *e)?);
             }
         }
         return Ok(());

@@ -8,6 +8,8 @@ use std::{
 use tinybvh_rust::{math::*, BonsaiTopTree, BuildSettings, Bvh, BvhSlot, Node, Triangle, Vec3};
 #[path = "prepass.rs"]
 mod prepass;
+#[path = "stage.rs"]
+pub mod stage;
 #[path = "../../src/task_slices.rs"]
 mod task_slices;
 use task_slices::{metric_slice, primitive_slice};
