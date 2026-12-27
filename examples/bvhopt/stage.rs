@@ -3,6 +3,8 @@ use super::super::density::Density;
 use super::{kernel, triangle, Audit, Reference};
 use tinybvh_rust::{math::*, Node, SahCosts, Triangle, Vec3, VerboseNode, FAR};
 mod bottom;
+mod rounds;
+pub use rounds::Schedule;
 #[path = "depth.rs"]
 mod depth;
 #[path = "finish.rs"]
@@ -62,6 +64,20 @@ pub struct Stage {
 }
 
 impl Stage {
+    // Optimizer::Run returns before exploding or repairing tiny inputs.
+    pub fn prepare_run(
+        nodes: &[Node],
+        refs: &[Reference],
+        mesh: &[Triangle],
+        filter: &Audit,
+        mut options: Options,
+    ) -> Result<Self, &'static str> {
+        if nodes.len() < 6 || refs.is_empty() || nodes[0].is_leaf() {
+            options.explode = false;
+            options.guide = 0.;
+        }
+        Self::prepare(nodes, refs, mesh, filter, options)
+    }
     pub fn prepare(
         nodes: &[Node],
         refs: &[Reference],
@@ -144,6 +160,11 @@ impl Stage {
     }
 
     fn compute(&mut self, refs: &[Reference], mesh: &[Triangle], filter: &Audit) {
+        self.refresh_own(refs, mesh, filter);
+        self.recompute(false);
+    }
+    fn refresh_own(&mut self, refs: &[Reference], mesh: &[Triangle], filter: &Audit) {
+        self.info.resize(self.nodes.len(), Default::default());
         if self.lambda > 0. {
             for (i, n) in self.nodes.iter().enumerate().filter(|(_, n)| n.is_leaf()) {
                 let bounds = Node {
@@ -158,7 +179,6 @@ impl Stage {
                 self.info[i].own = own;
             }
         }
-        self.recompute(false);
     }
     fn recompute(&mut self, refit: bool) {
         self.order.clear();

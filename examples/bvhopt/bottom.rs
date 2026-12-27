@@ -19,6 +19,17 @@ impl Stage {
         size: usize,
         limit: u32,
     ) -> usize {
+        let wins = self.partition_bottom(refs, size, limit);
+        self.compute(refs, mesh, filter);
+        wins
+    }
+
+    pub(super) fn partition_bottom(
+        &mut self,
+        refs: &mut Vec<Reference>,
+        size: usize,
+        limit: u32,
+    ) -> usize {
         let size = size.clamp(2, 14);
         self.compact_refs(refs);
         let mut rows = vec![Row::default(); 1 << size];
@@ -58,7 +69,6 @@ impl Stage {
             self.compact_nodes()
         }
         self.compact_refs(refs);
-        self.compute(refs, mesh, filter);
         wins
     }
 

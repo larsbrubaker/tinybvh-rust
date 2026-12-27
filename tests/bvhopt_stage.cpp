@@ -4,7 +4,16 @@
 #include <string>
 static std::ofstream out;
 template <class T> void emit(T x) { out.write((char *)&x, sizeof(x)); }
+static bool tracingRounds = false;
+static void traceRound(uint32_t round, uint32_t seed, bool stochastic, float cost) {
+    emit(round);
+    emit(seed);
+    emit(uint32_t(stochastic));
+    emit(cost);
+}
 static void traceMove(uint32_t id, uint32_t x, uint32_t y, double delta, uint32_t action) {
+    if (tracingRounds)
+        return;
     emit(id);
     emit(x);
     emit(y);
@@ -99,6 +108,68 @@ static void run(std::vector<bvhvec4> &input, bool filtered, bool rebuild, unsign
         vec(r.bmax);
         emit(r.primIdx);
     }
+    // Run the complete optimizer separately. ConvertFrom borrows the primitive array.
+    tracingRounds = true;
+    for (unsigned mode = 0; mode < (single == 1 ? 1u : 4u); mode++) {
+        if (input.size() > 1000 && (mode == 1 || mode == 2))
+            continue;
+        auto settings = s;
+        settings.fast = mode == 3;
+        settings.fastMu = 3;
+        settings.seed = mode == 1 ? 0u : 0x12345678u;
+        settings.explodeLeaves = explode;
+        settings.rounds = (mode == 0 || mode == 3) ? 3 : 6;
+        settings.epoGate = mode == 1 || mode == 2;
+        settings.gatePatience = 2;
+        settings.anneal = mode == 2 ? 0 : 0.0125f;
+        settings.reinsertIters = mode == 2 ? 0 : 4;
+        settings.treeletSweeps = mode == 2 ? 0 : 2;
+        settings.rebuildMin = 8;
+        settings.rebuildMax = 80;
+        settings.rebuildAttempts = 3;
+        settings.rebuildSubtrees = mode == 2 ? 0 : 6;
+        settings.unsplitRefs = mode != 2;
+        settings.exactBottomSize = 7;
+        auto boxes = refs;
+        tinybvh::BVH_Verbose trial;
+        trial.ConvertFrom(original);
+        trial.c_int = b.c_int;
+        trial.c_trav = b.c_trav;
+        Optimizer optimizer(trial, settings);
+        optimizer.Run(boxes.data(), vertIdx);
+        if (single == 1) {
+            // The early return precedes the entry metric and final passes.
+            emit(trial.SAHCost());
+            emit(UINT32_MAX);
+        }
+        emit(UINT32_MAX);
+        emit(trial.SAHCost());
+        emit(trial.idxCount);
+        for (unsigned j = 0; j < trial.idxCount; ++j)
+            emit(trial.primIdx[j]);
+        emit(trial.usedNodes);
+        std::vector<unsigned> stack{0};
+        while (!stack.empty()) {
+            auto j = stack.back();
+            stack.pop_back();
+            auto &n = trial.bvhNode[j];
+            emit(j);
+            vec(n.aabbMin);
+            vec(n.aabbMax);
+            emit(n.parent);
+            emit(n.left);
+            emit(n.right);
+            emit(n.firstTri);
+            emit(n.triCount);
+            if (!n.isLeaf()) {
+                stack.push_back(n.right);
+                stack.push_back(n.left);
+            }
+        }
+        for (unsigned j = 0; j < refs.size(); ++j)
+            original.primIdx[j] = refs[j].primIdx;
+    }
+    tracingRounds = false;
     const uint32_t cap = 2 * b.idxCount + 8;
     if (b.allocatedNodes < cap) {
         auto grown = (Optimizer::Node *)tinybvh::malloc64(cap * sizeof(Optimizer::Node));

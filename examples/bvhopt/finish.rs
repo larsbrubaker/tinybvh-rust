@@ -137,7 +137,8 @@ impl Stage {
             stack.extend([j + 1, j]);
         }
         self.nodes = out;
-        self.info.resize(self.nodes.len(), Default::default());
+        // Keep the slot scratch array intact until a gated round commits.
+        // A rejected round restores the larger pre-merge tree.
     }
 
     pub fn unsplit(
@@ -146,6 +147,12 @@ impl Stage {
         mesh: &[Triangle],
         filter: &Audit,
     ) -> usize {
+        let merged = self.merge_refs(refs);
+        self.compute(refs, mesh, filter);
+        merged
+    }
+
+    pub(super) fn merge_refs(&mut self, refs: &mut Vec<Reference>) -> usize {
         let mut ids: Vec<_> = self
             .nodes
             .iter()
@@ -166,7 +173,6 @@ impl Stage {
         if merged != 0 {
             self.compact_nodes();
         }
-        self.compute(refs, mesh, filter);
         merged
     }
 

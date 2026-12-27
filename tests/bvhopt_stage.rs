@@ -24,6 +24,29 @@ fn oracle() -> Vec<u8> {
         "traceMove(Nid,Xbest1,Xbest2,deltaArea,0);",
     );
     assert_eq!(serial.matches("traceMove(").count(), 3);
+    // Observe the final per-slot ownership scratch before collapse. Run
+    // deliberately refreshes these values only on entry to each round.
+    let before_collapse = r#"
+        emit(UINT32_MAX);
+        emit(b.SAHCost());
+        for(uint32_t i=0;i<b.usedNodes;i++) if(b.bvhNode[i].isLeaf()) {
+            emit(i);
+            emit(st.ownArea[i]);
+        }
+        emit(UINT32_MAX);
+        const Clock::time_point tc = Clock::now();
+    "#;
+    let run = part("void Optimizer::Run(", "void DensityField::BeginBuild(")
+        .replace(
+            "const Clock::time_point tc = Clock::now();",
+            before_collapse,
+        )
+        .replace("float best = cost;", "emit(cost); float best = cost;")
+        .replace(
+            "if (gated)\n\t\t{\n\t\t\tif (cost < best)",
+            "traceRound(round,st.seed,stochastic,cost); if (gated) { if (cost < best)",
+        );
+    assert_eq!(run.matches("traceRound(").count(), 1);
     let exe = format!("target/bvhopt-stage-{}", std::process::id());
     let path = format!("{exe}.inc");
     fs::write(
@@ -32,13 +55,9 @@ fn oracle() -> Vec<u8> {
             part("static const uint32_t MAX_TREELET", "// PropagateHeight:"),
             part("void Optimizer::PropagateHeight(", "// reinsertion\n"),
             &serial,
-            part("void Optimizer::OptExExactBottom(", "void Optimizer::Run("),
-            part("void Optimizer::OptExTreeletSweep(", "// GateScore:"),
-            part("float Optimizer::OptExPrimAreaSum(", "// OptExCombined:"),
-            part(
-                "void DensityField::BeginBuild(",
-                "void Optimizer::Progress(",
-            ),
+            part("void Optimizer::OptExTreeletSweep(", "void Optimizer::Run("),
+            &run,
+            part("void DensityField::BeginBuild(", "// reference recovery"),
             part("static Optimizer::Ref RecoverRef(", "// ray sampling"),
             part("struct GeometryIssues", "static void ReportGeometry("),
             part("struct PrePass", "struct WideSettings"),
@@ -143,6 +162,154 @@ fn stage() {
                 clipped: true,
             })
             .collect();
+        // 0 serial SAH, 1 exact EPO, 2 tied EPO with retries, 3 parallel reinsertion.
+        let modes = match case {
+            0 | 1 => 1,
+            _ => 4,
+        };
+        for mode in 0..modes {
+            if case == 5 && (mode == 1 || mode == 2) {
+                continue;
+            }
+            use tool::candidates::stage::{Rebuild, Schedule};
+            let mut boxes = refs.clone();
+            let mut trial = Stage::prepare_run(
+                &nodes,
+                &boxes,
+                mesh,
+                &filter,
+                Options {
+                    guide,
+                    resolution: 12,
+                    max_depth: 16,
+                    explode,
+                    costs: SahCosts {
+                        intersection: 1.75,
+                        traversal: 0.875,
+                    },
+                },
+            )
+            .unwrap();
+            let s = Schedule {
+                seed: if mode == 1 { 0 } else { 0x12345678 },
+                rounds: if mode == 0 || mode == 3 { 3 } else { 6 },
+                epo_gate: mode == 1 || mode == 2,
+                fast_mu: (mode == 3).then_some(3),
+                patience: 2,
+                anneal: if mode == 2 { 0. } else { 0.0125 },
+                reinsert: if mode == 2 { 0 } else { 4 },
+                sweeps: if mode == 2 { 0 } else { 2 },
+                sizes: if case == 5 { (4, 5) } else { (6, 8) },
+                agglom: if case == 5 { 0 } else { 12 },
+                rebuild: Rebuild {
+                    min: 8,
+                    max: 80,
+                    attempts: 3,
+                    limit: if mode == 2 { 0 } else { 6 },
+                    ..Default::default()
+                },
+                unsplit: mode != 2,
+                exact: 7,
+                ..Default::default()
+            };
+            let entry = input.word();
+            let context = format!("case {case} mode {mode}");
+            let mut proposed = Vec::new();
+            loop {
+                let r = input.word();
+                if r == u32::MAX {
+                    break;
+                }
+                proposed.push((r, input.word(), input.word(), input.word()));
+            }
+            let mut events = proposed.iter();
+            let report = trial.run(
+                &mut boxes,
+                mesh,
+                &filter,
+                s,
+                |round, seed, random, cost| {
+                    let &(r, key, stride, expected) = events.next().unwrap();
+                    assert_eq!(
+                        (round, seed, random as u32),
+                        (r, key, stride),
+                        "{context} round state"
+                    );
+                    assert_eq!(
+                        cost.to_bits(),
+                        expected,
+                        "{context} round {round} score {cost} vs {}",
+                        f32::from_bits(expected)
+                    );
+                },
+                |tree| {
+                    assert_eq!(tree.sah().to_bits(), input.word(), "{context} exact SAH");
+                    for (i, n) in tree.nodes.iter().enumerate() {
+                        if n.is_leaf() {
+                            assert_eq!(i, input.word() as usize);
+                            assert_eq!(
+                                tree.info[i].own.to_bits(),
+                                input.word(),
+                                "{context} own before collapse slot {i}"
+                            );
+                        }
+                    }
+                    assert_eq!(input.word(), u32::MAX);
+                },
+            );
+            assert_eq!(events.len(), 0);
+            assert_eq!(report.entry.to_bits(), entry, "{context} entry");
+            assert_eq!(
+                input.word(),
+                u32::MAX,
+                "{context} end after {}",
+                report.rounds
+            );
+            if mode == 2 {
+                assert_eq!((report.rounds, report.undone), (3, 3));
+            }
+            if mode == 1 {
+                assert!(report.score <= report.entry);
+            }
+            assert_eq!(trial.sah().to_bits(), input.word(), "{context} final SAH");
+            assert_eq!(boxes.len(), input.word() as usize, "{context} refs");
+            for (j, r) in boxes.iter().enumerate() {
+                assert_eq!(r.prim, input.word(), "{context} prim {j}");
+            }
+            assert_eq!(trial.nodes.len(), input.word() as usize, "{context} nodes");
+            let mut walk = vec![0usize];
+            let mut cursor = 0u32;
+            while let Some(j) = walk.pop() {
+                let n = trial.nodes[j];
+                assert_eq!(j, input.word() as usize, "{context} order");
+                assert_eq!(
+                    n.min.map(f32::to_bits),
+                    input.vec().map(f32::to_bits),
+                    "{context} min {j}"
+                );
+                assert_eq!(
+                    n.max.map(f32::to_bits),
+                    input.vec().map(f32::to_bits),
+                    "{context} max {j}"
+                );
+                assert_eq!(
+                    [n.parent, n.left, n.right, n.first_tri, n.tri_count],
+                    std::array::from_fn(|_| input.word()),
+                    "{context} node {j}"
+                );
+                if n.is_leaf() {
+                    assert_eq!(cursor, n.first_tri);
+                    cursor += n.tri_count;
+                } else {
+                    walk.extend([n.right as usize, n.left as usize]);
+                }
+            }
+            assert_eq!(cursor as usize, boxes.len());
+            eprintln!(
+                "{context} rounds {} undone {} exact {}",
+                report.rounds, report.undone, report.bottom_wins
+            );
+        }
         let mut tree = Stage::prepare(
             &nodes,
             &refs,

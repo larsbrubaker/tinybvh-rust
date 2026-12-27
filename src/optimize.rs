@@ -11,6 +11,55 @@ mod storage;
 const NONE: Index = Index::MAX;
 
 impl VerboseNode {
+    /// Run BVH_Verbose::Optimize directly on a parent-linked node pool.
+    /// The optimizer needs only bounds and topology. It keeps leaf spans
+    /// intact and never accesses the geometry or primitive permutation.
+    /// The root is slot zero with parent Index::MAX. Unreachable slots
+    /// are discarded on compaction. Zero threads selects native parallelism.
+    ///
+    /// Rejects malformed links before mutation. Bounds and leaf contents
+    /// are supplied by the caller and are not checked against a mesh.
+    pub fn optimize(
+        nodes: &mut Vec<Self>,
+        costs: crate::SahCosts,
+        iterations: u32,
+        mu: u32,
+        epsilon: Float,
+        threads: usize,
+    ) -> std::io::Result<()> {
+        let invalid =
+            || std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid verbose topology");
+        if nodes.len() > u32::MAX as usize || nodes.first().is_none_or(|n| n.parent != NONE) {
+            return Err(invalid());
+        }
+        let mut seen = vec![false; nodes.len()];
+        let mut pending = vec![0usize];
+        let mut count = 0usize;
+        while let Some(i) = pending.pop() {
+            if std::mem::replace(&mut seen[i], true) {
+                return Err(invalid());
+            }
+            count += 1;
+            let n = &nodes[i];
+            if !n.is_leaf() {
+                for j in [n.left as usize, n.right as usize] {
+                    if nodes.get(j).is_none_or(|child| child.parent != i as Index) {
+                        return Err(invalid());
+                    }
+                    pending.push(j);
+                }
+            }
+        }
+        if count >= u32::MAX as usize {
+            return Err(invalid());
+        }
+        if iterations != 0 && nodes.len() >= 6 && !nodes[0].is_leaf() {
+            VerboseBvh::compact_nodes(nodes);
+            VerboseBvh::optimize_compact(nodes, costs, iterations, mu, epsilon, threads, None);
+        }
+        Ok(())
+    }
+
     fn other(&self, i: Index) -> Index {
         if self.left == i {
             self.right
@@ -619,6 +668,22 @@ impl VerboseBvh<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_optimizer_checks_links_before_mutating() {
+        for broken in 0..4 {
+            let mut nodes = tree();
+            match broken {
+                0 => nodes[2].parent = NONE,
+                1 => nodes[0].left = nodes[0].right,
+                2 => nodes[3].right = NONE,
+                _ => nodes[0].parent = 0,
+            }
+            let before = nodes.clone();
+            assert!(VerboseNode::optimize(&mut nodes, Default::default(), 2, 3, 0.1, 0).is_err());
+            assert_eq!(nodes, before);
+        }
+    }
 
     // A complete binary tree with a reserved slot at 1.
     fn tree() -> Vec<VerboseNode> {

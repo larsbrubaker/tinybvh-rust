@@ -141,6 +141,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut candidates = false;
     let mut density = false;
     let mut stage_zero = false;
+    let (mut fast, mut fast_mu) = (false, None);
+    let (mut rounds, mut epo_gate, mut patience) = (None, false, None);
     let mut guide = None;
     let (mut sweeps, mut sizes, mut agglom, mut anneal) = (None, None, None, None);
     let mut depth = None;
@@ -164,6 +166,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 candidates = true;
                 stage_zero = true;
             }
+            "-fast" => fast = true,
+            "-fastmu" => fast_mu = Some(value()?.parse::<u32>()?),
+            "-rounds" => rounds = Some(value()?.parse::<u32>()?),
+            "-epogate" => epo_gate = true,
+            "-gatepatience" => patience = Some(value()?.parse::<u32>()?),
             "-rebuild" => rebuild = Some(value()?.parse::<usize>()?),
             "-attempts" => attempts = Some(value()?.parse::<std::num::NonZeroU32>()?.get()),
             "-exact" => exact = Some(value()?.parse::<usize>()?),
@@ -230,12 +237,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if density && modes != 0 {
         return Err("use --density independently of the other analysis modes".into());
     }
-    if ((!unsplit || exact.is_some()) && leaf.is_none())
+    if (fast && rounds.is_none()) || (fast_mu.is_some() && !fast) {
+        return Err("-fast requires -rounds and -fastmu requires -fast".into());
+    }
+    if (epo_gate && rounds.is_none()) || (patience.is_some() && !epo_gate) {
+        return Err("-epogate requires -rounds and -gatepatience requires -epogate".into());
+    }
+    if ((!unsplit || exact.is_some()) && leaf.is_none() && rounds.is_none())
         || (attempts.is_some() && rebuild.is_none())
     {
         return Err("-exact and -nounsplit require -leaf and -attempts requires -rebuild".into());
     }
-    if (rebuild.is_some()
+    if (rounds.is_some()
+        || rebuild.is_some()
         || leaf.is_some()
         || reinsert.is_some()
         || sweeps.is_some()
@@ -307,7 +321,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if candidates {
         search.no_splits = no_splits;
         let mut scores = [const { None }; 5];
-        if stage_zero {
+        if rounds.is_some() {
+            println!("target,leaf_limit,candidate,metric,entry_score,round_score,rounds,undone,bottom_wins,final_sah,refs,height");
+        } else if stage_zero {
             println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,reinsert_accepted,annealed,uphill_area,exact_wins,cluster_wins,rebuilt,merged,bottom_wins,subtree_cost");
         } else {
             println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,final_epo,node_slots,refs");
@@ -328,6 +344,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             explode: search.explode,
                             ..Default::default()
                         };
+
+                        if let Some(rounds) = rounds {
+                            use candidates::stage::Schedule;
+                            let mut tree =
+                                Stage::prepare_run(&t.nodes, &t.refs, &mesh, &filter, opts)?;
+                            let defaults = Schedule::default();
+                            let schedule = Schedule {
+                                rounds,
+                                fast_mu: fast.then_some(fast_mu.unwrap_or(8)),
+                                threads: search.threads,
+                                seed,
+                                epo_gate,
+                                unsplit,
+                                reinsert: reinsert.unwrap_or(defaults.reinsert),
+                                sizes: sizes.unwrap_or(defaults.sizes),
+                                sweeps: sweeps.unwrap_or(defaults.sweeps),
+                                agglom: agglom.unwrap_or(defaults.agglom),
+                                anneal: anneal.unwrap_or(defaults.anneal),
+                                rebuild: Rebuild {
+                                    limit: rebuild.unwrap_or(0),
+                                    attempts: attempts.unwrap_or(defaults.rebuild.attempts),
+                                    ..defaults.rebuild
+                                },
+                                patience: patience.unwrap_or(defaults.patience),
+                                leaf: leaf.unwrap_or(defaults.leaf),
+                                exact: exact.unwrap_or(defaults.exact),
+                                ..defaults
+                            };
+                            let report = tree.run(
+                                &mut t.refs,
+                                &mesh,
+                                &filter,
+                                schedule,
+                                |_, _, _, _| {},
+                                |_| {},
+                            );
+                            return Ok(format!(
+                                "{},{},{},{},{},{},{},{},{},{}",
+                                t.name,
+                                if epo_gate { "epo" } else { "sah" },
+                                report.entry,
+                                report.score,
+                                report.rounds,
+                                report.undone,
+                                report.bottom_wins,
+                                tree.sah(),
+                                t.refs.len(),
+                                tree.info[0].height
+                            ));
+                        }
                         let mut tree = Stage::prepare(&t.nodes, &t.refs, &mesh, &filter, opts)?;
                         let initial = tree.info[0].cost;
                         let (tiny, large) = sizes.unwrap_or((7, 10));
