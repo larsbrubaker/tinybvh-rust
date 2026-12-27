@@ -10,6 +10,7 @@
 #[path="../examples/bvhopt/capacity.rs"] mod bvhopt_capacity;
 #[path="../examples/bvhopt/grid.rs"] mod bvhopt_grid;
 #[path="../examples/bvhopt/window.rs"] mod bvhopt_window;
+#[path="../examples/bvhopt/queue.rs"] mod bvhopt_queue;
 #[path="../examples/bvhopt/schedule.rs"] mod bvhopt_schedule;
 #[path="../examples/bvhopt/stack.rs"] mod bvhopt_stack;
 #[path="../examples/optimizer/hploc_ranges.rs"] mod hploc_ranges;

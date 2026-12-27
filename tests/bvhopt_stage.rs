@@ -6,6 +6,24 @@ fn oracle() -> Vec<u8> {
         let tail = &src[src.find(a).unwrap()..];
         &tail[..tail.find(b).unwrap()]
     };
+    // Probe decisions after the reference has selected each branch.
+    let serial = part(
+        "void Optimizer::OptimizeSerial(",
+        "void Optimizer::OptExTreeletSweep(",
+    )
+    .replace(
+        "{ accepted++; continue; }",
+        "{ traceMove(Nid,Xbest1,Xbest2,deltaArea,1); accepted++; continue; }",
+    )
+    .replace(
+        "accepted++, annealed++",
+        "traceMove(Nid,Xbest1,Xbest2,deltaArea,2); accepted++, annealed++",
+    )
+    .replace(
+        "// undo change, mind the order.",
+        "traceMove(Nid,Xbest1,Xbest2,deltaArea,0);",
+    );
+    assert_eq!(serial.matches("traceMove(").count(), 3);
     let exe = format!("target/bvhopt-stage-{}", std::process::id());
     let path = format!("{exe}.inc");
     fs::write(
@@ -13,10 +31,8 @@ fn oracle() -> Vec<u8> {
         [
             part("static const uint32_t MAX_TREELET", "// PropagateHeight:"),
             part("void Optimizer::PropagateHeight(", "// reinsertion\n"),
-            part(
-                "void Optimizer::OptExTreeletSweep(",
-                "// OptExRebuildSubtrees:",
-            ),
+            &serial,
+            part("void Optimizer::OptExTreeletSweep(", "// GateScore:"),
             part("float Optimizer::OptExPrimAreaSum(", "// OptExCombined:"),
             part(
                 "void DensityField::BeginBuild(",
@@ -91,6 +107,8 @@ fn stage() {
     let small = tool::load(&mesh::corpus()).unwrap();
     let real = tool::load(&fs::read(SUZANNE).unwrap()).unwrap();
     let mut wins = [0; 2];
+    let mut actions = [0; 3];
+    let mut changes = [0; 3];
     for (case, (mesh, filtered, guide, explode)) in [
         (&small, false, 0., true),
         (&small, false, 1., true),
@@ -115,7 +133,7 @@ fn stage() {
                 tri_count: input.word(),
             })
             .collect();
-        let refs: Vec<_> = (0..slots)
+        let mut refs: Vec<_> = (0..slots)
             .map(|_| Reference {
                 min: input.vec(),
                 max: input.vec(),
@@ -153,8 +171,74 @@ fn stage() {
         if case == 7 {
             assert!(tree.repairs[1] > 0);
         }
-        for pass in 0..3 {
-            if pass != 0 {
+        for pass in 0..10 {
+            if pass >= 8 {
+                if pass == 8 {
+                    changes[1] += tree.unsplit(&mut refs, mesh, &filter);
+                } else {
+                    let before = tree.nodes.len();
+                    tree.collapse(&mut refs, mesh, &filter, 4);
+                    changes[2] += before - tree.nodes.len();
+                }
+                assert_eq!(
+                    refs.len(),
+                    input.word() as usize,
+                    "case {case} pass {pass} compact"
+                );
+                for r in &refs {
+                    assert_eq!(r.prim, input.word());
+                    assert_eq!(r.prim, input.word());
+                    assert_eq!(r.min.map(f32::to_bits), input.vec().map(f32::to_bits));
+                    assert_eq!(r.max.map(f32::to_bits), input.vec().map(f32::to_bits));
+                }
+            } else if pass >= 6 {
+                use tool::candidates::stage::Rebuild;
+                changes[0] += tree.rebuild(
+                    Rebuild {
+                        min: 8,
+                        max: 80,
+                        attempts: 4,
+                        limit: 12,
+                        ..Default::default()
+                    },
+                    0x12345678,
+                    if pass == 6 { 2. } else { 0. },
+                );
+            } else if pass >= 3 {
+                let mut moves = 0u32;
+                let stats = tree.reinsert(
+                    if pass == 3 { 5 } else { 8 },
+                    pass != 5,
+                    pass == 4,
+                    0x315acbf1,
+                    if pass == 4 { 1.5 } else { 0. },
+                    |id, a, b, delta, action| {
+                        assert_eq!(
+                            [id, a, b],
+                            [input.word(), input.word(), input.word()],
+                            "case {case} pass {pass} move {moves}"
+                        );
+                        let (bytes, tail) = input.0.split_first_chunk().unwrap();
+                        input.0 = tail;
+                        assert_eq!(
+                            delta.to_bits(),
+                            u64::from_ne_bytes(*bytes),
+                            "case {case} pass {pass} move {moves} area"
+                        );
+                        assert_eq!(
+                            action,
+                            input.word(),
+                            "case {case} pass {pass} move {moves} decision"
+                        );
+                        actions[action as usize] += 1;
+                        moves += 1;
+                    },
+                );
+                assert_eq!(input.word(), u32::MAX);
+                assert_eq!(stats.annealed, input.word());
+                assert_eq!(stats.uphill.to_bits(), input.word());
+                assert_eq!(stats.repairs, input.word());
+            } else if pass != 0 {
                 let (tiny, large, agglom) = if case == 5 { (4, 5, 0) } else { (6, 8, 12) };
                 let [dp, cluster] = tree.sweep(
                     tiny,
@@ -169,9 +253,20 @@ fn stage() {
             assert_eq!(tree.nodes.len(), input.word() as usize, "case {case} slots");
             assert_eq!(tree.order.len(), input.word() as usize);
             for (i, &id) in tree.order.iter().enumerate() {
-                assert_eq!(id, input.word(), "case {case} order {i}");
+                assert_eq!(id, input.word(), "case {case} pass {pass} order {i}");
             }
             for (i, (n, m)) in tree.nodes.iter().zip(&tree.info).enumerate() {
+                // Compact copies the old second slot even when it becomes padding.
+                if i == 1
+                    && pass >= 8
+                    && !tree.order.iter().any(|&p| {
+                        let n = tree.nodes[p as usize];
+                        n.left == 1 || n.right == 1
+                    })
+                {
+                    input.0 = &input.0[64..];
+                    continue;
+                }
                 assert_eq!(
                     n.min.map(f32::to_bits),
                     input.vec().map(f32::to_bits),
@@ -194,9 +289,13 @@ fn stage() {
                     ("height", m.height),
                     ("depth", m.depth),
                 ] {
-                    assert_eq!(value, input.word(), "case {case} node {i} {name}");
+                    assert_eq!(
+                        value,
+                        input.word(),
+                        "case {case} pass {pass} node {i} {name}"
+                    );
                 }
-                if n.is_leaf() && explode {
+                if n.is_leaf() && explode && pass < 9 {
                     assert_eq!(n.tri_count, 1);
                 }
             }
@@ -213,15 +312,19 @@ fn stage() {
                     }
                 }
             }
-            assert_eq!(tree.info[0].refs, slots);
+            assert_eq!(tree.info[0].refs, refs.len() as u32);
             if case <= 1 || case >= 6 {
                 assert!(tree.info[0].height <= 16);
             }
-            if case == 4 {
+            if case == 4 && pass < 8 {
                 assert!(seen[1]);
             }
         }
     }
+    eprintln!("reinsert outcomes {actions:?}");
+    eprintln!("changes {changes:?}");
+    assert!(changes.iter().all(|&n| n > 0));
+    assert!(actions.iter().all(|&n| n > 0));
     assert!(wins.iter().all(|&n| n > 0), "{wins:?}");
     assert!(input.0.is_empty());
 }

@@ -4,6 +4,19 @@ use super::{kernel, triangle, Audit, Reference};
 use tinybvh_rust::{math::*, Node, SahCosts, Triangle, Vec3, VerboseNode, FAR};
 #[path = "depth.rs"]
 mod depth;
+#[path = "finish.rs"]
+mod finish;
+#[path = "rebuild.rs"]
+mod rebuild;
+#[path = "reinsert.rs"]
+mod reinsert;
+pub use rebuild::Rebuild;
+#[derive(Default)]
+struct Trial {
+    seed: u32,
+    jitter: f32,
+    cost: f32,
+}
 #[path = "treelets.rs"]
 mod treelets;
 #[path = "window.rs"]
@@ -241,9 +254,19 @@ impl Stage {
         Ok(())
     }
 
-    // Both depth repairs and explosion precede RefreshOwnArea. A repair
-    // may receive multi-reference leaves, so price each by its count.
+    // Initial splits precede RefreshOwnArea. Later repairs also price
+    // the clipped area of each multi-reference leaf.
     fn topology(&mut self, leaves: &mut [usize], slots: &[usize], parent: u32, budget: u32) -> u32 {
+        self.build_topology(leaves, slots, parent, budget, &mut Trial::default())
+    }
+    fn build_topology(
+        &mut self,
+        leaves: &mut [usize],
+        slots: &[usize],
+        parent: u32,
+        budget: u32,
+        trial: &mut Trial,
+    ) -> u32 {
         let count = leaves.len();
         if count == 1 {
             self.nodes[leaves[0]].parent = parent;
@@ -260,11 +283,11 @@ impl Stage {
         let k = if count == 2 {
             1
         } else {
-            self.split(leaves, lo, hi)
+            self.split(leaves, lo, hi, trial)
         };
         let (a, b) = leaves.split_at_mut(k);
-        let left = self.topology(a, &slots[1..k], id, levels - 1);
-        let right = self.topology(b, &slots[k..], id, levels - 1);
+        let left = self.build_topology(a, &slots[1..k], id, levels - 1, trial);
+        let right = self.build_topology(b, &slots[k..], id, levels - 1, trial);
         let n = &mut self.nodes[id as usize];
         n.parent = parent;
         n.left = left;
@@ -272,10 +295,14 @@ impl Stage {
         n.first_tri = 0;
         n.tri_count = 0;
         self.refit(id as usize);
+        let own = self.info[left as usize].own + self.info[right as usize].own;
+        self.info[id as usize].own = own;
+        let n = self.nodes[id as usize];
+        trial.cost += self.options.costs.traversal * self.effective(n.min, n.max, own);
         id
     }
 
-    fn split(&self, leaves: &mut [usize], lo: usize, hi: usize) -> usize {
+    fn split(&self, leaves: &mut [usize], lo: usize, hi: usize, trial: &mut Trial) -> usize {
         let count = leaves.len();
         let sort = |ids: &mut [usize], axis: usize| {
             let center = |i: usize| self.nodes[i].min[axis] + self.nodes[i].max[axis];
@@ -291,32 +318,45 @@ impl Stage {
             sort(leaves, dim);
             let (mut low, mut high) = ([FAR; 3], [-FAR; 3]);
             let mut refs = 0u32;
+            let mut own = 0.;
             for k in (lo..count).rev() {
                 let n = self.nodes[leaves[k]];
                 low = min_components(low, n.min);
                 high = max_components(high, n.max);
                 refs += n.tri_count;
+                own += self.info[leaves[k]].own;
                 if k <= hi {
-                    suffix[k] = self.effective(low, high, 0.) * refs as f32;
+                    suffix[k] = self.effective(low, high, own) * refs as f32;
                 }
             }
             low = [FAR; 3];
             high = [-FAR; 3];
             refs = 0;
+            own = 0.;
+            let mut axis_best = FAR;
+            let mut axis_k = 0;
             for k in 1..=hi {
                 let n = self.nodes[leaves[k - 1]];
                 low = min_components(low, n.min);
                 high = max_components(high, n.max);
                 refs += n.tri_count;
+                own += self.info[leaves[k - 1]].own;
                 if k < lo {
                     continue;
                 }
-                let score = self.effective(low, high, 0.) * refs as f32 + suffix[k];
-                if score < best {
-                    best = score;
-                    axis = dim;
-                    split = k;
+                let score = self.effective(low, high, own) * refs as f32 + suffix[k];
+                if score < axis_best {
+                    axis_best = score;
+                    axis_k = k;
                 }
+            }
+            if trial.jitter > 0. {
+                axis_best *= 1. + trial.jitter * treelets::random(&mut trial.seed);
+            }
+            if axis_k != 0 && axis_best < best {
+                best = axis_best;
+                axis = dim;
+                split = axis_k;
             }
         }
         if axis < 2 {

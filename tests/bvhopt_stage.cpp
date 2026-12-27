@@ -2,12 +2,19 @@
 #include <chrono>
 #include <algorithm>
 #include <string>
+static std::ofstream out;
+template <class T> void emit(T x) { out.write((char *)&x, sizeof(x)); }
+static void traceMove(uint32_t id, uint32_t x, uint32_t y, double delta, uint32_t action) {
+    emit(id);
+    emit(x);
+    emit(y);
+    emit(delta);
+    emit(action);
+}
 // Expose state to the probe without modifying the optimizer methods.
 #define private public
 #include FIELD
 #undef private
-static std::ofstream out;
-template <class T> void emit(T x) { out.write((char *)&x, sizeof(x)); }
 static void vec(bvhvec3 v) {
     for (int k = 0; k < 3; k++)
         emit(v[k]);
@@ -140,8 +147,41 @@ static void run(std::vector<bvhvec4> &input, bool filtered, bool rebuild, unsign
     st.tMin = tmin.data();
     st.tMax = tmax.data();
     opt.RefreshOwnArea(st);
-    for (int pass = 0; pass < 3; pass++) {
-        if (pass)
+    opt.refs = refs.data();
+    for (int pass = 0; pass < 10; pass++) {
+        if (pass >= 8) {
+            if (pass == 8)
+                opt.OptExUnsplit(st);
+            else
+                opt.OptExCollapse(4, st);
+            opt.OptExCompactRefs();
+            if (opt.holes) {
+                b.Compact();
+                opt.holes = false;
+            }
+            opt.RefreshOwnArea(st);
+            emit(b.idxCount);
+            for (uint32_t i = 0; i < b.idxCount; i++) {
+                emit(b.primIdx[i]);
+                emit(refs[i].primIdx);
+                vec(refs[i].bmin);
+                vec(refs[i].bmax);
+            }
+        } else if (pass >= 6) {
+            s.rebuildMin = 8;
+            s.rebuildMax = 80;
+            s.rebuildAttempts = 4;
+            s.rebuildSubtrees = 12;
+            opt.OptExRebuildSubtrees(s, st, pass == 6 ? 2.f : 0.f);
+        } else if (pass >= 3) {
+            opt.OptimizeSerial(pass == 3 ? 5 : 8, pass != 5, pass == 4, 0x315acbf1u,
+                               pass == 4 ? 1.5f : 0.0f);
+            emit(UINT32_MAX);
+            emit(opt.lastAnnealed);
+            emit(opt.lastUphill);
+            emit(opt.EnforceDepth(st));
+        }
+        if (pass == 1 || pass == 2)
             opt.OptExTreeletSweep(s, st, pass == 1 ? 2.0f : 0.0f);
         opt.OptExComputeCosts(st);
         emit(b.usedNodes);

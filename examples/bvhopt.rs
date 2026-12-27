@@ -144,6 +144,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut guide = None;
     let (mut sweeps, mut sizes, mut agglom, mut anneal) = (None, None, None, None);
     let mut depth = None;
+    let mut reinsert = None;
+    let (mut rebuild, mut attempts, mut leaf, mut unsplit) = (None, None, None, true);
     let mut resolution = None;
     let mut search_options = false;
     let mut targets = [false; calibration::TARGETS.len()];
@@ -161,6 +163,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 candidates = true;
                 stage_zero = true;
             }
+            "-rebuild" => rebuild = Some(value()?.parse::<usize>()?),
+            "-attempts" => attempts = Some(value()?.parse::<std::num::NonZeroU32>()?.get()),
+            "-leaf" => leaf = Some(value()?.parse::<std::num::NonZeroU32>()?.get()),
+            "-nounsplit" => unsplit = false,
+            "-reinsert" => reinsert = Some(value()?.parse::<u32>()?),
             "-sweeps" => sweeps = Some(value()?.parse::<u32>()?),
             "-agglom" => agglom = Some(value()?.parse::<usize>()?),
             "-anneal" => anneal = Some(value()?.parse::<f32>()?),
@@ -221,9 +228,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if density && modes != 0 {
         return Err("use --density independently of the other analysis modes".into());
     }
-    if (sweeps.is_some() || sizes.is_some() || agglom.is_some() || anneal.is_some()) && !stage_zero
+    if (!unsplit && leaf.is_none()) || (attempts.is_some() && rebuild.is_none()) {
+        return Err("-nounsplit requires -leaf and -attempts requires -rebuild".into());
+    }
+    if (rebuild.is_some()
+        || leaf.is_some()
+        || reinsert.is_some()
+        || sweeps.is_some()
+        || sizes.is_some()
+        || agglom.is_some()
+        || anneal.is_some())
+        && !stage_zero
     {
-        return Err("treelet options require --stage-zero".into());
+        return Err("optimizer stage options require --stage-zero".into());
     }
     if (guide.is_some() || depth.is_some()) && !stage_zero {
         return Err("-epoguide and -maxdepth require --stage-zero".into());
@@ -287,7 +304,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         search.no_splits = no_splits;
         let mut scores = [const { None }; 5];
         if stage_zero {
-            println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,exact_wins,cluster_wins,subtree_cost");
+            println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,reinsert_accepted,annealed,uphill_area,exact_wins,cluster_wins,rebuilt,merged,subtree_cost");
         } else {
             println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,final_epo,node_slots,refs");
         }
@@ -297,9 +314,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let limit = geometry::budget(target);
             let rows = scores[limit as usize].get_or_insert_with(|| {
-                candidates::run(&mesh, &filter, limit, search, |t| {
+                candidates::run(&mesh, &filter, limit, search, |mut t| {
                     if stage_zero {
-                        use candidates::stage::{Options, Stage};
+                        use candidates::stage::{Options, Rebuild, Stage};
                         let opts = Options {
                             guide: guide.unwrap_or(0.5),
                             resolution: resolution.unwrap_or(128),
@@ -311,7 +328,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let initial = tree.info[0].cost;
                         let (tiny, large) = sizes.unwrap_or((7, 10));
                         let passes = sweeps.unwrap_or(0);
-                        let temp = anneal.unwrap_or(0.) * tree.nodes[0].surface_area();
+                        let factor = anneal.unwrap_or(0.);
+                        let stats = tree.reinsert(
+                            reinsert.unwrap_or(0),
+                            true,
+                            false,
+                            seed.max(1),
+                            factor * tree.nodes[0].surface_area(),
+                            |_, _, _, _, _| {},
+                        );
+                        let temp = factor * tree.nodes[0].surface_area();
                         let mut wins = [0; 2];
                         for k in 0..passes {
                             let start = if k + 1 == passes { 0. } else { temp };
@@ -320,9 +346,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             wins[0] += dp;
                             wins[1] += cluster;
                         }
+                        let settings = Rebuild::default();
+                        let rebuilt = tree.rebuild(
+                            Rebuild {
+                                limit: rebuild.unwrap_or(0),
+                                attempts: attempts.unwrap_or(settings.attempts),
+                                ..settings
+                            },
+                            seed.max(1),
+                            0.,
+                        );
+                        let mut merged = 0;
+                        if let Some(max) = leaf {
+                            if unsplit {
+                                merged = tree.unsplit(&mut t.refs, &mesh, &filter);
+                            }
+                            tree.collapse(&mut t.refs, &mesh, &filter, max);
+                        }
                         let root = tree.info[0];
                         return Ok::<_, &'static str>(format!(
-                            "{},{},{},{},{},{},{},{},{},{},{}",
+                            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                             t.name,
                             tree.order.len(),
                             root.refs,
@@ -331,8 +374,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             tree.lambda,
                             root.own,
                             initial,
+                            stats.accepted,
+                            stats.annealed,
+                            stats.uphill,
                             wins[0],
                             wins[1],
+                            rebuilt,
+                            merged,
                             root.cost
                         ));
                     }

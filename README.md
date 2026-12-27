@@ -311,10 +311,12 @@ Use `--stage-zero` to see the initial cost from the optimizer’s density estima
 To try two bottom-up sweeps, run
 
 ```sh
-cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --stage-zero --target bvh -profile fast -epores 32 -sweeps 2 -treelet 6,8 -agglom 12 -anneal 0.02
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --stage-zero --target bvh -profile fast -epores 32 -reinsert 5 -sweeps 2 -treelet 6,8 -agglom 12 -anneal 0.02 -rebuild 8 -attempts 4 -leaf 4
 ```
 
-The exact search considers six branches in smaller subtrees and eight near the top. Clustering considers twelve on eligible nodes. The CSV counts accepted changes, including uphill moves during annealing. The last sweep accepts improvements only. The sweeps run in isolation here. Reinsertion, full rounds and final selection are still in progress.
+This example runs five serial reinsertion iterations and two treelet sweeps. The exact search considers six branches in smaller subtrees and eight near the top. Clustering considers twelve on eligible nodes. The last sweep accepts improvements only.
+
+The rebuild step tries four alternatives for each of up to eight subtrees. With `-leaf 4`, the optimizer merges eligible spatial references and considers collapsing subtrees into leaves of up to four references. Add `-nounsplit` to skip merging. Compare `initial_cost` with `subtree_cost` and check `rebuilt` and `merged` for accepted changes. These stages run once in sequence. The full upstream round schedule and winner selection remain open.
 
 #### Calibrate traversal costs
 

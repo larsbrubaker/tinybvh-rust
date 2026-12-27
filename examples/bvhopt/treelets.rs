@@ -22,7 +22,7 @@ impl Group {
         }
     }
 }
-fn accept(proposed: f32, current: f32, t: f32, mut seed: u32) -> bool {
+pub(super) fn accept(proposed: f32, current: f32, t: f32, mut seed: u32) -> bool {
     if t <= 0. || t.is_nan() {
         return proposed < current - 1e-6 * min(proposed.abs(), current.abs());
     }
@@ -33,12 +33,20 @@ fn accept(proposed: f32, current: f32, t: f32, mut seed: u32) -> bool {
     if delta.is_nan() || delta >= 20. * t {
         return false;
     }
+    random(&mut seed) < (-delta / t).exp()
+}
+pub(super) fn next(state: &mut u32) -> u32 {
+    let mut seed = *state;
     seed ^= seed << 13;
     seed ^= seed >> 17;
     seed ^= seed << 5;
-    (seed as f32) * 2.328_306_4e-10 < (-delta / t).exp()
+    *state = seed;
+    seed
 }
-fn temperature(start: f32, done: usize, total: usize) -> f32 {
+pub(super) fn random(seed: &mut u32) -> f32 {
+    next(seed) as f32 * 2.328_306_4e-10
+}
+pub(super) fn temperature(start: f32, done: usize, total: usize) -> f32 {
     let cold = total - total / 3;
     if start > 0. && done < cold {
         start * (-3. * done as f32 / cold as f32).exp()
