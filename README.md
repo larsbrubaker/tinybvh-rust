@@ -316,7 +316,7 @@ cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --sta
 
 This example runs five serial reinsertion iterations and two treelet sweeps. The exact search considers six branches in smaller subtrees and eight near the top. Clustering considers twelve on eligible nodes. The last sweep accepts improvements only.
 
-The rebuild step tries four alternatives for each of up to eight subtrees. With `-leaf 4`, the optimizer merges eligible spatial references and considers collapsing subtrees into leaves of up to four references. Add `-nounsplit` to skip merging. Before the final collapse, `-exact 8` searches all partitions of eligible subtrees with up to eight references and chooses leaf sizes and topology together. The `bottom_wins` column counts accepted replacements. Compare `initial_cost` with `subtree_cost` and check `rebuilt` and `merged` for accepted changes. Without `-rounds`, these diagnostics run each requested stage once in sequence and refresh the area estimates between stages.
+The rebuild step tries four alternatives for each of up to eight subtrees. With `-leaf 4`, the optimizer merges eligible spatial references and considers collapsing subtrees into leaves of up to four references. Add `-nounsplit` to skip merging. Before the final collapse, `-exact 8` searches all partitions of eligible subtrees with up to eight references and chooses leaf sizes and topology together. The `bottom_wins` column counts accepted replacements. Compare `initial_cost` with `subtree_cost` and check `rebuilt` and `merged` for accepted changes. Without `-rounds` or `--rung`, these diagnostics run each requested stage once in sequence and refresh the area estimates between stages.
 
 #### Run the optimizer for several rounds
 
@@ -325,6 +325,8 @@ cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --sta
 ```
 
 `-profile fast` selects one starting tree. `-fast` uses the native parallel optimizer for reinsertion. Omit `-fast` to run the serial search. The default stopping rule ends the search when the relative improvement in surface area cost is at most 0.01%.
+
+To try one upstream effort level, use `--rung fast`, `--rung hq` or `--rung extreme` with `--stage-zero`. For example, `-profile fast --rung hq -rounds 2` runs the HQ search on one starting tree for at most two rounds. Explicit effort flags take precedence, including zero where it disables a pass.
 
 Add `-epogate -gatepatience 2` to judge each round by exact triangle overlap and surface area. A round that fails to lower the score is undone. Two retries are allowed before the third consecutive failure stops the search. Compare `entry_score` and `round_score` within a run. The separate `final_sah` column measures the tree after final leaf sizing. Each starting tree gets its own row. Selection across the full upstream candidate ladder remains open.
 

@@ -140,6 +140,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut search = candidates::Search::default();
     let mut candidates = false;
     let mut density = false;
+    use candidates::stage::{Effort, Profile};
+    let mut rung = None;
     let mut stage_zero = false;
     let (mut fast, mut fast_mu) = (false, None);
     let (mut rounds, mut epo_gate, mut patience) = (None, false, None);
@@ -166,6 +168,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--stage-zero" => {
                 candidates = true;
                 stage_zero = true;
+            }
+            "--rung" => {
+                rung = Some(match value()?.as_str() {
+                    "fast" => Profile::Fast,
+                    "hq" => Profile::Hq,
+                    "extreme" => Profile::Extreme,
+                    _ => return Err("expected fast, hq or extreme".into()),
+                });
             }
             "-fast" => fast = true,
             "-fastmu" => fast_mu = Some(value()?.parse::<u32>()?),
@@ -243,18 +253,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if density && modes != 0 {
         return Err("use --density independently of the other analysis modes".into());
     }
-    if (fast && rounds.is_none()) || (fast_mu.is_some() && !fast) {
-        return Err("-fast requires -rounds and -fastmu requires -fast".into());
+    let scheduled = rounds.is_some() || rung.is_some();
+    if (fast && !scheduled) || (fast_mu.is_some() && !fast) {
+        return Err("-fast requires -rounds or --rung and -fastmu requires -fast".into());
     }
-    if ((gate || epo_gate) && rounds.is_none()) || (patience.is_some() && !epo_gate && !gate) {
-        return Err("gates require -rounds and -gatepatience requires a gate".into());
+    if ((gate || epo_gate) && !scheduled) || (patience.is_some() && !epo_gate && !gate) {
+        return Err("gates require -rounds or --rung and -gatepatience requires a gate".into());
     }
-    if ((!unsplit || exact.is_some()) && leaf.is_none() && rounds.is_none())
-        || (attempts.is_some() && rebuild.is_none())
+    if ((!unsplit || exact.is_some()) && leaf.is_none() && !scheduled)
+        || (attempts.is_some() && rebuild.is_none() && rung.is_none())
     {
         return Err("-exact and -nounsplit require -leaf and -attempts requires -rebuild".into());
     }
-    if (rounds.is_some()
+    if (scheduled
         || rebuild.is_some()
         || leaf.is_some()
         || reinsert.is_some()
@@ -348,7 +359,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let mut scores = [const { None }; 5];
-        if rounds.is_some() {
+        if scheduled {
             println!("target,leaf_limit,candidate,gate_target,metric,entry_score,round_score,rounds,undone,bottom_wins,final_sah,refs,height");
         } else if stage_zero {
             println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,reinsert_accepted,annealed,uphill_area,exact_wins,cluster_wins,rebuilt,merged,bottom_wins,subtree_cost");
@@ -374,7 +385,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ..Default::default()
                         };
 
-                        if let Some(rounds) = rounds {
+                        if scheduled {
                             use candidates::stage::Schedule;
                             let mut tree =
                                 Stage::prepare_run(&t.nodes, &t.refs, &mesh, &filter, opts)?;
@@ -388,33 +399,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             } else {
                                 0
                             };
-                            let schedule = Schedule {
+                            let mut schedule = Schedule {
                                 gate: gate.then_some(candidates::stage::Gate {
                                     rays: &fit,
                                     target,
                                     timing_runs,
                                 }),
-                                rounds,
                                 fast_mu: fast.then_some(fast_mu.unwrap_or(8)),
                                 threads: search.threads,
                                 seed,
                                 epo_gate,
                                 unsplit,
-                                reinsert: reinsert.unwrap_or(defaults.reinsert),
-                                sizes: sizes.unwrap_or(defaults.sizes),
-                                sweeps: sweeps.unwrap_or(defaults.sweeps),
-                                agglom: agglom.unwrap_or(defaults.agglom),
-                                anneal: anneal.unwrap_or(defaults.anneal),
-                                rebuild: Rebuild {
-                                    limit: rebuild.unwrap_or(0),
-                                    attempts: attempts.unwrap_or(defaults.rebuild.attempts),
-                                    ..defaults.rebuild
-                                },
                                 patience: patience.unwrap_or(defaults.patience),
                                 leaf: leaf.unwrap_or(if limit == 0 { u32::MAX } else { limit }),
-                                exact: exact.unwrap_or(defaults.exact),
                                 ..defaults
                             };
+                            Effort {
+                                rounds,
+                                reinsert,
+                                sizes,
+                                sweeps,
+                                agglom,
+                                anneal,
+                                rebuild,
+                                attempts,
+                                exact,
+                            }
+                            .apply(&mut schedule, rung);
                             let report = tree.run(
                                 &mut t.refs,
                                 &mesh,

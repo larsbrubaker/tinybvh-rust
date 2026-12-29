@@ -5,6 +5,8 @@ use tinybvh_rust::{math::*, Node, SahCosts, Triangle, Vec3, VerboseNode, FAR};
 mod bottom;
 mod gate;
 pub use gate::Gate;
+mod effort;
+pub use effort::{Effort, Profile};
 mod rounds;
 pub use rounds::Schedule;
 #[path = "depth.rs"]
