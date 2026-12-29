@@ -328,7 +328,17 @@ cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --sta
 
 To try one upstream effort level, use `--rung fast`, `--rung hq` or `--rung extreme` with `--stage-zero`. For example, `-profile fast --rung hq -rounds 2` runs the HQ search on one starting tree for at most two rounds. Explicit effort flags take precedence, including zero where it disables a pass.
 
-Add `-epogate -gatepatience 2` to judge each round by exact triangle overlap and surface area. A round that fails to lower the score is undone. Two retries are allowed before the third consecutive failure stops the search. Compare `entry_score` and `round_score` within a run. The separate `final_sah` column measures the tree after final leaf sizing. Each starting tree gets its own row. Selection across the full upstream candidate ladder remains open.
+Add `-epogate -gatepatience 2` to judge each round by exact triangle overlap and surface area. A round that fails to lower the score is undone. Two retries are allowed before the third consecutive failure stops the search. Compare `entry_score` and `round_score` within a run. The separate `final_sah` column measures the tree after final leaf sizing. Each starting tree gets its own row.
+
+#### Choose the best effort level for each starting tree
+
+```sh
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --ladder sah --target all -profile hq -rounds 2 -reinsert 4 -treelet 5,6 -exact 7
+```
+
+Each starting tree gets a fast run and an independent HQ run. The lower score wins, with ties going to fast. Use `-profile extreme` to add a third run and expand the starting set to 53 candidates. The example limits the work per run so you can compare all eight layouts quickly.
+
+`--ladder sah` minimizes surface area cost. `--ladder epo` accounts for triangle overlap and rolls back rounds that fail to improve that metric. Each row reports the scores before final leaf sizing, the winning profile, and both costs after sizing. Blank score columns indicate profiles that did not run. Ranking profiles by measured ray cost and writing optimized files remain open.
 
 #### Judge rounds with measured rays
 

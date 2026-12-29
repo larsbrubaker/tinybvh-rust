@@ -6,7 +6,9 @@ mod bottom;
 mod gate;
 pub use gate::Gate;
 mod effort;
+mod ladder;
 pub use effort::{Effort, Profile};
+pub use ladder::Ladder;
 mod rounds;
 pub use rounds::Schedule;
 #[path = "depth.rs"]

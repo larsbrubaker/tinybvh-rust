@@ -19,7 +19,7 @@ pub struct Gate<'a> {
 
 impl Stage {
     // ConvertFrom writes pairs in depth-first order, ignoring abandoned slots.
-    fn binary<'a>(
+    pub(super) fn binary<'a>(
         &self,
         mesh: &'a [Triangle],
         refs: &[Reference],
@@ -52,7 +52,7 @@ impl Stage {
             mesh,
             nodes,
             refs.iter().map(|r| r.prim).collect(),
-            SahCosts::default(),
+            self.options.costs,
         )
         .map_err(|_| "invalid spatial reference tree at round gate")
     }

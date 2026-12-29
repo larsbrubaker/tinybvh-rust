@@ -142,6 +142,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut density = false;
     use candidates::stage::{Effort, Profile};
     let mut rung = None;
+    let mut top = Profile::Hq;
+    let mut ladder = None;
     let mut stage_zero = false;
     let (mut fast, mut fast_mu) = (false, None);
     let (mut rounds, mut epo_gate, mut patience) = (None, false, None);
@@ -168,6 +170,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--stage-zero" => {
                 candidates = true;
                 stage_zero = true;
+            }
+            "--ladder" => {
+                candidates = true;
+                stage_zero = true;
+                epo_gate = match value()?.as_str() {
+                    "sah" => false,
+                    "epo" => true,
+                    _ => return Err("expected sah or epo".into()),
+                };
+                ladder = Some(epo_gate);
+                guide = Some(if epo_gate { 1. } else { 0. });
+                gate = false;
+                gate_time = false;
             }
             "--rung" => {
                 rung = Some(match value()?.as_str() {
@@ -212,10 +227,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "-noexplode" => search.explode = false,
                     "-threads" => search.threads = value()?.parse()?,
                     _ => {
-                        (search.count, search.prepass) = match value()?.as_str() {
-                            "fast" => (1, false),
-                            "hq" => (2, true),
-                            "extreme" => (53, true),
+                        (search.count, search.prepass, top) = match value()?.as_str() {
+                            "fast" => (1, false, Profile::Fast),
+                            "hq" => (2, true, Profile::Hq),
+                            "extreme" => (53, true, Profile::Extreme),
                             _ => return Err("expected fast, hq or extreme".into()),
                         }
                     }
@@ -253,7 +268,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if density && modes != 0 {
         return Err("use --density independently of the other analysis modes".into());
     }
-    let scheduled = rounds.is_some() || rung.is_some();
+    if ladder.is_some() && (rung.is_some() || leaf.is_some()) {
+        return Err("--ladder selects its own rungs and leaf budget".into());
+    }
+    let scheduled = rounds.is_some() || rung.is_some() || ladder.is_some();
     if (fast && !scheduled) || (fast_mu.is_some() && !fast) {
         return Err("-fast requires -rounds or --rung and -fastmu requires -fast".into());
     }
@@ -261,7 +279,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("gates require -rounds or --rung and -gatepatience requires a gate".into());
     }
     if ((!unsplit || exact.is_some()) && leaf.is_none() && !scheduled)
-        || (attempts.is_some() && rebuild.is_none() && rung.is_none())
+        || (attempts.is_some() && rebuild.is_none() && rung.is_none() && ladder.is_none())
     {
         return Err("-exact and -nounsplit require -leaf and -attempts requires -rebuild".into());
     }
@@ -359,7 +377,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let mut scores = [const { None }; 5];
-        if scheduled {
+        if ladder.is_some() {
+            println!("target,leaf_limit,candidate,metric,fast,hq,extreme,winner,final_sah,final_epo,refs,node_slots,depth");
+        } else if scheduled {
             println!("target,leaf_limit,candidate,gate_target,metric,entry_score,round_score,rounds,undone,bottom_wins,final_sah,refs,height");
         } else if stage_zero {
             println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,reinsert_accepted,annealed,uphill_area,exact_wins,cluster_wins,rebuilt,merged,bottom_wins,subtree_cost");
@@ -387,8 +407,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                         if scheduled {
                             use candidates::stage::Schedule;
-                            let mut tree =
-                                Stage::prepare_run(&t.nodes, &t.refs, &mesh, &filter, opts)?;
                             let defaults = Schedule::default();
                             let timing_runs = if gate_time
                                 && !matches!(
@@ -414,7 +432,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 leaf: leaf.unwrap_or(if limit == 0 { u32::MAX } else { limit }),
                                 ..defaults
                             };
-                            Effort {
+                            let user = Effort {
                                 rounds,
                                 reinsert,
                                 sizes,
@@ -424,8 +442,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 rebuild,
                                 attempts,
                                 exact,
+                            };
+                            if let Some(epo) = ladder {
+                                let climb = candidates::stage::Ladder {
+                                    top,
+                                    epo,
+                                    options: opts,
+                                    schedule,
+                                    user,
+                                };
+                                let w = climb.run(&t, &mesh, &filter)?;
+                                let score = |i: usize| {
+                                    w.scores.get(i).map_or(String::new(), f32::to_string)
+                                };
+                                return Ok(format!(
+                                    "{},{},{},{},{},{},{},{},{},{},{}",
+                                    t.name,
+                                    if epo { "epo" } else { "sah" },
+                                    score(0),
+                                    score(1),
+                                    score(2),
+                                    ["fast", "hq", "extreme"][w.best],
+                                    w.sah,
+                                    w.epo,
+                                    w.ids.len(),
+                                    w.nodes.len(),
+                                    w.depth
+                                ));
                             }
-                            .apply(&mut schedule, rung);
+                            user.apply(&mut schedule, rung);
+                            let mut tree =
+                                Stage::prepare_run(&t.nodes, &t.refs, &mesh, &filter, opts)?;
                             let report = tree.run(
                                 &mut t.refs,
                                 &mesh,
