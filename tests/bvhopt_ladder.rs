@@ -10,6 +10,28 @@ fn oracle() -> Vec<u8> {
         "if (r == 0 || score < bestScore)",
         "emit(score); if (r == 0 || score < bestScore)",
     );
+    let ladder = ladder.replace(
+        "cost[k] = gate->Score( verbose );",
+        "cost[k] = gate->Score( verbose ); emit(cost[k]);",
+    );
+    // BuildHQ can reuse a previous splice's live slot one as padding.
+    // RebuildSubtrees scans every slot, including this now detached slot.
+    // Initialize only the reserved slot between Build and the prepass.
+    let ladder = ladder.replace(
+        "if (pre.on) RebuildSubtrees( bvh, pre );",
+        "if (pre.on) { bvh.bvhNode[1] = {}; RebuildSubtrees( bvh, pre ); }",
+    );
+    assert_eq!(ladder.matches("bvh.bvhNode[1] = {};").count(), 1);
+    // The prepass may use slot one. Allow Compact's extra reserved node.
+    let ladder = ladder.replace(
+        "tinybvh::BVH_Verbose verbose;",
+        r#"tinybvh::BVH_Verbose verbose;
+           verbose.context.malloc=[](size_t n,void*) {
+               return tinybvh::malloc64(n+sizeof(tinybvh::BVH_Verbose::BVHNode));
+           };"#,
+    );
+    assert_eq!(ladder.matches("verbose.context.malloc").count(), 2);
+    assert_eq!(ladder.matches("emit(cost[k])").count(), 1);
     assert_eq!(ladder.matches("emit(score)").count(), 1);
     let exe = format!("target/bvhopt-ladder-{}", std::process::id());
     let path = format!("{exe}.inc");
@@ -60,7 +82,7 @@ fn oracle() -> Vec<u8> {
             .success()
     );
     assert!(Command::new(&exe)
-        .args([&input, &out])
+        .args([&input, &out, "cpp-reference/testdata/suzanne.bin"])
         .status()
         .unwrap()
         .success());
@@ -76,7 +98,7 @@ mod mesh;
 mod tool;
 use tool::candidates::{
     self,
-    stage::{Effort, Ladder, Options, Profile, Schedule},
+    stage::{Effort, Gate, Ladder, Metric, Options, Profile, Schedule},
     Search,
 };
 #[test]
@@ -86,68 +108,126 @@ fn climb() {
         .chunks_exact(4)
         .map(|v| u32::from_ne_bytes(v.try_into().unwrap()));
     let mut word = || words.next().unwrap();
-    let tris = tool::load(&mesh::corpus()).unwrap();
-    for limit in [0, 4, 3, 1, 2] {
-        for guided in [false, true] {
-            for epo in [false, true] {
-                let filter = tool::geometry::audit(&tris, epo);
-                let search = Search::default();
-                for t in candidates::run(&tris, &filter, limit, search, |t| t) {
-                    let msg = format!("{} limit {limit} epo {epo} guided {guided}", t.name);
-                    let climb = Ladder {
-                        top: Profile::Extreme,
-                        epo,
-                        options: Options {
-                            guide: if guided {
-                                if epo {
-                                    1.
-                                } else {
-                                    0.
-                                }
-                            } else {
-                                0.5
-                            },
-                            resolution: 12,
-                            ..Default::default()
-                        },
-                        schedule: Schedule {
-                            epo_gate: guided && epo,
-                            leaf: if limit == 0 { u32::MAX } else { limit },
-                            ..Default::default()
-                        },
-                        user: Effort {
-                            rounds: Some(2),
-                            reinsert: Some(4),
-                            sizes: Some((5, 6)),
-                            exact: Some(7),
-                            ..Default::default()
-                        },
-                    };
-                    let result = climb.run(&t, &tris, &filter).unwrap();
-                    for (i, cost) in result.scores.iter().enumerate() {
-                        assert_eq!(cost.to_bits(), word(), "{msg} rung {i}");
+    for real in [false, true] {
+        let tris = tool::load(&if real {
+            fs::read("cpp-reference/testdata/suzanne.bin").unwrap()
+        } else {
+            mesh::corpus()
+        })
+        .unwrap();
+        let fit: Vec<_> = (0..word())
+            .map(|_| {
+                let mut vec = || std::array::from_fn(|_| f32::from_bits(word()));
+                (vec(), vec())
+            })
+            .collect();
+        for index in [0, 2, 5, 6, 7] {
+            if real && index > 2 {
+                continue;
+            }
+            let target = tool::calibration::TARGETS[index].1;
+            let limit = tool::geometry::budget(target);
+            for guided in [false, true] {
+                for metric in [Metric::Sah, Metric::Epo, Metric::RayCost] {
+                    let epo = metric == Metric::Epo;
+                    let ray = metric == Metric::RayCost;
+                    if (guided && ray) || (real && !ray) {
+                        continue;
                     }
-                    assert_eq!(result.best as u32, word(), "{msg} winner");
-                    assert_eq!(result.sah.to_bits(), word(), "{msg} SAH");
-                    assert_eq!(result.epo.to_bits(), word(), "{msg} EPO");
-                    assert_eq!(result.depth, word(), "{msg} depth");
-                    assert_eq!(result.nodes.len(), word() as usize, "{msg} count");
-                    assert_eq!(result.ids.len(), word() as usize, "{msg} refs");
-                    for (i, n) in result.nodes.iter().enumerate() {
-                        if i == 1 {
+                    let gate = ray.then_some(Gate {
+                        rays: &fit,
+                        target,
+                        timing_runs: 0,
+                    });
+                    let filter = tool::geometry::audit(&tris, epo);
+                    let search = Search {
+                        prepass: real,
+                        ..Default::default()
+                    };
+                    for (i, t) in candidates::run_scored(&tris, &filter, limit, search, gate, Ok)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if real && i == 0 {
                             continue;
                         }
-                        for v in n.min.into_iter().chain(n.max) {
-                            assert_eq!(v.to_bits(), word(), "{msg} bounds {i}");
+                        let t = t.unwrap();
+                        if ray && i == 1 {
+                            if real {
+                                assert!(t.gain > 0.);
+                            }
+                            for value in t.top_costs.unwrap() {
+                                assert_eq!(
+                                    value.to_bits(),
+                                    u64::from(word()) | (u64::from(word()) << 32),
+                                    "target {index} top"
+                                );
+                            }
                         }
-                        assert_eq!(
-                            (n.left_first, n.tri_count),
-                            (word(), word()),
-                            "{msg} link {i}"
+                        let msg = format!(
+                            "{} limit {limit} epo {epo} ray {ray} guided {guided}",
+                            t.name
                         );
-                    }
-                    for id in result.ids {
-                        assert_eq!(id, word(), "{msg} id");
+                        let climb = Ladder {
+                            top: if real {
+                                Profile::Fast
+                            } else {
+                                Profile::Extreme
+                            },
+                            metric,
+                            options: Options {
+                                guide: if guided {
+                                    if epo {
+                                        1.
+                                    } else {
+                                        0.
+                                    }
+                                } else {
+                                    0.5
+                                },
+                                resolution: 12,
+                                ..Default::default()
+                            },
+                            schedule: Schedule {
+                                gate,
+                                epo_gate: guided && epo,
+                                leaf: if limit == 0 { u32::MAX } else { limit },
+                                ..Default::default()
+                            },
+                            user: Effort {
+                                rounds: Some(if real { 0 } else { 2 }),
+                                reinsert: Some(4),
+                                sizes: Some((5, 6)),
+                                exact: Some(if real { 0 } else { 7 }),
+                                ..Default::default()
+                            },
+                        };
+                        let result = climb.run(&t, &tris, &filter).unwrap();
+                        for (i, cost) in result.scores.iter().enumerate() {
+                            assert_eq!(cost.to_bits(), word(), "{msg} rung {i}");
+                        }
+                        assert_eq!(result.best as u32, word(), "{msg} winner");
+                        assert_eq!(result.sah.to_bits(), word(), "{msg} SAH");
+                        assert_eq!(result.epo.to_bits(), word(), "{msg} EPO");
+                        assert_eq!(result.depth, word(), "{msg} depth");
+                        assert_eq!(result.nodes.len(), word() as usize, "{msg} count");
+                        assert_eq!(result.ids.len(), word() as usize, "{msg} refs");
+                        for (i, n) in result.nodes.iter().enumerate() {
+                            if i == 1 {
+                                continue;
+                            }
+                            for v in n.min.into_iter().chain(n.max) {
+                                assert_eq!(v.to_bits(), word(), "{msg} bounds {i}");
+                            }
+                            assert_eq!(
+                                (n.left_first, n.tri_count),
+                                (word(), word()),
+                                "{msg} link {i}"
+                            );
+                        }
+                        for id in result.ids {
+                            assert_eq!(id, word(), "{msg} id");
+                        }
                     }
                 }
             }
@@ -175,7 +255,7 @@ fn equal_scores_keep_fast() {
     .unwrap();
     let mut climb = Ladder {
         top: Profile::Fast,
-        epo: false,
+        metric: Metric::Sah,
         options: Options {
             guide: 0.,
             ..Default::default()

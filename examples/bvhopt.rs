@@ -140,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut search = candidates::Search::default();
     let mut candidates = false;
     let mut density = false;
-    use candidates::stage::{Effort, Profile};
+    use candidates::stage::{Effort, Metric, Profile};
     let mut rung = None;
     let mut top = Profile::Hq;
     let mut ladder = None;
@@ -174,14 +174,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--ladder" => {
                 candidates = true;
                 stage_zero = true;
-                epo_gate = match value()?.as_str() {
-                    "sah" => false,
-                    "epo" => true,
-                    _ => return Err("expected sah or epo".into()),
+                let metric = match value()?.as_str() {
+                    "sah" => Metric::Sah,
+                    "epo" => Metric::Epo,
+                    "raycost" => Metric::RayCost,
+                    _ => return Err("expected sah, epo or raycost".into()),
                 };
-                ladder = Some(epo_gate);
-                guide = Some(if epo_gate { 1. } else { 0. });
-                gate = false;
+                ladder = Some(metric);
+                epo_gate = metric == Metric::Epo;
+                guide = Some(match metric {
+                    Metric::Sah => 0.,
+                    Metric::Epo => 1.,
+                    Metric::RayCost => 0.5,
+                });
+                gate = metric == Metric::RayCost;
                 gate_time = false;
             }
             "--rung" => {
@@ -356,6 +362,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if candidates {
         search.no_splits = no_splits;
         if gate && !filter.keep.is_empty() {
+            if ladder == Some(Metric::RayCost) {
+                return Err("ray cost requires unfiltered geometry".into());
+            }
             eprintln!("Round gate disabled for indexed geometry after -fix");
             gate = false;
             gate_time = false;
@@ -378,7 +387,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let mut scores = [const { None }; 5];
         if ladder.is_some() {
-            println!("target,leaf_limit,candidate,metric,fast,hq,extreme,winner,final_sah,final_epo,refs,node_slots,depth");
+            println!("target,leaf_limit,candidate,gate_target,metric,fast,hq,extreme,winner,final_sah,final_epo,refs,node_slots,depth");
         } else if scheduled {
             println!("target,leaf_limit,candidate,gate_target,metric,entry_score,round_score,rounds,undone,bottom_wins,final_sah,refs,height");
         } else if stage_zero {
@@ -394,193 +403,213 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let limit = geometry::budget(target);
             let rows = scores[limit as usize].get_or_insert_with(|| {
-                candidates::run(&mesh, &filter, limit, search, |mut t| {
-                    if stage_zero {
-                        use candidates::stage::{Options, Rebuild, Stage};
-                        let opts = Options {
-                            guide: guide.unwrap_or(0.5),
-                            resolution: resolution.unwrap_or(128),
-                            max_depth: depth.unwrap_or(128),
-                            explode: search.explode,
-                            ..Default::default()
-                        };
+                let timing_runs = if gate_time
+                    && !matches!(
+                        target,
+                        calibration::Target::Amd4 | calibration::Target::Amd8
+                    ) {
+                    runs.max(1)
+                } else {
+                    0
+                };
+                let measure = candidates::stage::Gate {
+                    rays: &fit,
+                    target,
+                    timing_runs,
+                };
+                candidates::run_scored(
+                    &mesh,
+                    &filter,
+                    limit,
+                    search,
+                    (ladder == Some(Metric::RayCost)).then_some(measure),
+                    |mut t| {
+                        if stage_zero {
+                            use candidates::stage::{Options, Rebuild, Stage};
+                            let opts = Options {
+                                guide: guide.unwrap_or(0.5),
+                                resolution: resolution.unwrap_or(128),
+                                max_depth: depth.unwrap_or(128),
+                                explode: search.explode,
+                                ..Default::default()
+                            };
 
-                        if scheduled {
-                            use candidates::stage::Schedule;
-                            let defaults = Schedule::default();
-                            let timing_runs = if gate_time
-                                && !matches!(
-                                    target,
-                                    calibration::Target::Amd4 | calibration::Target::Amd8
-                                ) {
-                                runs.max(1)
-                            } else {
-                                0
-                            };
-                            let mut schedule = Schedule {
-                                gate: gate.then_some(candidates::stage::Gate {
-                                    rays: &fit,
-                                    target,
-                                    timing_runs,
-                                }),
-                                fast_mu: fast.then_some(fast_mu.unwrap_or(8)),
-                                threads: search.threads,
-                                seed,
-                                epo_gate,
-                                unsplit,
-                                patience: patience.unwrap_or(defaults.patience),
-                                leaf: leaf.unwrap_or(if limit == 0 { u32::MAX } else { limit }),
-                                ..defaults
-                            };
-                            let user = Effort {
-                                rounds,
-                                reinsert,
-                                sizes,
-                                sweeps,
-                                agglom,
-                                anneal,
-                                rebuild,
-                                attempts,
-                                exact,
-                            };
-                            if let Some(epo) = ladder {
-                                let climb = candidates::stage::Ladder {
-                                    top,
-                                    epo,
-                                    options: opts,
+                            if scheduled {
+                                use candidates::stage::Schedule;
+                                let defaults = Schedule::default();
+                                let mut schedule = Schedule {
+                                    gate: gate.then_some(measure),
+                                    fast_mu: fast.then_some(fast_mu.unwrap_or(8)),
+                                    threads: search.threads,
+                                    seed,
+                                    epo_gate,
+                                    unsplit,
+                                    patience: patience.unwrap_or(defaults.patience),
+                                    leaf: leaf.unwrap_or(if limit == 0 { u32::MAX } else { limit }),
+                                    ..defaults
+                                };
+                                let user = Effort {
+                                    rounds,
+                                    reinsert,
+                                    sizes,
+                                    sweeps,
+                                    agglom,
+                                    anneal,
+                                    rebuild,
+                                    attempts,
+                                    exact,
+                                };
+                                if let Some(metric) = ladder {
+                                    let climb = candidates::stage::Ladder {
+                                        top,
+                                        metric,
+                                        options: opts,
+                                        schedule,
+                                        user,
+                                    };
+                                    let w = climb.run(&t, &mesh, &filter)?;
+                                    let score = |i: usize| {
+                                        w.scores.get(i).map_or(String::new(), f32::to_string)
+                                    };
+                                    return Ok(format!(
+                                        "{},{},{},{},{},{},{},{},{},{},{},{}",
+                                        t.name,
+                                        if gate { name } else { "-" },
+                                        match metric {
+                                            Metric::Sah => "sah",
+                                            Metric::Epo => "epo",
+                                            Metric::RayCost if timing_runs > 0 => "ns",
+                                            Metric::RayCost => "work",
+                                        },
+                                        score(0),
+                                        score(1),
+                                        score(2),
+                                        ["fast", "hq", "extreme"][w.best],
+                                        w.sah,
+                                        w.epo,
+                                        w.ids.len(),
+                                        w.nodes.len(),
+                                        w.depth
+                                    ));
+                                }
+                                user.apply(&mut schedule, rung);
+                                let mut tree =
+                                    Stage::prepare_run(&t.nodes, &t.refs, &mesh, &filter, opts)?;
+                                let report = tree.run(
+                                    &mut t.refs,
+                                    &mesh,
+                                    &filter,
                                     schedule,
-                                    user,
-                                };
-                                let w = climb.run(&t, &mesh, &filter)?;
-                                let score = |i: usize| {
-                                    w.scores.get(i).map_or(String::new(), f32::to_string)
-                                };
+                                    |_, _, _, _| {},
+                                    |_| {},
+                                )?;
                                 return Ok(format!(
                                     "{},{},{},{},{},{},{},{},{},{},{}",
                                     t.name,
-                                    if epo { "epo" } else { "sah" },
-                                    score(0),
-                                    score(1),
-                                    score(2),
-                                    ["fast", "hq", "extreme"][w.best],
-                                    w.sah,
-                                    w.epo,
-                                    w.ids.len(),
-                                    w.nodes.len(),
-                                    w.depth
+                                    if gate { name } else { "-" },
+                                    if timing_runs > 0 {
+                                        "ns"
+                                    } else if gate {
+                                        "work"
+                                    } else if epo_gate {
+                                        "epo"
+                                    } else {
+                                        "sah"
+                                    },
+                                    report.entry,
+                                    report.score,
+                                    report.rounds,
+                                    report.undone,
+                                    report.bottom_wins,
+                                    tree.sah(),
+                                    t.refs.len(),
+                                    tree.info[0].height
                                 ));
                             }
-                            user.apply(&mut schedule, rung);
-                            let mut tree =
-                                Stage::prepare_run(&t.nodes, &t.refs, &mesh, &filter, opts)?;
-                            let report = tree.run(
-                                &mut t.refs,
-                                &mesh,
-                                &filter,
-                                schedule,
-                                |_, _, _, _| {},
-                                |_| {},
-                            )?;
-                            return Ok(format!(
-                                "{},{},{},{},{},{},{},{},{},{},{}",
-                                t.name,
-                                if gate { name } else { "-" },
-                                if timing_runs > 0 {
-                                    "ns"
-                                } else if gate {
-                                    "work"
-                                } else if epo_gate {
-                                    "epo"
-                                } else {
-                                    "sah"
+                            let mut tree = Stage::prepare(&t.nodes, &t.refs, &mesh, &filter, opts)?;
+                            let initial = tree.info[0].cost;
+                            let (tiny, large) = sizes.unwrap_or((7, 10));
+                            let passes = sweeps.unwrap_or(0);
+                            let factor = anneal.unwrap_or(0.);
+                            let stats = tree.reinsert(
+                                reinsert.unwrap_or(0),
+                                true,
+                                false,
+                                seed.max(1),
+                                factor * tree.nodes[0].surface_area(),
+                                |_, _, _, _, _| {},
+                            );
+                            let temp = factor * tree.nodes[0].surface_area();
+                            let mut wins = [0; 2];
+                            for k in 0..passes {
+                                let start = if k + 1 == passes { 0. } else { temp };
+                                let [dp, cluster] = tree.sweep(
+                                    tiny,
+                                    large,
+                                    agglom.unwrap_or(0),
+                                    start,
+                                    seed.max(1),
+                                );
+                                wins[0] += dp;
+                                wins[1] += cluster;
+                            }
+                            let settings = Rebuild::default();
+                            let rebuilt = tree.rebuild(
+                                Rebuild {
+                                    limit: rebuild.unwrap_or(0),
+                                    attempts: attempts.unwrap_or(settings.attempts),
+                                    ..settings
                                 },
-                                report.entry,
-                                report.score,
-                                report.rounds,
-                                report.undone,
-                                report.bottom_wins,
-                                tree.sah(),
-                                t.refs.len(),
-                                tree.info[0].height
+                                seed.max(1),
+                                0.,
+                            );
+                            let mut merged = 0;
+                            let mut bottoms = 0;
+                            if let Some(max) = leaf {
+                                if unsplit {
+                                    merged = tree.unsplit(&mut t.refs, &mesh, &filter);
+                                }
+                                if let Some(size) = exact.filter(|&n| n > 1) {
+                                    bottoms =
+                                        tree.exact_bottom(&mut t.refs, &mesh, &filter, size, max);
+                                }
+                                tree.collapse(&mut t.refs, &mesh, &filter, max);
+                            }
+                            let root = tree.info[0];
+                            return Ok::<_, &'static str>(format!(
+                                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                                t.name,
+                                tree.order.len(),
+                                root.refs,
+                                root.height,
+                                tree.prim_area,
+                                tree.lambda,
+                                root.own,
+                                initial,
+                                stats.accepted,
+                                stats.annealed,
+                                stats.uphill,
+                                wins[0],
+                                wins[1],
+                                rebuilt,
+                                merged,
+                                bottoms,
+                                root.cost
                             ));
                         }
-                        let mut tree = Stage::prepare(&t.nodes, &t.refs, &mesh, &filter, opts)?;
-                        let initial = tree.info[0].cost;
-                        let (tiny, large) = sizes.unwrap_or((7, 10));
-                        let passes = sweeps.unwrap_or(0);
-                        let factor = anneal.unwrap_or(0.);
-                        let stats = tree.reinsert(
-                            reinsert.unwrap_or(0),
-                            true,
-                            false,
-                            seed.max(1),
-                            factor * tree.nodes[0].surface_area(),
-                            |_, _, _, _, _| {},
-                        );
-                        let temp = factor * tree.nodes[0].surface_area();
-                        let mut wins = [0; 2];
-                        for k in 0..passes {
-                            let start = if k + 1 == passes { 0. } else { temp };
-                            let [dp, cluster] =
-                                tree.sweep(tiny, large, agglom.unwrap_or(0), start, seed.max(1));
-                            wins[0] += dp;
-                            wins[1] += cluster;
-                        }
-                        let settings = Rebuild::default();
-                        let rebuilt = tree.rebuild(
-                            Rebuild {
-                                limit: rebuild.unwrap_or(0),
-                                attempts: attempts.unwrap_or(settings.attempts),
-                                ..settings
-                            },
-                            seed.max(1),
-                            0.,
-                        );
-                        let mut merged = 0;
-                        let mut bottoms = 0;
-                        if let Some(max) = leaf {
-                            if unsplit {
-                                merged = tree.unsplit(&mut t.refs, &mesh, &filter);
-                            }
-                            if let Some(size) = exact.filter(|&n| n > 1) {
-                                bottoms = tree.exact_bottom(&mut t.refs, &mesh, &filter, size, max);
-                            }
-                            tree.collapse(&mut t.refs, &mesh, &filter, max);
-                        }
-                        let root = tree.info[0];
-                        return Ok::<_, &'static str>(format!(
-                            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                        Ok(format!(
+                            "{},{:.6},{:.6},{:.9},{:.6},{:.6},{},{}",
                             t.name,
-                            tree.order.len(),
-                            root.refs,
-                            root.height,
-                            tree.prim_area,
-                            tree.lambda,
-                            root.own,
-                            initial,
-                            stats.accepted,
-                            stats.annealed,
-                            stats.uphill,
-                            wins[0],
-                            wins[1],
-                            rebuilt,
-                            merged,
-                            bottoms,
-                            root.cost
-                        ));
-                    }
-                    Ok(format!(
-                        "{},{:.6},{:.6},{:.9},{:.6},{:.6},{},{}",
-                        t.name,
-                        t.sah,
-                        t.epo,
-                        t.gain,
-                        t.final_sah,
-                        t.final_epo,
-                        t.nodes.len(),
-                        t.refs.len()
-                    ))
-                })
+                            t.sah,
+                            t.epo,
+                            t.gain,
+                            t.final_sah,
+                            t.final_epo,
+                            t.nodes.len(),
+                            t.refs.len()
+                        ))
+                    },
+                )
             });
             for row in rows {
                 println!("{name},{limit},{}", row.as_ref().map_err(|e| *e)?);

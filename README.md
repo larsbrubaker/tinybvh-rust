@@ -338,7 +338,11 @@ cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --lad
 
 Each starting tree gets a fast run and an independent HQ run. The lower score wins, with ties going to fast. Use `-profile extreme` to add a third run and expand the starting set to 53 candidates. The example limits the work per run so you can compare all eight layouts quickly.
 
-`--ladder sah` minimizes surface area cost. `--ladder epo` accounts for triangle overlap and rolls back rounds that fail to improve that metric. Each row reports the scores before final leaf sizing, the winning profile, and both costs after sizing. Blank score columns indicate profiles that did not run. Ranking profiles by measured ray cost and writing optimized files remain open.
+`--ladder sah` minimizes surface area cost. `--ladder epo` accounts for triangle overlap and rolls back rounds that fail to improve that metric. Each row reports the scores before final leaf sizing, the winning profile, and both costs after sizing. Blank score columns indicate profiles that did not run. Use `--ladder raycost` to rank profiles by traversal work on fit rays. For Bonsai, this also measures the binned, full sweep and H-PLOC top trees before optimizing. The scalar reference falls back to the same spatial builder for all three. The `gate_target` column identifies the layout used for all targets sharing a leaf budget. Ray cost requires unfiltered geometry. The tool reports results in CSV and does not yet write optimized files.
+
+```sh
+cargo run --release --example bvhopt -- cpp-reference/testdata/suzanne.bin --ladder raycost --target all -profile hq -epores 12 -rays 257 -rounds 1 -reinsert 4 -treelet 5,6 -exact 7
+```
 
 #### Judge rounds with measured rays
 

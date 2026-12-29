@@ -79,6 +79,7 @@ pub struct Reference {
     pub clipped: bool,
 }
 pub struct Prepared {
+    pub top_costs: Option<[f64; 3]>,
     pub name: String,
     pub sah: f32,
     pub epo: f32,
@@ -183,6 +184,7 @@ fn prepare(
     search: Search,
     r: &Recipe,
     serial: bool,
+    top: BonsaiTopTree,
 ) -> Prepared {
     let mut cfg = BuildSettings {
         simd: None,
@@ -196,7 +198,7 @@ fn prepare(
         ..Default::default()
     };
     cfg.bonsai.prune_factor = r.bonsai.unwrap_or(0.1);
-    cfg.bonsai.top_tree = BonsaiTopTree::Cheapest;
+    cfg.bonsai.top_tree = top;
     let mut slot = BvhSlot::default();
     slot.set_leaf_quads(limit == 4);
     if filter.faces.is_empty() {
@@ -225,6 +227,7 @@ fn prepare(
     };
     let refs = tree.recover(mesh, filter);
     Prepared {
+        top_costs: None,
         name: r.name.clone(),
         sah,
         epo,
@@ -243,6 +246,90 @@ pub fn run<R: Send>(
     search: Search,
     map: impl Fn(Prepared) -> R + Sync,
 ) -> Vec<R> {
+    parallel(search, |r, serial| {
+        map(prepare(
+            mesh,
+            filter,
+            limit,
+            search,
+            r,
+            serial,
+            BonsaiTopTree::Cheapest,
+        ))
+    })
+}
+
+// The top tree is selected by unrounded doubles. Retain the earliest
+// winner directly rather than asking the winning builder to repeat its work.
+pub fn run_scored<R: Send>(
+    mesh: &[Triangle],
+    filter: &Audit,
+    limit: u32,
+    search: Search,
+    gate: Option<stage::Gate<'_>>,
+    map: impl Fn(Prepared) -> Result<R, &'static str> + Sync,
+) -> Vec<Result<R, &'static str>> {
+    let Some(gate) = gate else {
+        return run(mesh, filter, limit, search, map);
+    };
+    parallel(search, |r, serial| {
+        let build = |top| prepare(mesh, filter, limit, search, r, serial, top);
+        if !filter.keep.is_empty() {
+            return Err("ray cost requires dense unfiltered geometry");
+        }
+        if r.bonsai.is_none() {
+            return map(build(BonsaiTopTree::Cheapest));
+        }
+        let (mut t, costs) = choose_top(|top| {
+            let t = build(top);
+            Ok((gate.built(mesh, &t)?, t))
+        })?;
+        t.top_costs = Some(costs);
+        map(t)
+    })
+}
+
+fn choose_top<T>(
+    mut evaluate: impl FnMut(BonsaiTopTree) -> Result<(f64, T), &'static str>,
+) -> Result<(T, [f64; 3]), &'static str> {
+    let mut costs = [0.; 3];
+    let mut winner = None;
+    let mut best = 0;
+    for (i, top) in [
+        BonsaiTopTree::Binned,
+        BonsaiTopTree::FullSweep,
+        BonsaiTopTree::Hploc,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (cost, t) = evaluate(top)?;
+        costs[i] = cost;
+        if i == 0 || costs[i] < costs[best] {
+            best = i;
+            winner = Some(t);
+        }
+    }
+    Ok((winner.ok_or("missing Bonsai top tree")?, costs))
+}
+
+#[test]
+fn measured_top_uses_unrounded_cost_and_first_minimum() {
+    use BonsaiTopTree::*;
+    for (costs, expected) in [
+        ([1., 1., 1.], Binned),
+        ([1., 1. - f64::EPSILON, 1.], FullSweep),
+        ([3., 2., 2.], FullSweep),
+        ([3., 2., 1.], Hploc),
+    ] {
+        let mut it = costs.into_iter();
+        let (top, actual) = choose_top(|t| Ok((it.next().unwrap(), t))).unwrap();
+        assert_eq!(actual, costs);
+        assert_eq!(top, expected);
+    }
+}
+
+fn parallel<R: Send>(search: Search, map: impl Fn(&Recipe, bool) -> R + Sync) -> Vec<R> {
     let recipes = recipes();
     let list = &recipes[..search.count];
     let workers = if list.len() <= 2 || cfg!(target_arch = "wasm32") {
@@ -253,7 +340,7 @@ pub fn run<R: Send>(
         search.threads
     }
     .min(list.len());
-    let score = |r: &Recipe| map(prepare(mesh, filter, limit, search, r, workers > 1));
+    let score = |r: &Recipe| map(r, workers > 1);
     if workers == 1 {
         return list.iter().map(score).collect();
     }

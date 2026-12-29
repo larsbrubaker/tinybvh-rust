@@ -3,9 +3,16 @@
 use super::{super::Prepared, Audit, Effort, Options, Profile, Schedule, Stage};
 use tinybvh_rust::{Node, Triangle};
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Metric {
+    Sah,
+    Epo,
+    RayCost,
+}
+
 pub struct Ladder<'a> {
     pub top: Profile,
-    pub epo: bool,
+    pub metric: Metric,
     pub options: Options,
     pub schedule: Schedule<'a>,
     pub user: Effort,
@@ -48,11 +55,16 @@ impl Ladder<'_> {
                 Stage::prepare_run(&input.nodes, &input.refs, mesh, filter, self.options)?;
             let mut refs = input.refs.clone();
             tree.run(&mut refs, mesh, filter, schedule, |_, _, _, _| {}, |_| {})?;
-            let binary = tree.binary(retained.as_deref().unwrap_or(mesh), &refs)?;
-            let cost = if self.epo {
-                binary.subtree_epo_cost(0, schedule.threads)
-            } else {
-                binary.sah_cost()
+            let geometry = retained.as_deref().unwrap_or(mesh);
+            let binary = tree.binary(geometry, &refs)?;
+            let cost = match self.metric {
+                Metric::Epo => binary.subtree_epo_cost(0, schedule.threads),
+                Metric::Sah => binary.sah_cost(),
+                Metric::RayCost => schedule.gate.ok_or("ray cost needs a gate")?.score(
+                    tree.binary(geometry, &refs)?,
+                    geometry,
+                    self.options.costs,
+                )? as f32,
             };
             if winner.is_none() || cost < scores[best] {
                 best = scores.len();
