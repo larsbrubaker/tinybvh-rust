@@ -17,10 +17,38 @@ impl<'a> Bvh<'a> {
         indices: Vec<Index>,
         costs: crate::SahCosts,
     ) -> Result<Self> {
+        Self::attach_ordered(mesh, nodes, indices, costs, false)
+    }
+
+    /// Attach a binary tree with spatially split triangle references.
+    ///
+    /// The layout follows [Self::from_ordered_nodes], but a triangle can
+    /// appear in several leaves and each box may cover only a fragment.
+    /// Checks the links, spans, finite coordinates, primitive coverage and
+    /// child bounds. The caller is responsible for the union of fragments
+    /// covering the original triangles. This tree cannot be refitted.
+    pub fn from_ordered_spatial_nodes(
+        mesh: &'a [Triangle],
+        nodes: Vec<Node>,
+        indices: Vec<Index>,
+        costs: crate::SahCosts,
+    ) -> Result<Self> {
+        Self::attach_ordered(mesh, nodes, indices, costs, true)
+    }
+
+    fn attach_ordered(
+        mesh: &'a [Triangle],
+        nodes: Vec<Node>,
+        indices: Vec<Index>,
+        costs: crate::SahCosts,
+        spatial: bool,
+    ) -> Result<Self> {
         let n = mesh.len();
         require(n != 0 && n <= Index::MAX as usize / 3)?;
-        require(nodes.len() >= 2 && nodes.len() <= 2 * n && nodes.len().is_multiple_of(2))?;
-        validate(&nodes, &indices, n, true, false, false, false)?;
+        let slots = if spatial { indices.len() } else { n };
+        require(slots <= Index::MAX as usize / 2)?;
+        require(nodes.len() >= 2 && nodes.len() <= 2 * slots && nodes.len().is_multiple_of(2))?;
+        validate(&nodes, &indices, n, true, spatial, false, false)?;
 
         let mut pending = vec![0usize];
         let mut next = 0;
@@ -31,11 +59,21 @@ impl<'a> Bvh<'a> {
                 (0..3).all(|k| node.min[k] <= point[k] && point[k] <= node.max[k])
             };
             require(node.min.into_iter().chain(node.max).all(|v| v.is_finite()))?;
+            require(contains(node.min))?;
             if node.is_leaf() {
                 require(first == next)?;
                 next += node.tri_count as usize;
                 for &id in &indices[first..next] {
-                    require(mesh[id as usize].into_iter().all(contains))?;
+                    let tri = mesh[id as usize];
+                    if spatial {
+                        require(tri.iter().flatten().all(|x| x.is_finite()))?;
+                        require((0..3).all(|k| {
+                            tri.iter().any(|v| v[k] <= node.max[k])
+                                && tri.iter().any(|v| v[k] >= node.min[k])
+                        }))?;
+                    } else {
+                        require(tri.into_iter().all(contains))?;
+                    }
                 }
             } else {
                 for child in [first + 1, first] {
@@ -44,6 +82,7 @@ impl<'a> Bvh<'a> {
                 }
             }
         }
+        require(next == indices.len())?;
         Ok(Self {
             geometry: Geometry::Soup(mesh).into(),
             nodes,
@@ -57,9 +96,9 @@ impl<'a> Bvh<'a> {
             over_indices: false,
             saved_settings: None,
             leaf_limit: 0,
-            refittable: true,
+            refittable: !spatial,
             tri_count: n as Index,
-            spatial: false,
+            spatial,
             watertight: false,
             opacity: None,
         })

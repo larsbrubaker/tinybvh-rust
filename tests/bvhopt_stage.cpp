@@ -2,6 +2,7 @@
 #include <chrono>
 #include <algorithm>
 #include <string>
+#include <memory>
 static std::ofstream out;
 template <class T> void emit(T x) { out.write((char *)&x, sizeof(x)); }
 static bool tracingRounds = false;
@@ -27,6 +28,28 @@ static void traceMove(uint32_t id, uint32_t x, uint32_t y, double delta, uint32_
 static void vec(bvhvec3 v) {
     for (int k = 0; k < 3; k++)
         emit(v[k]);
+}
+// SplitLeafs appends whole child pairs to the work tree without growing
+// its pool. ConvertFrom otherwise allocates just the current verbose slots,
+// which can be fewer than twice the number of spatial references.
+static tinybvh::BVH &gateWork(RoundGate &gate, uint32_t target) {
+    using namespace tinybvh;
+    switch (target) {
+    case TGT_BVH4CPU:
+        return dynamic_cast<WideGate<BVH4_CPU, 4> &>(gate).work;
+    case TGT_BVH8CPU:
+        return dynamic_cast<WideGate<BVH8_CPU, 8> &>(gate).work;
+    case TGT_BVH4GPU:
+        return dynamic_cast<WideGate<BVH4_GPU, 4> &>(gate).work;
+    case TGT_BVH8CWBVH:
+        return dynamic_cast<WideGate<BVH8_CWBVH, 8> &>(gate).work;
+    case TGT_BVH4AMDHW:
+        return dynamic_cast<WideGate<BVH4_AMD_HW, 4> &>(gate).work;
+    case TGT_CWBVH8AMDHW:
+        return dynamic_cast<WideGate<CWBVH8_AMD_HW, 8> &>(gate).work;
+    default:
+        return dynamic_cast<BinaryGate &>(gate).work;
+    }
 }
 static void run(std::vector<bvhvec4> &input, bool filtered, bool rebuild, unsigned single,
                 float weight, bool explode) {
@@ -110,7 +133,25 @@ static void run(std::vector<bvhvec4> &input, bool filtered, bool rebuild, unsign
     }
     // Run the complete optimizer separately. ConvertFrom borrows the primitive array.
     tracingRounds = true;
-    for (unsigned mode = 0; mode < (single == 1 ? 1u : 4u); mode++) {
+    RaySet fit;
+    // CountBinarySteps and CountWideSteps read dense primitive ids directly.
+    // Give the gate the physically retained triangles for indexed fixtures.
+    std::vector<bvhvec4> retained;
+    for (auto id : filter.vertIdx)
+        retained.push_back(input[id]);
+    auto &geometry = filtered ? retained : input;
+    if (single != 1) {
+        tinybvh::BVH seed;
+        seed.settings.bonsaiTopTree = tinybvh::BONSAI_TOP_CHEAPEST;
+        seed.Build(geometry.data(), geometry.size() / 3);
+        GenerateRays(seed, 257, s.seed ^ 0x9E3779B9u, fit);
+    }
+    emit(uint32_t(fit.Count()));
+    for (size_t i = 0; i < fit.Count(); i++) {
+        vec(fit.O[i]);
+        vec(fit.D[i]);
+    }
+    for (unsigned mode = 0; mode < (single == 1 ? 1u : 4u + TGT_COUNT); mode++) {
         if (input.size() > 1000 && (mode == 1 || mode == 2))
             continue;
         auto settings = s;
@@ -130,13 +171,35 @@ static void run(std::vector<bvhvec4> &input, bool filtered, bool rebuild, unsign
         settings.rebuildSubtrees = mode == 2 ? 0 : 6;
         settings.unsplitRefs = mode != 2;
         settings.exactBottomSize = 7;
+        std::unique_ptr<RoundGate> gate;
+        if (mode >= 4) {
+            const uint32_t target = mode - 4;
+            settings.rounds = 3;
+            settings.maxLeafPrims = g_target[target].leafPrims ? g_target[target].leafPrims : 4;
+            settings.fast = (target % 2) == 1;
+            gate.reset(MakeGate(target, g_target[target], fit, b.c_trav, b.c_int, false, 3));
+            auto &work = gateWork(*gate, target);
+            work.allocatedNodes = 2 * b.idxCount + 8;
+            work.bvhNode = static_cast<tinybvh::BVH::BVHNode *>(
+                tinybvh::malloc64(work.allocatedNodes * sizeof(*work.bvhNode)));
+        }
         auto boxes = refs;
         tinybvh::BVH_Verbose trial;
+        // The prepass can use slot 1. Compact writes a reserved slot in
+        // addition to all live nodes. Supply room through the allocator
+        // without changing usedNodes, links, or optimizer decisions.
+        if (rebuild)
+            trial.context.malloc = [](size_t bytes, void *) {
+                return tinybvh::malloc64(bytes + sizeof(Optimizer::Node));
+            };
         trial.ConvertFrom(original);
         trial.c_int = b.c_int;
         trial.c_trav = b.c_trav;
         Optimizer optimizer(trial, settings);
-        optimizer.Run(boxes.data(), vertIdx);
+        optimizer.SetGate(gate.get());
+        if (gate && filtered)
+            trial.verts = tinybvh::bvhvec4slice(retained.data(), retained.size(), sizeof(bvhvec4));
+        optimizer.Run(boxes.data(), gate && filtered ? nullptr : vertIdx);
         if (single == 1) {
             // The early return precedes the entry metric and final passes.
             emit(trial.SAHCost());

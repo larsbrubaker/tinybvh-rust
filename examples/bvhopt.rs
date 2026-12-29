@@ -143,6 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stage_zero = false;
     let (mut fast, mut fast_mu) = (false, None);
     let (mut rounds, mut epo_gate, mut patience) = (None, false, None);
+    let (mut gate, mut gate_time) = (false, false);
     let mut guide = None;
     let (mut sweeps, mut sizes, mut agglom, mut anneal) = (None, None, None, None);
     let mut depth = None;
@@ -169,6 +170,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "-fast" => fast = true,
             "-fastmu" => fast_mu = Some(value()?.parse::<u32>()?),
             "-rounds" => rounds = Some(value()?.parse::<u32>()?),
+            "-gate" => gate = true,
+            "-gatetime" => {
+                gate = true;
+                gate_time = true;
+            }
             "-epogate" => epo_gate = true,
             "-gatepatience" => patience = Some(value()?.parse::<u32>()?),
             "-rebuild" => rebuild = Some(value()?.parse::<usize>()?),
@@ -240,8 +246,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if (fast && rounds.is_none()) || (fast_mu.is_some() && !fast) {
         return Err("-fast requires -rounds and -fastmu requires -fast".into());
     }
-    if (epo_gate && rounds.is_none()) || (patience.is_some() && !epo_gate) {
-        return Err("-epogate requires -rounds and -gatepatience requires -epogate".into());
+    if ((gate || epo_gate) && rounds.is_none()) || (patience.is_some() && !epo_gate && !gate) {
+        return Err("gates require -rounds and -gatepatience requires a gate".into());
     }
     if ((!unsplit || exact.is_some()) && leaf.is_none() && rounds.is_none())
         || (attempts.is_some() && rebuild.is_none())
@@ -320,14 +326,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if candidates {
         search.no_splits = no_splits;
+        if gate && !filter.keep.is_empty() {
+            eprintln!("Round gate disabled for indexed geometry after -fix");
+            gate = false;
+            gate_time = false;
+        }
+        let mut fit = Vec::new();
+        if gate {
+            let tree = build(&mesh);
+            generate(
+                &tree,
+                count,
+                seed ^ 0x9e3779b9,
+                camera,
+                reverse,
+                cfg!(any(target_arch = "aarch64", target_feature = "fma")),
+                |r, _, _| fit.push(r),
+            );
+            if fit.is_empty() {
+                return Err("scene generated no fit rays".into());
+            }
+        }
         let mut scores = [const { None }; 5];
         if rounds.is_some() {
-            println!("target,leaf_limit,candidate,metric,entry_score,round_score,rounds,undone,bottom_wins,final_sah,refs,height");
+            println!("target,leaf_limit,candidate,gate_target,metric,entry_score,round_score,rounds,undone,bottom_wins,final_sah,refs,height");
         } else if stage_zero {
             println!("target,leaf_limit,candidate,interiors,refs,height,primitive_area,lambda,owned_area,initial_cost,reinsert_accepted,annealed,uphill_area,exact_wins,cluster_wins,rebuilt,merged,bottom_wins,subtree_cost");
         } else {
             println!("target,leaf_limit,candidate,build_sah,build_epo,prepass_gain,final_sah,final_epo,node_slots,refs");
         }
+        // Target order puts CPU-traversable formats first in every group.
+        // All layouts with the same budget share the first enabled gate.
         for (enabled, (name, target)) in targets.into_iter().zip(calibration::TARGETS) {
             if !enabled {
                 continue;
@@ -350,7 +379,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let mut tree =
                                 Stage::prepare_run(&t.nodes, &t.refs, &mesh, &filter, opts)?;
                             let defaults = Schedule::default();
+                            let timing_runs = if gate_time
+                                && !matches!(
+                                    target,
+                                    calibration::Target::Amd4 | calibration::Target::Amd8
+                                ) {
+                                runs.max(1)
+                            } else {
+                                0
+                            };
                             let schedule = Schedule {
+                                gate: gate.then_some(candidates::stage::Gate {
+                                    rays: &fit,
+                                    target,
+                                    timing_runs,
+                                }),
                                 rounds,
                                 fast_mu: fast.then_some(fast_mu.unwrap_or(8)),
                                 threads: search.threads,
@@ -368,7 +411,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ..defaults.rebuild
                                 },
                                 patience: patience.unwrap_or(defaults.patience),
-                                leaf: leaf.unwrap_or(defaults.leaf),
+                                leaf: leaf.unwrap_or(if limit == 0 { u32::MAX } else { limit }),
                                 exact: exact.unwrap_or(defaults.exact),
                                 ..defaults
                             };
@@ -379,11 +422,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 schedule,
                                 |_, _, _, _| {},
                                 |_| {},
-                            );
+                            )?;
                             return Ok(format!(
-                                "{},{},{},{},{},{},{},{},{},{}",
+                                "{},{},{},{},{},{},{},{},{},{},{}",
                                 t.name,
-                                if epo_gate { "epo" } else { "sah" },
+                                if gate { name } else { "-" },
+                                if timing_runs > 0 {
+                                    "ns"
+                                } else if gate {
+                                    "work"
+                                } else if epo_gate {
+                                    "epo"
+                                } else {
+                                    "sah"
+                                },
                                 report.entry,
                                 report.score,
                                 report.rounds,

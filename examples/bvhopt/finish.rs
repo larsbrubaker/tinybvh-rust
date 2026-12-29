@@ -148,6 +148,9 @@ impl Stage {
         filter: &Audit,
     ) -> usize {
         let merged = self.merge_refs(refs);
+        if merged != 0 {
+            self.compact_nodes();
+        }
         self.compute(refs, mesh, filter);
         merged
     }
@@ -170,9 +173,6 @@ impl Stage {
             }
         }
         self.compact_refs(refs);
-        if merged != 0 {
-            self.compact_nodes();
-        }
         merged
     }
 
@@ -187,6 +187,12 @@ impl Stage {
         if limit < 2 {
             return;
         }
+        if self.mark_collapse(limit) {
+            self.compact_nodes();
+        }
+        self.compute(refs, mesh, filter);
+    }
+    pub(super) fn mark_collapse(&mut self, limit: u32) -> bool {
         let costs = self.options.costs;
         let mut first = vec![0; self.nodes.len()];
         let mut collapse = vec![false; self.nodes.len()];
@@ -227,9 +233,6 @@ impl Stage {
                 stack.extend([n.right as usize, n.left as usize]);
             }
         }
-        if changed {
-            self.compact_nodes();
-        }
-        self.compute(refs, mesh, filter);
+        changed
     }
 }

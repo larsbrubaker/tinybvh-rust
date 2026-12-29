@@ -41,10 +41,10 @@ fn oracle() -> Vec<u8> {
             "const Clock::time_point tc = Clock::now();",
             before_collapse,
         )
-        .replace("float best = cost;", "emit(cost); float best = cost;")
+        .replace("float best = cost;", "emit(cost); if (gate) emit(gateCost); float best = cost;")
         .replace(
             "if (gated)\n\t\t{\n\t\t\tif (cost < best)",
-            "traceRound(round,st.seed,stochastic,cost); if (gated) { if (cost < best)",
+            "traceRound(round,st.seed,stochastic,cost); if (gate) emit(gateCost); if (gated) { if (cost < best)",
         );
     assert_eq!(run.matches("traceRound(").count(), 1);
     let exe = format!("target/bvhopt-stage-{}", std::process::id());
@@ -61,7 +61,17 @@ fn oracle() -> Vec<u8> {
             part("static Optimizer::Ref RecoverRef(", "// ray sampling"),
             part("struct GeometryIssues", "static void ReportGeometry("),
             part("struct PrePass", "struct WideSettings"),
-            part("static bool LoadMesh(", "static void GenerateRays("),
+            part("struct SampleRNG", "// TreeDepth:"),
+            part("struct RaySet", "// CountPassTests:"),
+            part(
+                "template <typename M> static void CountWideSteps(",
+                "// per-layout plumbing",
+            ),
+            part(
+                "static const tinybvh::MBVH<4>* WideBuild(",
+                "// Every layout now has a cache",
+            ),
+            part("enum WideTargetId", "// Which effort settings"),
         ]
         .concat(),
     )
@@ -116,6 +126,17 @@ impl Reader<'_> {
         self.0 = rest;
         u32::from_ne_bytes(*head)
     }
+    fn score(&mut self, measured: bool) -> u64 {
+        let rounded = self.word();
+        if !measured {
+            return (f32::from_bits(rounded) as f64).to_bits();
+        }
+        let (head, rest) = self.0.split_first_chunk().unwrap();
+        self.0 = rest;
+        let full = f64::from_ne_bytes(*head);
+        assert_eq!((full as f32).to_bits(), rounded);
+        full.to_bits()
+    }
     fn vec(&mut self) -> [f32; 3] {
         std::array::from_fn(|_| f32::from_bits(self.word()))
     }
@@ -163,9 +184,14 @@ fn stage() {
             })
             .collect();
         // 0 serial SAH, 1 exact EPO, 2 tied EPO with retries, 3 parallel reinsertion.
+        // Replay the actual C++ fit rays to isolate gate arithmetic from
+        // compiler-dependent argument evaluation in the sampler.
+        let fit: Vec<_> = (0..input.word())
+            .map(|_| (input.vec(), input.vec()))
+            .collect();
         let modes = match case {
             0 | 1 => 1,
-            _ => 4,
+            _ => 12,
         };
         for mode in 0..modes {
             if case == 5 && (mode == 1 || mode == 2) {
@@ -190,11 +216,21 @@ fn stage() {
                 },
             )
             .unwrap();
+            let gate = (mode >= 4).then(|| tool::candidates::stage::Gate {
+                rays: &fit,
+                target: tool::calibration::TARGETS[mode - 4].1,
+                timing_runs: 0,
+            });
             let s = Schedule {
+                gate,
+                leaf: gate.map_or(4, |g| match tool::geometry::budget(g.target) {
+                    0 => 4,
+                    n => n,
+                }),
                 seed: if mode == 1 { 0 } else { 0x12345678 },
-                rounds: if mode == 0 || mode == 3 { 3 } else { 6 },
+                rounds: if mode == 0 || mode >= 3 { 3 } else { 6 },
                 epo_gate: mode == 1 || mode == 2,
-                fast_mu: (mode == 3).then_some(3),
+                fast_mu: (mode == 3 || (mode >= 4 && mode % 2 == 1)).then_some(3),
                 patience: 2,
                 anneal: if mode == 2 { 0. } else { 0.0125 },
                 reinsert: if mode == 2 { 0 } else { 4 },
@@ -212,7 +248,7 @@ fn stage() {
                 exact: 7,
                 ..Default::default()
             };
-            let entry = input.word();
+            let entry = input.score(gate.is_some());
             let context = format!("case {case} mode {mode}");
             let mut proposed = Vec::new();
             loop {
@@ -220,43 +256,45 @@ fn stage() {
                 if r == u32::MAX {
                     break;
                 }
-                proposed.push((r, input.word(), input.word(), input.word()));
+                proposed.push((r, input.word(), input.word(), input.score(gate.is_some())));
             }
             let mut events = proposed.iter();
-            let report = trial.run(
-                &mut boxes,
-                mesh,
-                &filter,
-                s,
-                |round, seed, random, cost| {
-                    let &(r, key, stride, expected) = events.next().unwrap();
-                    assert_eq!(
-                        (round, seed, random as u32),
-                        (r, key, stride),
-                        "{context} round state"
-                    );
-                    assert_eq!(
-                        cost.to_bits(),
-                        expected,
-                        "{context} round {round} score {cost} vs {}",
-                        f32::from_bits(expected)
-                    );
-                },
-                |tree| {
-                    assert_eq!(tree.sah().to_bits(), input.word(), "{context} exact SAH");
-                    for (i, n) in tree.nodes.iter().enumerate() {
-                        if n.is_leaf() {
-                            assert_eq!(i, input.word() as usize);
-                            assert_eq!(
-                                tree.info[i].own.to_bits(),
-                                input.word(),
-                                "{context} own before collapse slot {i}"
-                            );
+            let report = trial
+                .run(
+                    &mut boxes,
+                    mesh,
+                    &filter,
+                    s,
+                    |round, seed, random, cost| {
+                        let &(r, key, stride, expected) = events.next().unwrap();
+                        assert_eq!(
+                            (round, seed, random as u32),
+                            (r, key, stride),
+                            "{context} round state"
+                        );
+                        assert_eq!(
+                            cost.to_bits(),
+                            expected,
+                            "{context} round {round} score {cost} vs {}",
+                            f64::from_bits(expected)
+                        );
+                    },
+                    |tree| {
+                        assert_eq!(tree.sah().to_bits(), input.word(), "{context} exact SAH");
+                        for (i, n) in tree.nodes.iter().enumerate() {
+                            if n.is_leaf() {
+                                assert_eq!(i, input.word() as usize);
+                                assert_eq!(
+                                    tree.info[i].own.to_bits(),
+                                    input.word(),
+                                    "{context} own before collapse slot {i}"
+                                );
+                            }
                         }
-                    }
-                    assert_eq!(input.word(), u32::MAX);
-                },
-            );
+                        assert_eq!(input.word(), u32::MAX);
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{context}: {e}"));
             assert_eq!(events.len(), 0);
             assert_eq!(report.entry.to_bits(), entry, "{context} entry");
             assert_eq!(
@@ -268,8 +306,23 @@ fn stage() {
             if mode == 2 {
                 assert_eq!((report.rounds, report.undone), (3, 3));
             }
-            if mode == 1 {
-                assert!(report.score <= report.entry);
+            assert_eq!(report.rounds as usize, proposed.len(), "{context} rounds");
+            if s.epo_gate || s.gate.is_some() {
+                let mut best = f64::from_bits(entry) as f32;
+                let mut undone = 0;
+                for &(_, _, _, bits) in &proposed {
+                    let cost = f64::from_bits(bits) as f32;
+                    if cost < best {
+                        best = cost;
+                    } else {
+                        undone += 1;
+                    }
+                }
+                assert_eq!(
+                    (report.undone, report.score.to_bits()),
+                    (undone, best.to_bits()),
+                    "{context} rollback"
+                );
             }
             assert_eq!(trial.sah().to_bits(), input.word(), "{context} final SAH");
             assert_eq!(boxes.len(), input.word() as usize, "{context} refs");

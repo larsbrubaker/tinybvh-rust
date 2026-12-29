@@ -1,4 +1,4 @@
-//! Serial Optimizer::Run. Gated retries restore the complete node and reference
+//! Optimizer::Run. Gated retries restore the complete node and reference
 //! state. The density grid is immutable and shared across all rounds.
 use super::{kernel, triangle, Audit, Rebuild, Reference, Stage};
 use tinybvh_rust::{Node, Triangle};
@@ -6,7 +6,8 @@ use tinybvh_rust::{Node, Triangle};
 mod patience;
 
 #[derive(Clone, Copy)]
-pub struct Schedule {
+pub struct Schedule<'a> {
+    pub gate: Option<super::Gate<'a>>,
     pub rounds: u32,
     pub epsilon: f32,
     pub seed: u32,
@@ -24,9 +25,10 @@ pub struct Schedule {
     pub epo_gate: bool,
     pub patience: u32,
 }
-impl Default for Schedule {
+impl Default for Schedule<'_> {
     fn default() -> Self {
         Self {
+            gate: None,
             rounds: 16,
             epsilon: 1e-4,
             seed: 0x12345678,
@@ -47,7 +49,7 @@ impl Default for Schedule {
     }
 }
 pub struct Report {
-    pub entry: f32,
+    pub entry: f64,
     pub score: f32,
     pub rounds: u32,
     pub undone: u32,
@@ -145,26 +147,43 @@ impl Stage {
         mesh: &[Triangle],
         filter: &Audit,
         s: Schedule,
-        mut trace: impl FnMut(u32, u32, bool, f32),
+        mut trace: impl FnMut(u32, u32, bool, f64),
         before_collapse: impl FnOnce(&Self),
-    ) -> Report {
-        let score = |tree: &Self, refs: &[Reference]| {
-            if s.epo_gate {
-                tree.combined(refs, mesh, filter)
+    ) -> Result<Report, &'static str> {
+        let gated = s.epo_gate || s.gate.is_some();
+        // Traversal metrics index their triangle soup directly. Preserve the
+        // dense primitive IDs the filtered builder wrote into the tree.
+        let retained = s.gate.filter(|_| !filter.keep.is_empty()).map(|_| {
+            filter
+                .keep
+                .iter()
+                .map(|&i| mesh[i as usize])
+                .collect::<Vec<_>>()
+        });
+        let score = |tree: &mut Self, refs: &[Reference]| {
+            if let Some(gate) = s.gate {
+                tree.gate_score(gate, refs, retained.as_deref().unwrap_or(mesh), s.leaf)
+            } else if s.epo_gate {
+                Ok(tree.combined(refs, mesh, filter) as f64)
             } else {
-                tree.sah()
+                Ok(tree.sah() as f64)
             }
         };
-        let entry = score(self, refs);
+        let skip = self.nodes.len() < 6 || refs.is_empty() || self.nodes[0].is_leaf();
+        let entry = if skip {
+            self.sah() as f64
+        } else {
+            score(self, refs)?
+        };
         let mut result = Report {
             entry,
-            score: entry,
+            score: entry as f32,
             rounds: 0,
             undone: 0,
             bottom_wins: 0,
         };
-        if self.nodes.len() < 6 || refs.is_empty() || self.nodes[0].is_leaf() {
-            return result;
+        if skip {
+            return Ok(result);
         }
         let mut seed = s.seed.max(1);
         let mut stale = 0;
@@ -187,7 +206,7 @@ impl Stage {
                 }
             }
             let before = result.score;
-            let saved = s.epo_gate.then(|| (self.nodes.clone(), refs.clone()));
+            let saved = gated.then(|| (self.nodes.clone(), refs.clone()));
             if let Some(mu) = s.fast_mu.filter(|_| s.reinsert != 0) {
                 tinybvh_rust::VerboseNode::optimize(
                     &mut self.nodes,
@@ -222,12 +241,14 @@ impl Stage {
                 );
             }
             self.rebuild(s.rebuild, seed, start);
-            if s.unsplit {
-                self.merge_refs(refs);
-            }
+            let merged = s.unsplit && self.merge_refs(refs) != 0;
             self.enforce(false);
-            let cost = score(self, refs);
-            trace(round, seed, stochastic, cost);
+            let measured = score(self, refs)?;
+            trace(round, seed, stochastic, measured);
+            let cost = measured as f32;
+            if merged && (!gated || cost < before) {
+                self.compact_nodes();
+            }
             result.rounds += 1;
             if let Some((nodes, old_refs)) = saved {
                 if cost < before {
@@ -271,6 +292,6 @@ impl Stage {
             self.compact_refs(refs);
             self.compute(refs, mesh, filter);
         }
-        result
+        Ok(result)
     }
 }
