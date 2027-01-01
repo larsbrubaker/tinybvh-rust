@@ -188,7 +188,7 @@ impl Stage {
                 groups[set] = self.group(leaves[set.trailing_zeros() as usize]);
                 continue;
             }
-            let low = set & set.wrapping_neg();
+            let low = set.isolate_lowest_one();
             let mut g = groups[low].union(groups[set ^ low]);
             let mut best = FAR;
             let mut part = 0;

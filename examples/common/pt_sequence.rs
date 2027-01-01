@@ -13,7 +13,7 @@ pub struct Pass<'a> {
 pub fn render_pt(
     data: &Path,
     initial: &[u8],
-    reverse: bool,
+    compiler: pt::Compiler,
     animate: bool,
     mut write: impl FnMut(usize, Pass<'_>) -> io::Result<()>,
 ) -> io::Result<[u8; 24]> {
@@ -37,7 +37,7 @@ pub fn render_pt(
         let moved = step.is_some_and(|i| pose.scripted(i, true));
         pass = pass.advance(moved);
         let (camera, ray) = pose.projection();
-        let pixels = pt::draw(&mesh, &tree, &mut sum, pass, ray, reverse);
+        let pixels = pt::draw(&mesh, &tree, &mut sum, pass, ray, compiler);
         write(
             tick,
             Pass {

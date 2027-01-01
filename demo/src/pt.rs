@@ -1,9 +1,9 @@
 pub use super::path_kernel::PT_PARTS;
-use super::path_kernel::{draw, Mesh, Progress, HEIGHT, WIDTH};
+use super::path_kernel::{draw, Compiler, Mesh, Progress, HEIGHT, WIDTH};
 use tinybvh_rust::Bvh;
 
 #[cfg(test)]
-pub fn reference_frames(reverse: bool) -> Vec<u8> {
+pub fn reference_frames(reverse: bool, fused: bool) -> Vec<u8> {
     let mut mesh = Mesh::new();
     for name in PT_PARTS {
         let data = std::fs::read(format!("cpp-reference/testdata/{name}")).unwrap();
@@ -22,7 +22,10 @@ pub fn reference_frames(reverse: bool) -> Vec<u8> {
             &mut sum,
             pass,
             super::viewer::camera(1.),
-            reverse,
+            Compiler {
+                reverse,
+                fused: Some(fused),
+            },
         ));
     }
     pixels
@@ -98,7 +101,10 @@ pub mod view {
                 &mut self.sum,
                 self.progress,
                 super::super::viewer::camera(1.),
-                self.reverse,
+                Compiler {
+                    reverse: self.reverse,
+                    fused: None,
+                },
             );
             for pixel in pixels.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);

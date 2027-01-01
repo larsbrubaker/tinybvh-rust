@@ -79,10 +79,10 @@ int main(int argc, char**argv){
 #else
     Init();
 #endif
-#ifdef VIEWER
+#if defined(VIEWER) || defined(PATH_TRACER)
     // Unfused arithmetic rounds this product to 1 before subtracting 1.
-    volatile float a=1.0f+0x1p-23f, b=1.0f-0x1p-23f;
-    std::printf("fused=%d\n",tinybvh_fma(a,b,-1.f)!=0.f);
+    volatile float above=1.0f+0x1p-23f, below=1.0f-0x1p-23f;
+    std::printf("fused=%d\n",tinybvh_fma(above,below,-1.f)!=0.f);
 #endif
     fenster f;
     auto buffer=new uint32_t[SCRWIDTH*SCRHEIGHT];

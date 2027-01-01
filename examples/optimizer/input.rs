@@ -29,8 +29,13 @@ pub fn load(path: &str) -> io::Result<(Vec<Triangle>, Vec<u8>)> {
         records.extend_from_slice(&extra[4..]);
     }
     // AddMesh transforms xyz and retains the fourth word (packed color).
-    for (dst, xyz) in records.chunks_exact_mut(16).zip(mesh.iter().flatten()) {
-        for (field, value) in dst.chunks_exact_mut(4).zip(xyz) {
+    for (dst, xyz) in records
+        .as_chunks_mut::<16>()
+        .0
+        .iter_mut()
+        .zip(mesh.iter().flatten())
+    {
+        for (field, value) in dst.as_chunks_mut::<4>().0.iter_mut().zip(xyz) {
             field.copy_from_slice(&value.to_ne_bytes());
         }
     }

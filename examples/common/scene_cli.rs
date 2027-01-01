@@ -2,7 +2,7 @@
 mod pt;
 #[path = "pt_sequence.rs"]
 mod pt_sequence;
-pub use pt::PT_PARTS;
+pub use pt::{Compiler, PT_PARTS};
 pub use pt_sequence::render_pt;
 
 #[path = "spheres.rs"]
@@ -238,7 +238,11 @@ pub fn run(name: &str) -> io::Result<()> {
             .to_vec()
         };
         if name == "pt" {
-            let saved = render_pt(&data, &initial, reverse, animate, |i, pass| {
+            let compiler = Compiler {
+                reverse,
+                fused: None,
+            };
+            let saved = render_pt(&data, &initial, compiler, animate, |i, pass| {
                 debug_assert_eq!(pass.sum.len(), width * height);
                 println!(
                     "Seed frame {} · {} spp · eye {:?}",

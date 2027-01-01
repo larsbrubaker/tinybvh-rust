@@ -28,6 +28,10 @@ int main() {
         bounce.z != (reverse ? first : third)) return 2;
     std::ofstream out("frames.bin", std::ios::binary);
     out.put(reverse);
+    // FP_FAST_FMAF can differ from Rust target_feature even on the same CPU.
+    // The separate product rounds to 1, while the fused result is -2^-46.
+    volatile float x = 1.0f + 0x1p-23f, y = 1.0f - 0x1p-23f;
+    out.put(tinybvh_fma(x, y, -1.f) != 0.f);
     constexpr int count = SCRWIDTH * SCRHEIGHT;
     std::vector<uint32_t> pixels(count);
     static_assert(sizeof(bvhvec3) == 12);

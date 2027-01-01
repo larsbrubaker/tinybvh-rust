@@ -105,8 +105,10 @@ use tool::candidates::{
 fn climb() {
     let bytes = oracle();
     let mut words = bytes
-        .chunks_exact(4)
-        .map(|v| u32::from_ne_bytes(v.try_into().unwrap()));
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| u32::from_ne_bytes(*v));
     let mut word = || words.next().unwrap();
     for real in [false, true] {
         let tris = tool::load(&if real {

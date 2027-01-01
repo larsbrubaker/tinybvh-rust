@@ -93,7 +93,7 @@ impl Stage {
                 };
                 continue;
             }
-            let low = set & set.wrapping_neg();
+            let low = set.isolate_lowest_one();
             let a = rows[low].bounds;
             let b = rows[set ^ low].bounds;
             let mut bounds = VerboseNode::default();

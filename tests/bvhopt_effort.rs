@@ -59,8 +59,10 @@ int main() {
 fn overrides() {
     let bytes = oracle();
     let mut words = bytes
-        .chunks_exact(4)
-        .map(|w| u32::from_ne_bytes(w.try_into().unwrap()));
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_ne_bytes(*w));
     for mask in 0u32..512 {
         let given = |bit: u32| mask & (1u32 << bit) != 0;
         let user = Effort {

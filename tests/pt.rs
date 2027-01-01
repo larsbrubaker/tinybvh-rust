@@ -46,6 +46,10 @@ fn path_tracer_camera_and_accumulation() {
     let mut order = [0];
     oracle.read_exact(&mut order).unwrap();
     assert!(order[0] <= 1);
+    let mut fused = [0];
+    oracle.read_exact(&mut fused).unwrap();
+    assert!(fused[0] <= 1);
+    eprintln!("C++ slab test: fused {}", fused[0] == 1);
     let observed = if order[0] == 1 { "reverse" } else { "forward" };
     eprintln!("C++ random argument order: {observed}");
     if let Ok(expected) = std::env::var("TINYBVH_PT_ORDER") {
@@ -54,9 +58,13 @@ fn path_tracer_camera_and_accumulation() {
             "the requested path tracer order was not exercised"
         );
     }
+    let compiler = cli::Compiler {
+        reverse: order[0] == 1,
+        fused: Some(fused[0] == 1),
+    };
     let mut count = 0;
     let mut frame = vec![0; 68 + 800 * 600 * 16];
-    let camera = cli::render_pt(&data, &initial, order[0] == 1, true, |i, pass| {
+    let camera = cli::render_pt(&data, &initial, compiler, true, |i, pass| {
         assert_eq!(count, i);
         count += 1;
         oracle.read_exact(&mut frame)?;

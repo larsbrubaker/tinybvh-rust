@@ -27,9 +27,9 @@ fn distribute<T: Send>(items: &mut [T], workers: usize, run: impl Fn(&mut [T]) +
     let (first, rest) = items[..end].split_at_mut(initial);
     // A locked iterator hands out disjoint mutable slices. Release the
     // lock before traversing any rays, including the first batch.
-    let queue = Mutex::new(rest.chunks_exact_mut(10_000));
+    let queue = Mutex::new(rest.as_chunks_mut::<10_000>().0.iter_mut());
     thread::scope(|scope| {
-        for batch in first.chunks_exact_mut(10_000) {
+        for batch in first.as_chunks_mut::<10_000>().0 {
             scope.spawn(|| {
                 run(batch);
                 loop {

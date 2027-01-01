@@ -58,12 +58,18 @@ fn custom_example_frames() {
         );
         let cpp = std::fs::read(&frame).unwrap();
         let (rust, _) = if case == "pt" {
-            let reverse = match run.stdout.split(|&x| x == b'\n').next().unwrap() {
+            let mut probes = run.stdout.split(|&x| x == b'\n');
+            let reverse = match probes.next().unwrap() {
                 b"reversed=0" => false,
                 b"reversed=1" => true,
                 _ => panic!("missing RNG order probe"),
             };
-            (spheres::pt::reference_frames(reverse), 0)
+            let fused = match probes.next() {
+                Some(b"fused=1") => true,
+                Some(b"fused=0") => false,
+                _ => panic!("missing FMA probe"),
+            };
+            (spheres::pt::reference_frames(reverse, fused), 0)
         } else if bundle {
             spheres::Bundle::load(&bytes).draw()
         } else if viewer {

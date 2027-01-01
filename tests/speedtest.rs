@@ -335,7 +335,7 @@ fn check_reports(
         eprintln!("{} built in {:?}", r.name, r.time);
         assert_eq!(word() as usize, r.nodes, "{} nodes", r.name);
         let mut bytes = [0; 8];
-        for part in bytes.chunks_exact_mut(4) {
+        for part in bytes.as_chunks_mut::<4>().0 {
             part.copy_from_slice(&word().to_ne_bytes());
         }
         assert_eq!(u64::from_ne_bytes(bytes), r.sah.to_bits(), "{} SAH", r.name);

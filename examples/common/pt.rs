@@ -67,6 +67,16 @@ impl Mesh {
 mod progress;
 pub use progress::Progress;
 
+/// Choices the C++ compiler makes for the original path tracer.
+#[derive(Clone, Copy, Default)]
+pub struct Compiler {
+    /// Constructor arguments are evaluated from right to left.
+    pub reverse: bool,
+    /// Whether the slab test uses fused multiply-adds. None follows the
+    /// target features of this build. The C++ compiler's can differ.
+    pub fused: Option<bool>,
+}
+
 struct Sampler {
     state: u32,
     // Compilers differ in the evaluation order of constructor arguments.
@@ -102,14 +112,27 @@ struct World<'a> {
     mesh: &'a [Triangle],
     colors: &'a [u32],
     bvh: &'a Bvh<'a>,
+    fused: Option<bool>,
 }
 impl World<'_> {
+    fn intersect(&self, ray: &mut Ray) {
+        match self.fused {
+            Some(fused) => self.bvh.intersect_mesh_with_fma(ray, fused),
+            None => self.bvh.intersect(ray),
+        };
+    }
+    fn is_occluded(&self, ray: Ray) -> bool {
+        match self.fused {
+            Some(fused) => self.bvh.occluded_mesh_batch_with_fma(&[ray], 1, fused)[0],
+            None => self.bvh.is_occluded(&ray),
+        }
+    }
     #[allow(
         clippy::approx_constant,
         reason = "Preserve the path tracer's truncated pi"
     )]
     fn trace(&self, mut ray: Ray, rng: &mut Sampler, depth: u8) -> Vec3 {
-        self.bvh.intersect(&mut ray);
+        self.intersect(&mut ray);
         if ray.hit.t == 1e30 {
             return [0.6, 0.7, 1.];
         }
@@ -137,11 +160,7 @@ impl World<'_> {
         let l = scale(delta, 1. / dist);
         let cosine = dot(n, l);
         let mut direct = [0.; 3];
-        if cosine > 0.
-            && !self
-                .bvh
-                .is_occluded(&Ray::new(add(hit, scale(l, 0.001)), l, dist))
-        {
+        if cosine > 0. && !self.is_occluded(Ray::new(add(hit, scale(l, 0.001)), l, dist)) {
             direct = std::array::from_fn(|k| {
                 brdf[k] * cosine * l[1].abs() * [9., 9., 8.][k] * 500. * (1. / (dist * dist))
             });
@@ -164,12 +183,13 @@ pub fn draw(
     sum: &mut [Vec3],
     pass: Progress,
     camera: impl Fn(f32, f32) -> Ray + Sync,
-    reverse: bool,
+    compiler: Compiler,
 ) -> Vec<u8> {
     let world = World {
         mesh: &mesh.tris,
         colors: &mesh.colors,
         bvh: tree,
+        fused: compiler.fused,
     };
     if pass.samples == 1 {
         sum.fill([0.; 3]);
@@ -179,7 +199,10 @@ pub fn draw(
             for col in 0..WIDTH / TILE {
                 let tile = (start + row) * (WIDTH / TILE) + col;
                 let state = progress::tile_seed(tile, pass.index);
-                let mut rng = Sampler { state, reverse };
+                let mut rng = Sampler {
+                    state,
+                    reverse: compiler.reverse,
+                };
                 for y in 0..TILE {
                     for x in col * TILE..(col + 1) * TILE {
                         let ray = camera(

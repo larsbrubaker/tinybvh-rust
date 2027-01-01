@@ -109,8 +109,10 @@ fn compare(bytes: &[u8], expected: &[u8]) {
     use tool::{calibration::Target::*, geometry::*};
     let mesh = tool::load(bytes).unwrap();
     let mut words = expected
-        .chunks_exact(4)
-        .map(|v| u32::from_ne_bytes(v.try_into().unwrap()));
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| u32::from_ne_bytes(*v));
     assert_eq!(expected.len() % 4, 0);
     for &tri in &mesh {
         let key = canonical(tri);
